@@ -1,0 +1,17 @@
+[project]
+name = "cs-esprit-guardian-layer"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Imen Jlassi", email = "imen.jlassi@esprit.tn" }
+]
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+cs-esprit-guardian-layer = "cs_esprit_guardian_layer:main"
+
+[build-system]
+requires = ["uv_build>=0.12.20,<0.13.0"]
+build-backend = "uv_build"
