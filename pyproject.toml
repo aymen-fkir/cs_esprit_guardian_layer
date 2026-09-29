@@ -1,6 +1,5 @@
-
 [project]
-name = "guardian-layer"
+name = "cs-esprit-guardian-layer"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
@@ -11,7 +10,7 @@ dependencies = [
 ]
 
 [project.scripts]
-guardian-layer = "guardian:main"
+cs-esprit-guardian-layer = "cs_esprit_guardian_layer:main"
 
 [build-system]
 requires = ["uv_build>=0.12.20,<0.13.0"]
