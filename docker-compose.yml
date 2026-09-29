@@ -25,6 +25,6 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command: >
       "sleep 15 &&
-      /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092
-      --create --if-not-exists --topic ingestion.raw
-      --partitions 3 --replication-factor 1"
+      /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic telemetry-ingest --partitions 6 --replication-factor 1 &&
+      /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic video-frames-ingest --partitions 4 --replication-factor 1 &&
+      /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic spatial-anomalies --partitions 3 --replication-factor 1"
