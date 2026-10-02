@@ -80,7 +80,7 @@ wheels = [
 ]
 
 [[package]]
-name = "cs-esprit-guardian-layer"
+name = "guardian-layer"
 version = "0.1.0"
 source = { editable = "." }
 
