@@ -14,7 +14,7 @@ or daily-cycle realism, config files.
 ## Shape
 
 - `mocks/telemetry_generator.py` — single module, standard library only.
-- `tests/test_telemetry_generator.py` — single test file.
+- `tests/generator/test_telemetry_generator.py` — single test file.
 - `pyproject.toml` — add `[tool.pytest.ini_options] pythonpath = ["."]` so tests can
   `import mocks.telemetry_generator`.
 - `.gitignore` — ignore `mocks/out/`.
@@ -108,7 +108,7 @@ least one normal sensor). Their normal lines are still labelled `normal`.
 
 ## Tests
 
-One file, `tests/test_telemetry_generator.py`:
+One file, `tests/generator/test_telemetry_generator.py`:
 
 - Same seed → identical output; different seed → different output.
 - Every telemetry line has exactly the agreed keys; line counts of the two files match.

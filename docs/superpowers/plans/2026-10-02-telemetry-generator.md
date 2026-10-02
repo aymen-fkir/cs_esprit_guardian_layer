@@ -29,7 +29,7 @@
 | `mocks/.gitkeep` | Delete | replaced by `__init__.py` |
 | `mocks/__init__.py` | Create (empty) | makes `mocks` a package so mypy and pytest see one module name |
 | `mocks/telemetry_generator.py` | Create | the whole generator + CLI |
-| `tests/test_telemetry_generator.py` | Create | all generator tests |
+| `tests/generator/test_telemetry_generator.py` | Create | all generator tests |
 | `pyproject.toml` | Modify (append) | `pythonpath = ["."]` so tests can `import mocks.telemetry_generator` |
 | `.gitignore` | Create | ignore `mocks/out/` (generated data) |
 
@@ -39,7 +39,7 @@
 
 **Files:**
 - Delete: `mocks/.gitkeep`
-- Create: `mocks/__init__.py`, `mocks/telemetry_generator.py`, `tests/test_telemetry_generator.py`, `.gitignore`
+- Create: `mocks/__init__.py`, `mocks/telemetry_generator.py`, `tests/generator/test_telemetry_generator.py`, `.gitignore`
 - Modify: `pyproject.toml` (append at end)
 
 **Interfaces:**
@@ -79,7 +79,7 @@ mocks/out/
 
 - [ ] **Step 2: Write the failing tests**
 
-Create `tests/test_telemetry_generator.py`:
+Create `tests/generator/test_telemetry_generator.py`:
 
 ```python
 from pathlib import Path
@@ -159,7 +159,7 @@ def test_cli_writes_both_files(tmp_path: Path):
 
 - [ ] **Step 3: Run the tests to verify they fail**
 
-Run: `uv run pytest tests/test_telemetry_generator.py -v`
+Run: `uv run pytest tests/generator/test_telemetry_generator.py -v`
 Expected: collection error, `ModuleNotFoundError: No module named 'mocks.telemetry_generator'`
 
 - [ ] **Step 4: Write the module**
@@ -362,7 +362,7 @@ Expected: `All checks passed!` and `Success: no issues found`
 - [ ] **Step 7: Commit**
 
 ```bash
-git add mocks/__init__.py mocks/telemetry_generator.py tests/test_telemetry_generator.py pyproject.toml .gitignore
+git add mocks/__init__.py mocks/telemetry_generator.py tests/generator/test_telemetry_generator.py pyproject.toml .gitignore
 git commit -m "feat: generate normal synthetic telemetry with edge-case sensors (#40)"
 ```
 
@@ -374,7 +374,7 @@ git commit -m "feat: generate normal synthetic telemetry with edge-case sensors 
 
 **Files:**
 - Modify: `mocks/telemetry_generator.py` (add `eligible_kinds`, replace `sensor_stream`)
-- Modify: `tests/test_telemetry_generator.py` (import line, new helpers and tests)
+- Modify: `tests/generator/test_telemetry_generator.py` (import line, new helpers and tests)
 
 **Interfaces:**
 - Consumes: everything Task 1 produces.
@@ -382,7 +382,7 @@ git commit -m "feat: generate normal synthetic telemetry with edge-case sensors 
 
 - [ ] **Step 1: Write the failing tests**
 
-In `tests/test_telemetry_generator.py`, replace the first lines:
+In `tests/generator/test_telemetry_generator.py`, replace the first lines:
 
 ```python
 from pathlib import Path
@@ -456,7 +456,7 @@ def test_stuck_values_repeat_the_previous_reading():
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `uv run pytest tests/test_telemetry_generator.py -v`
+Run: `uv run pytest tests/generator/test_telemetry_generator.py -v`
 Expected: `test_value_anomalies_appear_with_defaults` FAILS (no anomaly labels yet). The other three new tests pass vacuously because no line has those labels yet; that's why the "appear" test exists.
 
 - [ ] **Step 3: Implement value anomalies**
@@ -537,7 +537,7 @@ Expected: `All checks passed!` and `Success: no issues found`
 - [ ] **Step 6: Commit**
 
 ```bash
-git add mocks/telemetry_generator.py tests/test_telemetry_generator.py
+git add mocks/telemetry_generator.py tests/generator/test_telemetry_generator.py
 git commit -m "feat: inject labelled value anomalies into synthetic telemetry (#40)"
 ```
 
@@ -547,7 +547,7 @@ git commit -m "feat: inject labelled value anomalies into synthetic telemetry (#
 
 **Files:**
 - Modify: `mocks/telemetry_generator.py` (extend `eligible_kinds`, replace `sensor_stream`)
-- Modify: `tests/test_telemetry_generator.py` (append tests)
+- Modify: `tests/generator/test_telemetry_generator.py` (append tests)
 
 **Interfaces:**
 - Consumes: Task 1 and Task 2 code; test helpers `lines_with`, `previous_line`.
@@ -555,7 +555,7 @@ git commit -m "feat: inject labelled value anomalies into synthetic telemetry (#
 
 - [ ] **Step 1: Write the failing tests**
 
-Append to `tests/test_telemetry_generator.py`:
+Append to `tests/generator/test_telemetry_generator.py`:
 
 ```python
 def max_order_before(index):
@@ -594,7 +594,7 @@ def test_packet_gap_skips_packet_orders():
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `uv run pytest tests/test_telemetry_generator.py -v`
+Run: `uv run pytest tests/generator/test_telemetry_generator.py -v`
 Expected: `test_every_label_appears_with_defaults` FAILS (no packet labels yet); the other new tests pass vacuously.
 
 - [ ] **Step 3: Implement packet anomalies**
@@ -712,7 +712,7 @@ Expected: `wrote 11892 lines to mocks/out` (exact count with default seed 42). A
 - [ ] **Step 6: Commit**
 
 ```bash
-git add mocks/telemetry_generator.py tests/test_telemetry_generator.py
+git add mocks/telemetry_generator.py tests/generator/test_telemetry_generator.py
 git commit -m "feat: inject labelled packet anomalies into synthetic telemetry (#40)"
 ```
 
