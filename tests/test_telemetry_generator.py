@@ -1,8 +1,18 @@
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 
-from mocks.telemetry_generator import LABELS, SENSOR_TYPES, generate, main
+from mocks.telemetry_generator import (
+    LABELS,
+    SENSOR_TYPES,
+    SPOOF_SIGMAS,
+    VALUE_ANOMALIES,
+    generate,
+    main,
+    noise_std,
+    type_signal,
+)
 
 START = "2026-10-02T00:00:00Z"
 MESSAGE_KEYS = {"sensor_id", "cluster_id", "value", "unit", "timestamp", "metadata"}
@@ -71,3 +81,42 @@ def test_cli_writes_both_files(tmp_path: Path):
     telemetry = (tmp_path / "telemetry.jsonl").read_text().splitlines()
     labels = (tmp_path / "labels.jsonl").read_text().splitlines()
     assert len(telemetry) == len(labels) > 0
+
+
+def previous_line(index, skip=("replayed",)):
+    """The closest earlier line of the same sensor, ignoring labels in `skip`."""
+    sensor_id = TELEMETRY[index]["sensor_id"]
+    for j in range(index - 1, -1, -1):
+        same_sensor = TELEMETRY[j]["sensor_id"] == sensor_id
+        if same_sensor and LABEL_ROWS[j]["label"] not in skip:
+            return TELEMETRY[j]
+    raise AssertionError(f"no earlier line for {sensor_id}")
+
+
+def tick_of(message):
+    at = datetime.fromisoformat(message["timestamp"])
+    return int((at - datetime.fromisoformat(START)).total_seconds())
+
+
+def test_value_anomalies_appear_with_defaults():
+    assert set(VALUE_ANOMALIES) <= {row["label"] for row in LABEL_ROWS}
+
+
+def test_out_of_range_values_are_outside_the_type_range():
+    for _, message in lines_with("out_of_range"):
+        low, high = type_range(message)
+        assert not low <= message["value"] <= high
+
+
+def test_spoofed_values_are_in_range_but_far_from_the_type_signal():
+    for _, message in lines_with("spoofed"):
+        low, high = type_range(message)
+        sensor_type = message["cluster_id"]
+        signal = type_signal(sensor_type, tick_of(message))
+        assert low <= message["value"] <= high
+        assert abs(message["value"] - signal) >= SPOOF_SIGMAS * noise_std(sensor_type)
+
+
+def test_stuck_values_repeat_the_previous_reading():
+    for i, message in lines_with("stuck"):
+        assert message["value"] == previous_line(i)["value"]

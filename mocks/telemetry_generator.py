@@ -103,6 +103,19 @@ def make_message(
     }
 
 
+def eligible_kinds(
+    sensor: Sensor,
+    tick: int,
+    duration: int,
+    last_value: float | None,
+    history_len: int,
+) -> list[str]:
+    kinds = ["out_of_range", "spoofed"]
+    if last_value is not None:
+        kinds.append("stuck")
+    return kinds
+
+
 def sensor_stream(
     sensor: Sensor,
     duration: int,
@@ -112,14 +125,36 @@ def sensor_stream(
 ) -> list[tuple[float, Message, str]]:
     """One sensor's emitted lines as (arrival_time, message, label)."""
     _, low, high = SENSOR_TYPES[sensor.sensor_type]
+    width = high - low
     std = noise_std(sensor.sensor_type)
     lines: list[tuple[float, Message, str]] = []
+    last_value: float | None = None  # value of the last line
+    stuck_left, stuck_value = 0, 0.0
+
     for tick in range(duration):
         signal = type_signal(sensor.sensor_type, tick)
         value = min(max(signal + sensor.offset + rng.gauss(0, std), low), high)
+        label = "normal"
+
+        if stuck_left:
+            label, value = "stuck", stuck_value
+            stuck_left -= 1
+        elif rng.random() < anomaly_rate:
+            label = rng.choice(eligible_kinds(sensor, tick, duration, last_value, 0))
+            if label == "out_of_range":
+                excess = rng.uniform(0.1, 0.5) * width
+                value = high + excess if rng.random() < 0.5 else low - excess
+            elif label == "spoofed":
+                shift = 3 * SPOOF_SIGMAS * std
+                value = signal + shift if signal < low + width / 2 else signal - shift
+            elif label == "stuck" and last_value is not None:
+                stuck_value, stuck_left = last_value, rng.randint(5, 15) - 1
+                value = stuck_value
+
         timestamp = (start + timedelta(seconds=tick)).strftime("%Y-%m-%dT%H:%M:%SZ")
         message = make_message(sensor, value, timestamp, packet_order=tick + 1)
-        lines.append((float(tick), message, "normal"))
+        lines.append((float(tick), message, label))
+        last_value = message["value"]
     return lines
 
 
