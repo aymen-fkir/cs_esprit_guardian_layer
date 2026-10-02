@@ -113,6 +113,14 @@ def eligible_kinds(
     kinds = ["out_of_range", "spoofed"]
     if last_value is not None:
         kinds.append("stuck")
+    if sensor.has_metadata:  # packet anomalies need packet_order
+        kinds.append("duplicate")
+        if history_len > REPLAY_MIN_AGE:
+            kinds.append("replayed")
+        if tick < duration - 1:
+            kinds.append("out_of_order")
+        if tick + 5 < duration:  # up to 5 drops, then a labelled message
+            kinds.append("packet_gap")
     return kinds
 
 
@@ -128,19 +136,39 @@ def sensor_stream(
     width = high - low
     std = noise_std(sensor.sensor_type)
     lines: list[tuple[float, Message, str]] = []
-    last_value: float | None = None  # value of the last line
+    history: list[Message] = []  # messages sent so far, for replays
+    last_value: float | None = None  # value of the last non-replayed line
     stuck_left, stuck_value = 0, 0.0
+    drop_left, gap_next = 0, False
+    held: Message | None = None  # delayed by out_of_order
+
+    def emit(arrival: float, message: Message, label: str) -> None:
+        nonlocal last_value
+        lines.append((arrival, message, label))
+        if label != "replayed":
+            last_value = message["value"]
 
     for tick in range(duration):
         signal = type_signal(sensor.sensor_type, tick)
         value = min(max(signal + sensor.offset + rng.gauss(0, std), low), high)
         label = "normal"
 
-        if stuck_left:
+        if drop_left:  # message lost in a gap
+            drop_left -= 1
+            gap_next = drop_left == 0
+            continue
+        if gap_next:
+            label, gap_next = "packet_gap", False
+        elif stuck_left:
             label, value = "stuck", stuck_value
             stuck_left -= 1
-        elif rng.random() < anomaly_rate:
-            label = rng.choice(eligible_kinds(sensor, tick, duration, last_value, 0))
+        elif held is None and rng.random() < anomaly_rate:
+            label = rng.choice(
+                eligible_kinds(sensor, tick, duration, last_value, len(history))
+            )
+            if label == "packet_gap":  # drop this message and 1-4 more
+                drop_left = rng.randint(2, 5) - 1
+                continue
             if label == "out_of_range":
                 excess = rng.uniform(0.1, 0.5) * width
                 value = high + excess if rng.random() < 0.5 else low - excess
@@ -153,8 +181,20 @@ def sensor_stream(
 
         timestamp = (start + timedelta(seconds=tick)).strftime("%Y-%m-%dT%H:%M:%SZ")
         message = make_message(sensor, value, timestamp, packet_order=tick + 1)
-        lines.append((float(tick), message, label))
-        last_value = message["value"]
+        if label == "out_of_order":
+            held = message  # sent right after the next message
+        else:
+            copy_label = label if label in ("duplicate", "replayed") else None
+            emit(float(tick), message, "normal" if copy_label else label)
+            if held is not None:
+                emit(tick + 0.1, held, "out_of_order")
+                held = None
+            if copy_label == "duplicate":
+                emit(tick + 0.1, message, "duplicate")
+            elif copy_label == "replayed":
+                old = rng.choice(history[:-REPLAY_MIN_AGE])
+                emit(tick + 0.2, old, "replayed")
+        history.append(message)
     return lines
 
 

@@ -120,3 +120,37 @@ def test_spoofed_values_are_in_range_but_far_from_the_type_signal():
 def test_stuck_values_repeat_the_previous_reading():
     for i, message in lines_with("stuck"):
         assert message["value"] == previous_line(i)["value"]
+
+
+def max_order_before(index):
+    """Highest packet_order the sensor of line `index` sent before that line."""
+    sensor_id = TELEMETRY[index]["sensor_id"]
+    return max(
+        m["metadata"]["packet_order"]
+        for m in TELEMETRY[:index]
+        if m["sensor_id"] == sensor_id
+    )
+
+
+def test_every_label_appears_with_defaults():
+    assert {row["label"] for row in LABEL_ROWS} == set(LABELS)
+
+
+def test_duplicate_equals_the_previous_message():
+    for i, message in lines_with("duplicate"):
+        assert message == previous_line(i, skip=())
+
+
+def test_replayed_message_is_old():
+    for i, message in lines_with("replayed"):
+        assert message["metadata"]["packet_order"] < max_order_before(i) - 1
+
+
+def test_out_of_order_message_arrives_after_a_newer_one():
+    for i, message in lines_with("out_of_order"):
+        assert message["metadata"]["packet_order"] < max_order_before(i)
+
+
+def test_packet_gap_skips_packet_orders():
+    for i, message in lines_with("packet_gap"):
+        assert message["metadata"]["packet_order"] - max_order_before(i) >= 3
