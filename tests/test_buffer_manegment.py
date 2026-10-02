@@ -1,5 +1,5 @@
-from ..src.guardian_layer.matier.buffer_manegment import BufferManager
-from ..src.guardian_layer.matier.sensor import Metadata, Sensor
+from guardian_layer.matier.buffer_manegment import BufferManager
+from guardian_layer.matier.sensor import Metadata, Sensor
 
 
 def make_sensor(
