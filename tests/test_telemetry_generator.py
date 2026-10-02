@@ -154,3 +154,18 @@ def test_out_of_order_message_arrives_after_a_newer_one():
 def test_packet_gap_skips_packet_orders():
     for i, message in lines_with("packet_gap"):
         assert message["metadata"]["packet_order"] - max_order_before(i) >= 3
+
+
+def test_no_sensor_starts_with_a_packet_gap():
+    for seed in (2, 6, 8, 9, 42):  # 2, 6, 8, 9 used to open a sensor with a gap
+        telemetry, labels = generate(seed=seed)
+        seen = set()
+        for message, row in zip(telemetry, labels, strict=True):
+            if message["sensor_id"] not in seen:
+                seen.add(message["sensor_id"])
+                assert row["label"] != "packet_gap"
+
+
+def test_non_utc_start_is_rejected():
+    with pytest.raises(ValueError):
+        generate(start="2026-10-02T00:00:00+01:00")

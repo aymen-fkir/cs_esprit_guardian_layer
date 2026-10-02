@@ -119,7 +119,8 @@ def eligible_kinds(
             kinds.append("replayed")
         if tick < duration - 1:
             kinds.append("out_of_order")
-        if tick + 5 < duration:  # up to 5 drops, then a labelled message
+        # needs an earlier message to detect the gap; up to 5 drops, then a labelled one
+        if history_len and tick + 5 < duration:
             kinds.append("packet_gap")
     return kinds
 
@@ -192,7 +193,7 @@ def sensor_stream(
             if copy_label == "duplicate":
                 emit(tick + 0.1, message, "duplicate")
             elif copy_label == "replayed":
-                old = rng.choice(history[:-REPLAY_MIN_AGE])
+                old = history[rng.randrange(len(history) - REPLAY_MIN_AGE)]
                 emit(tick + 0.2, old, "replayed")
         history.append(message)
     return lines
@@ -210,6 +211,8 @@ def generate(
         raise ValueError(f"need at least {MIN_SENSORS} sensors, got {sensors}")
     rng = random.Random(seed)
     start_at = datetime.fromisoformat(start)
+    if start_at.utcoffset():
+        raise ValueError("start must be UTC")
     entries = []
     for index, sensor in enumerate(make_sensors(sensors, rng)):
         stream = sensor_stream(sensor, duration, anomaly_rate, start_at, rng)
