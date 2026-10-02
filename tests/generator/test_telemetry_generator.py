@@ -1,9 +1,13 @@
+import sys
 from datetime import datetime
 from pathlib import Path
 
 import pytest
 
-from mocks.telemetry_generator import (
+# mocks/ isn't an installed package; put the repo root on sys.path to import it
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from mocks.telemetry_generator import (  # noqa: E402
     LABELS,
     SENSOR_TYPES,
     SPOOF_SIGMAS,
