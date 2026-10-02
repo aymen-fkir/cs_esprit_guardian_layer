@@ -1,6 +1,6 @@
 
 [project]
-name = "cs-esprit-guardian-layer"
+name = "guardian-layer"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
@@ -8,7 +8,7 @@ requires-python = ">=3.12"
 dependencies = []
 
 [project.scripts]
-cs-esprit-guardian-layer = "cs_esprit_guardian_layer:main"
+guardian-layer = "guardian:main"
 
 [build-system]
 requires = ["uv_build>=0.12.20,<0.13.0"]
@@ -20,3 +20,23 @@ dev = [
     "pytest>=9.1.1",
     "ruff>=0.16.9",
 ]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP"]
+ignore = ["B008"]
+
+# ------------------------------------------------------------------------------
+# Centralized Basedpyright Configuration
+# ------------------------------------------------------------------------------
+[tool.basedpyright]
+typeCheckingMode = "standard"
+pythonVersion = "3.12"
+
+include = [
+    "./src/*", "./tests/*",
+]
+exclude = ["**/__pycache__", "**/.venv", "**/.uv"]
