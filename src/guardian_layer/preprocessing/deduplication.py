@@ -47,15 +47,18 @@ def deduplicate(
             counts["duplicate_count"] += 1
             continue
         seen.add(key)
-        unique.append(message)
 
         order = metadata_field(message, "packet_order")
         if order is None:
+            unique.append(message)
             continue
         behind = highest.get(sensor_id, order) - order
         if behind > OUT_OF_ORDER_TOLERANCE:
+            # counted only: its stale value and old timestamp would corrupt the
+            # series, and its packet_order would fake a huge gap
             counts["replay_count"] += 1
-            continue  # an old packet would fake a huge gap
+            continue
+        unique.append(message)
         if behind > 0:
             counts["out_of_order_count"] += 1
         highest[sensor_id] = max(highest.get(sensor_id, order), order)

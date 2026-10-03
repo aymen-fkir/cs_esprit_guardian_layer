@@ -49,6 +49,11 @@ def test_resample_fills_gaps_on_a_one_second_grid():
     assert resampled.tolist() == [0.0, 1.0, 2.0, 3.0]
 
 
+def test_resample_grid_is_bounded_by_an_old_timestamp():
+    resampled = resample(np.array([0.0, 31_536_000.0]), np.array([0.0, 1.0]))
+    assert len(resampled) <= 21
+
+
 def test_stuck_series_is_flat():
     times = np.arange(6, dtype=float)
     features = value_features(times, np.full(6, 0.4), has_range=True)

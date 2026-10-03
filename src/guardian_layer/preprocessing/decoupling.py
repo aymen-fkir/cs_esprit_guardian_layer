@@ -27,8 +27,6 @@ def fft_features(values: Array) -> dict[str, float]:
         return features
     energy = np.abs(np.fft.rfft(values - values.mean()))[1:] ** 2  # drop DC
     total = energy.sum()
-    if total == 0:  # constant signal
-        return features
     low, mid, high = np.array_split(energy, 3)
     features["fft_low"] = float(low.sum() / total)
     features["fft_mid"] = float(mid.sum() / total)

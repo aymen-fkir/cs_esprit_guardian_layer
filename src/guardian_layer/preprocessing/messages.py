@@ -4,7 +4,7 @@ All of ``metadata`` is optional and may be missing entirely, so every metadata r
 goes through ``metadata_field``.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 Message = dict[str, Any]
@@ -23,5 +23,8 @@ def cluster_key(message: Message) -> str:
 
 
 def timestamp_seconds(message: Message) -> float:
-    """ISO 8601 timestamp as seconds since the epoch."""
-    return datetime.fromisoformat(message["timestamp"]).timestamp()
+    """ISO 8601 timestamp as seconds since the epoch; no offset means UTC."""
+    parsed = datetime.fromisoformat(message["timestamp"])
+    if parsed.tzinfo is None:  # else Python reads it as the machine's local time
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.timestamp()

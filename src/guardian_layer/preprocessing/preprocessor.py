@@ -1,5 +1,7 @@
 """Chain dedup, normalization, features, decoupling and spatial deltas per window."""
 
+import math
+
 from guardian_layer.preprocessing.decoupling import METHOD_KEYS, decompose
 from guardian_layer.preprocessing.deduplication import COUNTER_KEYS, deduplicate
 from guardian_layer.preprocessing.features import (
@@ -18,7 +20,9 @@ from guardian_layer.preprocessing.spatial import (
     spatial_features,
 )
 
-DEFAULT_METHOD = "haar"  # placeholder until research/decoupling picks the winner
+# #9 requires a decoupling step, and haar is within seed noise of "none" on the
+# synthetic data (research/decoupling/results.md); revisit on real data
+DEFAULT_METHOD = "haar"
 
 
 def feature_keys(method: str = DEFAULT_METHOD) -> tuple[str, ...]:
@@ -39,7 +43,10 @@ class Preprocessor:
 
     def process(self, window: list[Message]) -> dict[str, dict[str, float]]:
         """Map each sensor_id in the window to its features (keys: feature_keys)."""
-        unique, counters = deduplicate(window)
+        # precondition guard, not payload validation (that is upstream): one NaN or
+        # inf would spread through the means and spatial deltas of the whole cluster
+        finite = [m for m in window if math.isfinite(float(m["value"]))]
+        unique, counters = deduplicate(finite)
         by_sensor: dict[str, list[Message]] = {}
         by_cluster: dict[str, list[Message]] = {}
         for message in unique:

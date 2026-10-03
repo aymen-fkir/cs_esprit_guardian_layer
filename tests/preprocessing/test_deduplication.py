@@ -40,7 +40,9 @@ def test_small_step_back_is_out_of_order():
 
 
 def test_far_step_back_is_a_replay_and_does_not_fake_a_gap():
-    _, counters = deduplicate(orders(10, 11, 12, 3))
+    window = orders(10, 11, 12, 3)
+    unique, counters = deduplicate(window)
+    assert unique == window[:3]  # the replay's stale value stays out of the series
     assert counters["water_level-01"]["replay_count"] == 1
     assert counters["water_level-01"]["out_of_order_count"] == 0
     assert counters["water_level-01"]["packet_gap_max"] == 0

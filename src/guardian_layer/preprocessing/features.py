@@ -22,6 +22,9 @@ VALUE_KEYS = (
     "flatline_ratio",
 )
 ROLLING_SAMPLES = 5  # sub-window length for rolling variance
+# the window length: a replay without packet_order (or a bad clock) can carry a
+# timestamp years old, and a 1 s grid back to it would need gigabytes
+MAX_SPAN_SECONDS = 20
 
 
 def sensor_series(messages: list[Message]) -> tuple[Array, Array]:
@@ -36,6 +39,8 @@ def find_range(
     messages: list[Message], cluster_messages: list[Message]
 ) -> tuple[float, float] | None:
     """The sensor's own range, else one from its cluster in this window, else None."""
+    # if cluster peers report different ranges, the first found (arrival order) wins;
+    # open question with the lead
     for message in (*messages, *cluster_messages):
         low = metadata_field(message, "lower_range")
         high = metadata_field(message, "upper_range")
@@ -55,10 +60,11 @@ def normalize(values: Array, value_range: tuple[float, float] | None) -> Array:
 
 
 def resample(times: Array, values: Array) -> Array:
-    """Values on a 1-second grid, filling gaps by linear interpolation."""
+    """Values on a 1-second grid over the last MAX_SPAN_SECONDS, gaps interpolated."""
     if len(values) < 2:
         return values.copy()
-    grid = np.arange(times[0], times[-1] + 0.5, 1.0)
+    start = max(times[0], times[-1] - MAX_SPAN_SECONDS)
+    grid = np.arange(start, times[-1] + 0.5, 1.0)
     return np.interp(grid, times, values)
 
 
