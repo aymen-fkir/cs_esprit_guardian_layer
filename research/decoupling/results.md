@@ -88,8 +88,14 @@ Reading of the evidence: on this data no decoupling method improves on `none`.
 
 - The generator's normal signal is a pure sine wave plus independent noise. That
   favours simple statistics and gives frequency/wavelet features little to add.
-  Real sensors with drift, multiple tones, bursts or sensor-specific textures may
-  change the ranking. Recheck on real sensor data before the choice is final.
+  Signals with drift, multiple tones, bursts or sensor-specific textures may
+  change the ranking. There will be no real data, so the way to test this is to
+  improve the generator and rerun.
+- The generator injects only 7 anomaly kinds (out_of_range, spoofed, stuck,
+  duplicate, replayed, out_of_order, packet_gap), and simple features already catch
+  each of them. The kinds decoupling is designed for — drift, noise increase,
+  oscillation, slow-ramp spoofing — are not generated yet, so this comparison cannot
+  show what decoupling adds on them.
 - The test set is two data seeds (2360 sensor-windows, 232 anomalous), so per-kind
   counts are small (19 to 71). The ± values cover only the Isolation Forest seed;
   the noise from which data was generated is not measured and is likely larger.
@@ -107,6 +113,7 @@ Reading of the evidence: on this data no decoupling method improves on `none`.
 The evidence supports **not using `fft`**, and on this synthetic data it favours
 `none` over `haar` by a small margin (F1 0.935 ± 0.012 vs 0.914 ± 0.010).
 
-`DEFAULT_METHOD` stays `haar` (the user's choice): #9 requires a decoupling step, and
-`haar` is the best decoupling method measured here, at a cost of about 0.02 F1 against
-`none`. Revisit both the method and this trade-off on real sensor data.
+`DEFAULT_METHOD` is set to `none` for now. `haar` (the best decoupling method measured,
+about 0.02 F1 behind `none`) and `fft` stay available through `Preprocessor(method)`.
+Revisit after the generator produces the anomaly kinds decoupling targets (see
+Caveats); if `haar` then wins, switching back is a one-word change.

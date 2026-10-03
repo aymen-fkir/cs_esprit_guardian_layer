@@ -20,10 +20,11 @@ from guardian_layer.preprocessing.spatial import (
     spatial_features,
 )
 
-# #9 requires a decoupling step: haar is the best one measured, close behind "none"
-# and far ahead of fft on the synthetic data (research/decoupling/results.md);
-# revisit on real data
-DEFAULT_METHOD = "haar"
+# "none" (no decoupling) scored best on the synthetic data, ahead of haar and far
+# ahead of fft (research/decoupling/results.md); the generator does not yet produce
+# the anomalies decoupling targets (drift, noise increase, oscillation), so revisit
+# after improving it. "haar" and "fft" stay available via Preprocessor(method)
+DEFAULT_METHOD = "none"
 
 
 def feature_keys(method: str = DEFAULT_METHOD) -> tuple[str, ...]:

@@ -1,7 +1,8 @@
 """Shared helpers for the #9 research scripts: labelled feature windows and metrics.
 
 Data comes from the synthetic generator (mocks/telemetry_generator.py). Its normal
-signal is a pure sine wave, so every result here must be rechecked on real data.
+signal is a pure sine wave and it injects 7 anomaly kinds, so results only cover
+what it simulates; rerun after improving the generator.
 """
 
 import sys

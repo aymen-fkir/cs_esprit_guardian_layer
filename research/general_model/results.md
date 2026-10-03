@@ -13,7 +13,7 @@ what is the best way to train it?
   seeds 1-3 train, seeds 4-5 test). The generator has 4 sensor types (rainfall,
   temperature, traffic_flow, water_level).
   Train: 3540 sensor-windows (349 anomalous). Test: 2360 (232 anomalous).
-- Decoupling method: `haar` (the current `DEFAULT_METHOD`) and `none` (the method
+- Decoupling method: `haar` and `none` (now the `DEFAULT_METHOD`; the method
   `research/decoupling/results.md` found slightly ahead). Both are reported.
 - Three training setups, all scored on the same test set:
   - **one model, all types**: one model trained on all 4 types together.
@@ -37,8 +37,8 @@ what is the best way to train it?
 - Reproduce (everything is seeded):
 
   ```
-  uv run python research/general_model/explore.py        # DEFAULT_METHOD = haar
-  uv run python research/general_model/explore.py none
+  uv run python research/general_model/explore.py haar
+  uv run python research/general_model/explore.py none   # = DEFAULT_METHOD
   ```
 
 ## 3. Results
@@ -127,7 +127,7 @@ affected.
    have, and it can only recognise kinds it was trained on. Isolation Forest needs
    no labels, only mostly-normal data and a contamination estimate. Here the labels
    are synthetic and rule-style, so the supervised advantage is probably larger than
-   it would be on real data.
+   it would be on less rule-like anomalies.
 5. **Reading of the evidence.** On this data one model for all types is at least as
    good as per-type models (Isolation Forest: equal within seed noise with `haar`,
    0.020 F1 ahead with `none`; gradient boosting: per type collapses). On an unseen
@@ -150,7 +150,7 @@ benchmarks.
   - Costs: a deep-learning dependency (PyTorch plus the model weights, hundreds of
     MB), much more compute than the current few ms per window (likely tens to
     hundreds of ms per window on CPU, to be measured), harder to explain.
-  - Worth trying when real data exists and the current features plateau, especially
+  - Worth trying once the generator is richer and the current features plateau, especially
     on the kinds the base features cannot see (`stuck` looks hardest here), and
     when a GPU or a latency budget allows it.
 - **Self-supervised pretraining**: an autoencoder or masked-reconstruction model
@@ -161,7 +161,7 @@ benchmarks.
     be much lighter than a foundation model), tuning of model size and threshold,
     and monitoring for drift. Per-window inference is likely cheap for a small model
     (to be measured).
-  - Worth trying when there is a large archive of real unlabelled telemetry, and
+  - Worth trying when there is a large archive of unlabelled (synthetic) telemetry, and
     when Isolation Forest on hand-built features stops improving or misses subtle
     deviations.
 
@@ -169,7 +169,8 @@ benchmarks.
 
 - Synthetic sine-wave data: after normalization the 4 types are near-copies (see
   point 3). That makes cross-type transfer much easier than it may be on real
-  sensors. Recheck on real data.
+  sensors. There will be no real data; recheck after making the generator's types
+  and anomalies more varied.
 - Two test seeds (2360 sensor-windows, 232 anomalous); per-kind counts are small
   (the decoupling results list 19 to 71 per kind). The ± values cover only the
   Isolation Forest seed; the data-sampling noise is not measured and is likely
