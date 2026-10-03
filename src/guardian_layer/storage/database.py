@@ -6,17 +6,16 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import Engine, create_engine, insert
-from sqlalchemy.orm import Session
 
 from guardian_layer.storage.models import Base
 
 
 def parse_iso_timestamp(value: str) -> datetime:
     """Parse an ISO 8601 timestamp with an explicit offset and normalize to UTC."""
-    if not isinstance(value, str):
-        raise TypeError("timestamp must be an ISO 8601 string")
     try:
         timestamp = datetime.fromisoformat(value)
+    except TypeError as exc:
+        raise TypeError("timestamp must be an ISO 8601 string") from exc
     except ValueError as exc:
         raise ValueError("timestamp must be an ISO 8601 string") from exc
     if timestamp.tzinfo is None or timestamp.utcoffset() is None:
@@ -33,8 +32,15 @@ def make_engine(database_url: str | None = None) -> Engine:
 
 
 def create_schema(engine: Engine) -> None:
-    """Create the four stage tables on a new database."""
+    """Create missing stage tables without changing existing tables."""
     Base.metadata.create_all(engine)
+
+
+def recreate_schema(engine: Engine) -> None:
+    """Drop and rebuild all stage tables, deleting their existing data."""
+    with engine.begin() as connection:
+        Base.metadata.drop_all(connection)
+        Base.metadata.create_all(connection)
 
 
 def insert_batch(
@@ -42,20 +48,18 @@ def insert_batch(
     model: type[Base],
     rows: Sequence[Mapping[str, Any]],
 ) -> int:
-    """Insert one batch in one transaction instead of committing each reading."""
-    if model not in Base.__subclasses__():
-        raise ValueError("model must be a Guardian storage model")
+    """Insert one batch in one transaction instead of committing each reading.
+
+    Rows are keyed by column name (``metadata``, not ``sensor_metadata``).
+    Timestamps must already be ``datetime`` values from ``parse_iso_timestamp``.
+    """
     if not rows:
         return 0
-    with Session(engine) as session, session.begin():
-        session.execute(insert(model), [dict(row) for row in rows])
+    table = Base.metadata.tables[model.__tablename__]
+    # SQLAlchemy silently ignores unknown keys in a batch insert
+    unknown = {key for row in rows for key in row} - set(table.columns.keys())
+    if unknown:
+        raise ValueError(f"unknown columns for {table.name}: {sorted(unknown)}")
+    with engine.begin() as connection:
+        connection.execute(insert(table), [dict(row) for row in rows])
     return len(rows)
-
-
-def init_db() -> None:
-    """Command-line entry point for initializing the configured database."""
-    engine = make_engine()
-    try:
-        create_schema(engine)
-    finally:
-        engine.dispose()

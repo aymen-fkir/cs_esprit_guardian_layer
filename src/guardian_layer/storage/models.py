@@ -41,6 +41,7 @@ class RawReading(Base):
 
     id: Mapped[int] = mapped_column(record_id_type, primary_key=True)
     sensor_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    cluster_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     value: Mapped[float] = mapped_column(Float, nullable=False)
     unit: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -62,6 +63,7 @@ class ProcessedReading(Base):
 
     id: Mapped[int] = mapped_column(record_id_type, primary_key=True)
     sensor_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    cluster_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     value: Mapped[float] = mapped_column(Float, nullable=False)
     unit: Mapped[str] = mapped_column(String(64), nullable=False)

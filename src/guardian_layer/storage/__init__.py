@@ -1,6 +1,12 @@
 """Database models and batched persistence for Guardian data."""
 
-from guardian_layer.storage.database import create_schema, insert_batch, make_engine
+from guardian_layer.storage.database import (
+    create_schema,
+    insert_batch,
+    make_engine,
+    parse_iso_timestamp,
+    recreate_schema,
+)
 from guardian_layer.storage.models import (
     Base,
     ModelOutput,
@@ -18,4 +24,6 @@ __all__ = [
     "create_schema",
     "insert_batch",
     "make_engine",
+    "parse_iso_timestamp",
+    "recreate_schema",
 ]

@@ -12,7 +12,6 @@ dependencies = [
 
 [project.scripts]
 guardian-layer = "guardian:main"
-guardian-db-init = "guardian_layer.storage.database:init_db"
 
 [build-system]
 requires = ["uv_build>=0.12.20,<0.13.0"]

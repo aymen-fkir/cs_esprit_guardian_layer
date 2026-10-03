@@ -1,4 +1,7 @@
+import sys
 from datetime import UTC, datetime
+from pathlib import Path
+from typing import cast
 
 import pytest
 from sqlalchemy import create_engine, event, inspect, select
@@ -14,8 +17,14 @@ from guardian_layer.storage import (
     TransformedWindow,
     create_schema,
     insert_batch,
+    parse_iso_timestamp,
+    recreate_schema,
 )
-from guardian_layer.storage.database import parse_iso_timestamp
+
+# mocks/ isn't an installed package; put the repo root on sys.path to import it
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from mocks.telemetry_generator import generate  # noqa: E402
 
 
 def test_timestamp_is_iso_8601_with_timezone() -> None:
@@ -27,6 +36,8 @@ def test_timestamp_is_iso_8601_with_timezone() -> None:
     )
     with pytest.raises(ValueError, match="timezone offset"):
         parse_iso_timestamp("2026-10-02T12:30:00")
+    with pytest.raises(TypeError, match="ISO 8601 string"):
+        parse_iso_timestamp(cast(str, 123))
 
 
 def test_four_stage_schema_and_batch_writes() -> None:
@@ -47,7 +58,7 @@ def test_four_stage_schema_and_batch_writes() -> None:
             "timestamp": end,
             "value": 1.5,
             "unit": "m",
-            "sensor_metadata": {"lat": 36.78, "lon": 10.18, "type": "water_level"},
+            "metadata": {"lat": 36.78, "lon": 10.18, "type": "water_level"},
         }
         for _ in range(100)
     ]
@@ -125,6 +136,38 @@ def test_four_stage_schema_and_batch_writes() -> None:
         assert output.is_anomaly is True
 
 
+def test_generator_messages_are_stored_intact() -> None:
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    create_schema(engine)
+    telemetry, _ = generate(duration=2)
+    rows = [
+        {**message, "timestamp": parse_iso_timestamp(message["timestamp"])}
+        for message in telemetry
+    ]
+
+    insert_batch(engine, RawReading, rows)
+
+    with Session(engine) as session:
+        stored = session.scalars(select(RawReading).order_by(RawReading.id)).all()
+    assert [(r.cluster_id, r.sensor_metadata) for r in stored] == [
+        (m["cluster_id"], m["metadata"]) for m in telemetry
+    ]
+
+
+def test_insert_batch_rejects_unknown_columns() -> None:
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    create_schema(engine)
+    row = {
+        "sensor_id": "water-1",
+        "timestamp": parse_iso_timestamp("2026-10-02T12:00:00Z"),
+        "value": 1.5,
+        "unit": "m",
+        "sensor_metadata": {"lat": 36.78},
+    }
+    with pytest.raises(ValueError, match="sensor_metadata"):
+        insert_batch(engine, RawReading, [row])
+
+
 def test_postgresql_schema_uses_timezone_and_jsonb() -> None:
     raw_ddl = str(
         CreateTable(Base.metadata.tables["raw_readings"]).compile(
@@ -139,3 +182,28 @@ def test_postgresql_schema_uses_timezone_and_jsonb() -> None:
     assert "TIMESTAMP WITH TIME ZONE" in raw_ddl
     assert "JSONB" in raw_ddl
     assert "JSONB" in transformed_ddl
+
+
+def test_recreate_schema_replaces_an_existing_table() -> None:
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE raw_readings (id INTEGER PRIMARY KEY)")
+        connection.exec_driver_sql("INSERT INTO raw_readings (id) VALUES (1)")
+
+    recreate_schema(engine)
+
+    schema = inspect(engine)
+    assert set(schema.get_table_names()) == {
+        "raw_readings",
+        "processed_readings",
+        "transformed_windows",
+        "model_outputs",
+    }
+    assert {column["name"] for column in schema.get_columns("raw_readings")} >= {
+        "sensor_id",
+        "timestamp",
+        "value",
+        "unit",
+    }
+    with Session(engine) as session:
+        assert session.scalars(select(RawReading)).all() == []
