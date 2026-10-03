@@ -37,3 +37,9 @@ def test_haar_spots_a_single_spike():
     spiky[9] += 0.5
     assert decompose(spiky, "haar")["haar_d1_max_abs"] > 0.3
     assert decompose(smooth, "haar")["haar_d1_max_abs"] < 0.01
+
+
+@pytest.mark.parametrize("value", [0.1, 0.7])
+def test_fft_ignores_rounding_noise_on_a_constant_signal(value):
+    features = decompose(np.full(7, value), "fft")
+    assert all(feature == 0.0 for feature in features.values())

@@ -23,6 +23,8 @@ METHOD_KEYS: dict[str, tuple[str, ...]] = {
 def fft_features(values: Array) -> dict[str, float]:
     """Energy share in low/mid/high thirds of the spectrum, and the peak frequency."""
     features = dict.fromkeys(METHOD_KEYS["fft"], 0.0)
+    if np.ptp(values) == 0:  # constant (mean removal can leave ~1e-17 noise)
+        return features
     energy = np.abs(np.fft.rfft(values - values.mean()))[1:] ** 2  # drop DC
     total = energy.sum()
     if total == 0:  # constant signal
