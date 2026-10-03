@@ -1,18 +1,21 @@
+from datetime import datetime
+
 from pydantic import BaseModel
 
 
 class Metadata(BaseModel):
-    lon: float | None = None
     lat: float | None = None
-    rank: int | None = None
-    type: str | None = None
+    lon: float | None = None
+    packet_order: int
+    type: str
     upper_range: float | None = None
     lower_range: float | None = None
 
 
 class Sensor(BaseModel):
-    sensorId: str
+    sensor_id: str
+    cluster_id: str
     value: float
     unit: str
-    timestamp: str
+    timestamp: datetime
     metadata: Metadata | None = None
