@@ -6,6 +6,7 @@ signal is a pure sine wave, so every result here must be rechecked on real data.
 
 import sys
 from bisect import bisect_left
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from time import perf_counter
@@ -31,8 +32,10 @@ SLIDE_SECONDS = 10
 TRAIN_SEEDS = (1, 2, 3)
 TEST_SEEDS = (4, 5)
 # the generator default (0.05 per reading) makes ~2/3 of 20 s windows anomalous;
-# 0.005 keeps anomalies the minority (~10-15% of sensor-windows)
+# 0.005 keeps anomalies the minority (~10% of sensor-windows; 9.8% measured)
 ANOMALY_RATE = 0.005
+# Isolation Forest random_state values; repeating the fit measures seed noise
+MODEL_SEEDS = (0, 1, 2, 3, 4)
 ANOMALY_KINDS = tuple(label for label in LABELS if label != "normal")
 
 Window = tuple[list[dict[str, Any]], dict[str, set[str]]]
@@ -110,14 +113,26 @@ def report(
     return {name: float(value) for name, value in result.items()}
 
 
-def markdown_table(rows: dict[str, dict[str, float]]) -> str:
-    """Rows of named metrics as a markdown table (3 decimals)."""
+def mean_sd(runs: list[dict[str, float]]) -> dict[str, str]:
+    """Each metric over repeated runs as a "mean ± sd" cell (sample sd)."""
+    cells = {}
+    for name in runs[0]:
+        values = [run[name] for run in runs]
+        cells[name] = f"{np.mean(values):.3f} ± {np.std(values, ddof=1):.3f}"
+    return cells
+
+
+def markdown_table(rows: Mapping[str, Mapping[str, float | str]]) -> str:
+    """Rows of named metrics as a markdown table (numbers to 3 decimals)."""
     columns = list(next(iter(rows.values())))
     lines = [
         "| | " + " | ".join(columns) + " |",
         "|---" * (len(columns) + 1) + "|",
     ]
     for name, metrics in rows.items():
-        cells = " | ".join(f"{metrics[column]:.3f}" for column in columns)
+        cells = " | ".join(
+            value if isinstance(value, str) else f"{value:.3f}"
+            for value in (metrics[column] for column in columns)
+        )
         lines.append(f"| {name} | {cells} |")
     return "\n".join(lines)
