@@ -71,3 +71,9 @@ def test_features_always_have_the_same_keys():
     assert tuple(empty) == tuple(single) == VALUE_KEYS
     assert single["sample_count"] == 1.0
     assert single["rate_of_change_mean_abs"] == 0.0
+
+
+def test_constant_values_without_range_normalize_to_zero_despite_rounding():
+    for value in (0.1, 0.7, 3.3, 12.34):
+        for count in (3, 6):
+            assert normalize(np.full(count, value), None).tolist() == [0.0] * count

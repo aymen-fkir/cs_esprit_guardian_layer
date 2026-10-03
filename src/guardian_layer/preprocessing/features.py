@@ -49,10 +49,9 @@ def normalize(values: Array, value_range: tuple[float, float] | None) -> Array:
     if value_range is not None:
         low, high = value_range
         return (values - low) / (high - low)
-    std = values.std()
-    if std == 0:
+    if np.ptp(values) == 0:  # constant (std can be ~1e-17 from rounding, not 0)
         return np.zeros_like(values)
-    return (values - values.mean()) / std
+    return (values - values.mean()) / values.std()
 
 
 def resample(times: Array, values: Array) -> Array:
