@@ -34,7 +34,7 @@ from research.intel_lab import (  # noqa: E402
 )
 
 WINDOW_SECONDS = 20  # rescaled seconds = consecutive ~31 s slots
-TRAIN_SHARE = 0.7  # first 70% of the time range trains, the rest tests
+TRAIN_SHARE = 0.7  # the first 70% of the usable windows (in time) train, the rest test
 INJECTION_SEEDS = (0, 1, 2)
 MODEL_SEEDS = (0, 1, 2, 3, 4)
 MAX_WORKERS = 8  # memory: each worker parses the full dataset, ~0.7 GB
@@ -79,6 +79,17 @@ def within_window_spreads(
     return spreads
 
 
+def split_slot(group_start_slots: IntArray, share: float = TRAIN_SHARE) -> float:
+    """Slot before which ``share`` of the usable windows start (train < split <= test).
+
+    Cut in time, but at a quantile of the usable windows (clean, enough readings), not
+    at ``share`` of the whole time range: the batteries die late, so after about day 23
+    almost every reading is a real fault, and a split on raw time leaves ~60 usable
+    test windows.
+    """
+    return float(np.quantile(group_start_slots, share))
+
+
 def outside_range(name: str, values: dict[str, FloatArray], rows: IntArray) -> bool:
     """True when any of these rows holds a value outside the type's valid range."""
     _, low, high = TYPES[name]
@@ -91,8 +102,6 @@ def build_dataset(method: str, injection_seed: int) -> Dataset:
     readings, locations = load()
     fault = real_fault(readings)
     window = readings.slot // WINDOW_SECONDS
-    first, last = readings.slot.min(), readings.slot.max()
-    split_slot = first + TRAIN_SHARE * (last - first)
 
     # rows of each (window, mote), in time order (readings are sorted by slot)
     keys = window * 100 + readings.mote
@@ -105,9 +114,10 @@ def build_dataset(method: str, injection_seed: int) -> Dataset:
     eligible = [key for key in sorted(clean) if len(groups[key]) >= MIN_SAMPLES]
     targets = [(name, groups[key]) for key in eligible for name in TYPES]
     target_keys = [(key, name) for key in eligible for name in TYPES]
-    train_keys = [
-        key for key in sorted(clean) if key // 100 * WINDOW_SECONDS < split_slot
-    ]
+    split = split_slot(
+        np.array([key // 100 * WINDOW_SECONDS for key in eligible], dtype=np.int64)
+    )
+    train_keys = [key for key in sorted(clean) if key // 100 * WINDOW_SECONDS < split]
     spreads = within_window_spreads(readings, groups, train_keys)
     values, kinds = inject(
         readings.values, targets, spreads, np.random.default_rng(injection_seed)
@@ -140,7 +150,7 @@ def build_dataset(method: str, injection_seed: int) -> Dataset:
             )
             type_column.append(name)
             fault_column.append(is_fault)
-            train_column.append(number * WINDOW_SECONDS < split_slot)
+            train_column.append(number * WINDOW_SECONDS < split)
             range_column.append(out_of_range.get((key, name), False))
     kind = np.array(kind_column)
     return Dataset(
