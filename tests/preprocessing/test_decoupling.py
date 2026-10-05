@@ -69,3 +69,9 @@ def test_ssa_shares_sum_to_one_and_separate_noise_from_smooth_signals():
         assert shares + features["ssa_noise"] == pytest.approx(1.0)
     assert smooth["ssa_noise"] < 0.01
     assert noisy["ssa_noise"] > 0.3
+
+
+def test_db4_ignores_a_steady_trend():
+    features = decompose(np.linspace(0.0, 1.0, 16), "db4")
+    assert features["db4_d1_max_abs"] < 0.01
+    assert features["db4_d2_energy"] < 0.01

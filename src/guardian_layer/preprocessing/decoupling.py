@@ -63,11 +63,11 @@ def db4_features(values: Array) -> dict[str, float]:
         return features
     window = values[-(2 ** int(np.log2(len(values)))) :]  # last 2^k samples
     levels = min(HAAR_LEVELS, int(np.log2(len(window))))
-    # db4's filter is 8 long, so short windows exceed pywt's "safe" level; periodic
-    # mode wraps the edges instead of padding, which is fine for these summaries
+    # db4's filter is 8 long, so short windows exceed pywt's "safe" level; smooth mode
+    # extrapolates the edges linearly, so a steady trend gives no edge artefact
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", UserWarning)
-        coefficients = pywt.wavedec(window, "db4", mode="periodization", level=levels)
+        warnings.filterwarnings("ignore", message="Level value", category=UserWarning)
+        coefficients = pywt.wavedec(window, "db4", mode="smooth", level=levels)
     details = coefficients[:0:-1]  # cD1 (finest) first
     for level, detail in enumerate(details, start=1):
         features[f"db4_d{level}_energy"] = float(np.mean(detail**2))
