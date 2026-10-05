@@ -13,9 +13,8 @@ repos:
         language: system
         pass_filenames: false
 
-      - id: conventional-commit
-        name: Check Conventional Commit message
-        entry: uv run python scripts/check_commit_message.py
-        language: system
+  - repo: https://github.com/commitizen-tools/commitizen
+    rev: v4.10.0
+    hooks:
+      - id: commitizen
         stages: [commit-msg]
-        pass_filenames: true
