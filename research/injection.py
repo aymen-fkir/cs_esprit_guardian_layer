@@ -55,7 +55,8 @@ def inject(
 ) -> tuple[dict[str, FloatArray], list[str]]:
     """Fault a random INJECT_SHARE of the targets (type, rows) in a copy of ``values``.
 
-    Returns the faulty copy and one kind per target ("" when left untouched).
+    Returns the faulty copy and one kind per target ("" when left untouched, including
+    faults that changed nothing).
     """
     faulty = {name: column.copy() for name, column in values.items()}
     kinds = [""] * len(targets)
@@ -65,6 +66,9 @@ def inject(
     for index in chosen:
         name, rows = targets[index]
         kind = str(rng.choice(FAULT_KINDS))
-        faulty[name][rows] = apply_fault(faulty[name][rows], kind, spreads[name], rng)
+        changed = apply_fault(faulty[name][rows], kind, spreads[name], rng)
+        if np.array_equal(changed, faulty[name][rows]):
+            continue  # e.g. stuck on a flat window: indistinguishable, stays label 0
+        faulty[name][rows] = changed
         kinds[index] = kind
     return faulty, kinds

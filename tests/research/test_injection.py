@@ -64,7 +64,7 @@ def test_inject_labels_the_faulted_share_and_leaves_the_rest():
     assert set(kinds) <= {"", *FAULT_KINDS}
     for (_, rows), kind in zip(targets, kinds, strict=True):
         changed = not np.array_equal(out["temperature"][rows], CLEAN)
-        assert changed == bool(kind) or kind == "stuck"
+        assert changed == bool(kind)
     assert np.array_equal(values["temperature"], np.tile(CLEAN, 50))  # input untouched
 
 
@@ -75,3 +75,13 @@ def test_inject_is_reproducible_with_the_same_seed():
     again = inject(values, targets, {"temperature": 1.0}, np.random.default_rng(3))
     assert first[1] == again[1]
     assert np.array_equal(first[0]["temperature"], again[0]["temperature"])
+
+
+def test_a_fault_that_changes_nothing_is_not_labelled():
+    constant = np.full(20, 21.0)  # stuck on a constant window is a no-op
+    values = {"light": np.tile(constant, 200)}
+    targets = [("light", np.arange(i * 20, i * 20 + 20)) for i in range(200)]
+    out, kinds = inject(values, targets, {"light": 1.0}, np.random.default_rng(4))
+    assert "stuck" not in kinds
+    for (_, rows), kind in zip(targets, kinds, strict=True):
+        assert (not np.array_equal(out["light"][rows], constant)) == bool(kind)
