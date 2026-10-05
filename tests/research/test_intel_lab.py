@@ -7,6 +7,7 @@ import pytest
 # research/ isn't an installed package; put the repo root on sys.path to import it
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from research import intel_lab  # noqa: E402
 from research.intel_lab import (  # noqa: E402
     ORIGIN_LAT,
     ORIGIN_LON,
@@ -59,12 +60,13 @@ def test_low_voltage_or_impossible_values_are_real_faults():
 
 
 def test_locations_become_lat_lon_offsets():
-    locations = locations_from_lines(["1 0 0", "2 111.32 0", "bad line"])
+    locations = locations_from_lines(["1 0 0", "2 111.32 0", "3 0 111.32", "bad line"])
     assert locations[1] == (ORIGIN_LAT, ORIGIN_LON)
-    lat, lon = locations[2]
-    assert lat == ORIGIN_LAT
-    assert lon > ORIGIN_LON
-    assert 3 not in locations
+    assert locations[2][0] == ORIGIN_LAT
+    lon_offset = 0.001 / np.cos(np.radians(ORIGIN_LAT))
+    assert locations[2][1] == pytest.approx(ORIGIN_LON + lon_offset)
+    assert locations[3] == (pytest.approx(ORIGIN_LAT + 0.001), ORIGIN_LON)
+    assert 4 not in locations
 
 
 def test_each_reading_becomes_three_schema_messages_without_voltage():
@@ -96,3 +98,39 @@ def test_values_can_be_overridden_and_missing_locations_are_null():
     messages = to_messages(readings, np.array([0]), {}, faulty)
     assert messages[0]["value"] == pytest.approx(20.3024)
     assert messages[0]["metadata"]["lat"] is None
+
+
+@pytest.mark.parametrize(
+    ("temperature", "humidity", "light", "fault"),
+    [
+        (50.0, 40.0, 10.0, False),  # boundary is still valid
+        (50.5, 40.0, 10.0, True),
+        (-0.5, 40.0, 10.0, True),
+        (20.0, 100.5, 10.0, True),
+        (20.0, -0.5, 10.0, True),
+        (20.0, 40.0, -1.0, True),
+    ],
+)
+def test_impossible_values_are_faults_even_with_a_good_battery(
+    temperature, humidity, light, fault
+):
+    line = f"2004-03-01 10:00:00.0 12 1 {temperature} {humidity} {light} 2.6"
+    assert real_fault(readings_from_lines([line])).tolist() == [fault]
+
+
+def test_failed_download_leaves_no_cache_file(tmp_path, monkeypatch):
+    class Broken:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self, size=-1):
+            raise ConnectionError("dropped")
+
+    monkeypatch.setenv("GUARDIAN_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(intel_lab.urllib.request, "urlopen", lambda *a, **k: Broken())
+    with pytest.raises(ConnectionError):
+        intel_lab.download("data.txt.gz")
+    assert list(tmp_path.iterdir()) == []

@@ -12,6 +12,7 @@ used to find real (battery) faults.
 import gzip
 import math
 import os
+import shutil
 import urllib.request
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -31,7 +32,7 @@ TYPES: dict[str, tuple[str, float, float]] = {
     "humidity": ("%", 0.0, 100.0),
     "light": ("lux", 0.0, 1847.36),
 }
-VOLTAGE_MIN = 2.4  # below this, readings go bad (no impossible values above it)
+VOLTAGE_MIN = 2.4  # below this, readings go bad (only 4 impossible readings above it)
 MOTES = range(1, 55)  # ids 55-58 in the file are not real motes
 BAD_EPOCH = 65535  # 16-bit counter artefact
 START = datetime(2004, 2, 28, tzinfo=UTC)
@@ -103,11 +104,22 @@ def data_dir() -> Path:
 
 
 def download(name: str) -> Path:
-    """Fetch a dataset file once into the cache directory (outside the repo)."""
+    """Fetch a dataset file once into the cache directory (outside the repo).
+
+    Writes to a ``.part`` file first, so an interrupted download is never cached.
+    """
     path = data_dir() / name
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        urllib.request.urlretrieve(BASE_URL + name, path)
+    if path.exists():
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_name(path.name + ".part")
+    try:
+        with urllib.request.urlopen(BASE_URL + name, timeout=60) as response:
+            with partial.open("wb") as file:
+                shutil.copyfileobj(response, file)
+        os.replace(partial, path)
+    finally:
+        partial.unlink(missing_ok=True)
     return path
 
 
