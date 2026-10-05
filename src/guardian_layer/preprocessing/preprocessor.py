@@ -20,9 +20,11 @@ from guardian_layer.preprocessing.spatial import (
     spatial_features,
 )
 
-# "none" until the owner decides: on the Intel Lab data (research/decoupling/results.md)
-# haar ranks first for Isolation Forest (unseen-type PR-AUC 0.755 vs 0.646 for none),
-# while XGBoost shows no consistent difference between methods
+# "none": on the Intel Lab data with subtle injected faults
+# (research/decoupling/results.md) no decoupling method beats it beyond the noise for
+# XGBoost (unseen-type PR-AUC 0.274 for none, 0.281-0.287 for the others). The wavelets
+# lift Isolation Forest a little (0.154 db4, 0.145 haar vs 0.123 for none), but it stays
+# close to chance. The ranking rule names fft, a tie with haar and db4 inside the noise
 DEFAULT_METHOD = "none"
 
 
