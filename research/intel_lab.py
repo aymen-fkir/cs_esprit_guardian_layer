@@ -4,9 +4,11 @@
 Source: https://db.csail.mit.edu/labdata/labdata.html — free to use; the authors ask to
 be acknowledged in published work.
 
-Time is rescaled: reading epoch n gets timestamp START + n seconds, so a 20 s window
-holds ~20 consecutive real readings. Voltage is never emitted as a sensor: it is only
-used to find real (battery) faults.
+Time comes from each reading's real date + time (the per-mote epoch counter restarts, so
+it is not a clock). The time is cut into sampling slots: slot n is the n-th ~31 s period
+since the first reading, shared by all motes. It is rescaled to START + n seconds, so a
+20 s window holds ~20 consecutive slots. Voltage is never emitted as a sensor: it is
+only used to find real (battery) faults.
 """
 
 import gzip
@@ -35,6 +37,7 @@ TYPES: dict[str, tuple[str, float, float]] = {
 VOLTAGE_MIN = 2.4  # below this, readings go bad (only 4 impossible readings above it)
 MOTES = range(1, 55)  # ids 55-58 in the file are not real motes
 BAD_EPOCH = 65535  # 16-bit counter artefact
+SAMPLE_SECONDS = 31.0  # motes report about every 31 s
 START = datetime(2004, 2, 28, tzinfo=UTC)
 ORIGIN_LAT, ORIGIN_LON = 36.79, 10.18  # mote x/y metres become offsets from here
 METRES_PER_DEGREE = 111_320.0
@@ -46,40 +49,49 @@ BoolArray = npt.NDArray[np.bool_]
 
 @dataclass(frozen=True)
 class Readings:
-    """All readings as columns, sorted by (epoch, mote)."""
+    """All readings as columns, sorted by (slot, mote)."""
 
-    epoch: IntArray
+    slot: IntArray  # n-th ~31 s sampling period since the first reading
     mote: IntArray
     values: dict[str, FloatArray]  # one array per type in TYPES
     voltage: FloatArray
 
     def __len__(self) -> int:
-        return len(self.epoch)
+        return len(self.slot)
 
 
 def parse_line(line: str) -> tuple[int, int, float, float, float, float] | None:
-    """(epoch, mote, temperature, humidity, light, voltage), or None if unusable."""
+    """(seconds, mote, temperature, humidity, light, voltage), or None if unusable.
+
+    ``seconds`` is the reading's date + time (naive lab time, read as UTC: only
+    differences matter).
+    """
     parts = line.split()
     if len(parts) != 8:
         return None
     try:
+        seconds = datetime.fromisoformat(f"{parts[0]} {parts[1]}").replace(tzinfo=UTC)
         epoch, mote = int(parts[2]), int(parts[3])
         temperature, humidity, light, voltage = (float(p) for p in parts[4:])
     except ValueError:
         return None
-    if mote not in MOTES or epoch == BAD_EPOCH:
+    if mote not in MOTES or epoch == BAD_EPOCH:  # epoch only filters; never a clock
         return None
-    return epoch, mote, temperature, humidity, light, voltage
+    return seconds.timestamp(), mote, temperature, humidity, light, voltage
 
 
 def readings_from_lines(lines: Iterable[str]) -> Readings:
-    rows = sorted(row for line in lines if (row := parse_line(line)) is not None)
+    rows = [row for line in lines if (row := parse_line(line)) is not None]
     columns = np.array(rows, dtype=np.float64).reshape(-1, 6).T
+    seconds = columns[0]
+    slot = np.round((seconds - seconds.min()) / SAMPLE_SECONDS).astype(np.int64)
+    mote = columns[1].astype(np.int64)
+    order = np.lexsort((mote, slot))  # by slot, then mote
     return Readings(
-        epoch=columns[0].astype(np.int64),
-        mote=columns[1].astype(np.int64),
-        values={name: columns[2 + i] for i, name in enumerate(TYPES)},
-        voltage=columns[5],
+        slot=slot[order],
+        mote=mote[order],
+        values={name: columns[2 + i][order] for i, name in enumerate(TYPES)},
+        voltage=columns[5][order],
     )
 
 
@@ -145,9 +157,9 @@ def real_fault(readings: Readings) -> BoolArray:
     )
 
 
-def timestamp(epoch: int) -> str:
-    """Rescaled time: epoch n -> START + n seconds."""
-    return (START + timedelta(seconds=epoch)).strftime("%Y-%m-%dT%H:%M:%SZ")
+def timestamp(slot: int) -> str:
+    """Rescaled time: slot n -> START + n seconds."""
+    return (START + timedelta(seconds=slot)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def to_messages(
@@ -163,7 +175,7 @@ def to_messages(
     values = readings.values if values is None else values
     messages = []
     for row in rows:
-        mote, epoch = int(readings.mote[row]), int(readings.epoch[row])
+        mote, slot = int(readings.mote[row]), int(readings.slot[row])
         lat, lon = locations.get(mote, (None, None))
         for name, (unit, low, high) in TYPES.items():
             messages.append(
@@ -172,11 +184,11 @@ def to_messages(
                     "cluster_id": name,
                     "value": float(values[name][row]),
                     "unit": unit,
-                    "timestamp": timestamp(epoch),
+                    "timestamp": timestamp(slot),
                     "metadata": {
                         "lat": lat,
                         "lon": lon,
-                        "packet_order": epoch,
+                        "packet_order": slot,
                         "type": name,
                         "upper_range": high,
                         "lower_range": low,

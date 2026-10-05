@@ -26,8 +26,8 @@ from guardian_layer.preprocessing.decoupling import MIN_SAMPLES  # noqa: E402
 from research.injection import FAULT_KINDS, inject  # noqa: E402
 from research.intel_lab import TYPES, load, real_fault, to_messages  # noqa: E402
 
-WINDOW_SECONDS = 20  # rescaled seconds = consecutive readings
-TRAIN_SHARE = 0.7  # first 70% of the epoch range trains, the rest tests
+WINDOW_SECONDS = 20  # rescaled seconds = consecutive ~31 s slots
+TRAIN_SHARE = 0.7  # first 70% of the time range trains, the rest tests
 INJECTION_SEEDS = (0, 1, 2)
 MODEL_SEEDS = (0, 1, 2, 3, 4)
 MAX_WORKERS = 8  # memory: each worker parses the full dataset, ~0.7 GB
@@ -52,11 +52,11 @@ def build_dataset(method: str, injection_seed: int) -> Dataset:
     """Features of every sensor-window, after injecting faults with this seed."""
     readings, locations = load()
     fault = real_fault(readings)
-    window = readings.epoch // WINDOW_SECONDS
-    first, last = readings.epoch.min(), readings.epoch.max()
-    split_epoch = first + TRAIN_SHARE * (last - first)
+    window = readings.slot // WINDOW_SECONDS
+    first, last = readings.slot.min(), readings.slot.max()
+    split_slot = first + TRAIN_SHARE * (last - first)
 
-    # rows of each (window, mote), in time order (readings are sorted by epoch)
+    # rows of each (window, mote), in time order (readings are sorted by slot)
     keys = window * 100 + readings.mote
     order = np.argsort(keys, kind="stable")
     bounds = np.flatnonzero(np.diff(keys[order])) + 1
@@ -68,7 +68,7 @@ def build_dataset(method: str, injection_seed: int) -> Dataset:
     targets = [(name, groups[key]) for key in eligible for name in TYPES]
     target_keys = [(key, name) for key in eligible for name in TYPES]
     clean_rows = np.concatenate([groups[key] for key in sorted(clean)])
-    train_rows = clean_rows[readings.epoch[clean_rows] < split_epoch]
+    train_rows = clean_rows[readings.slot[clean_rows] < split_slot]
     spreads = {name: float(readings.values[name][train_rows].std()) for name in TYPES}
     values, kinds = inject(
         readings.values, targets, spreads, np.random.default_rng(injection_seed)
@@ -95,7 +95,7 @@ def build_dataset(method: str, injection_seed: int) -> Dataset:
             )
             type_column.append(name)
             fault_column.append(is_fault)
-            train_column.append(number * WINDOW_SECONDS < split_epoch)
+            train_column.append(number * WINDOW_SECONDS < split_slot)
     kind = np.array(kind_column)
     return Dataset(
         features=np.array(rows, dtype=np.float64),
