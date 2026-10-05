@@ -6,9 +6,10 @@ from guardian_layer.preprocessing.decoupling import METHOD_KEYS, decompose
 SECONDS = np.arange(16, dtype=float)
 
 
-@pytest.mark.parametrize("method", ["fft", "haar"])
-def test_constant_signal_has_no_component_energy(method):
-    features = decompose(np.full(16, 0.5), method)
+@pytest.mark.parametrize("method", ["fft", "haar", "db4", "ssa"])
+@pytest.mark.parametrize("value", [0.5, 0.1])
+def test_constant_signal_has_no_component_energy(method, value):
+    features = decompose(np.full(16, value), method)
     assert all(value == 0.0 for value in features.values())
 
 
@@ -43,3 +44,28 @@ def test_haar_spots_a_single_spike():
 def test_fft_ignores_rounding_noise_on_a_constant_signal(value):
     features = decompose(np.full(7, value), "fft")
     assert all(feature == 0.0 for feature in features.values())
+
+
+def test_db4_spots_a_single_spike():
+    smooth = np.linspace(0.3, 0.5, 16)
+    spiky = smooth.copy()
+    spiky[9] += 0.5
+    spike = decompose(spiky, "db4")["db4_d1_max_abs"]
+    assert spike > 0.25
+    assert decompose(smooth, "db4")["db4_d1_max_abs"] < spike / 4
+
+
+def test_db4_fills_only_the_levels_a_short_window_has():
+    features = decompose(np.array([0.1, 0.4, 0.2, 0.9, 0.3]), "db4")  # last 4 used
+    assert features["db4_d1_energy"] > 0
+    assert features["db4_d3_energy"] == 0.0
+
+
+def test_ssa_shares_sum_to_one_and_separate_noise_from_smooth_signals():
+    smooth = decompose(np.linspace(0.3, 0.5, 16), "ssa")
+    noisy = decompose(np.random.default_rng(0).normal(size=16), "ssa")
+    for features in (smooth, noisy):
+        shares = features["ssa_trend"] + features["ssa_oscillation"]
+        assert shares + features["ssa_noise"] == pytest.approx(1.0)
+    assert smooth["ssa_noise"] < 0.01
+    assert noisy["ssa_noise"] > 0.3
