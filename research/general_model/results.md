@@ -150,7 +150,7 @@ F1 0.156 ± 0.007, PR-AUC 0.125 ± 0.004; `none` XGBoost F1 0.565 ± 0.005).
    Two things changed together (faults sized by within-window spread, and real
    timestamps with the split in time), and the rerun did not separate them, so the cause is
    an inference: the earlier faults were large (35.9 % of injected windows out of range in
-   the previous version), so many were trivially caught by range rules before the model;
+   the previous version, seed 0), so many were trivially caught by range rules before the model;
    now a fault is a few within-window spreads (for temperature about 0.03-0.3 C), which
    is what a last-resort model has to find. LOF and Isolation Forest were not tuned and
    LOF is fitted on a subsample, so this says "not useful with default settings here",
@@ -207,7 +207,8 @@ F1 0.156 ± 0.007, PR-AUC 0.125 ± 0.004; `none` XGBoost F1 0.565 ± 0.005).
    low voltage with plausible values), so we cannot say which of them the models miss;
    windows with only low voltage may look normal in the three values the model sees. The
    sds of this check are small because the real-fault windows are fixed and only the
-   training labels change with the injection seed; the `fft` / `none` differences for
+   training set changes with the seed (injected training values and labels, and the
+   model seed); the `fft` / `none` differences for
    XGBoost (0.326 vs 0.393) and LOF (0.572 vs 0.527) are larger than those sds, but they
    do not tell how the models would do on other data.
 6. **Reading of the evidence.** For injected faults with labels available, XGBoost is the
@@ -281,8 +282,9 @@ None of these is implemented or measured. The costs are rough reasoning, not ben
   may look normal in the three values the model does see.
 - **The ± values cover injection and model seeds only**, not other data; no significance
   test was run, so "within the noise" means a difference smaller than the sd. For the
-  real-fault check the injection seed changes only the training labels, since the
-  real-fault windows are fixed, so those sds are small.
+  real-fault check the seeds change only the training set (injected training values and
+  labels, and the model seed), since the real-fault windows are fixed, so those sds are
+  small.
 - **Test set size**: 115,041 usable test sensor-windows (38,347 per type), 10,347, 10,491
   and 10,500 of them labelled 1 for seeds 0, 1 and 2, so the test set is not thin; the
   sds come from the injection and model seeds. For the real-fault check, `false_alarms`

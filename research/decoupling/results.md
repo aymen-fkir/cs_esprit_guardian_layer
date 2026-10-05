@@ -18,14 +18,16 @@
   decoupling methods do not separate beyond the noise; only `none` and `ssa` fall outside
   the 0.01 band of the top three in the ranking number (0.022 and 0.0235 lower than `db4`).
 - No method fixes the unseen "light" type. XGBoost's unseen-light PR-AUC is 0.059-0.064
-  for every method, below the share of positives (0.083-0.084), and Isolation Forest flags
-  86-95 % of unseen-light windows. Unseen temperature and humidity are better for XGBoost
+  for every method, below the share of positives (0.083-0.084), and Isolation Forest has
+  recall 0.86-0.95 at precision 0.080-0.099, so it flags most unseen-light windows (about
+  73-97 % by hand arithmetic from the table, point 6). Unseen temperature and humidity are better for XGBoost
   (PR-AUC 0.365-0.377 and 0.397-0.426); Isolation Forest flags almost nothing there.
 - The scores are much lower than in the previous version of this file (XGBoost all-types
   F1 0.562-0.574 against 0.854-0.861, PR-AUC 0.689-0.700 against 0.945-0.948). The
   reason (an inference, see point 1 of section 4) is that the injected faults are now
   subtle and almost always in range, sized by the normal variation inside one window.
-  The earlier faults were large and 35.9 % of them were out of range, so rule checks
+  The earlier faults were large and 35.9 % of them were out of range (seed 0, previous
+  version), so rule checks
   before the model would have caught most of them. The model is the last resort, so the
   subtle faults are the fair test.
 
@@ -92,8 +94,8 @@ statistical, ordering and spatial-delta features):
 - **Fault size: subtle.** The "spread" that scales a fault is each type's median
   within-window standard deviation, taken over the clean training windows with at least 4
   readings and a non-zero std: temperature 0.0312 C, humidity 0.0836 %, light 5.58 lux
-  (85,034 such windows; flat ones with std 0 are skipped: 68 for temperature, 265 for
-  humidity, 26,128 = 30.7 % for light). So a typical fault is a fraction of a degree, of a
+  (of 85,034 training windows with at least 4 readings, the flat ones with std 0 are
+  skipped: 68 for temperature, 265 for humidity, 26,128 = 30.7 % for light). So a typical fault is a fraction of a degree, of a
   percent, or a few lux to a few tens of lux, not a jump across the sensor's range. The
   previous version scaled faults by the global std of each type (3.42 C, 6.28 %, 527 lux).
 - **Out of range.** Faults that push a value outside the type's range (temperature 0-50,
@@ -106,7 +108,11 @@ statistical, ordering and spatial-delta features):
 - **Split: in time, at 70 % of the usable windows.** The cut is the 70 % quantile of the
   start slots of the clean windows with at least 4 readings (the windows that can carry an
   injected fault): slot 38,040, which is 2004-03-12 16:32:46 real time, 13.6 days after
-  the first reading. Windows that start before it train, the rest test. This is not 70 %
+  the first reading. Windows that start before it train, the rest test. ("Usable" has two meanings below: the
+  cut is a quantile over the 121,488 eligible mote-windows (clean, at least 4 readings:
+  85,034 before the cut and 36,454 after, 70 %), while the sensor-window counts quoted
+  next cover every clean window, including those with fewer than 4 readings, so 69.4 %
+  train; one-off counts.) This is not 70 %
   of the whole time range: batteries die late, in week 3 (days 21-28 after the first reading) 87.0 % of
   readings are real faults and in week 4 all of them, and a split at 70 % of raw time (2004-03-23)
   left about 60 usable test sensor-windows (20 per type) in the first rerun, which is why
@@ -240,7 +246,7 @@ three methods inside the tie band: `fft` (-0.011 + 0.402) / 2 = 0.1955; `db4`
    from the real timestamps with the split in time), and the rerun did not separate them,
    so the cause is an inference. The most plausible one: the injected faults used to be
    large (global-std spreads, 35.9 % of injected windows out of range in the previous
-   version), so most were also trivially out of range and would have been caught by the
+   version, seed 0), so most were also trivially out of range and would have been caught by the
    rule checks before the model. Now only 5.54 % are out of range (light), and a fault
    is a few within-window spreads. The model is meant to be the last resort after those
    checks, so these subtle faults are the fair test and the lower scores are the honest
@@ -251,7 +257,7 @@ three methods inside the tie band: `fft` (-0.011 + 0.402) / 2 = 0.1955; `db4`
    0.162-0.171. All-types PR-AUC is 0.689-0.700 (sds 0.006-0.009) and all-types F1
    0.562-0.574 (sds 0.003-0.008). The sd of the pooled unseen column mostly reflects
    differences between the held-out types, so it is not a fair yardstick for the methods;
-   per held-out type the PR-AUC ranges are temperature 0.365-0.377 (cell sds 0.012-0.019),
+   per held-out type the PR-AUC ranges are temperature 0.365-0.377 (cell sds 0.004-0.019),
    humidity 0.397-0.426 (sds 0.005-0.014) and light 0.059-0.064 (sds 0.000-0.005). The
    one visible step is on humidity: `fft`, `haar` and `db4` reach 0.426, 0.420 and 0.424
    against 0.397 for `none` and 0.402 for `ssa`, a difference of 0.02-0.03 which is
@@ -302,8 +308,11 @@ three methods inside the tie band: `fft` (-0.011 + 0.402) / 2 = 0.1955; `db4`
    PR-AUC 0.059-0.064 is below the share of positives (0.083-0.084), i.e. its ranking of
    light windows is no better than chance on average, with precision 0.067-0.080 and
    recall 0.61-0.79 at the 0.5 threshold. Isolation Forest fails in both directions: on
-   unseen light it flags 86-95 % of windows (recall 0.863-0.952, precision 0.080-0.099,
-   about the share of positives), while on unseen temperature and humidity it flags almost
+   unseen light recall is 0.863-0.952 at precision 0.080-0.099, so it flags most windows:
+   flagged share = recall x positive share / precision, with a positive share of about
+   0.0835, is about 97 % (`none`), 92 % (`fft`), 78 % (`haar`), 73 % (`db4`) and 94 %
+   (`ssa`) (hand arithmetic from the table; `haar` and `db4` have a precision a little
+   above the positive share, the others at it), while on unseen temperature and humidity it flags almost
    nothing (recall 0.002-0.065, F1 0.004-0.099). So what fails to transfer for Isolation
    Forest is mostly the threshold (inference, not tested), and for XGBoost on light also
    the ranking. Light's normal behaviour (lamps and daylight switching it between near zero
