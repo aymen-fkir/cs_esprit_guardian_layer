@@ -49,8 +49,3 @@ include = [
     "./src/*", "./tests/*",
 ]
 exclude = ["**/__pycache__", "**/.venv", "**/.uv"]
-
-[tool.commitizen]
-name = "cz_conventional_commits"
-version = "0.1.0"
-tag_format = "v$version"
