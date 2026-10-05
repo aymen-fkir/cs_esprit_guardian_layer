@@ -4,11 +4,14 @@
 
 **Short answer.**
 
-- One pooled model for all three sensor types works on injected faults. XGBoost is best
+- One pooled model for all three sensor types scores well on injected faults, but those
+  faults are large and many are out of range, so a rule check before the model would
+  catch them anyway (see Caveats): the scores flatter the models. XGBoost is best
   (F1 0.857 ± 0.010 and PR-AUC 0.948 with `haar`), then logistic regression, Isolation
   Forest and LOF (close to chance).
-- Without labels, Isolation Forest with `haar` is the choice (F1 0.657, PR-AUC 0.733;
-  0.521 and 0.615 with `none`).
+- Without labelled faults to train on, Isolation Forest with `haar` is the choice: it
+  needs no labelled faults for the model itself (labels only set its contamination)
+  (F1 0.657, PR-AUC 0.733; 0.521 and 0.615 with `none`).
 - Real-fault check: no model flags more than 56.5 % of the real battery-fault windows;
   XGBoost flags 40.7 % with 2.2 % false alarms, Isolation Forest (`haar`) 55.8 % with
   4.4 % false alarms.
@@ -26,7 +29,8 @@ that role on real sensor data, and does it notice real faults it was never train
   31 s) becomes 1 s, non-overlapping 20 s windows. Faults of 6 kinds (`stuck`, `spike`,
   `drift`, `noise`, `oscillation`, `spoof`) are injected into a random 10 % of the
   sensor-windows without a real fault (label 1; packet problems are never labelled 1).
-  First 70 % of the epoch range trains, the rest tests: 234,618 training and 30,486 test
+  First 70 % of the epoch range trains, the rest tests (only approximately by time, see
+  the epoch caveat below): 234,618 training and 30,486 test
   sensor-windows (about 9.4 % and 9.0-9.3 % labelled 1; counted with a one-off snippet,
   see the decoupling file). 3 injection seeds (0-2).
 - **Decoupling methods run**: `haar`, the winner of the decoupling results (`research/decoupling/results.md`) by their ranking rule, and
@@ -58,7 +62,7 @@ that role on real sensor data, and does it notice real faults it was never train
   ```
 
   (several minutes each on 16 cores; everything is seeded). On Windows, printing "±" to a
-  redirected file may need `PYTHONIOENCODING=utf-8`, for example
+  redirected file may need `PYTHONIOENCODING=utf-8`, for example (Git Bash syntax)
   `PYTHONIOENCODING=utf-8 uv run python research/general_model/explore.py haar > exp2_winner.txt`.
 
 ## 3. Results
@@ -166,12 +170,14 @@ F1 0.657 ± 0.030, PR-AUC 0.733 ± 0.018; `none` XGBoost F1 0.854 ± 0.010).
    0.100): it catches more real faults than XGBoost only by alarming on far more normal
    windows.
 6. **Reading of the evidence.** For injected faults with labels available, XGBoost is the
-   clear choice; for unlabelled use, Isolation Forest with `haar`. Neither covers real
-   battery faults well on its own (41 % and 56 % flagged). One possible explanation, not
-   established because the real-fault windows were not split into impossible-value and
-   low-voltage-only windows: part of them are impossible values that a range rule
-   before the model would remove, which fits the model being the last resort. A second stage that combines an unsupervised and a supervised model is
-   a possible design; it was not tested here.
+   clear choice; when no labelled faults are available for the model, Isolation Forest with
+   `haar`. Neither covers real battery faults well on its own (41 % and 56 % flagged).
+   Part of the real-fault windows are impossible values: 88,677 of the 206,358 real-fault
+   sensor-windows (43.0 %) contain an out-of-range value of their own type (measured
+   separately with a one-off script). A range rule before the model would remove those,
+   which fits the model being the last resort. The flagged share was not computed per
+   group (that would need a rerun). A second stage that combines an unsupervised and a
+   supervised model is a possible design; it was not tested here.
 
 ## 5. Next steps not run here
 
@@ -203,6 +209,24 @@ None of these is implemented or measured. The costs are rough reasoning, not ben
 - **Injected faults are designed by us**; their shapes and sizes set what each model can
   learn, especially the supervised ones, which see the same fault shapes in training and
   test.
+- **Injected faults are large.** Measured separately with a one-off script: the "spread"
+  that sizes them is each type's global std of normal training values (3.42 C, 6.28 %,
+  527 lux), 70-200 times the median within-window std (0.031 C, 0.086 %, 2.6 lux). With
+  injection seed 0, 35.9 % of injected windows contain a value outside the type's range,
+  which the rule checks before the model would already catch (light: 96-100 % for every
+  kind except `stuck`; temperature spikes 749 of 1417; humidity spikes 620 of 1423). So
+  "works on injected faults" is flattering, and it helps explain the near-1.0 recall on
+  an unseen light type in the decoupling file. Proper fix, not done: size faults by
+  within-window spread, or score only in-range injected windows.
+- **The epoch is not a shared clock.** Measured separately with a one-off script from the
+  raw file's date and time columns: motes restart their epoch counters, so one 20-epoch
+  window mixes calendar times. About 14.0 % of readings are more than 7 days from the
+  median time of their window. Training readings span days 0.2-28 after Feb 28 and test
+  readings days 16-34 (p1-p99), and 15.9 % of the training readings are dated after the
+  test median. So the "split by time" is only approximate, and spatial deltas sometimes
+  compare readings from different weeks. All methods see the same windows, so the ranking
+  probably holds (inference). Proper fix, not done: build the rescaled index and the split
+  from the real timestamp.
 - **One dataset, one indoor lab, three sensor types.**
 - **Default hyperparameters** for every model, no tuning. LOF is fitted on a 20,000-row
   subsample, so it sees under 10 % of the training rows.
