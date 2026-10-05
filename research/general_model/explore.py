@@ -1,97 +1,129 @@
-"""Explore training ONE anomaly model for all sensor types.
+"""Explore training ONE anomaly model for all sensor types, and check real faults.
 
-Compares, on the same features:
-- one model for all types vs one model per type
-- unsupervised Isolation Forest vs supervised gradient boosting (sklearn's
-  HistGradientBoostingClassifier, the same family as the report's XGBoost)
-- leave-one-type-out: train on 3 types, test on the unseen 4th (generalization)
-
-Isolation Forest is fit once per MODEL_SEEDS value (cells: mean ± sd). Gradient
-boosting runs once: at these data sizes it does no early stopping, so it is
-deterministic and its seed changes nothing.
+Intel Berkeley Lab data with injected faults (label 1), one decoupling method. Models:
+Isolation Forest and LOF (no labels needed), XGBoost and logistic regression (trained
+on the 0/1 labels). All-types train/test, plus the real-fault check: share of real
+battery-fault windows flagged as 1, and false alarms on normal test windows.
 
 Run: uv run python research/general_model/explore.py [method]
 """
 
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 from pathlib import Path
 
 import numpy as np
-import numpy.typing as npt
-from sklearn.ensemble import (  # type: ignore[import-untyped]
-    HistGradientBoostingClassifier,
-    IsolationForest,
-)
+from sklearn.linear_model import LogisticRegression  # type: ignore[import-untyped]
+from sklearn.neighbors import LocalOutlierFactor  # type: ignore[import-untyped]
+from sklearn.preprocessing import StandardScaler  # type: ignore[import-untyped]
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from guardian_layer.preprocessing import DEFAULT_METHOD  # noqa: E402
 from research.common import (  # noqa: E402
+    INJECTION_SEEDS,
     MODEL_SEEDS,
-    TEST_SEEDS,
-    TRAIN_SEEDS,
-    feature_matrix,
-    is_anomalous,
+    BoolArray,
+    FloatArray,
+    build_dataset,
+    fit_isolation_forest,
+    fit_xgboost,
     markdown_table,
     mean_sd,
     report,
 )
 
-Matrix = npt.NDArray[np.float64]
+LOF_MAX_TRAIN = 20_000  # LOF is a k-NN method; subsample to keep it fast
+
+Fit = Callable[[FloatArray, BoolArray, FloatArray, int], tuple[FloatArray, BoolArray]]
 
 
-Fit = Callable[
-    [Matrix, npt.NDArray[np.bool_], Matrix, int], tuple[Matrix, npt.NDArray[np.bool_]]
-]
+def fit_lof(
+    train: FloatArray, truth: BoolArray, test: FloatArray, seed: int
+) -> tuple[FloatArray, BoolArray]:
+    """Unsupervised density model on a random training subsample."""
+    rng = np.random.default_rng(seed)
+    pick = rng.choice(len(train), size=min(LOF_MAX_TRAIN, len(train)), replace=False)
+    scaler = StandardScaler().fit(train[pick])
+    model = LocalOutlierFactor(
+        novelty=True, contamination=min(0.5, float(truth[pick].mean()))
+    ).fit(scaler.transform(train[pick]))
+    scaled = scaler.transform(test)
+    return -model.score_samples(scaled), model.predict(scaled) == -1
 
 
-def isolation_forest(
-    train: Matrix, truth: npt.NDArray[np.bool_], test: Matrix, seed: int
-) -> tuple[Matrix, npt.NDArray[np.bool_]]:
-    model = IsolationForest(random_state=seed, contamination=truth.mean()).fit(train)
-    return -model.score_samples(test), model.predict(test) == -1
-
-
-def gradient_boosting(
-    train: Matrix, truth: npt.NDArray[np.bool_], test: Matrix, seed: int
-) -> tuple[Matrix, npt.NDArray[np.bool_]]:
-    model = HistGradientBoostingClassifier(random_state=seed).fit(train, truth)
-    scores = model.predict_proba(test)[:, 1]
+def fit_logistic(
+    train: FloatArray, truth: BoolArray, test: FloatArray, seed: int
+) -> tuple[FloatArray, BoolArray]:
+    """Supervised linear baseline on standardized features."""
+    scaler = StandardScaler().fit(train)
+    model = LogisticRegression(
+        class_weight="balanced", max_iter=1000, random_state=seed
+    ).fit(scaler.transform(train), truth)
+    scores = model.predict_proba(scaler.transform(test))[:, 1]
     return scores, scores > 0.5
 
 
 MODELS: dict[str, tuple[Fit, tuple[int, ...]]] = {
-    "isolation_forest": (isolation_forest, MODEL_SEEDS),
-    "gradient_boosting": (gradient_boosting, (0,)),  # deterministic, see docstring
+    "isolation_forest": (fit_isolation_forest, MODEL_SEEDS),
+    "lof": (fit_lof, MODEL_SEEDS),
+    "xgboost": (fit_xgboost, (0,)),
+    "logistic_regression": (fit_logistic, (0,)),
 }
-SETUPS = ("one model, all types", "one model per type", "unseen type")
+
+Runs = dict[str, list[dict[str, float]]]
+
+
+def run(method: str, injection_seed: int) -> tuple[Runs, Runs]:
+    """Test metrics and real-fault check per model, for one injection seed."""
+    data = build_dataset(method, injection_seed)
+    usable = ~data.real_fault
+    train, test = data.train & usable, ~data.train & usable
+    normal_test = test & ~data.label
+    scored = test | data.real_fault  # one prediction pass covers both checks
+    metrics: Runs = {}
+    checks: Runs = {}
+    for model, (fit, seeds) in MODELS.items():
+        for seed in seeds:
+            scores, predicted = fit(
+                data.features[train], data.label[train], data.features[scored], seed
+            )
+            in_test = test[scored]
+            metrics.setdefault(model, []).append(
+                report(
+                    data.label[test],
+                    data.kind[test],
+                    scores[in_test],
+                    predicted[in_test],
+                )
+            )
+            checks.setdefault(model, []).append(
+                {
+                    "real_faults_flagged": float(
+                        predicted[data.real_fault[scored]].mean()
+                    ),
+                    "false_alarms": float(predicted[normal_test[scored]].mean()),
+                }
+            )
+    return metrics, checks
 
 
 def main(method: str) -> None:
-    train, train_labels, train_types, _ = feature_matrix(TRAIN_SEEDS, method)
-    test, test_labels, test_types, _ = feature_matrix(TEST_SEEDS, method)
-    truth = is_anomalous(train_labels)
-    train_type, test_type = np.array(train_types), np.array(test_types)
-
-    def run(fit: Fit, seed: int, setup: str) -> dict[str, float]:
-        if setup == "one model, all types":
-            return report(test_labels, *fit(train, truth, test, seed))
-        scores, predicted = np.zeros(len(test)), np.zeros(len(test), dtype=bool)
-        for kind in sorted(set(train_types)):
-            own = train_type == kind
-            pick = own if setup == "one model per type" else ~own
-            use = test_type == kind
-            scores[use], predicted[use] = fit(train[pick], truth[pick], test[use], seed)
-        return report(test_labels, scores, predicted)
-
-    rows: dict[str, Mapping[str, float | str]] = {}
-    for name, (fit, seeds) in MODELS.items():
-        for setup in SETUPS:
-            runs = [run(fit, seed, setup) for seed in seeds]
-            rows[f"{name}: {setup}"] = mean_sd(runs) if len(runs) > 1 else runs[0]
+    metrics: Runs = {}
+    checks: Runs = {}
+    with ProcessPoolExecutor() as pool:
+        for run_metrics, run_checks in pool.map(partial(run, method), INJECTION_SEEDS):
+            for model, reports in run_metrics.items():
+                metrics.setdefault(model, []).extend(reports)
+            for model, reports in run_checks.items():
+                checks.setdefault(model, []).extend(reports)
     print(f"decoupling method: {method}\n")
-    print(markdown_table(rows))
+    print("## Injected faults, all types\n")
+    print(markdown_table({model: mean_sd(runs) for model, runs in metrics.items()}))
+    print("\n## Real battery faults\n")
+    print(markdown_table({model: mean_sd(runs) for model, runs in checks.items()}))
 
 
 if __name__ == "__main__":
