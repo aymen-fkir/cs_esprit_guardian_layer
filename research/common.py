@@ -24,7 +24,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from guardian_layer.preprocessing import Preprocessor, feature_keys  # noqa: E402
 from guardian_layer.preprocessing.decoupling import MIN_SAMPLES  # noqa: E402
 from research.injection import FAULT_KINDS, inject  # noqa: E402
-from research.intel_lab import TYPES, load, real_fault, to_messages  # noqa: E402
+from research.intel_lab import (  # noqa: E402
+    TYPES,
+    IntArray,
+    Readings,
+    load,
+    real_fault,
+    to_messages,
+)
 
 WINDOW_SECONDS = 20  # rescaled seconds = consecutive ~31 s slots
 TRAIN_SHARE = 0.7  # first 70% of the time range trains, the rest tests
@@ -46,6 +53,37 @@ class Dataset:
     sensor_type: npt.NDArray[np.str_]
     real_fault: BoolArray  # window holds a real battery fault (kept apart)
     train: BoolArray
+    out_of_range: BoolArray  # injected window with a value outside its type's range
+
+
+def within_window_spreads(
+    readings: Readings, groups: dict[int, IntArray], keys: list[int]
+) -> dict[str, float]:
+    """Per type, the median std inside one sensor-window, over the given windows.
+
+    Faults are sized in multiples of this normal within-window variation, so they stay
+    subtle, like what a last-resort model has to catch (large faults are caught by the
+    rule checks). Windows with fewer than MIN_SAMPLES readings are skipped, and so are
+    flat ones (std 0, e.g. light at night), which would drag the median to 0.
+    """
+    spreads = {}
+    for name in TYPES:
+        stds = np.array(
+            [
+                readings.values[name][groups[key]].std()
+                for key in keys
+                if len(groups[key]) >= MIN_SAMPLES
+            ]
+        )
+        spreads[name] = float(np.median(stds[stds > 0])) if (stds > 0).any() else 0.0
+    return spreads
+
+
+def outside_range(name: str, values: dict[str, FloatArray], rows: IntArray) -> bool:
+    """True when any of these rows holds a value outside the type's valid range."""
+    _, low, high = TYPES[name]
+    window = values[name][rows]
+    return bool(((window < low) | (window > high)).any())
 
 
 def build_dataset(method: str, injection_seed: int) -> Dataset:
@@ -67,9 +105,10 @@ def build_dataset(method: str, injection_seed: int) -> Dataset:
     eligible = [key for key in sorted(clean) if len(groups[key]) >= MIN_SAMPLES]
     targets = [(name, groups[key]) for key in eligible for name in TYPES]
     target_keys = [(key, name) for key in eligible for name in TYPES]
-    clean_rows = np.concatenate([groups[key] for key in sorted(clean)])
-    train_rows = clean_rows[readings.slot[clean_rows] < split_slot]
-    spreads = {name: float(readings.values[name][train_rows].std()) for name in TYPES}
+    train_keys = [
+        key for key in sorted(clean) if key // 100 * WINDOW_SECONDS < split_slot
+    ]
+    spreads = within_window_spreads(readings, groups, train_keys)
     values, kinds = inject(
         readings.values, targets, spreads, np.random.default_rng(injection_seed)
     )
@@ -77,10 +116,16 @@ def build_dataset(method: str, injection_seed: int) -> Dataset:
         target: kind for target, kind in zip(target_keys, kinds, strict=True) if kind
     }
 
+    out_of_range = {
+        (key, name): outside_range(name, values, groups[key])
+        for (key, name) in injected
+    }
+
     preprocessor = Preprocessor(method)
     columns = feature_keys(method)
     rows: list[list[float]] = []
     kind_column, type_column, fault_column, train_column = [], [], [], []
+    range_column = []
     window_bounds = np.flatnonzero(np.diff(window)) + 1
     for window_rows in np.split(np.arange(len(readings)), window_bounds):
         number = int(window[window_rows[0]])
@@ -96,6 +141,7 @@ def build_dataset(method: str, injection_seed: int) -> Dataset:
             type_column.append(name)
             fault_column.append(is_fault)
             train_column.append(number * WINDOW_SECONDS < split_slot)
+            range_column.append(out_of_range.get((key, name), False))
     kind = np.array(kind_column)
     return Dataset(
         features=np.array(rows, dtype=np.float64),
@@ -104,6 +150,7 @@ def build_dataset(method: str, injection_seed: int) -> Dataset:
         sensor_type=np.array(type_column),
         real_fault=np.array(fault_column),
         train=np.array(train_column),
+        out_of_range=np.array(range_column),
     )
 
 

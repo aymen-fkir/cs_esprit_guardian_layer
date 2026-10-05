@@ -60,7 +60,7 @@ class Readings:
         return len(self.slot)
 
 
-def parse_line(line: str) -> tuple[int, int, float, float, float, float] | None:
+def parse_line(line: str) -> tuple[float, int, float, float, float, float] | None:
     """(seconds, mote, temperature, humidity, light, voltage), or None if unusable.
 
     ``seconds`` is the reading's date + time (naive lab time, read as UTC: only
