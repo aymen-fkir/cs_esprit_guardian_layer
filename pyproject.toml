@@ -19,7 +19,9 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "commitizen>=4.19.1",
     "mypy>=2.3.1",
+    "pre-commit>=4.6.2",
     "pytest>=9.1.1",
     "ruff>=0.16.9",
 ]
@@ -43,3 +45,8 @@ include = [
     "./src/*", "./tests/*",
 ]
 exclude = ["**/__pycache__", "**/.venv", "**/.uv"]
+
+[tool.commitizen]
+name = "cz_conventional_commits"
+version = "0.1.0"
+tag_format = "v$version"
