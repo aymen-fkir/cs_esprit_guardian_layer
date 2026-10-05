@@ -2,7 +2,6 @@ import re
 import sys
 from pathlib import Path
 
-
 pattern = re.compile(
     r"^(feat|fix|docs|style|refactor|test|chore|build|ci|perf|revert)"
     r"(\([a-zA-Z0-9_.-]+\))?!?: .+"
