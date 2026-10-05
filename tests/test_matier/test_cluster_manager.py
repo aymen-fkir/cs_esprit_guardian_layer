@@ -1,3 +1,4 @@
+from collections.abc import Generator
 from datetime import datetime
 from unittest.mock import MagicMock, patch
 
@@ -8,13 +9,7 @@ from guardian_layer.matier.sensor import Metadata, Sensor
 
 
 @pytest.fixture(autouse=True)
-def reset_singleton():
-    """
-    Reset ClusterManager singleton before and after each test.
-
-    This is necessary because ClusterManager keeps the same instance
-    between calls.
-    """
+def reset_singleton() -> Generator[None, None, None]:
     ClusterManager._instance = None
 
     yield
@@ -62,8 +57,11 @@ def test_singleton_does_not_reinitialize_clusters() -> None:
 
 
 @patch("guardian_layer.matier.ClusterManager.ThreadPoolExecutor")
-def test_constructor_creates_shared_thread_pool(pool_cls) -> None:
-    executor = pool_cls.return_value
+def test_constructor_creates_shared_thread_pool(
+    pool_cls: MagicMock,
+) -> None:
+    executor = MagicMock()
+    pool_cls.return_value = executor
 
     manager = ClusterManager(max_workers=8)
 
@@ -76,11 +74,14 @@ def test_constructor_creates_shared_thread_pool(pool_cls) -> None:
 
 
 @patch("guardian_layer.matier.ClusterManager.BufferManager")
-def test_add_sensor_creates_cluster(manager_cls) -> None:
+def test_add_sensor_creates_cluster(
+    manager_cls: MagicMock,
+) -> None:
     manager = ClusterManager()
     sensor = make_sensor()
 
-    fake_cluster = manager_cls.return_value
+    fake_cluster = MagicMock()
+    manager_cls.return_value = fake_cluster
 
     manager.add_sensor(sensor)
 
@@ -95,8 +96,13 @@ def test_add_sensor_creates_cluster(manager_cls) -> None:
 
 
 @patch("guardian_layer.matier.ClusterManager.BufferManager")
-def test_add_sensor_reuses_existing_cluster(manager_cls) -> None:
+def test_add_sensor_reuses_existing_cluster(
+    manager_cls: MagicMock,
+) -> None:
     manager = ClusterManager()
+
+    fake_cluster = MagicMock()
+    manager_cls.return_value = fake_cluster
 
     sensor_1 = make_sensor(
         sensor_id="sensor-1",
@@ -111,19 +117,18 @@ def test_add_sensor_reuses_existing_cluster(manager_cls) -> None:
     manager.add_sensor(sensor_1)
     manager.add_sensor(sensor_2)
 
-    # Only one BufferManager must be created
     manager_cls.assert_called_once()
 
-    cluster = manager_cls.return_value
+    assert fake_cluster.add_sensor.call_count == 2
 
-    assert cluster.add_sensor.call_count == 2
-
-    cluster.add_sensor.assert_any_call(sensor_1)
-    cluster.add_sensor.assert_any_call(sensor_2)
+    fake_cluster.add_sensor.assert_any_call(sensor_1)
+    fake_cluster.add_sensor.assert_any_call(sensor_2)
 
 
 @patch("guardian_layer.matier.ClusterManager.BufferManager")
-def test_different_cluster_ids_create_different_clusters(manager_cls) -> None:
+def test_different_cluster_ids_create_different_clusters(
+    manager_cls: MagicMock,
+) -> None:
     manager = ClusterManager()
 
     temperature_cluster = MagicMock()
@@ -157,6 +162,10 @@ def test_different_cluster_ids_create_different_clusters(manager_cls) -> None:
 
     assert manager_cls.call_count == 2
 
+    temperature_cluster.add_sensor.assert_called_once_with(temperature_sensor)
+
+    humidity_cluster.add_sensor.assert_called_once_with(humidity_sensor)
+
 
 def test_flush_ready_buffers_calls_all_clusters() -> None:
     manager = ClusterManager()
@@ -183,13 +192,15 @@ def test_flush_ready_buffers_with_no_clusters() -> None:
 
     manager._clusters = {}
 
-    # Must not raise an exception
     manager.flush_ready_buffers()
 
 
 @patch("guardian_layer.matier.ClusterManager.ThreadPoolExecutor")
-def test_shutdown_closes_executor(pool_cls) -> None:
-    executor = pool_cls.return_value
+def test_shutdown_closes_executor(
+    pool_cls: MagicMock,
+) -> None:
+    executor = MagicMock()
+    pool_cls.return_value = executor
 
     manager = ClusterManager()
 
