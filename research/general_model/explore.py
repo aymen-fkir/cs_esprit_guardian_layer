@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from guardian_layer.preprocessing import DEFAULT_METHOD  # noqa: E402
 from research.common import (  # noqa: E402
     INJECTION_SEEDS,
+    MAX_WORKERS,
     MODEL_SEEDS,
     BoolArray,
     FloatArray,
@@ -34,6 +35,7 @@ from research.common import (  # noqa: E402
     mean_sd,
     report,
 )
+from research.intel_lab import load  # noqa: E402
 
 LOF_MAX_TRAIN = 20_000  # LOF is a k-NN method; subsample to keep it fast
 
@@ -113,7 +115,9 @@ def run(method: str, injection_seed: int) -> tuple[Runs, Runs]:
 def main(method: str) -> None:
     metrics: Runs = {}
     checks: Runs = {}
-    with ProcessPoolExecutor() as pool:
+    load()  # warm the cache once, so workers do not race to download it
+    workers = min(len(INJECTION_SEEDS), MAX_WORKERS)
+    with ProcessPoolExecutor(max_workers=workers) as pool:
         for run_metrics, run_checks in pool.map(partial(run, method), INJECTION_SEEDS):
             for model, reports in run_metrics.items():
                 metrics.setdefault(model, []).extend(reports)

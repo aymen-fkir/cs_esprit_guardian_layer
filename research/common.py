@@ -30,6 +30,7 @@ WINDOW_SECONDS = 20  # rescaled seconds = consecutive readings
 TRAIN_SHARE = 0.7  # first 70% of the epoch range trains, the rest tests
 INJECTION_SEEDS = (0, 1, 2)
 MODEL_SEEDS = (0, 1, 2, 3, 4)
+MAX_WORKERS = 8  # memory: each worker parses the full dataset, ~0.7 GB
 
 FloatArray = npt.NDArray[np.float64]
 BoolArray = npt.NDArray[np.bool_]

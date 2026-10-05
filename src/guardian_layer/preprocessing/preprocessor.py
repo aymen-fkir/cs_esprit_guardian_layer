@@ -20,10 +20,9 @@ from guardian_layer.preprocessing.spatial import (
     spatial_features,
 )
 
-# "none" (no decoupling) scored best on the synthetic data, ahead of haar and far
-# ahead of fft (research/decoupling/results.md); the generator does not yet produce
-# the anomalies decoupling targets (drift, noise increase, oscillation), so revisit
-# after improving it. "haar" and "fft" stay available via Preprocessor(method)
+# "none" until the owner decides: on the Intel Lab data (research/decoupling/results.md)
+# haar ranks first for Isolation Forest (unseen-type PR-AUC 0.755 vs 0.646 for none),
+# while XGBoost shows no consistent difference between methods
 DEFAULT_METHOD = "none"
 
 

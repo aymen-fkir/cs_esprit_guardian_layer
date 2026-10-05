@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from research.common import (  # noqa: E402
     INJECTION_SEEDS,
+    MAX_WORKERS,
     MODEL_SEEDS,
     build_dataset,
     fit_isolation_forest,
@@ -26,7 +27,7 @@ from research.common import (  # noqa: E402
     mean_sd,
     report,
 )
-from research.intel_lab import TYPES  # noqa: E402
+from research.intel_lab import TYPES, load  # noqa: E402
 
 METHODS = ("none", "fft", "haar", "db4", "ssa")
 SETUPS = ("all types", *(f"unseen {name}" for name in TYPES))
@@ -77,7 +78,8 @@ def summary_row(all_types: list[dict[str, float]], unseen: list[dict[str, float]
 def main() -> None:
     tasks = [(method, seed) for method in METHODS for seed in INJECTION_SEEDS]
     results: dict[str, Runs] = {method: {} for method in METHODS}
-    with ProcessPoolExecutor() as pool:
+    load()  # warm the cache once, so workers do not race to download it
+    with ProcessPoolExecutor(max_workers=min(len(tasks), MAX_WORKERS)) as pool:
         for method, runs in pool.map(run, tasks):
             for key, reports in runs.items():
                 results[method].setdefault(key, []).extend(reports)
