@@ -33,7 +33,7 @@ def line(time, mote=1, epoch=7):
 
 def test_good_line_is_parsed():
     seconds = datetime(2004, 2, 28, 1, 3, 16, 333930, tzinfo=UTC).timestamp()
-    assert parse_line(GOOD) == (seconds, 1, 19.3024, 38.4629, 45.08, 2.68742)
+    assert parse_line(GOOD) == (seconds, 11, 1, 19.3024, 38.4629, 45.08, 2.68742)
 
 
 @pytest.mark.parametrize(
@@ -118,12 +118,34 @@ def test_each_reading_becomes_three_schema_messages_without_voltage():
     assert temperature["metadata"] == {
         "lat": 36.8,
         "lon": 10.2,
-        "packet_order": 2,
+        "packet_order": 11,  # the mote's own epoch counter, not the slot
         "type": "temperature",
         "upper_range": TYPES["temperature"][2],
         "lower_range": TYPES["temperature"][1],
     }
     assert all("voltage" not in str(message) for message in messages)
+
+
+def test_jittered_readings_in_one_slot_keep_distinct_packet_orders():
+    # one mote, 20 s apart: same slot after rounding, but two different epochs
+    readings = readings_from_lines(
+        [line("01:00:00.0", epoch=40), line("01:00:20.0", epoch=41)]
+    )
+    assert readings.slot.tolist() == [0, 1]  # 20 s / 31 s rounds to slot 1
+    close = readings_from_lines(
+        [line("01:00:00.0", epoch=40), line("01:00:12.0", epoch=41)]
+    )
+    assert close.slot.tolist() == [0, 0]
+    messages = to_messages(close, np.array([0, 1]), {})
+    temperatures = [m for m in messages if m["metadata"]["type"] == "temperature"]
+    assert len({m["timestamp"] for m in temperatures}) == 1
+    assert [m["metadata"]["packet_order"] for m in temperatures] == [40, 41]
+
+
+def test_no_usable_lines_give_empty_readings():
+    readings = readings_from_lines([])
+    assert len(readings) == 0
+    assert readings.values["light"].tolist() == []
 
 
 def test_values_can_be_overridden_and_missing_locations_are_null():

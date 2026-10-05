@@ -4,10 +4,11 @@
 Source: https://db.csail.mit.edu/labdata/labdata.html — free to use; the authors ask to
 be acknowledged in published work.
 
-Time comes from each reading's real date + time (the per-mote epoch counter restarts, so
-it is not a clock). The time is cut into sampling slots: slot n is the n-th ~31 s period
-since the first reading, shared by all motes. It is rescaled to START + n seconds, so a
-20 s window holds ~20 consecutive slots. Voltage is never emitted as a sensor: it is
+Time comes from each reading's real date + time, cut into sampling slots: slot n is the
+n-th ~31 s period since the first reading, shared by all motes. It is rescaled to
+START + n seconds, so a 20 s window holds ~20 consecutive slots. The per-mote epoch
+counter restarts, so it is not a clock; it stays the packet sequence number
+(packet_order). Voltage is never emitted as a sensor: it is
 only used to find real (battery) faults.
 """
 
@@ -51,7 +52,8 @@ BoolArray = npt.NDArray[np.bool_]
 class Readings:
     """All readings as columns, sorted by (slot, mote)."""
 
-    slot: IntArray  # n-th ~31 s sampling period since the first reading
+    slot: IntArray  # time: n-th ~31 s sampling period since the first reading
+    epoch: IntArray  # the mote's own packet sequence counter (packet_order)
     mote: IntArray
     values: dict[str, FloatArray]  # one array per type in TYPES
     voltage: FloatArray
@@ -60,8 +62,8 @@ class Readings:
         return len(self.slot)
 
 
-def parse_line(line: str) -> tuple[float, int, float, float, float, float] | None:
-    """(seconds, mote, temperature, humidity, light, voltage), or None if unusable.
+def parse_line(line: str) -> tuple[float, int, int, float, float, float, float] | None:
+    """(seconds, epoch, mote, temperature, humidity, light, voltage), or None.
 
     ``seconds`` is the reading's date + time (naive lab time, read as UTC: only
     differences matter).
@@ -75,23 +77,25 @@ def parse_line(line: str) -> tuple[float, int, float, float, float, float] | Non
         temperature, humidity, light, voltage = (float(p) for p in parts[4:])
     except ValueError:
         return None
-    if mote not in MOTES or epoch == BAD_EPOCH:  # epoch only filters; never a clock
+    if mote not in MOTES or epoch == BAD_EPOCH:
         return None
-    return seconds.timestamp(), mote, temperature, humidity, light, voltage
+    return seconds.timestamp(), epoch, mote, temperature, humidity, light, voltage
 
 
 def readings_from_lines(lines: Iterable[str]) -> Readings:
     rows = [row for line in lines if (row := parse_line(line)) is not None]
-    columns = np.array(rows, dtype=np.float64).reshape(-1, 6).T
+    columns = np.array(rows, dtype=np.float64).reshape(-1, 7).T
     seconds = columns[0]
-    slot = np.round((seconds - seconds.min()) / SAMPLE_SECONDS).astype(np.int64)
-    mote = columns[1].astype(np.int64)
+    start = seconds.min() if len(seconds) else 0.0
+    slot = np.round((seconds - start) / SAMPLE_SECONDS).astype(np.int64)
+    mote = columns[2].astype(np.int64)
     order = np.lexsort((mote, slot))  # by slot, then mote
     return Readings(
         slot=slot[order],
+        epoch=columns[1].astype(np.int64)[order],
         mote=mote[order],
-        values={name: columns[2 + i][order] for i, name in enumerate(TYPES)},
-        voltage=columns[5][order],
+        values={name: columns[3 + i][order] for i, name in enumerate(TYPES)},
+        voltage=columns[6][order],
     )
 
 
@@ -176,6 +180,7 @@ def to_messages(
     messages = []
     for row in rows:
         mote, slot = int(readings.mote[row]), int(readings.slot[row])
+        epoch = int(readings.epoch[row])
         lat, lon = locations.get(mote, (None, None))
         for name, (unit, low, high) in TYPES.items():
             messages.append(
@@ -188,7 +193,7 @@ def to_messages(
                     "metadata": {
                         "lat": lat,
                         "lon": lon,
-                        "packet_order": slot,
+                        "packet_order": epoch,
                         "type": name,
                         "upper_range": high,
                         "lower_range": low,

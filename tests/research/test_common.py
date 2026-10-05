@@ -23,6 +23,7 @@ def make_readings():
     n = 15
     return Readings(
         slot=np.arange(n, dtype=np.int64),
+        epoch=np.arange(n, dtype=np.int64),
         mote=np.ones(n, dtype=np.int64),
         values=values,
         voltage=np.full(n, 2.6),
