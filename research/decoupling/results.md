@@ -2,6 +2,17 @@
 
 ## 1. Question
 
+**Short answer.**
+
+- With Isolation Forest, `haar` and `db4` transfer best to an unseen sensor type:
+  unseen-type PR-AUC 0.755 and 0.732, against 0.646 for `none` (0.545 `fft`, 0.479 `ssa`).
+- With XGBoost no method is consistently better: pooled unseen-type PR-AUC is 0.769-0.779
+  for all five, and per held-out type the order changes.
+- No method fixes the unseen "light" type (F1 0.17-0.23 for every method and both models).
+  Unseen-type F1 stays at 0.404-0.441 for XGBoost and 0.298-0.501 for Isolation Forest,
+  whatever the method.
+- By the ranking rule the winner is `haar` (see section 6).
+
 The #9 "signal decoupling" step decomposes each sensor's raw signal into components. The
 review of PR #45 asked that decoupling should not optimise for one sensor type, and that
 the research use real sensor data. So the question is: **which decoupling method gives
@@ -19,8 +30,9 @@ statistical, ordering and spatial-delta features):
   a Daubechies-4 wavelet; smooth edge handling, so a steady trend does not look like a
   spike).
 - `ssa`: `ssa_trend`, `ssa_oscillation`, `ssa_noise`, `ssa_first_ratio` (singular
-  spectrum analysis: energy share of the first component, of components 2-3, and of the
-  rest).
+  spectrum analysis: the first three are the energy share of the first component, of
+  components 2-3, and of the rest; `ssa_first_ratio` is the first singular value divided
+  by the sum of all singular values, a ratio and not an energy share).
 
 ## 2. Setup
 
@@ -68,8 +80,10 @@ statistical, ordering and spatial-delta features):
   Every cell is mean ± sample sd.
 - **Metrics**: precision, recall, F1 (at the model's own threshold) and PR-AUC (threshold
   free). Recall per injected fault kind is in the detail tables.
-- **Reproduce**: `uv run python research/decoupling/compare.py` (about 10 minutes on 16
-  cores; everything is seeded).
+- **Reproduce**: `uv run python research/decoupling/compare.py` (several minutes on 16
+  cores; everything is seeded). On Windows, printing "±" to a redirected file may need
+  `PYTHONIOENCODING=utf-8`, for example
+  `PYTHONIOENCODING=utf-8 uv run python research/decoupling/compare.py > exp1.txt`.
 
 ## 3. Results
 
@@ -223,14 +237,19 @@ two models' unseen-type PR-AUC is, for `none`, (0.646 + 0.777) / 2 = 0.7115; `ff
 
 ## 4. Argument
 
-1. **XGBoost: the methods do not separate.** Unseen-type PR-AUC is 0.769-0.779 for all
-   five methods (sd 0.086-0.120) and all-types PR-AUC is 0.945-0.948 (sd 0.004-0.006).
-   A spread of 0.010 across methods is far below those sds, so the methods are within the
-   noise of these runs: no decoupling method helps or hurts XGBoost here. The unseen-type
-   F1 values (0.404-0.441, sd 0.203-0.232) say the same. The sds of the unseen column mix
-   the three held-out types, so they mostly reflect differences between types rather than
-   model noise: for example `none` has unseen PR-AUC 0.773 on temperature, 0.874 on
-   humidity and 0.684 on light.
+1. **XGBoost: we see no consistent difference between the methods.** The pooled
+   unseen-type PR-AUC means are 0.769-0.779 for all five methods, a spread of about
+   0.010, and all-types PR-AUC is 0.945-0.948. The sd of the pooled column (0.086-0.120)
+   mostly reflects differences between the held-out types (for example `none` has
+   unseen PR-AUC 0.773 on temperature, 0.874 on humidity and 0.684 on light), so it is
+   not a fair yardstick for the methods. Per held-out type the methods differ more:
+   temperature 0.759 (`haar`) to 0.802 (`ssa`), humidity 0.874 (`none`) to 0.887 (`ssa`),
+   light 0.637 (`ssa`) to 0.689 (`haar`), i.e. up to about 0.05, but no method leads
+   across the types (`ssa` is best on temperature and humidity and lowest on light), and
+   each of these cells rests on 3 injection seeds with sds up to 0.083. So the data shows
+   no consistent gain or loss from any decoupling method for XGBoost; it cannot rule out
+   small per-type effects. The pooled unseen-type F1 values (0.404-0.441) are likewise
+   dominated by type differences (for `none`: 0.449, 0.625 and 0.171).
 2. **Isolation Forest, the label-free case: the methods differ.** Unseen-type PR-AUC:
    `haar` 0.755, `db4` 0.732, `none` 0.646, `fft` 0.545, `ssa` 0.479. The all-types
    reference has the same order (0.733, 0.720, 0.615, 0.570, 0.494; sd 0.016-0.034), and
@@ -275,8 +294,8 @@ two models' unseen-type PR-AUC is, for `none`, (0.646 + 0.777) / 2 = 0.7115; `ff
    the test period against 457-504 for the other kinds). `spoof` is also weak for
    Isolation Forest (0.362-0.422 on all types, at most 0.141 on unseen temperature or
    humidity); XGBoost catches it (0.79-0.88 on unseen temperature and humidity). In the
-   unseen-light rows recall is high for every kind only because almost everything is
-   flagged.
+   unseen-light rows recall is high for every kind, except `stuck` with Isolation Forest
+   (0.553-0.709), only because almost everything is flagged.
 
 ## 5. Caveats
 
@@ -313,7 +332,7 @@ By the ranking rule the winner is **`haar`** (mean unseen-type PR-AUC 0.7665; `d
 close behind at 0.7505). The evidence: for Isolation Forest, the label-free case, `haar`
 and `db4` are ahead of `none` on temperature and humidity and in the all-types reference
 (all-types F1 0.657 and 0.627 vs 0.521; unseen PR-AUC 0.755 and 0.732 vs 0.646), and
-slightly behind on light; for XGBoost all five methods are within the noise of each other.
+slightly behind on light; for XGBoost we see no consistent difference between the five methods.
 `fft` and `ssa` are behind `none` for Isolation Forest and give no gain for XGBoost, so
 the data gives no reason to use them. No method fixes the unseen-light failure, which
 needs a different remedy than feature choice (for example a recalibrated threshold, or
@@ -321,7 +340,7 @@ including light in training).
 
 `DEFAULT_METHOD` is currently `none` and is **not changed by this work**. If the default
 should follow this evidence, `haar` is the supported choice when the model is Isolation
-Forest; for XGBoost it makes no measurable difference. That decision is the owner's. The
+Forest; for XGBoost we see no consistent difference. That decision is the owner's. The
 comment above `DEFAULT_METHOD` in `src/guardian_layer/preprocessing/preprocessor.py` still
 cites the old synthetic-data results and would need updating with any change.
 

@@ -2,6 +2,17 @@
 
 ## 1. Question
 
+**Short answer.**
+
+- One pooled model for all three sensor types works on injected faults. XGBoost is best
+  (F1 0.857 ± 0.010 and PR-AUC 0.948 with `haar`), then logistic regression, Isolation
+  Forest and LOF (close to chance).
+- Without labels, Isolation Forest with `haar` is the choice (F1 0.657, PR-AUC 0.733;
+  0.521 and 0.615 with `none`).
+- Real-fault check: no model flags more than 56.5 % of the real battery-fault windows;
+  XGBoost flags 40.7 % with 2.2 % false alarms, Isolation Forest (`haar`) 55.8 % with
+  4.4 % false alarms.
+
 The review of PR #45 asked for one binary model, not one model per sensor type: it detects
 a single thing, a sensor giving abnormal results (label 0 = data correct, 1 = data wrong),
 and it is the **last resort** after deduplication and the rule checks. Which model fits
@@ -18,7 +29,7 @@ that role on real sensor data, and does it notice real faults it was never train
   First 70 % of the epoch range trains, the rest tests: 234,618 training and 30,486 test
   sensor-windows (about 9.4 % and 9.0-9.3 % labelled 1; counted with a one-off snippet,
   see the decoupling file). 3 injection seeds (0-2).
-- **Decoupling methods run**: `haar`, the winner of Experiment 1 by the ranking rule, and
+- **Decoupling methods run**: `haar`, the winner of the decoupling results (`research/decoupling/results.md`) by their ranking rule, and
   `none`, the current `DEFAULT_METHOD`. Normalization is fixed (range scaling).
 - **Models** (all untuned, trained on all three types together):
   - Isolation Forest: unsupervised; contamination = training positive share (this uses
@@ -46,7 +57,9 @@ that role on real sensor data, and does it notice real faults it was never train
   uv run python research/general_model/explore.py   # method none = DEFAULT_METHOD
   ```
 
-  (about 10 minutes each on 16 cores; everything is seeded).
+  (several minutes each on 16 cores; everything is seeded). On Windows, printing "±" to a
+  redirected file may need `PYTHONIOENCODING=utf-8`, for example
+  `PYTHONIOENCODING=utf-8 uv run python research/general_model/explore.py haar > exp2_winner.txt`.
 
 ## 3. Results
 
@@ -124,7 +137,7 @@ F1 0.657 ± 0.030, PR-AUC 0.733 ± 0.018; `none` XGBoost F1 0.854 ± 0.010).
    which real deployments rarely have, and they can only recognise fault shapes in their
    training labels. Isolation Forest needs no labels for the model itself (here its
    contamination is still taken from the labels; a real deployment has to estimate it).
-   The trade-off shows in Experiment 1: on a sensor type not seen in training XGBoost's
+   The trade-off shows in the decoupling results (`research/decoupling/results.md`): on a sensor type not seen in training XGBoost's
    F1 falls to 0.40-0.44 (PR-AUC about 0.77) and Isolation Forest's to 0.30-0.50
    depending on the method, so neither is safe on a new type without a threshold check.
 5. **What the real-fault check shows.** The models never saw these windows, and none
@@ -138,8 +151,8 @@ F1 0.657 ± 0.030, PR-AUC 0.733 ± 0.018; `none` XGBoost F1 0.854 ± 0.010).
    | Logistic regression | 0.499 ± 0.002 / 0.505 ± 0.003 | 0.018 ± 0.004 / 0.017 ± 0.005 |
 
    (restated from the output above.) The best injected-fault model, XGBoost, flags 40.7 %
-   of the real faults with 2.2 % false alarms. Isolation Forest, trained without using the
-   labels, flags more (55.8 % with `haar`) at about twice the false alarms (4.4 %); with
+   of the real faults with 2.2 % false alarms. Isolation Forest, which needs no labels for the
+   model itself (only for the contamination setting), flags more (55.8 % with `haar`) at about twice the false alarms (4.4 %); with
    `haar` its false alarms are about half those with `none` (0.044 vs 0.087) at the same
    flagged share, so `haar` is the better partner for it. A reading consistent with this
    (not proven): XGBoost learned the shapes we injected, while real battery faults look
@@ -147,12 +160,17 @@ F1 0.657 ± 0.030, PR-AUC 0.733 ± 0.018; `none` XGBoost F1 0.854 ± 0.010).
    This was not measured. We also did not split the real-fault windows by what makes them
    faulty (an impossible value, or only low voltage with plausible values), so we cannot
    say which of them the models miss; windows with only low voltage may look normal in
-   the three values the model sees.
+   the three values the model sees. LOF flags 44.3 % (`haar`) and 45.7 % (`none`) of the
+   real faults but also 21.3 % and 21.6 % of normal windows, about ten times XGBoost's
+   false-alarm share, which fits its weak ranking on injected faults (PR-AUC 0.106 and
+   0.100): it catches more real faults than XGBoost only by alarming on far more normal
+   windows.
 6. **Reading of the evidence.** For injected faults with labels available, XGBoost is the
    clear choice; for unlabelled use, Isolation Forest with `haar`. Neither covers real
-   battery faults well on its own (41 % and 56 % flagged), which fits the model being the
-   last resort behind rule checks (a range rule would remove impossible values before the
-   model sees them). A second stage that combines an unsupervised and a supervised model is
+   battery faults well on its own (41 % and 56 % flagged). One possible explanation, not
+   established because the real-fault windows were not split into impossible-value and
+   low-voltage-only windows: part of them are impossible values that a range rule
+   before the model would remove, which fits the model being the last resort. A second stage that combines an unsupervised and a supervised model is
    a possible design; it was not tested here.
 
 ## 5. Next steps not run here
