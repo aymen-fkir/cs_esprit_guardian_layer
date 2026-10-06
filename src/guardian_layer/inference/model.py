@@ -38,6 +38,8 @@ class BaselineModel:
         seed: int = 0,
     ) -> "BaselineModel":
         """Train on rows whose columns are feature_keys(method)."""
+        if features.shape[1] != len(feature_keys(method)):
+            raise ValueError("features must have one column per feature_keys(method)")
         positives = int(labels.sum())
         if positives == 0 or positives == len(labels):
             raise ValueError("training labels must hold both classes")
@@ -48,7 +50,7 @@ class BaselineModel:
         return cls(classifier, method, threshold)
 
     def score(self, features: Array) -> Array:
-        """Probability of an anomaly per row."""
+        """Anomaly score per row (0-1; not calibrated, classes are reweighted)."""
         return np.asarray(self.classifier.predict_proba(features)[:, 1], np.float64)
 
     def save(self, directory: Path) -> None:

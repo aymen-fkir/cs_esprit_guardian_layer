@@ -13,7 +13,7 @@ from guardian_layer.preprocessing.messages import Message
 @dataclass(frozen=True)
 class Verdict:
     sensor_id: str
-    score: float  # anomaly probability, 0-1
+    score: float  # anomaly score, 0-1
     anomalous: bool  # score above the model's threshold
 
 

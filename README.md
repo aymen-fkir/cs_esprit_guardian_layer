@@ -32,6 +32,6 @@ for sensor_id, verdict in verdicts.items():
 ```
 
 `predict_window` returns `dict[str, Verdict]`, one per sensor. `Verdict` has
-`sensor_id`, `score` (anomaly probability, 0-1) and `anomalous` (`score` above the
+`sensor_id`, `score` (anomaly score, 0-1) and `anomalous` (`score` above the
 model's threshold, 0.5 by default). If the preprocessing is already done, use
 `predict_features(features)` with the output of `Preprocessor.process`.

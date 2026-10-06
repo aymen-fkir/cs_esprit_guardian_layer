@@ -40,6 +40,12 @@ def test_fit_needs_both_classes(labels):
         BaselineModel.fit(np.zeros((50, len(KEYS))), labels)
 
 
+def test_fit_rejects_wrong_column_count():
+    _, labels = make_data(50)
+    with pytest.raises(ValueError, match="column"):
+        BaselineModel.fit(np.zeros((50, 5)), labels)
+
+
 def test_load_rejects_changed_feature_schema(tmp_path):
     features, labels = make_data()
     BaselineModel.fit(features, labels).save(tmp_path)
