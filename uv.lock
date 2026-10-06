@@ -467,6 +467,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "pywavelets" },
     { name = "sqlalchemy" },
+    { name = "xgboost-cpu" },
 ]
 
 [package.dev-dependencies]
@@ -477,7 +478,6 @@ dev = [
     { name = "pytest" },
     { name = "ruff" },
     { name = "scikit-learn" },
-    { name = "xgboost-cpu" },
 ]
 
 [package.metadata]
@@ -488,6 +488,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.13.5" },
     { name = "pywavelets", specifier = ">=1.10.0" },
     { name = "sqlalchemy", specifier = ">=2.0,<3" },
+    { name = "xgboost-cpu", specifier = ">=3.4.1" },
 ]
 
 [package.metadata.requires-dev]
@@ -498,7 +499,6 @@ dev = [
     { name = "pytest", specifier = ">=9.1.1" },
     { name = "ruff", specifier = ">=0.16.9" },
     { name = "scikit-learn", specifier = ">=1.9.1" },
-    { name = "xgboost-cpu", specifier = ">=3.4.1" },
 ]
 
 [[package]]
