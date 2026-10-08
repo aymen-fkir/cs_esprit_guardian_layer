@@ -16,6 +16,8 @@ services:
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+    networks:
+      - backend
 
   kafka-init:
     image: apache/kafka:3.8.0
@@ -28,3 +30,59 @@ services:
       /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic telemetry-ingest --partitions 6 --replication-factor 1 &&
       /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic video-frames-ingest --partitions 4 --replication-factor 1 &&
       /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic spatial-anomalies --partitions 3 --replication-factor 1"
+    networks:
+      - backend
+
+  vault:
+    image: hashicorp/vault:1.17
+    container_name: vault
+    restart: unless-stopped
+    # IPC_LOCK lets Vault mlock its memory so secrets can't be swapped to
+    # disk. We deliberately do NOT cap_drop: ALL here — the official
+    # image's entrypoint runs as root first, needs CAP_SETUID/CAP_SETGID
+    # to drop privileges to the "vault" user, and CAP_SETFCAP/CAP_CHOWN
+    # for its own setup. Dropping those breaks startup entirely (crash
+    # loop). This is Docker's default capability set plus IPC_LOCK, which
+    # is HashiCorp's own documented pattern for this image.
+    cap_add:
+      - IPC_LOCK
+    ports:
+      - "8200:8200"
+    volumes:
+      # NOT :ro — the official entrypoint chowns /vault/config on every
+      # start. A read-only mount makes that fail, and that failure cascades
+      # into the entrypoint's startup path misbehaving (observed: the TCP
+      # listener getting initialized twice, causing a self-inflicted
+      # "address already in use"). Vault itself never writes to this
+      # directory at runtime, so this isn't a real write-access loosening.
+      - ./vault-project/config:/vault/config
+      - ./vault-project/data:/vault/data
+      - ./vault-project/tls:/vault/tls:ro
+      - ./vault-project/policies:/vault/policies:ro
+      - ./vault-project/bootstrap.sh:/vault/bootstrap.sh:ro
+    environment:
+      VAULT_ADDR: "https://127.0.0.1:8200"
+      # Self-signed lab cert (generate-tls.sh) — lets `docker compose exec
+      # vault vault ...` work without a -tls-skip-verify flag on every
+      # command. Drop this once vault-config.hcl points at a real CA cert.
+      VAULT_SKIP_VERIFY: "1"
+    entrypoint: ["vault"]
+    command: ["server", "-config=/vault/config/vault-config.hcl"]
+    networks:
+      - backend
+    healthcheck:
+      # Vault returns 503 while sealed and 501 while uninitialized, which
+      # would make Compose report "unhealthy" on every restart before the
+      # 2-person unseal happens. The query params force sys/health to
+      # answer 200 for those states too — this checks "process is up and
+      # answering", not "is unsealed". The URL is single-quoted so the
+      # shell doesn't treat the & characters as job-control operators.
+      test: ["CMD", "sh", "-c", "wget -qO- --no-check-certificate 'https://127.0.0.1:8200/v1/sys/health?standbyok=true&sealedcode=200&uninitcode=200' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+networks:
+  backend:
+    driver: bridge
