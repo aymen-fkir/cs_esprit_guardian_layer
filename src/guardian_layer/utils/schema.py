@@ -1,0 +1,79 @@
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import StrEnum
+
+from pydantic import BaseModel
+
+
+class Status(StrEnum):
+    SUCCESS = "success"
+    FAILED = "failed"
+
+
+class Component(StrEnum):
+    CONSUMER = "consumer"
+    CLUSTER = "cluster"
+    BUFFER = "buffer"
+
+
+class Anomalies(StrEnum):
+    OUT_OF_RANGE = "out_of_range"
+    SPOOFED_DATA = "spoofed_data"
+    NOT_SENSOR_DATA = "not_sensor_data"
+    SENSOR_MALFUNCTION = "sensor_malfunction"
+    SENSOR_IS_DOWN = "sensor_is_down"
+
+
+class Metadata(BaseModel):
+    lat: float | None = None
+    lon: float | None = None
+    packet_order: int
+    type: str
+    upper_range: float | None = None
+    lower_range: float | None = None
+
+
+class Sensor(BaseModel):
+    sensor_id: str
+    cluster_id: str
+    value: float
+    unit: str
+    timestamp: datetime
+    metadata: Metadata | None = None
+
+
+@dataclass(slots=True)
+class Ack:  # renamed from Message to avoid clashing with the telemetry dict type
+    id: str  # unique message id
+    detail: str  # text note
+    status: Status
+    sender: Component
+    receiver: Component
+
+    @property
+    def ok(self) -> bool:  # derived, cannot disagree with status
+        return self.status is Status.SUCCESS
+
+
+@dataclass(slots=True)
+class Buffer:  # what workers receive
+    id: str
+    sensor_id: str
+    readings: tuple  # tuple[Sensor, ...]
+    last_update: datetime
+
+    @property
+    def length(self) -> int:
+        return len(self.readings)
+
+
+@dataclass(slots=True)
+class Cluster:
+    id: str
+    sensor_type: str
+    buffers: dict[str, "Buffer"] = field(default_factory=dict)  # keyed by sensor_id
+    last_update: datetime | None = None
+
+    @property
+    def length(self) -> int:
+        return len(self.buffers)
