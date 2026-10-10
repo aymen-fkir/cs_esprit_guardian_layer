@@ -73,17 +73,11 @@ that role on real sensor data, and does it notice real faults it was never train
   counted with a one-off snippet). `real_faults_flagged` is the share of those windows
   predicted 1. `false_alarms` is the share of **normal test windows** (test period, no real
   fault, no injected fault) predicted 1.
-- **Reproduce** (Git Bash, from the repo root):
-
-  ```
-  PYTHONIOENCODING=utf-8 uv run python research/general_model/explore.py fft
-  PYTHONIOENCODING=utf-8 uv run python research/general_model/explore.py   # method none = DEFAULT_METHOD
-  ```
-
-  `PYTHONIOENCODING=utf-8` is Git Bash syntax; on Windows it avoids an encoding error when
-  "±" is printed to a redirected file (append `> exp2_fft.txt` to save). Everything is
-  seeded. The runs took 660 s (about 11 minutes) for `fft` and 1,313 s (about 22 minutes)
-  for `none` on a 16-core machine (3 workers, one per injection seed).
+- **Reproduce**: run the "General-model exploration" section of `research/research.ipynb`, with `METHOD` set
+  to `"fft"` for the first table and left at `DEFAULT_METHOD` (`none`) for the second.
+  Everything is seeded. The earlier script version took 660 s (about 11 minutes) for `fft`
+  and 1,313 s (about 22 minutes) for `none` on a 16-core machine (3 parallel workers, one
+  per injection seed); the notebook runs the seeds one after another, so it takes longer.
 
 ## 3. Results
 

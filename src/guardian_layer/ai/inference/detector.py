@@ -30,7 +30,7 @@ class AnomalyDetector:
     def predict_features(
         self, features: dict[str, dict[str, float]]
     ) -> dict[str, Verdict]:
-        """Verdicts from Preprocessor.process output (a missing feature raises)."""
+        """Verdicts from PreProcess.process output (a missing feature raises)."""
         if not features:
             return {}
         sensor_ids = list(features)

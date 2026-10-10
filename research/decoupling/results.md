@@ -60,7 +60,7 @@ statistical, ordering and spatial-delta features):
   temperature, humidity, light and battery voltage. After dropping malformed lines, mote
   ids above 54 and the 65535 epoch artefact, 2,210,054 readings from 52 motes remain, the
   first on 2004-02-28 00:58:46 and the last on 2004-04-03 07:48:44 (counted with a
-  one-off snippet that calls the loader, `research/intel_lab.py`). The files are
+  one-off snippet that calls the loader in the data section of `research/research.ipynb`). The files are
   downloaded once to a cache outside the repo (`~/.cache/guardian_layer/intel_lab/`).
 - **Three sensor types**: temperature, humidity, light. Voltage is never given to the
   model; it is only used to find real faults. A reading is a **real fault** if the voltage
@@ -83,7 +83,7 @@ statistical, ordering and spatial-delta features):
 - **Labels (binary, 1 = data wrong)**: in a seeded random 10 % of the eligible
   sensor-windows (clean, at least 4 readings: 121,488 mote-windows, 364,464
   sensor-windows), one of 6 faults is injected into that sensor's values: `stuck`, `spike`,
-  `drift`, `noise`, `oscillation`, `spoof` (shapes in `research/injection.py`: a freeze
+  `drift`, `noise`, `oscillation`, `spoof` (shapes in the data section of `research/research.ipynb`: a freeze
   from a random point; 1-3 readings jumping 5-10 spreads; an offset growing to 3-6
   spreads; extra jitter of 1-3 spreads; a sine of 2-4 spreads with a period of 4-8
   readings; the whole window shifted 3-6 spreads). An injected fault that would change no
@@ -143,11 +143,10 @@ statistical, ordering and spatial-delta features):
   0.09: 0.090-0.091 over all test sensor-windows, and per held-out type 0.092-0.098 for
   temperature and humidity and 0.083-0.084 for light (one-off counts, per seed). Recall per
   injected fault kind is in the detail tables.
-- **Reproduce** (Git Bash, from the repo root):
-  `PYTHONIOENCODING=utf-8 uv run python research/decoupling/compare.py > exp1.txt`.
-  `PYTHONIOENCODING=utf-8` is Git Bash syntax; on Windows it avoids an encoding error when
-  "±" is written to a redirected file. Everything is seeded. It ran for 1,372 s (about 23
-  minutes) with 8 workers on a 16-core machine for this output.
+- **Reproduce**: run the "Decoupling comparison" section of `research/research.ipynb`, which prints the
+  tables below. Everything is seeded. This output came from the earlier script version,
+  which ran for 1,372 s (about 23 minutes) with 8 parallel workers on a 16-core machine;
+  the notebook runs the same tasks one after another, so it takes longer.
 
 ## 3. Results
 
@@ -408,7 +407,7 @@ adds no feature computation. If decoupling is wanted anyway, `db4` or `haar` hav
 highest Isolation Forest scores here, but this is the owner's decision.
 
 `DEFAULT_METHOD` is `none` and is **not changed by this work**. The comment above it in
-`src/guardian_layer/preprocessing/preprocessor.py` cites these results.
+`src/guardian_layer/pipelines/preprocess.py` cites these results.
 
 ## 7. Acknowledgement
 

@@ -6,7 +6,7 @@ Issue #12 asks to evaluate the baseline model and benchmark inference latency pe
 window. Two questions:
 
 1. Does the baseline model (XGBoost trained on the Intel Lab data by
-   `research/baseline/train.py`) detect faults on the project's own sensor types (water
+   the "Baseline training" section of `research/research.ipynb`) detect faults on the project's own sensor types (water
    level, rainfall, temperature, traffic flow)?
 2. How long does the Guardian take per 20 s window as the number of sensors grows?
 
@@ -30,7 +30,7 @@ model, which does not exist yet.
 
 ## 2. Setup
 
-- **Model**: `models/anomaly_baseline` written by `research/baseline/train.py` (method
+- **Model**: `models/anomaly_baseline` written by the "Baseline training" section of `research/research.ipynb` (method
   `none`, threshold 0.5). On its own Intel Lab test split it gets F1 0.571, PR-AUC 0.702
   and recall 0.215 on `spoof`, in line with `research/general_model/results.md` (XGBoost,
   `none`: F1 0.565 ± 0.005).
@@ -42,19 +42,14 @@ model, which does not exist yet.
 - **Labels**: 1 when the sensor-window holds a value fault (`out_of_range`, `spoofed`,
   `stuck`). Packet problems (`duplicate`, `replayed`, `out_of_order`, `packet_gap`) stay
   0, as in the research; the third table reports how often they are flagged.
-- **Rules**: same deduplication and range lookup as the Preprocessor; a sensor-window is
+- **Rules**: same deduplication and range lookup as `PreProcess`; a sensor-window is
   flagged when a value is outside its range or the same value appears 3 times in a row.
 - **Benchmark**: one 20 s generator run (seed 0) per sensor count; 3 warm-up runs, then
   50 timed runs, wall clock in one process. Machine: Lenovo Legion Pro 5i laptop, Windows,
   24 logical CPUs, Python 3.12.10. Power settings were not controlled.
-- **Reproduce** (Git Bash, from the repo root; `PYTHONIOENCODING=utf-8` avoids an encoding
-  error on "±" when the output is saved to a file):
-
-```
-uv run python research/baseline/train.py
-PYTHONIOENCODING=utf-8 uv run python research/evaluation/evaluate.py
-uv run python research/evaluation/benchmark.py
-```
+- **Reproduce**: run the "Baseline training", "Evaluation" and "Latency benchmark"
+  sections of `research/research.ipynb`, in that order (the first two write and read `models/anomaly_baseline`
+  at the repo root).
 
 ## 3. Results
 
@@ -131,7 +126,7 @@ timed runs per row: 50, after 3 warm-up runs
    92.9 % of healthy windows are still flagged while recall falls to 0.316. Windows with
    only packet problems are flagged as often as clean ones (0.986-1.000).
 2. **A likely cause (an inference, not tested here): the two datasets disagree on what
-   normal looks like.** The Preprocessor scales each value to its type's range. Inside
+   normal looks like.** `PreProcess` scales each value to its type's range. Inside
    one window, the Intel Lab readings the model learned from vary by a median of 0.06 % to
    0.3 % of their range (temperature 0.0312 C of 50 C, humidity 0.0836 % of 100 %, light
    5.58 lux of 1,847 lux; spreads from `research/general_model/results.md`). The
@@ -146,7 +141,7 @@ timed runs per row: 50, after 3 warm-up runs
 4. **Latency is dominated by preprocessing, and it grows faster than the sensor count.**
    From 100 to 1,000 sensors, preprocessing goes from 15.2 ms to 694.8 ms (46 times
    longer for 10 times the sensors): the spatial step compares each sensor with every
-   other sensor of its type (noted as O(n²) in `spatial.py`). The model takes 0.4-4.1 ms,
+   other sensor of its type (noted as O(n²) in `PreProcess.spatial_features`). The model takes 0.4-4.1 ms,
    loads in 24 ms, and its first call takes 2.2 ms. Even at 1,000 sensors, the worst
    timed run uses 8.5 % of the 10 s budget. The jump of p95 at 500 sensors (238 ms
    against a p50 of 133 ms) suggests runs slowed by the machine; power settings were not
@@ -155,7 +150,7 @@ timed runs per row: 50, after 3 warm-up runs
 ## 5. Next steps
 
 - **Make the model and the data agree on what normal looks like**, then re-run
-  `evaluate.py`: train on data with the project's sensor types (for example generator
+  the "Evaluation" section: train on data with the project's sensor types (for example generator
   runs with other seeds than the test ones), and/or set the generator's noise from the
   expected noise of real sensors.
 - **Until then, the rules are the safer Guardian on this data** (no false alarms), with
