@@ -31,8 +31,8 @@ from sklearn.metrics import (  # type: ignore[import-untyped]
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from guardian_layer.inference import AnomalyDetector  # noqa: E402
-from guardian_layer.inference.model import META_FILE  # noqa: E402
+from guardian_layer.ai.inference import AnomalyDetector  # noqa: E402
+from guardian_layer.ai.inference.model import META_FILE  # noqa: E402
 from guardian_layer.preprocessing.deduplication import deduplicate  # noqa: E402
 from guardian_layer.preprocessing.features import (  # noqa: E402
     find_range,

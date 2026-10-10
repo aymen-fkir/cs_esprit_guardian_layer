@@ -22,8 +22,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from guardian_layer.inference import AnomalyDetector, BaselineModel  # noqa: E402
-from guardian_layer.inference.model import META_FILE  # noqa: E402
+from guardian_layer.ai.inference import AnomalyDetector, BaselineModel  # noqa: E402
+from guardian_layer.ai.inference.model import META_FILE  # noqa: E402
 from guardian_layer.preprocessing import feature_keys  # noqa: E402
 from mocks.telemetry_generator import generate  # noqa: E402
 from research.common import markdown_table  # noqa: E402

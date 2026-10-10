@@ -4,15 +4,15 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from guardian_layer.inference import AnomalyDetector, BaselineModel, Verdict
-from guardian_layer.preprocessing import feature_keys
+from guardian_layer.ai.inference import AnomalyDetector, BaselineModel, Verdict
+from guardian_layer.pipelines.preprocess import PreProcess
 
 # mocks/ isn't an installed package; put the repo root on sys.path to import it
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from mocks.telemetry_generator import generate  # noqa: E402
 
-KEYS = feature_keys("none")
+KEYS = PreProcess.feature_keys("none")
 VARIANCE = KEYS.index("variance")
 
 

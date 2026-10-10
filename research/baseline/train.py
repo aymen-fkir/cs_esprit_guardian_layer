@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from guardian_layer.inference import BaselineModel  # noqa: E402
+from guardian_layer.ai.inference import BaselineModel  # noqa: E402
 from guardian_layer.preprocessing import DEFAULT_METHOD  # noqa: E402
 from research.common import build_dataset, report  # noqa: E402
 

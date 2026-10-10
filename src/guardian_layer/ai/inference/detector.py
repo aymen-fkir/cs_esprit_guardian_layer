@@ -5,9 +5,8 @@ from pathlib import Path
 
 import numpy as np
 
-from guardian_layer.inference.model import BaselineModel
-from guardian_layer.preprocessing import Preprocessor
-from guardian_layer.preprocessing.messages import Message
+from guardian_layer.ai.inference.model import BaselineModel
+from guardian_layer.pipelines.preprocess import Message, PreProcess
 
 
 @dataclass(frozen=True)
@@ -22,7 +21,7 @@ class AnomalyDetector:
 
     def __init__(self, model: BaselineModel) -> None:
         self.model = model
-        self.preprocessor = Preprocessor(model.method)
+        self.preprocessor = PreProcess(model.method)
 
     @classmethod
     def from_directory(cls, directory: Path) -> "AnomalyDetector":
