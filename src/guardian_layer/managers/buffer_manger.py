@@ -265,9 +265,19 @@ class BufferManager(ManagerInterface):
         )
 
     def delete(self, id: str) -> Ack:
-        """Delete a specific sensor buffer and its timing information."""
+        """Delete a sensor buffer and its timing information."""
 
-        self.cluster.buffers.pop(id, None)
+        if id not in self.cluster.buffers:
+            return Ack(
+                id=str(uuid4()),
+                detail=f"Sensor {id} not found",
+                status=Status.FAILED,
+                sender=Component.BUFFER,
+                receiver=Component.CLUSTER,
+            )
+
+        del self.cluster.buffers[id]
+
         self._arrival_times.pop(id, None)
         self._next_flush_at.pop(id, None)
 
@@ -275,7 +285,7 @@ class BufferManager(ManagerInterface):
 
         return Ack(
             id=str(uuid4()),
-            detail=f"Buffer {id} deleted successfully",
+            detail=f"Sensor {id} deleted successfully",
             status=Status.SUCCESS,
             sender=Component.BUFFER,
             receiver=Component.CLUSTER,
