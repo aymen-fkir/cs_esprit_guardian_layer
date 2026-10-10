@@ -1,6 +1,7 @@
 import time
 from datetime import UTC, datetime
 from math import asin, cos, radians, sin, sqrt
+from typing import cast
 from uuid import uuid4
 
 from guardian_layer.managers.interface.manager_interface import ManagerInterface
@@ -32,8 +33,61 @@ class BufferManager(ManagerInterface):
         self._arrival_times: dict[str, list[float]] = {}
         self._next_flush_at: dict[str, float] = {}
 
-    def add_sensor(self, sensor: Sensor) -> Ack:
-        """Validate and store a sensor reading in its buffer."""
+    def validate(self, value: str) -> Ack:
+        """Validate whether a sensor buffer exists."""
+
+        if value not in self.cluster.buffers:
+            return Ack(
+                id=str(uuid4()),
+                detail=f"Buffer {value} not found",
+                status=Status.FAILED,
+                sender=Component.BUFFER,
+                receiver=Component.CLUSTER,
+            )
+
+        return Ack(
+            id=str(uuid4()),
+            detail=f"Buffer {value} validated successfully",
+            status=Status.SUCCESS,
+            sender=Component.BUFFER,
+            receiver=Component.CLUSTER,
+        )
+
+    def create(self, sensor: Sensor) -> Buffer | None:
+        """Create a new buffer without modifying existing buffers."""
+
+        if sensor.cluster_id != self.cluster_id:
+            return None
+
+        sensor_id = sensor.sensor_id
+
+        if self.validate(sensor_id).ok:
+            return None
+
+        now = datetime.now(UTC)
+        arrival_time = time.monotonic()
+
+        buffer = Buffer(
+            id=sensor_id,
+            sensor_id=sensor_id,
+            readings=(sensor,),
+            last_update=now,
+        )
+
+        buffers = cast(dict[str, Buffer], self.cluster.buffers)
+
+        buffers[sensor_id] = buffer
+
+        self._arrival_times[sensor_id] = [arrival_time]
+
+        self._next_flush_at[sensor_id] = arrival_time + self.WINDOW_SECONDS
+
+        self.cluster.last_update = now
+
+        return buffer
+
+    def add(self, sensor: Sensor) -> Ack:
+        """Add a sensor reading to its corresponding buffer."""
 
         if sensor.cluster_id != self.cluster_id:
             return Ack(
@@ -48,32 +102,36 @@ class BufferManager(ManagerInterface):
             )
 
         sensor_id = sensor.sensor_id
-        now = datetime.now(UTC)
-        arrival_time = time.monotonic()
 
-        buffer = self.cluster.buffers.get(sensor_id)
+        validation = self.validate(sensor_id)
 
-        if buffer is None:
-            buffer = Buffer(
-                id=sensor_id,
-                sensor_id=sensor_id,
-                readings=(sensor,),
-                last_update=now,
-            )
+        if not validation.ok:
+            buffer = self.create(sensor)
 
-            self.cluster.buffers[sensor_id] = buffer
-
-            self._arrival_times[sensor_id] = [arrival_time]
-
-            self._next_flush_at[sensor_id] = arrival_time + self.WINDOW_SECONDS
+            if buffer is None:
+                return Ack(
+                    id=str(uuid4()),
+                    detail=f"Failed to create buffer for sensor {sensor_id}",
+                    status=Status.FAILED,
+                    sender=Component.BUFFER,
+                    receiver=Component.CLUSTER,
+                )
 
         else:
+            buffer = self.get_buffer(sensor_id)
+
+            if isinstance(buffer, Ack):
+                return buffer
+
+            now = datetime.now(UTC)
+            arrival_time = time.monotonic()
+
             buffer.readings = (*buffer.readings, sensor)
             buffer.last_update = now
 
             self._arrival_times[sensor_id].append(arrival_time)
 
-        self.cluster.last_update = now
+            self.cluster.last_update = now
 
         return Ack(
             id=str(uuid4()),
@@ -83,16 +141,56 @@ class BufferManager(ManagerInterface):
             receiver=Component.CLUSTER,
         )
 
-    def get_buffer(self, sensor_id: str) -> Buffer | None:
+    def delete(self, id: str) -> Ack:
+        """Delete a sensor buffer and its timing information."""
+
+        validation = self.validate(id)
+
+        if not validation.ok:
+            return validation
+
+        del self.cluster.buffers[id]
+
+        self._arrival_times.pop(id, None)
+        self._next_flush_at.pop(id, None)
+
+        self.cluster.last_update = datetime.now(UTC)
+
+        return Ack(
+            id=str(uuid4()),
+            detail=f"Sensor {id} deleted successfully",
+            status=Status.SUCCESS,
+            sender=Component.BUFFER,
+            receiver=Component.CLUSTER,
+        )
+
+    def get(self, value: str) -> Buffer | Ack:
+        """Return a sensor buffer or a failed acknowledgment."""
+
+        validation = self.validate(value)
+
+        if not validation.ok:
+            return validation
+
+        buffers = cast(dict[str, Buffer], self.cluster.buffers)
+
+        return buffers[value]
+
+    def get_buffer(self, sensor_id: str) -> Buffer | Ack:
         """Return the buffer belonging to a sensor."""
-        return self.cluster.buffers.get(sensor_id)
+
+        return self.get(sensor_id)
 
     def get_buffers(self) -> list[Buffer]:
         """Return all buffers in the cluster."""
-        return list(self.cluster.buffers.values())
+
+        buffers = cast(dict[str, Buffer], self.cluster.buffers)
+
+        return list(buffers.values())
 
     def get_cluster(self) -> Cluster:
         """Return the cluster dataclass."""
+
         return self.cluster
 
     def flush_ready_buffers(self) -> None:
@@ -100,7 +198,9 @@ class BufferManager(ManagerInterface):
 
         now = time.monotonic()
 
-        for sensor_id, buffer in list(self.cluster.buffers.items()):
+        buffers = cast(dict[str, Buffer], self.cluster.buffers)
+
+        for sensor_id, buffer in list(buffers.items()):
             next_flush = self._next_flush_at.get(sensor_id)
 
             if next_flush is None or now < next_flush:
@@ -135,7 +235,6 @@ class BufferManager(ManagerInterface):
 
             self._next_flush_at[sensor_id] = now + self.SLIDE_SECONDS
 
-            # Process directly without threads
             self._process_window(sensor_id, window)
 
     def _process_window(
@@ -153,6 +252,8 @@ class BufferManager(ManagerInterface):
         print(f"Processing sensor {sensor_id}: {len(sorted_window)} readings")
 
     def __len__(self) -> int:
+        """Return the number of buffers."""
+
         return self.cluster.length
 
     def distance_between_sensors(
@@ -196,9 +297,11 @@ class BufferManager(ManagerInterface):
 
         nearby_sensors: list[Sensor] = []
 
+        buffers = cast(dict[str, Buffer], self.cluster.buffers)
+
         latest_readings = [
             buffer.readings[-1]
-            for buffer in self.cluster.buffers.values()
+            for buffer in buffers.values()
             if (buffer.sensor_id != sensor.sensor_id and buffer.readings)
         ]
 
@@ -212,85 +315,3 @@ class BufferManager(ManagerInterface):
                 nearby_sensors.append(other_sensor)
 
         return nearby_sensors
-
-    def add(self, sensor: Sensor) -> Ack:
-        """Validate and add a sensor reading to its buffer."""
-
-        if sensor.cluster_id != self.cluster_id:
-            return Ack(
-                id=str(uuid4()),
-                detail=(
-                    f"Sensor {sensor.sensor_id} belongs to cluster "
-                    f"{sensor.cluster_id}, not {self.cluster_id}"
-                ),
-                status=Status.FAILED,
-                sender=Component.BUFFER,
-                receiver=Component.CLUSTER,
-            )
-
-        sensor_id = sensor.sensor_id
-        now = datetime.now(UTC)
-        arrival_time = time.monotonic()
-
-        buffer = self.cluster.buffers.get(sensor_id)
-
-        if buffer is None:
-            buffer = Buffer(
-                id=sensor_id,
-                sensor_id=sensor_id,
-                readings=(sensor,),
-                last_update=now,
-            )
-
-            self.cluster.buffers[sensor_id] = buffer
-
-            self._arrival_times[sensor_id] = [arrival_time]
-
-            self._next_flush_at[sensor_id] = arrival_time + self.WINDOW_SECONDS
-
-        else:
-            buffer.readings = (*buffer.readings, sensor)
-            buffer.last_update = now
-
-            self._arrival_times[sensor_id].append(arrival_time)
-
-        self.cluster.last_update = now
-
-        return Ack(
-            id=str(uuid4()),
-            detail=f"Sensor {sensor_id} added successfully",
-            status=Status.SUCCESS,
-            sender=Component.BUFFER,
-            receiver=Component.CLUSTER,
-        )
-
-    def delete(self, id: str) -> Ack:
-        """Delete a sensor buffer and its timing information."""
-
-        if id not in self.cluster.buffers:
-            return Ack(
-                id=str(uuid4()),
-                detail=f"Sensor {id} not found",
-                status=Status.FAILED,
-                sender=Component.BUFFER,
-                receiver=Component.CLUSTER,
-            )
-
-        del self.cluster.buffers[id]
-
-        self._arrival_times.pop(id, None)
-        self._next_flush_at.pop(id, None)
-
-        self.cluster.last_update = datetime.now(UTC)
-
-        return Ack(
-            id=str(uuid4()),
-            detail=f"Sensor {id} deleted successfully",
-            status=Status.SUCCESS,
-            sender=Component.BUFFER,
-            receiver=Component.CLUSTER,
-        )
-
-    def get(self, value: str) -> Buffer | None:
-        """Return a sensor buffer by its ID."""
-        return self.get_buffer(value)

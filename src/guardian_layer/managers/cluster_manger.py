@@ -4,6 +4,7 @@ from guardian_layer.managers.buffer_manger import BufferManager
 from guardian_layer.managers.interface.manager_interface import ManagerInterface
 from guardian_layer.utils.schema import (
     Ack,
+    Buffer,
     Cluster,
     Component,
     Sensor,
@@ -15,19 +16,53 @@ class ClusterManager(ManagerInterface):
     """Manager responsible for all sensor clusters."""
 
     def __init__(self) -> None:
-
         # cluster_id -> Cluster
         self._clusters: dict[str, Cluster] = {}
 
         # cluster_id -> BufferManager
         self._buffer_managers: dict[str, BufferManager] = {}
 
+    def validate(self, value: str) -> Ack:
+        """Check whether a cluster exists."""
+
+        if value not in self._clusters:
+            return Ack(
+                id=str(uuid4()),
+                detail=f"Cluster {value} not found",
+                status=Status.FAILED,
+                sender=Component.CLUSTER,
+                receiver=Component.CONSUMER,
+            )
+
+        return Ack(
+            id=str(uuid4()),
+            detail=f"Cluster {value} exists",
+            status=Status.SUCCESS,
+            sender=Component.CLUSTER,
+            receiver=Component.CONSUMER,
+        )
+
+    def create(self, sensor: Sensor) -> Buffer | None:
+        """Create a new sensor buffer in its corresponding cluster."""
+
+        cluster_id = sensor.cluster_id
+
+        if cluster_id not in self._clusters:
+            manager = BufferManager(cluster_id=cluster_id)
+
+            self._buffer_managers[cluster_id] = manager
+            self._clusters[cluster_id] = manager.get_cluster()
+
+        manager = self._buffer_managers[cluster_id]
+
+        return manager.create(sensor)
+
     def add(self, sensor: Sensor) -> Ack:
         """Add a sensor reading to its corresponding cluster."""
 
         cluster_id = sensor.cluster_id
 
-        if cluster_id not in self._clusters:
+        if not self.validate(cluster_id).ok:
             manager = BufferManager(cluster_id=cluster_id)
 
             self._buffer_managers[cluster_id] = manager
@@ -48,14 +83,10 @@ class ClusterManager(ManagerInterface):
     def delete(self, id: str) -> Ack:
         """Delete a cluster and all its buffers."""
 
-        if id not in self._clusters:
-            return Ack(
-                id=str(uuid4()),
-                detail=f"Cluster {id} not found",
-                status=Status.FAILED,
-                sender=Component.CLUSTER,
-                receiver=Component.CONSUMER,
-            )
+        validation = self.validate(id)
+
+        if not validation.ok:
+            return validation
 
         del self._clusters[id]
         self._buffer_managers.pop(id, None)
@@ -68,21 +99,13 @@ class ClusterManager(ManagerInterface):
             receiver=Component.CONSUMER,
         )
 
-    def get(self, value: str) -> Cluster | None:
+    def get(self, value: str) -> Cluster | Ack:
         """Return a cluster by its ID."""
 
-        return self._clusters.get(value)
+        if not self.validate(value).ok:
+            return self.validate(value)
 
-    def get_clusters(self) -> list[Cluster]:
-        """Return all clusters."""
-
-        return list(self._clusters.values())
-
-    def flush_ready_buffers(self) -> None:
-        """Process ready buffers across all clusters."""
-
-        for manager in self._buffer_managers.values():
-            manager.flush_ready_buffers()
+        return self._clusters[value]
 
     def __len__(self) -> int:
         """Return the number of clusters."""

@@ -4,6 +4,8 @@ from enum import StrEnum
 
 from pydantic import BaseModel
 
+from guardian_layer.managers.buffer_manger import BufferManager
+
 
 class Status(StrEnum):
     SUCCESS = "success"
@@ -71,7 +73,9 @@ class Buffer:  # what workers receive
 class Cluster:
     id: str
     sensor_type: str
-    buffers: dict[str, "Buffer"] = field(default_factory=dict)  # keyed by sensor_id
+    buffers: dict[str, BufferManager] = field(
+        default_factory=dict
+    )  # keyed by sensor_id
     last_update: datetime | None = None
 
     @property
