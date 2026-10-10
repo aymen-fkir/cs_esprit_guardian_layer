@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import cast
 from unittest.mock import MagicMock, patch
 
 from guardian_layer.managers.cluster_manger import ClusterManager
@@ -85,7 +86,7 @@ def test_add_creates_cluster(
     assert manager._clusters["temperature"] is fake_cluster
     assert manager._buffer_managers["temperature"] is fake_manager
 
-    fake_manager.add.assert_called_once_with(sensor)
+    cast(MagicMock, fake_manager.add).assert_called_once_with(sensor)
 
     assert isinstance(result, Ack)
     assert result.status == Status.SUCCESS
@@ -119,10 +120,12 @@ def test_add_reuses_existing_cluster(
     )
 
     assert len(manager._clusters) == 1
-    assert fake_manager.add.call_count == 2
+    mock_add = cast(MagicMock, fake_manager.add)
 
-    fake_manager.add.assert_any_call(sensor_1)
-    fake_manager.add.assert_any_call(sensor_2)
+    assert mock_add.call_count == 2
+
+    mock_add.assert_any_call(sensor_1)
+    mock_add.assert_any_call(sensor_2)
 
 
 @patch("guardian_layer.managers.cluster_manger.BufferManager")
@@ -175,8 +178,9 @@ def test_different_cluster_ids_create_different_clusters(
 
     assert manager_cls.call_count == 2
 
-    temperature_manager.add.assert_called_once_with(temperature_sensor)
-    humidity_manager.add.assert_called_once_with(humidity_sensor)
+    cast(MagicMock, temperature_manager.add).assert_called_once_with(temperature_sensor)
+
+    cast(MagicMock, humidity_manager.add).assert_called_once_with(humidity_sensor)
 
 
 @patch("guardian_layer.managers.cluster_manger.BufferManager")
