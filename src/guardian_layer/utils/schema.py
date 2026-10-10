@@ -1,10 +1,14 @@
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
-from guardian_layer.managers.buffer_manger import BufferManager
+if TYPE_CHECKING:
+    from guardian_layer.managers.buffer_manger import BufferManager
 
 
 class Status(StrEnum):
