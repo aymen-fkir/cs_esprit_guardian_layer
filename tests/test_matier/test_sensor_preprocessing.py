@@ -1,7 +1,7 @@
 from datetime import datetime
 
-from guardian_layer.matier.sensor import Metadata, Sensor
-from guardian_layer.matier.SensorPreProcessing import SensorPreProcessing
+from guardian_layer.pipelines.preprocess import SensorPreProcessing
+from guardian_layer.utils.schema import Metadata, Sensor
 
 
 def make_sensor() -> Sensor:

@@ -4,8 +4,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from guardian_layer.matier.ClusterManager import ClusterManager
-from guardian_layer.matier.sensor import Metadata, Sensor
+from guardian_layer.managers.cluster_manger import ClusterManager
+from guardian_layer.utils.schema import Metadata, Sensor
 
 
 @pytest.fixture(autouse=True)
@@ -56,24 +56,7 @@ def test_singleton_does_not_reinitialize_clusters() -> None:
     assert manager_2._clusters["temperature"] is fake_cluster
 
 
-@patch("guardian_layer.matier.ClusterManager.ThreadPoolExecutor")
-def test_constructor_creates_shared_thread_pool(
-    pool_cls: MagicMock,
-) -> None:
-    executor = MagicMock()
-    pool_cls.return_value = executor
-
-    manager = ClusterManager(max_workers=8)
-
-    pool_cls.assert_called_once_with(
-        max_workers=8,
-        thread_name_prefix="sensor-worker",
-    )
-
-    assert manager._executor is executor
-
-
-@patch("guardian_layer.matier.ClusterManager.BufferManager")
+@patch("guardian_layer.managers.cluster_manger.BufferManager")
 def test_add_sensor_creates_cluster(
     manager_cls: MagicMock,
 ) -> None:
@@ -87,7 +70,6 @@ def test_add_sensor_creates_cluster(
 
     manager_cls.assert_called_once_with(
         cluster_id="temperature",
-        executor=manager._executor,
     )
 
     assert manager._clusters["temperature"] is fake_cluster
@@ -95,7 +77,7 @@ def test_add_sensor_creates_cluster(
     fake_cluster.add_sensor.assert_called_once_with(sensor)
 
 
-@patch("guardian_layer.matier.ClusterManager.BufferManager")
+@patch("guardian_layer.managers.cluster_manger.BufferManager")
 def test_add_sensor_reuses_existing_cluster(
     manager_cls: MagicMock,
 ) -> None:
@@ -117,7 +99,9 @@ def test_add_sensor_reuses_existing_cluster(
     manager.add_sensor(sensor_1)
     manager.add_sensor(sensor_2)
 
-    manager_cls.assert_called_once()
+    manager_cls.assert_called_once_with(
+        cluster_id="temperature",
+    )
 
     assert fake_cluster.add_sensor.call_count == 2
 
@@ -125,7 +109,7 @@ def test_add_sensor_reuses_existing_cluster(
     fake_cluster.add_sensor.assert_any_call(sensor_2)
 
 
-@patch("guardian_layer.matier.ClusterManager.BufferManager")
+@patch("guardian_layer.managers.cluster_manger.BufferManager")
 def test_different_cluster_ids_create_different_clusters(
     manager_cls: MagicMock,
 ) -> None:
@@ -195,15 +179,88 @@ def test_flush_ready_buffers_with_no_clusters() -> None:
     manager.flush_ready_buffers()
 
 
-@patch("guardian_layer.matier.ClusterManager.ThreadPoolExecutor")
-def test_shutdown_closes_executor(
-    pool_cls: MagicMock,
-) -> None:
-    executor = MagicMock()
-    pool_cls.return_value = executor
-
+def test_get_existing_cluster() -> None:
     manager = ClusterManager()
 
-    manager.shutdown()
+    fake_manager = MagicMock()
+    fake_cluster = MagicMock()
 
-    executor.shutdown.assert_called_once_with(wait=True)
+    fake_manager.get_cluster.return_value = fake_cluster
+
+    manager._clusters["temperature"] = fake_manager
+
+    result = manager.get("temperature")
+
+    assert result is fake_cluster
+
+    fake_manager.get_cluster.assert_called_once_with()
+
+
+def test_get_nonexistent_cluster() -> None:
+    manager = ClusterManager()
+
+    result = manager.get("unknown")
+
+    assert result is None
+
+
+def test_get_clusters() -> None:
+    manager = ClusterManager()
+
+    cluster_1 = MagicMock()
+    cluster_2 = MagicMock()
+
+    cluster_data_1 = MagicMock()
+    cluster_data_2 = MagicMock()
+
+    cluster_1.get_cluster.return_value = cluster_data_1
+    cluster_2.get_cluster.return_value = cluster_data_2
+
+    manager._clusters = {
+        "temperature": cluster_1,
+        "humidity": cluster_2,
+    }
+
+    result = manager.get_clusters()
+
+    assert result == [cluster_data_1, cluster_data_2]
+
+    cluster_1.get_cluster.assert_called_once_with()
+    cluster_2.get_cluster.assert_called_once_with()
+
+
+def test_get_clusters_when_empty() -> None:
+    manager = ClusterManager()
+
+    assert manager.get_clusters() == []
+
+
+def test_len_returns_number_of_clusters() -> None:
+    manager = ClusterManager()
+
+    manager._clusters = {
+        "temperature": MagicMock(),
+        "humidity": MagicMock(),
+    }
+
+    assert len(manager) == 2
+
+
+def test_len_when_empty() -> None:
+    manager = ClusterManager()
+
+    assert len(manager) == 0
+
+
+def test_add_not_implemented() -> None:
+    manager = ClusterManager()
+
+    with pytest.raises(NotImplementedError):
+        manager.add()
+
+
+def test_delete_not_implemented() -> None:
+    manager = ClusterManager()
+
+    with pytest.raises(NotImplementedError):
+        manager.delete()

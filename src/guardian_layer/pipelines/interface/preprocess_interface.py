@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 
-from ..matier.sensor import Sensor
+from guardian_layer.utils.schema import Sensor
 
 
 class PreProcessing(ABC):

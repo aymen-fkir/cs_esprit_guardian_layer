@@ -1,8 +1,8 @@
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 
-from guardian_layer.matier.sensor import Metadata, Sensor
-from guardian_layer.matier.SensorStaticCheck import SensorStaticCheck
+from guardian_layer.pipelines.static_check import SensorStaticCheck
+from guardian_layer.utils.schema import Metadata, Sensor
 
 
 def make_sensor(

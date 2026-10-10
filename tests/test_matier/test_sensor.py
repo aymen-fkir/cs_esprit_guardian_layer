@@ -3,7 +3,7 @@ from datetime import datetime
 import pytest
 from pydantic import ValidationError
 
-from guardian_layer.matier.sensor import Metadata, Sensor
+from guardian_layer.utils.schema import Metadata, Sensor
 
 
 def test_metadata_creation() -> None:
