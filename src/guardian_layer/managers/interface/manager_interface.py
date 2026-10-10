@@ -2,13 +2,13 @@
 
 from abc import ABC, abstractmethod
 
-from guardian_layer.utils.schema import Ack, Buffer, Cluster
+from guardian_layer.utils.schema import Ack, Buffer, Cluster, Sensor
 
 
 class ManagerInterface(ABC):
     @abstractmethod
-    def add(self) -> Ack: ...
+    def add(self, sensor: Sensor) -> Ack: ...
     @abstractmethod
-    def delete(self) -> Ack: ...
+    def delete(self, id: str) -> Ack: ...
     @abstractmethod
     def get(self, value: str) -> Buffer | Cluster | None: ...

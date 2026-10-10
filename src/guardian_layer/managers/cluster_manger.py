@@ -1,69 +1,90 @@
+from uuid import uuid4
+
 from guardian_layer.managers.buffer_manger import BufferManager
 from guardian_layer.managers.interface.manager_interface import ManagerInterface
-from guardian_layer.utils.schema import Ack, Cluster, Sensor
+from guardian_layer.utils.schema import (
+    Ack,
+    Cluster,
+    Component,
+    Sensor,
+    Status,
+)
 
 
 class ClusterManager(ManagerInterface):
-    """Singleton manager responsible for all sensor clusters."""
-
-    _instance = None
-
-    def __new__(cls, *args, **kwargs):
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-
-        return cls._instance
+    """Manager responsible for all sensor clusters."""
 
     def __init__(self) -> None:
-        if getattr(self, "_initialized", False):
-            return
+
+        # cluster_id -> Cluster
+        self._clusters: dict[str, Cluster] = {}
 
         # cluster_id -> BufferManager
-        self._clusters: dict[str, BufferManager] = {}
+        self._buffer_managers: dict[str, BufferManager] = {}
 
-        self._initialized = True
+    def add(self, sensor: Sensor) -> Ack:
+        """Add a sensor reading to its corresponding cluster."""
 
-    def add_sensor(self, sensor: Sensor) -> None:
-        """Route a sensor reading to its corresponding cluster."""
+        cluster_id = sensor.cluster_id
 
-        cluster = self._clusters.get(sensor.cluster_id)
+        if cluster_id not in self._clusters:
+            manager = BufferManager(cluster_id=cluster_id)
 
-        if cluster is None:
-            cluster = BufferManager(
-                cluster_id=sensor.cluster_id,
+            self._buffer_managers[cluster_id] = manager
+            self._clusters[cluster_id] = manager.get_cluster()
+
+        manager = self._buffer_managers[cluster_id]
+
+        buffer_ack = manager.add(sensor)
+
+        return Ack(
+            id=str(uuid4()),
+            detail=buffer_ack.detail,
+            status=buffer_ack.status,
+            sender=Component.CLUSTER,
+            receiver=Component.CONSUMER,
+        )
+
+    def delete(self, id: str) -> Ack:
+        """Delete a cluster and all its buffers."""
+
+        if id not in self._clusters:
+            return Ack(
+                id=str(uuid4()),
+                detail=f"Cluster {id} not found",
+                status=Status.FAILED,
+                sender=Component.CLUSTER,
+                receiver=Component.CONSUMER,
             )
 
-            self._clusters[sensor.cluster_id] = cluster
+        del self._clusters[id]
+        self._buffer_managers.pop(id, None)
 
-        cluster.add_sensor(sensor)
+        return Ack(
+            id=str(uuid4()),
+            detail=f"Cluster {id} deleted successfully",
+            status=Status.SUCCESS,
+            sender=Component.CLUSTER,
+            receiver=Component.CONSUMER,
+        )
+
+    def get(self, value: str) -> Cluster | None:
+        """Return a cluster by its ID."""
+
+        return self._clusters.get(value)
+
+    def get_clusters(self) -> list[Cluster]:
+        """Return all clusters."""
+
+        return list(self._clusters.values())
 
     def flush_ready_buffers(self) -> None:
         """Process ready buffers across all clusters."""
 
-        for cluster in self._clusters.values():
-            cluster.flush_ready_buffers()
-
-    def get(self, value: str) -> Cluster | None:
-        """Return the cluster dataclass corresponding to its ID."""
-
-        manager = self._clusters.get(value)
-
-        if manager is None:
-            return None
-
-        return manager.get_cluster()
-
-    def get_clusters(self) -> list[Cluster]:
-        """Return all cluster dataclasses."""
-
-        return [manager.get_cluster() for manager in self._clusters.values()]
+        for manager in self._buffer_managers.values():
+            manager.flush_ready_buffers()
 
     def __len__(self) -> int:
         """Return the number of clusters."""
+
         return len(self._clusters)
-
-    def add(self) -> Ack:
-        raise NotImplementedError("Define the add() arguments and Ack schema.")
-
-    def delete(self) -> Ack:
-        raise NotImplementedError("Define the delete() arguments and Ack schema.")
