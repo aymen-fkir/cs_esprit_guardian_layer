@@ -62,3 +62,9 @@ def test_loaded_keys_match_preprocess_feature_keys(tmp_path):
     BaselineModel.fit(features, labels, method="haar").save(tmp_path)
     loaded = BaselineModel.load(tmp_path)
     assert loaded.keys == PreProcess().feature_keys("haar")
+
+
+def test_fit_rejects_an_empty_method_instead_of_using_the_default():
+    features, labels = make_data(50)
+    with pytest.raises(KeyError):
+        BaselineModel.fit(features, labels, method="")

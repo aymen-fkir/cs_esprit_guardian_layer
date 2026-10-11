@@ -29,7 +29,8 @@ class PreProcess:
         self, method: str | None = None, settings: PreprocessSettings | None = None
     ) -> None:
         self.settings = settings or get_settings().preprocess
-        method = method or self.settings.default_method
+        if method is None:
+            method = self.settings.default_method
         if method not in self.settings.method_keys:
             raise ValueError(f"unknown decoupling method: {method}")
         self.method = method
@@ -37,10 +38,12 @@ class PreProcess:
     def feature_keys(self, method: str | None = None) -> tuple[str, ...]:
         """Every feature key of one sensor-window, in a fixed order."""
         cfg = self.settings
+        if method is None:
+            method = cfg.default_method
         return (
             *cfg.value_keys,
             *cfg.counter_keys,
-            *cfg.method_keys[method or cfg.default_method],
+            *cfg.method_keys[method],
             *cfg.spatial_keys,
         )
 

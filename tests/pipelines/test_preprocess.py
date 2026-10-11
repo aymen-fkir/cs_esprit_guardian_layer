@@ -282,6 +282,13 @@ def test_unknown_method_is_rejected():
         PreProcess("magic")
 
 
+def test_empty_method_is_rejected_not_replaced_by_the_default():
+    with pytest.raises(ValueError):
+        PreProcess("")
+    with pytest.raises(KeyError):
+        PreProcess().feature_keys("")
+
+
 def test_duplicates_are_counted_not_double_used():
     first = make_reading(second=0, value=10.0)
     window = [first, make_reading(second=1, value=20.0), first.model_copy()]

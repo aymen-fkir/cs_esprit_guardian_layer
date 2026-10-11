@@ -36,7 +36,8 @@ class BaselineModel:
     ) -> "BaselineModel":
         """Train on rows whose columns are feature_keys(method)."""
         settings = get_settings()
-        method = method or settings.preprocess.default_method
+        if method is None:
+            method = settings.preprocess.default_method
         if threshold is None:
             threshold = settings.inference.default_threshold
         if features.shape[1] != len(PreProcess().feature_keys(method)):
