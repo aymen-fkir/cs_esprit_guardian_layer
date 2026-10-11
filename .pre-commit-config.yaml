@@ -6,6 +6,11 @@ repos:
         entry: uv run ruff format --check .
         language: system
         pass_filenames: false
+      - id: ruff-lint
+        name: Check Ruff lint
+        entry: uv run ruff check .
+        language: system
+        pass_filenames: false
 
       - id: tests
         name: Run tests

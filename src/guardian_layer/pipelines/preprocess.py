@@ -9,7 +9,7 @@ import math
 import warnings
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -274,7 +274,7 @@ class PreProcess:
         times: Array, values: Array, has_range: bool
     ) -> dict[str, float]:
         """Level, spread, change and flatline features of one normalized series."""
-        features = dict.fromkeys(VALUE_KEYS, 0.0)
+        features = cast(dict[str, float], dict.fromkeys(VALUE_KEYS, 0.0))
         features["sample_count"] = float(len(values))
         features["has_range"] = float(has_range)
         if len(values) == 0:

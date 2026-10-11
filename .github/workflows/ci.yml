@@ -12,5 +12,5 @@ jobs:
       - run: uv python install
       - run: uv sync --dev
       - run: uv run ruff check .
-      - run: uv run mypy .
+      - run: uv run basedpyright src/
       - run: uv run pytest tests -v
