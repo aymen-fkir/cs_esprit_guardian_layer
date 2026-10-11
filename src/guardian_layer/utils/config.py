@@ -18,9 +18,8 @@ from pydantic_settings import (
     YamlConfigSettingsSource,
 )
 
-# shortcut: repo-root path from __file__, works for the editable install; upgrade if
-# the package is ever installed elsewhere
-DEFAULT_CONFIG = Path(__file__).resolve().parents[3] / "config" / "settings.yaml"
+from guardian_layer.utils.helpers import find_project_root
+
 # the keys PreProcess actually writes; the YAML lists must equal these exactly (order
 # too), or the model's feature columns would change silently
 EXPECTED_KEYS: dict[str, Any] = {
@@ -116,10 +115,16 @@ class Settings(BaseSettings):
     ) -> tuple[PydanticBaseSettingsSource, ...]:
         # YAML only: init arguments, env vars and dotenv are left out on purpose
         override = os.environ.get("GUARDIAN_CONFIG")
-        path = Path(override) if override else DEFAULT_CONFIG
-        # the YAML source skips a missing file; an explicitly named one is a mistake
-        if override and not path.is_file():
-            raise FileNotFoundError(f"GUARDIAN_CONFIG file not found: {path}")
+        if override:
+            path = Path(override)
+            # the YAML source skips a missing file; an explicitly named one is a mistake
+            if not path.is_file():
+                raise FileNotFoundError(f"GUARDIAN_CONFIG file not found: {path}")
+        else:
+            root = find_project_root()
+            if root is None:  # no repository around (installed package): use defaults
+                return ()
+            path = root / "config" / "settings.yaml"
         return (YamlConfigSettingsSource(settings_cls, yaml_file=path),)
 
 

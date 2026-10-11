@@ -85,3 +85,10 @@ def test_a_misspelled_nested_key_raises(tmp_path, monkeypatch):
         Settings()
     with pytest.raises(ValidationError, match="threshold"):
         InferenceSettings(threshold=0.1)  # type: ignore[call-arg]
+
+
+def test_without_a_project_root_the_defaults_apply(monkeypatch):
+    monkeypatch.setattr("guardian_layer.utils.config.find_project_root", lambda: None)
+    settings = Settings()
+    assert settings.preprocess == PreprocessSettings()
+    assert settings.inference == InferenceSettings()
