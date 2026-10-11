@@ -44,7 +44,16 @@ preprocess:
   neighbors: 5  # k nearest, from the report's k-NN (k = 5)
   earth_radius_km: 6371.0
 
+static_check:
+  # silence before the window end that counts as down (half the 20 s window)
+  down_after_seconds: 10.0
+  # distance from the neighbours' mean in range-scaled units (0.2 = 20 % of the range)
+  spoof_delta: 0.2
+  min_neighbors: 3  # fewer neighbours than this skip the spoof check
+
 inference:
   model_file: model.json  # XGBoost's own format: no pickle, safe to load
   meta_file: meta.json
   default_threshold: 0.5  # same as the research (research/general_model/results.md)
+  # anomaly classes the model names, in order; class index 0 is always "normal"
+  classes: [sensor_malfunction, not_sensor_data]

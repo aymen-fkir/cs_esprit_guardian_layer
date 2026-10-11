@@ -19,6 +19,7 @@ from pydantic_settings import (
 )
 
 from guardian_layer.utils.helpers import find_project_root
+from guardian_layer.utils.schema import Anomalies
 
 # the keys PreProcess actually writes; the YAML lists must equal these exactly (order
 # too), or the model's feature columns would change silently
@@ -92,18 +93,40 @@ class PreprocessSettings(BaseModel):
         return self
 
 
+class StaticCheckSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # silence before the window end that counts as down (half the 20 s window)
+    down_after_seconds: float = 10.0
+    # distance from the neighbours' mean in range-scaled units (0.2 = 20 % of the range)
+    spoof_delta: float = 0.2
+    min_neighbors: int = 3  # fewer neighbours than this skip the spoof check
+
+
 class InferenceSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     model_file: str = "model.json"  # XGBoost's own format: no pickle, safe to load
     meta_file: str = "meta.json"
     default_threshold: float = 0.5  # same as the research (research/general_model)
+    # anomaly classes the model names, in order; class index 0 is always "normal"
+    classes: tuple[Anomalies, ...] = (
+        Anomalies.SENSOR_MALFUNCTION,
+        Anomalies.NOT_SENSOR_DATA,
+    )
+
+    @model_validator(mode="after")
+    def check_classes(self) -> Self:
+        if not self.classes or len(set(self.classes)) != len(self.classes):
+            raise ValueError("classes must list at least one label, each once")
+        return self
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(extra="forbid")
 
     preprocess: PreprocessSettings = PreprocessSettings()
+    static_check: StaticCheckSettings = StaticCheckSettings()
     inference: InferenceSettings = InferenceSettings()
 
     @classmethod
