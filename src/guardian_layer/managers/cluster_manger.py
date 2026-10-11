@@ -38,9 +38,7 @@ class ClusterManager(ManagerInterface):
             return None
 
         sensor_type = (
-            sensor.metadata.type
-            if sensor.metadata is not None
-            else sensor.cluster_id
+            sensor.metadata.type if sensor.metadata is not None else sensor.cluster_id
         )
         cluster = Cluster(id=sensor.cluster_id, sensor_type=sensor_type)
         cluster.buffers[sensor.sensor_id] = BufferManager()
