@@ -1,7 +1,7 @@
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 
-from guardian_layer.matier.decrypte_data import decrypt_data, load_private_key
+from guardian_layer.utils.helpers import decrypt_data, load_private_key
 
 
 def test_load_private_key(tmp_path) -> None:

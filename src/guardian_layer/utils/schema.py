@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -75,7 +77,7 @@ class Buffer:  # what workers receive
 class Cluster:
     id: str
     sensor_type: str
-    buffers: dict[str, "BufferManager"] = field(
+    buffers: dict[str, BufferManager] = field(
         default_factory=dict
     )  # keyed by sensor_id
     last_update: datetime | None = None
