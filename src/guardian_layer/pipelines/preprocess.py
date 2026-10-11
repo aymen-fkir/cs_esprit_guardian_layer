@@ -6,7 +6,7 @@ Which decoupling method to keep was decided by the research notebook.
 """
 
 import math
-from datetime import UTC, datetime
+from datetime import UTC
 from typing import Any, cast
 
 import numpy as np
@@ -14,14 +14,14 @@ import numpy.typing as npt
 
 from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.utils.config import PreprocessSettings, get_settings
-from guardian_layer.utils.schema import SensorSummary
+from guardian_layer.utils.schema import Sensor, SensorSummary
 
 Array = npt.NDArray[np.float64]
-Message = dict[str, Any]
+Reading = Sensor
 
 
 class PreProcess:
-    """Turn one 20 s window of messages into features per sensor.
+    """Turn one 20 s window of readings into features per sensor.
 
     Will implement the Dev team's pre_processing interface once it is merged.
     """
@@ -47,24 +47,21 @@ class PreProcess:
             *cfg.spatial_keys,
         )
 
-    def process(self, window: list[Message]) -> dict[str, dict[str, float]]:
+    def process(self, window: list[Reading]) -> dict[str, dict[str, float]]:
         """Map each sensor_id in the window to its features (keys: feature_keys)."""
-        # precondition guard, not payload validation (that is upstream): one NaN or
-        # inf would spread through the means and spatial deltas of the whole cluster
-        finite = [m for m in window if math.isfinite(float(m["value"]))]
-        unique, counters = self.deduplicate(finite)
-        by_sensor: dict[str, list[Message]] = {}
-        by_cluster: dict[str, list[Message]] = {}
-        for message in unique:
-            by_sensor.setdefault(message["sensor_id"], []).append(message)
-            by_cluster.setdefault(self.cluster_key(message), []).append(message)
+        unique, counters = self.deduplicate(self.finite(window))
+        by_sensor: dict[str, list[Reading]] = {}
+        by_cluster: dict[str, list[Reading]] = {}
+        for reading in unique:
+            by_sensor.setdefault(reading.sensor_id, []).append(reading)
+            by_cluster.setdefault(self.cluster_key(reading), []).append(reading)
 
         features: dict[str, dict[str, float]] = {}
         summaries = []
-        for sensor_id, messages in by_sensor.items():
-            cluster = self.cluster_key(messages[0])
-            value_range = self.find_range(messages, by_cluster[cluster])
-            times, raw = self.sensor_series(messages)
+        for sensor_id, readings in by_sensor.items():
+            cluster = self.cluster_key(readings[0])
+            value_range = self.find_range(readings, by_cluster[cluster])
+            times, raw = self.sensor_series(readings)
             values = self.normalize(raw, value_range)
             features[sensor_id] = {
                 **self.value_features(times, values, value_range is not None),
@@ -73,7 +70,7 @@ class PreProcess:
                     self.method, self.resample(times, values)
                 ),
             }
-            lat, lon = self.location(messages)
+            lat, lon = self.location(readings)
             summaries.append(
                 SensorSummary(
                     sensor_id,
@@ -88,75 +85,73 @@ class PreProcess:
             features[sensor_id].update(spatial)
         return features
 
-    # --- messages: read fields from telemetry messages (plain dicts) ----------
-    # All of ``metadata`` is optional and may be missing entirely, so every metadata
-    # read goes through ``metadata_field``.
+    # --- readings: fields of the Sensor readings a Buffer holds ---------------
+    # ``metadata`` is optional and may be None, so every metadata read guards it.
 
-    def metadata_field(self, message: Message, key: str) -> Any:
-        """Value of ``metadata[key]``, or None when metadata or the key is missing."""
-        metadata = message.get("metadata") or {}
-        return metadata.get(key)
+    def finite(self, window: list[Reading]) -> list[Reading]:
+        """The window without NaN or inf values (pydantic accepts both as floats)."""
+        # precondition guard, not payload validation (that is upstream): one NaN or
+        # inf would spread through the means and spatial deltas of the whole cluster
+        return [reading for reading in window if math.isfinite(reading.value)]
 
-    def cluster_key(self, message: Message) -> str:
-        """Group of the sensor: cluster_id, else metadata.type, else its own id."""
-        cluster = message.get("cluster_id") or self.metadata_field(message, "type")
-        return str(cluster or message["sensor_id"])
+    def cluster_key(self, reading: Reading) -> str:
+        """Group of the sensor: its cluster_id."""
+        return reading.cluster_id
 
-    def timestamp_seconds(self, message: Message) -> float:
-        """ISO 8601 timestamp as seconds since the epoch; no offset means UTC."""
-        parsed = datetime.fromisoformat(message["timestamp"])
-        if parsed.tzinfo is None:  # else Python reads it as the machine's local time
-            parsed = parsed.replace(tzinfo=UTC)
-        return parsed.timestamp()
+    def timestamp_seconds(self, reading: Reading) -> float:
+        """Timestamp as seconds since the epoch; no offset means UTC."""
+        timestamp = reading.timestamp
+        if timestamp.tzinfo is None:  # else Python reads it as the machine's local time
+            timestamp = timestamp.replace(tzinfo=UTC)
+        return timestamp.timestamp()
 
     # --- deduplication --------------------------------------------------------
-    # Drop repeated messages within one window and count packet-level problems.
-    # Stateless on purpose: consecutive 20 s windows overlap, so a message
+    # Drop repeated readings within one window and count packet-level problems.
+    # Stateless on purpose: consecutive 20 s windows overlap, so a reading
     # legitimately appears in two windows and must not be dropped the second time.
 
-    def dedup_key(self, message: Message) -> tuple[Any, ...]:
-        """(sensor_id, packet_order), or the exact content without a packet_order."""
-        order = self.metadata_field(message, "packet_order")
-        if order is not None:
-            return (message["sensor_id"], order)
-        return (message["sensor_id"], message["timestamp"], message["value"])
+    def dedup_key(self, reading: Reading) -> tuple[Any, ...]:
+        """(sensor_id, packet_order), or the exact content without metadata."""
+        if reading.metadata is not None:
+            return (reading.sensor_id, reading.metadata.packet_order)
+        return (reading.sensor_id, reading.timestamp, reading.value)
 
     def deduplicate(
         self,
-        window: list[Message],
-    ) -> tuple[list[Message], dict[str, dict[str, float]]]:
+        window: list[Reading],
+    ) -> tuple[list[Reading], dict[str, dict[str, float]]]:
         """Return the window without repeats, plus packet counters per sensor.
 
         ``window`` must be in arrival order; the first arrival of each key is kept.
         """
         seen: set[tuple[Any, ...]] = set()
-        unique: list[Message] = []
+        unique: list[Reading] = []
         counters: dict[str, dict[str, float]] = {}
         highest: dict[str, int] = {}  # highest packet_order seen so far, per sensor
         received: dict[str, set[int]] = {}  # in-sequence packet_orders, for gaps
 
-        for message in window:
-            sensor_id = message["sensor_id"]
+        for reading in window:
+            sensor_id = reading.sensor_id
             counts = counters.setdefault(
                 sensor_id, dict.fromkeys(self.settings.counter_keys, 0.0)
             )
-            key = self.dedup_key(message)
+            key = self.dedup_key(reading)
             if key in seen:
                 counts["duplicate_count"] += 1
                 continue
             seen.add(key)
 
-            order = self.metadata_field(message, "packet_order")
-            if order is None:
-                unique.append(message)
+            if reading.metadata is None:
+                unique.append(reading)
                 continue
+            order = reading.metadata.packet_order
             behind = highest.get(sensor_id, order) - order
             if behind > self.settings.out_of_order_tolerance:
                 # counted only: its stale value and old timestamp would corrupt the
                 # series, and its packet_order would fake a huge gap
                 counts["replay_count"] += 1
                 continue
-            unique.append(message)
+            unique.append(reading)
             if behind > 0:
                 counts["out_of_order_count"] += 1
             highest[sensor_id] = max(highest.get(sensor_id, order), order)
@@ -173,24 +168,25 @@ class PreProcess:
 
     # --- value features: one sensor's readings as a normalized series ---------
 
-    def sensor_series(self, messages: list[Message]) -> tuple[Array, Array]:
+    def sensor_series(self, readings: list[Reading]) -> tuple[Array, Array]:
         """Timestamps (seconds) and raw values of one sensor, sorted by time."""
-        pairs = sorted((self.timestamp_seconds(m), float(m["value"])) for m in messages)
+        pairs = sorted((self.timestamp_seconds(r), r.value) for r in readings)
         times = np.array([time for time, _ in pairs], dtype=np.float64)
         values = np.array([value for _, value in pairs], dtype=np.float64)
         return times, values
 
     def find_range(
-        self, messages: list[Message], cluster_messages: list[Message]
+        self, readings: list[Reading], cluster_readings: list[Reading]
     ) -> tuple[float, float] | None:
         """The sensor's own range, else its cluster's in this window, else None."""
         # if cluster peers report different ranges, the first found (arrival order)
         # wins; open question with the lead
-        for message in (*messages, *cluster_messages):
-            low = self.metadata_field(message, "lower_range")
-            high = self.metadata_field(message, "upper_range")
+        for reading in (*readings, *cluster_readings):
+            if reading.metadata is None:
+                continue
+            low, high = reading.metadata.lower_range, reading.metadata.upper_range
             if low is not None and high is not None and high > low:
-                return float(low), float(high)
+                return low, high
         return None
 
     def normalize(
@@ -240,13 +236,14 @@ class PreProcess:
 
     # --- spatial deltas: distance to the same-cluster neighbours --------------
 
-    def location(self, messages: list[Message]) -> tuple[float | None, float | None]:
-        """First lat/lon pair found in the sensor's messages."""
-        for message in messages:
-            lat = self.metadata_field(message, "lat")
-            lon = self.metadata_field(message, "lon")
+    def location(self, readings: list[Reading]) -> tuple[float | None, float | None]:
+        """First lat/lon pair found in the sensor's readings."""
+        for reading in readings:
+            if reading.metadata is None:
+                continue
+            lat, lon = reading.metadata.lat, reading.metadata.lon
             if lat is not None and lon is not None:
-                return float(lat), float(lon)
+                return lat, lon
         return None, None
 
     def haversine_km(self, lat1: float, lon1: float, lat2: float, lon2: float) -> float:

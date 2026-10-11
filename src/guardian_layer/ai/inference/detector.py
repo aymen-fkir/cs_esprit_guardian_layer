@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from guardian_layer.ai.inference.model import BaselineModel
-from guardian_layer.pipelines.preprocess import Message, PreProcess
+from guardian_layer.pipelines.preprocess import PreProcess, Reading
 
 
 @dataclass(frozen=True)
@@ -46,6 +46,6 @@ class AnomalyDetector:
             for sensor_id, score in zip(sensor_ids, scores, strict=True)
         }
 
-    def predict_window(self, window: list[Message]) -> dict[str, Verdict]:
-        """Preprocess one 20 s window of raw messages, then score each sensor."""
+    def predict_window(self, window: list[Reading]) -> dict[str, Verdict]:
+        """Preprocess one 20 s window of Sensor readings, then score each sensor."""
         return self.predict_features(self.preprocessor.process(window))

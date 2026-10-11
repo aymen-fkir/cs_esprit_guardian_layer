@@ -6,6 +6,7 @@ import pytest
 
 from guardian_layer.ai.inference import AnomalyDetector, BaselineModel, Verdict
 from guardian_layer.pipelines.preprocess import PreProcess
+from guardian_layer.utils.schema import Sensor
 
 # mocks/ isn't an installed package; put the repo root on sys.path to import it
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
@@ -42,8 +43,9 @@ def test_predict_features_empty_window(model):
 
 def test_predict_window_returns_one_verdict_per_sensor(model):
     telemetry, _ = generate(seed=1, sensors=8, duration=20)
-    verdicts = AnomalyDetector(model).predict_window(telemetry)
-    assert set(verdicts) == {m["sensor_id"] for m in telemetry}
+    readings = [Sensor.model_validate(message) for message in telemetry]
+    verdicts = AnomalyDetector(model).predict_window(readings)
+    assert set(verdicts) == {reading.sensor_id for reading in readings}
     assert all(0.0 <= v.score <= 1.0 for v in verdicts.values())
 
 

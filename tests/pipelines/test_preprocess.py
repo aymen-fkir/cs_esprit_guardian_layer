@@ -6,10 +6,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from message_factory import make_message
+from message_factory import make_message_dict, make_reading
 
-from guardian_layer.pipelines.preprocess import PreProcess, SensorSummary
+from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.config import get_settings
+from guardian_layer.utils.schema import Sensor, SensorSummary
 
 # mocks/ isn't an installed package; put the repo root on sys.path to import it
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -19,10 +20,10 @@ from mocks.telemetry_generator import generate  # noqa: E402
 CONFIG = get_settings().preprocess
 
 
-def orders(*packet_orders: int) -> list[dict]:
-    """One sensor's messages arriving with these packet_orders, in this order."""
+def orders(*packet_orders: int) -> list[Sensor]:
+    """One sensor's readings arriving with these packet_orders, in this order."""
     return [
-        make_message(second=i, packet_order=order)
+        make_reading(second=i, packet_order=order)
         for i, order in enumerate(packet_orders)
     ]
 
@@ -35,9 +36,9 @@ def summary(sensor_id, mean=0.5, last=0.5, lat=36.79, lon=10.18, cluster="water"
 
 
 def test_duplicate_is_dropped_and_counted():
-    first = make_message(second=0)
+    first = make_reading(second=0)
     unique, counters = PreProcess().deduplicate(
-        [first, make_message(second=1), dict(first)]
+        [first, make_reading(second=1), first.model_copy()]
     )
     assert len(unique) == 2
     assert unique[0] is first
@@ -45,9 +46,9 @@ def test_duplicate_is_dropped_and_counted():
 
 
 def test_messages_without_metadata_dedup_on_exact_content():
-    repeat = make_message(second=0, with_metadata=False)
-    changed = make_message(second=0, value=99.0, with_metadata=False)
-    unique, counters = PreProcess().deduplicate([repeat, dict(repeat), changed])
+    repeat = make_reading(second=0, with_metadata=False)
+    changed = make_reading(second=0, value=99.0, with_metadata=False)
+    unique, counters = PreProcess().deduplicate([repeat, repeat.model_copy(), changed])
     assert unique == [repeat, changed]
     assert counters["water_level-01"] == {
         "duplicate_count": 1.0,
@@ -79,7 +80,7 @@ def test_largest_missing_run_is_the_packet_gap():
 
 
 def test_every_sensor_gets_every_counter():
-    window = [make_message("a"), make_message("b", with_metadata=False)]
+    window = [make_reading("a"), make_reading("b", with_metadata=False)]
     _, counters = PreProcess().deduplicate(window)
     assert set(counters) == {"a", "b"}
     for counts in counters.values():
@@ -90,21 +91,21 @@ def test_every_sensor_gets_every_counter():
 
 
 def test_series_is_sorted_by_time():
-    late, early = make_message(second=5, value=2.0), make_message(second=1, value=1.0)
+    late, early = make_reading(second=5, value=2.0), make_reading(second=1, value=1.0)
     times, values = PreProcess().sensor_series([late, early])
     assert times[1] - times[0] == 4
     assert values.tolist() == [1.0, 2.0]
 
 
 def test_own_range_wins():
-    own = make_message(lower_range=0.0, upper_range=10.0)
-    peer = make_message("water_level-02", lower_range=0.0, upper_range=500.0)
+    own = make_reading(lower_range=0.0, upper_range=10.0)
+    peer = make_reading("water_level-02", lower_range=0.0, upper_range=500.0)
     assert PreProcess().find_range([own], [own, peer]) == (0.0, 10.0)
 
 
 def test_range_falls_back_to_the_cluster_then_to_none():
-    no_range = make_message(lower_range=None, upper_range=None)
-    peer = make_message("water_level-02", lower_range=0.0, upper_range=500.0)
+    no_range = make_reading(lower_range=None, upper_range=None)
+    peer = make_reading("water_level-02", lower_range=0.0, upper_range=500.0)
     assert PreProcess().find_range([no_range], [no_range, peer]) == (0.0, 500.0)
     assert PreProcess().find_range([no_range], [no_range]) is None
 
@@ -166,24 +167,30 @@ def test_constant_values_without_range_normalize_to_zero_despite_rounding():
             assert PreProcess().normalize(constant, None).tolist() == [0.0] * count
 
 
-# --- messages -----------------------------------------------------------------
+# --- readings -----------------------------------------------------------------
 
 
 def test_naive_timestamp_is_read_as_utc():
     expected = datetime(2026, 10, 2, tzinfo=UTC).timestamp()
-    naive = {"timestamp": "2026-10-02T00:00:00"}
-    zulu = {"timestamp": "2026-10-02T00:00:00Z"}
+    zulu = make_reading()
+    naive = zulu.model_copy(update={"timestamp": datetime(2026, 10, 2)})
+    assert naive.timestamp.tzinfo is None
     assert PreProcess().timestamp_seconds(naive) == expected
     assert PreProcess().timestamp_seconds(zulu) == expected
+
+
+def test_cluster_is_the_cluster_id():
+    reading = make_reading(cluster_id="water_level", with_metadata=False)
+    assert PreProcess().cluster_key(reading) == "water_level"
 
 
 # --- spatial ------------------------------------------------------------------
 
 
 def test_location_skips_messages_without_coordinates():
-    messages = [make_message(lat=None, lon=None), make_message(lat=1.0, lon=2.0)]
+    messages = [make_reading(lat=None, lon=None), make_reading(lat=1.0, lon=2.0)]
     assert PreProcess().location(messages) == (1.0, 2.0)
-    assert PreProcess().location([make_message(with_metadata=False)]) == (None, None)
+    assert PreProcess().location([make_reading(with_metadata=False)]) == (None, None)
 
 
 def test_neighbors_are_the_five_nearest_in_the_cluster():
@@ -219,8 +226,9 @@ def test_lonely_sensor_gets_zeros():
 
 def test_every_sensor_of_a_generated_window_gets_every_feature():
     telemetry, _ = generate(seed=1, sensors=8, duration=20)
-    features = PreProcess().process(telemetry)
-    assert set(features) == {message["sensor_id"] for message in telemetry}
+    readings = [Sensor.model_validate(message) for message in telemetry]
+    features = PreProcess().process(readings)
+    assert set(features) == {reading.sensor_id for reading in readings}
     for sensor_features in features.values():
         assert tuple(sensor_features) == PreProcess().feature_keys(
             CONFIG.default_method
@@ -230,7 +238,7 @@ def test_every_sensor_of_a_generated_window_gets_every_feature():
 
 @pytest.mark.parametrize("method", ["none", "fft", "haar"])
 def test_method_selects_the_decoupling_keys(method):
-    window = [make_message(second=s, value=10.0 + s) for s in range(8)]
+    window = [make_reading(second=s, value=10.0 + s) for s in range(8)]
     features = PreProcess(method).process(window)
     assert tuple(features["water_level-01"]) == PreProcess().feature_keys(method)
 
@@ -241,8 +249,8 @@ def test_unknown_method_is_rejected():
 
 
 def test_duplicates_are_counted_not_double_used():
-    first = make_message(second=0, value=10.0)
-    window = [first, make_message(second=1, value=20.0), dict(first)]
+    first = make_reading(second=0, value=10.0)
+    window = [first, make_reading(second=1, value=20.0), first.model_copy()]
     features = PreProcess().process(window)["water_level-01"]
     assert features["duplicate_count"] == 1
     assert features["sample_count"] == 2
@@ -250,7 +258,7 @@ def test_duplicates_are_counted_not_double_used():
 
 def test_message_without_metadata_still_gets_features():
     window = [
-        make_message("bare", value=v, second=s, with_metadata=False)
+        make_reading("bare", value=v, second=s, with_metadata=False)
         for s, v in enumerate([1.0, 2.0, 3.0, 4.0])
     ]
     features = PreProcess().process(window)["bare"]
@@ -265,7 +273,7 @@ def test_spoofed_sensor_has_the_largest_spatial_delta():
         value = 80.0 if i == 0 else 50.0
         for second in range(5):
             window.append(
-                make_message(
+                make_reading(
                     f"water_level-0{i}",
                     value=value,
                     second=second,
@@ -278,9 +286,13 @@ def test_spoofed_sensor_has_the_largest_spatial_delta():
 
 
 def test_year_old_message_without_metadata_gives_finite_features_in_bounded_memory():
-    window = [make_message(second=s, value=10.0 + s) for s in range(8)]
-    old = make_message(value=99.0, with_metadata=False)
-    old["timestamp"] = "2025-10-02T00:00:00Z"
+    window = [make_reading(second=s, value=10.0 + s) for s in range(8)]
+    old = Sensor.model_validate(
+        {
+            **make_message_dict(value=99.0, with_metadata=False),
+            "timestamp": "2025-10-02T00:00:00Z",
+        }
+    )
     window.insert(4, old)
     tracemalloc.start()
     features = PreProcess().process(window)["water_level-01"]
@@ -294,11 +306,11 @@ def test_year_old_message_without_metadata_gives_finite_features_in_bounded_memo
 
 def test_nan_reading_leaves_every_feature_of_every_sensor_finite():
     window = [
-        make_message(sensor_id, value=10.0 + s, second=s)
+        make_reading(sensor_id, value=10.0 + s, second=s)
         for sensor_id in ("water_level-01", "water_level-02")
         for s in range(6)
     ]
-    window[2]["value"] = float("nan")
+    window[2] = window[2].model_copy(update={"value": float("nan")})
     features = PreProcess().process(window)
     assert set(features) == {"water_level-01", "water_level-02"}
     for sensor_features in features.values():
@@ -309,22 +321,22 @@ def test_empty_window_gives_no_features():
     assert PreProcess().process([]) == {}
 
 
-def test_non_finite_value_is_dropped():
-    window = [make_message(second=s, value=10.0 + s) for s in range(6)]
-    window.append(make_message(second=7, value=float("nan")))
-    features = PreProcess().process(window)
+def test_nan_reading_is_dropped_before_the_means():
+    readings = [make_reading(second=s, value=10.0 + s) for s in range(3)]
+    # pydantic accepts NaN and inf as floats, so they reach PreProcess
+    bad = [make_reading(second=3, value=float("nan")), make_reading(second=4)]
+    bad[1].value = float("inf")
+    assert PreProcess().finite([*readings, *bad]) == readings
+    features = PreProcess().process([*readings, *bad])
     assert list(features) == ["water_level-01"]
-    assert features["water_level-01"]["sample_count"] == 6
+    assert features["water_level-01"]["sample_count"] == 3
+    assert features["water_level-01"]["mean"] == pytest.approx(0.11)  # 10-12 of 100
     assert all(math.isfinite(value) for value in features["water_level-01"].values())
 
 
-def test_message_without_cluster_or_metadata_gets_every_feature():
+def test_reading_without_metadata_gets_every_feature_key():
     window = [
-        {
-            "sensor_id": "s1",
-            "timestamp": f"2026-10-02T00:00:0{s}",
-            "value": 1.0 + s,
-        }
+        make_reading("s1", value=1.0 + s, second=s, with_metadata=False)
         for s in range(6)
     ]
     features = PreProcess().process(window)
