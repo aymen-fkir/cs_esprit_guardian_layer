@@ -1,10 +1,12 @@
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
-from guardian_layer.managers.buffer_manger import BufferManager
+if TYPE_CHECKING:
+    from guardian_layer.managers.buffer_manger import BufferManager
 
 
 class Status(StrEnum):
@@ -73,7 +75,7 @@ class Buffer:  # what workers receive
 class Cluster:
     id: str
     sensor_type: str
-    buffers: dict[str, BufferManager] = field(
+    buffers: dict[str, "BufferManager"] = field(
         default_factory=dict
     )  # keyed by sensor_id
     last_update: datetime | None = None
@@ -81,3 +83,15 @@ class Cluster:
     @property
     def length(self) -> int:
         return len(self.buffers)
+
+
+@dataclass(frozen=True)
+class SensorSummary:
+    """What the spatial step needs from one sensor's normalized window."""
+
+    sensor_id: str
+    cluster: str
+    lat: float | None
+    lon: float | None
+    mean: float
+    last: float

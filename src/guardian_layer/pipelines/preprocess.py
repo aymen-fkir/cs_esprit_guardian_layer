@@ -7,13 +7,14 @@ Which decoupling method to keep was decided by the research notebook.
 
 import math
 import warnings
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
 
 import numpy as np
 import numpy.typing as npt
 import pywt  # type: ignore[import-untyped]
+
+from guardian_layer.utils.schema import SensorSummary
 
 Array = npt.NDArray[np.float64]
 Message = dict[str, Any]
@@ -66,18 +67,6 @@ MAX_SPAN_SECONDS = 20
 SPATIAL_KEYS = ("spatial_delta_mean", "spatial_delta_last", "neighbor_count")
 NEIGHBORS = 5  # k nearest, from the report's k-NN (k = 5)
 EARTH_RADIUS_KM = 6371.0
-
-
-@dataclass(frozen=True)
-class SensorSummary:
-    """What the spatial step needs from one sensor's normalized window."""
-
-    sensor_id: str
-    cluster: str
-    lat: float | None
-    lon: float | None
-    mean: float
-    last: float
 
 
 class PreProcess:
