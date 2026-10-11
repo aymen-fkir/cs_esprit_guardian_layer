@@ -6,14 +6,16 @@ from guardian_layer.pipelines.preprocess import PreProcess
 
 KEYS = PreProcess().feature_keys("none")
 VARIANCE = KEYS.index("variance")
+FLATLINE = KEYS.index("flatline_ratio")
 
 
 @pytest.fixture(scope="module")
 def model():
     rng = np.random.default_rng(0)
-    features = rng.normal(0.0, 0.1, (400, len(KEYS)))
-    labels = rng.random(400) < 0.2
-    features[labels, VARIANCE] += 5.0
+    features = rng.normal(0.0, 0.1, (600, len(KEYS)))
+    labels = rng.choice(3, size=600, p=(0.6, 0.2, 0.2))
+    features[labels == 1, VARIANCE] += 5.0
+    features[labels == 2, FLATLINE] += 5.0
     return BaselineModel.fit(features, labels)
 
 
