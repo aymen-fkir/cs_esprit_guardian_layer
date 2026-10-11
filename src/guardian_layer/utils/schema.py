@@ -61,7 +61,7 @@ class Ack:  # renamed from Message to avoid clashing with the telemetry dict typ
 class Buffer:  # what workers receive
     id: str
     sensor_id: str
-    readings: tuple  # tuple[Sensor, ...]
+    readings: list[Sensor]
     last_update: datetime
 
     @property
