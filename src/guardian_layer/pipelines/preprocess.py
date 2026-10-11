@@ -14,59 +14,11 @@ import numpy as np
 import numpy.typing as npt
 import pywt  # type: ignore[import-untyped]
 
+from guardian_layer.utils.config import PreprocessSettings, get_settings
 from guardian_layer.utils.schema import SensorSummary
 
 Array = npt.NDArray[np.float64]
 Message = dict[str, Any]
-
-# "none": on the Intel Lab data with subtle injected faults
-# (research/decoupling/results.md) no decoupling method beats it beyond the noise for
-# XGBoost (unseen-type PR-AUC 0.274 for none, 0.281-0.287 for the others). The wavelets
-# lift Isolation Forest a little (0.154 db4, 0.145 haar vs 0.123 for none), but it stays
-# close to chance. The ranking rule names fft, a tie with haar and db4 inside the noise
-DEFAULT_METHOD = "none"
-
-# decoupling
-MIN_SAMPLES = 4  # fewer readings than this give all-zero decoupling features
-HAAR_LEVELS = 3  # also used for db4
-METHOD_KEYS: dict[str, tuple[str, ...]] = {
-    "none": (),
-    "fft": ("fft_low", "fft_mid", "fft_high", "fft_peak"),
-    "haar": ("haar_d1_energy", "haar_d2_energy", "haar_d3_energy", "haar_d1_max_abs"),
-    "db4": ("db4_d1_energy", "db4_d2_energy", "db4_d3_energy", "db4_d1_max_abs"),
-    "ssa": ("ssa_trend", "ssa_oscillation", "ssa_noise", "ssa_first_ratio"),
-}
-
-# deduplication
-COUNTER_KEYS = (
-    "duplicate_count",
-    "out_of_order_count",
-    "replay_count",
-    "packet_gap_max",
-)
-# packet_order this far behind the highest seen is reordering; further is a replay
-OUT_OF_ORDER_TOLERANCE = 2
-
-# value features
-VALUE_KEYS = (
-    "sample_count",
-    "has_range",
-    "mean",
-    "variance",
-    "rolling_variance_max",
-    "rate_of_change_mean_abs",
-    "rate_of_change_max_abs",
-    "flatline_ratio",
-)
-ROLLING_SAMPLES = 5  # sub-window length for rolling variance
-# the window length: a replay without packet_order (or a bad clock) can carry a
-# timestamp years old, and a 1 s grid back to it would need gigabytes
-MAX_SPAN_SECONDS = 20
-
-# spatial deltas
-SPATIAL_KEYS = ("spatial_delta_mean", "spatial_delta_last", "neighbor_count")
-NEIGHBORS = 5  # k nearest, from the report's k-NN (k = 5)
-EARTH_RADIUS_KM = 6371.0
 
 
 class PreProcess:
@@ -75,16 +27,26 @@ class PreProcess:
     Will implement the Dev team's pre_processing interface once it is merged.
     """
 
-    def __init__(self, method: str = DEFAULT_METHOD) -> None:
-        if method not in METHOD_KEYS:
+    def __init__(
+        self, method: str | None = None, settings: PreprocessSettings | None = None
+    ) -> None:
+        self.settings = settings or get_settings().preprocess
+        method = method or self.settings.default_method
+        if method not in self.settings.method_keys:
             raise ValueError(f"unknown decoupling method: {method}")
         self.method = method
 
     # --- the chain ------------------------------------------------------------
 
-    def feature_keys(self, method: str = DEFAULT_METHOD) -> tuple[str, ...]:
+    def feature_keys(self, method: str | None = None) -> tuple[str, ...]:
         """Every key PreProcess.process returns per sensor, in a fixed order."""
-        return (*VALUE_KEYS, *COUNTER_KEYS, *METHOD_KEYS[method], *SPATIAL_KEYS)
+        cfg = self.settings
+        return (
+            *cfg.value_keys,
+            *cfg.counter_keys,
+            *cfg.method_keys[method or cfg.default_method],
+            *cfg.spatial_keys,
+        )
 
     def process(self, window: list[Message]) -> dict[str, dict[str, float]]:
         """Map each sensor_id in the window to its features (keys: feature_keys)."""
@@ -174,7 +136,9 @@ class PreProcess:
 
         for message in window:
             sensor_id = message["sensor_id"]
-            counts = counters.setdefault(sensor_id, dict.fromkeys(COUNTER_KEYS, 0.0))
+            counts = counters.setdefault(
+                sensor_id, dict.fromkeys(self.settings.counter_keys, 0.0)
+            )
             key = self.dedup_key(message)
             if key in seen:
                 counts["duplicate_count"] += 1
@@ -186,7 +150,7 @@ class PreProcess:
                 unique.append(message)
                 continue
             behind = highest.get(sensor_id, order) - order
-            if behind > OUT_OF_ORDER_TOLERANCE:
+            if behind > self.settings.out_of_order_tolerance:
                 # counted only: its stale value and old timestamp would corrupt the
                 # series, and its packet_order would fake a huge gap
                 counts["replay_count"] += 1
@@ -240,10 +204,10 @@ class PreProcess:
         return (values - values.mean()) / values.std()
 
     def resample(self, times: Array, values: Array) -> Array:
-        """Values on a 1 s grid over the last MAX_SPAN_SECONDS, gaps interpolated."""
+        """Values on a 1 s grid over the last max_span_seconds, gaps interpolated."""
         if len(values) < 2:
             return values.copy()
-        start = max(times[0], times[-1] - MAX_SPAN_SECONDS)
+        start = max(times[0], times[-1] - self.settings.max_span_seconds)
         grid = np.arange(start, times[-1] + 0.5, 1.0)
         return np.interp(grid, times, values)
 
@@ -251,15 +215,17 @@ class PreProcess:
         self, times: Array, values: Array, has_range: bool
     ) -> dict[str, float]:
         """Level, spread, change and flatline features of one normalized series."""
-        features = cast(dict[str, float], dict.fromkeys(VALUE_KEYS, 0.0))
+        features = cast(dict[str, float], dict.fromkeys(self.settings.value_keys, 0.0))
         features["sample_count"] = float(len(values))
         features["has_range"] = float(has_range)
         if len(values) == 0:
             return features
         features["mean"] = float(values.mean())
         features["variance"] = float(values.var())
-        if len(values) >= ROLLING_SAMPLES:
-            windows = np.lib.stride_tricks.sliding_window_view(values, ROLLING_SAMPLES)
+        if len(values) >= self.settings.rolling_samples:
+            windows = np.lib.stride_tricks.sliding_window_view(
+                values, self.settings.rolling_samples
+            )
             features["rolling_variance_max"] = float(windows.var(axis=1).max())
         if len(values) >= 2:
             steps, changes = np.diff(times), np.diff(values)
@@ -276,7 +242,7 @@ class PreProcess:
 
     def fft_features(self, values: Array) -> dict[str, float]:
         """Energy share in low/mid/high thirds of the spectrum, and the peak."""
-        features = dict.fromkeys(METHOD_KEYS["fft"], 0.0)
+        features = dict.fromkeys(self.settings.method_keys["fft"], 0.0)
         if np.ptp(values) == 0:  # constant (mean removal can leave ~1e-17 noise)
             return features
         energy = np.abs(np.fft.rfft(values - values.mean()))[1:] ** 2  # drop DC
@@ -291,9 +257,9 @@ class PreProcess:
 
     def haar_features(self, values: Array) -> dict[str, float]:
         """Haar wavelet detail energy per level, and the largest level-1 detail."""
-        features = dict.fromkeys(METHOD_KEYS["haar"], 0.0)
+        features = dict.fromkeys(self.settings.method_keys["haar"], 0.0)
         approx = values[-(2 ** int(np.log2(len(values)))) :]  # last 2^k samples
-        for level in range(1, HAAR_LEVELS + 1):
+        for level in range(1, self.settings.haar_levels + 1):
             if len(approx) < 2:
                 break
             pairs = approx.reshape(-1, 2)
@@ -306,11 +272,11 @@ class PreProcess:
 
     def db4_features(self, values: Array) -> dict[str, float]:
         """Daubechies-4 wavelet detail energy per level, and the level-1 maximum."""
-        features = dict.fromkeys(METHOD_KEYS["db4"], 0.0)
+        features = dict.fromkeys(self.settings.method_keys["db4"], 0.0)
         if np.ptp(values) == 0:  # constant: all details are zero
             return features
         window = values[-(2 ** int(np.log2(len(values)))) :]  # last 2^k samples
-        levels = min(HAAR_LEVELS, int(np.log2(len(window))))
+        levels = min(self.settings.haar_levels, int(np.log2(len(window))))
         # db4's filter is 8 long, so short windows exceed pywt's "safe" level; smooth
         # mode extrapolates the edges linearly, so a steady trend gives no edge
         # artefact
@@ -327,7 +293,7 @@ class PreProcess:
 
     def ssa_features(self, values: Array) -> dict[str, float]:
         """Singular spectrum analysis: energy share of trend, oscillation and noise."""
-        features = dict.fromkeys(METHOD_KEYS["ssa"], 0.0)
+        features = dict.fromkeys(self.settings.method_keys["ssa"], 0.0)
         if np.ptp(values) == 0:  # constant: nothing to decompose
             return features
         centered = values - values.mean()  # otherwise component 1 is just the level
@@ -345,10 +311,10 @@ class PreProcess:
 
     def decompose(self, values: Array, method: str) -> dict[str, float]:
         """Decoupling features of a 1-second-grid series with the given method."""
-        if method not in METHOD_KEYS:
+        if method not in self.settings.method_keys:
             raise ValueError(f"unknown decoupling method: {method}")
-        if method == "none" or len(values) < MIN_SAMPLES:
-            return dict.fromkeys(METHOD_KEYS[method], 0.0)
+        if method == "none" or len(values) < self.settings.min_samples:
+            return dict.fromkeys(self.settings.method_keys[method], 0.0)
         features: dict[str, float] = getattr(self, f"{method}_features")(values)
         return features
 
@@ -370,12 +336,12 @@ class PreProcess:
             math.sin((lat2 - lat1) / 2) ** 2
             + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
         )
-        return 2 * EARTH_RADIUS_KM * math.asin(math.sqrt(h))
+        return 2 * self.settings.earth_radius_km * math.asin(math.sqrt(h))
 
     def neighbors(
         self, sensor: SensorSummary, sensors: list[SensorSummary]
     ) -> list[SensorSummary]:
-        """5 nearest located same-cluster sensors, else the whole cluster."""
+        """The k nearest located same-cluster sensors, else the whole cluster."""
         peers = [
             peer
             for peer in sensors
@@ -394,7 +360,7 @@ class PreProcess:
         )
         if not by_distance:
             return peers
-        return [peer for _, _, peer in by_distance[:NEIGHBORS]]
+        return [peer for _, _, peer in by_distance[: self.settings.neighbors]]
 
     # ponytail: O(n^2) over sensors per window; index by cluster if windows grow large
     def spatial_features(
@@ -405,7 +371,9 @@ class PreProcess:
         for sensor in sensors:
             peers = self.neighbors(sensor, sensors)
             if not peers:
-                result[sensor.sensor_id] = dict.fromkeys(SPATIAL_KEYS, 0.0)
+                result[sensor.sensor_id] = dict.fromkeys(
+                    self.settings.spatial_keys, 0.0
+                )
                 continue
             result[sensor.sensor_id] = {
                 "spatial_delta_mean": sensor.mean

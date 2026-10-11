@@ -1,0 +1,50 @@
+# Read by guardian_layer.utils.config.Settings; GUARDIAN_CONFIG names another file.
+# The defaults in that module equal these values.
+
+preprocess:
+  # "none": on the Intel Lab data with subtle injected faults
+  # (research/decoupling/results.md) no decoupling method beats it beyond the noise for
+  # XGBoost (unseen-type PR-AUC 0.274 for none, 0.281-0.287 for the others). The wavelets
+  # lift Isolation Forest a little (0.154 db4, 0.145 haar vs 0.123 for none), but it stays
+  # close to chance. The ranking rule names fft, a tie with haar and db4 inside the noise
+  default_method: none
+
+  # decoupling
+  min_samples: 4  # fewer readings than this give all-zero decoupling features
+  haar_levels: 3  # also used for db4
+  method_keys:
+    none: []
+    fft: [fft_low, fft_mid, fft_high, fft_peak]
+    haar: [haar_d1_energy, haar_d2_energy, haar_d3_energy, haar_d1_max_abs]
+    db4: [db4_d1_energy, db4_d2_energy, db4_d3_energy, db4_d1_max_abs]
+    ssa: [ssa_trend, ssa_oscillation, ssa_noise, ssa_first_ratio]
+
+  # deduplication
+  counter_keys: [duplicate_count, out_of_order_count, replay_count, packet_gap_max]
+  # packet_order this far behind the highest seen is reordering; further is a replay
+  out_of_order_tolerance: 2
+
+  # value features
+  value_keys:
+    - sample_count
+    - has_range
+    - mean
+    - variance
+    - rolling_variance_max
+    - rate_of_change_mean_abs
+    - rate_of_change_max_abs
+    - flatline_ratio
+  rolling_samples: 5  # sub-window length for rolling variance
+  # the window length: a replay without packet_order (or a bad clock) can carry a
+  # timestamp years old, and a 1 s grid back to it would need gigabytes
+  max_span_seconds: 20
+
+  # spatial deltas
+  spatial_keys: [spatial_delta_mean, spatial_delta_last, neighbor_count]
+  neighbors: 5  # k nearest, from the report's k-NN (k = 5)
+  earth_radius_km: 6371.0
+
+inference:
+  model_file: model.json  # XGBoost's own format: no pickle, safe to load
+  meta_file: meta.json
+  default_threshold: 0.5  # same as the research (research/general_model/results.md)

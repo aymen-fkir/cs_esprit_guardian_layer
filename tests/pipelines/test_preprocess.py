@@ -8,15 +8,8 @@ import numpy as np
 import pytest
 from message_factory import make_message
 
-from guardian_layer.pipelines.preprocess import (
-    COUNTER_KEYS,
-    DEFAULT_METHOD,
-    METHOD_KEYS,
-    SPATIAL_KEYS,
-    VALUE_KEYS,
-    PreProcess,
-    SensorSummary,
-)
+from guardian_layer.pipelines.preprocess import PreProcess, SensorSummary
+from guardian_layer.utils.config import get_settings
 
 # mocks/ isn't an installed package; put the repo root on sys.path to import it
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -24,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from mocks.telemetry_generator import generate  # noqa: E402
 
 SECONDS = np.arange(16, dtype=float)
+CONFIG = get_settings().preprocess
 
 
 def orders(*packet_orders: int) -> list[dict]:
@@ -48,11 +42,14 @@ def test_constant_signal_has_no_component_energy(method, value):
     assert all(value == 0.0 for value in features.values())
 
 
-@pytest.mark.parametrize("method", list(METHOD_KEYS))
+@pytest.mark.parametrize("method", list(CONFIG.method_keys))
 def test_keys_are_fixed_per_method_even_with_too_few_samples(method):
     short = PreProcess().decompose(np.array([0.1, 0.9]), method)
-    assert tuple(short) == METHOD_KEYS[method]
-    assert tuple(PreProcess().decompose(np.sin(SECONDS), method)) == METHOD_KEYS[method]
+    assert tuple(short) == CONFIG.method_keys[method]
+    assert (
+        tuple(PreProcess().decompose(np.sin(SECONDS), method))
+        == CONFIG.method_keys[method]
+    )
 
 
 def test_decompose_rejects_an_unknown_method():
@@ -169,7 +166,7 @@ def test_every_sensor_gets_every_counter():
     _, counters = PreProcess().deduplicate(window)
     assert set(counters) == {"a", "b"}
     for counts in counters.values():
-        assert tuple(counts) == COUNTER_KEYS
+        assert tuple(counts) == CONFIG.counter_keys
 
 
 # --- value features -----------------------------------------------------------
@@ -240,7 +237,7 @@ def test_features_always_have_the_same_keys():
     single = PreProcess().value_features(
         np.array([0.0]), np.array([0.5]), has_range=False
     )
-    assert tuple(empty) == tuple(single) == VALUE_KEYS
+    assert tuple(empty) == tuple(single) == CONFIG.value_keys
     assert single["sample_count"] == 1.0
     assert single["rate_of_change_mean_abs"] == 0.0
 
@@ -297,7 +294,7 @@ def test_spoofed_sensor_stands_out_from_its_neighbours():
 
 def test_lonely_sensor_gets_zeros():
     features = PreProcess().spatial_features([summary("alone")])
-    assert features["alone"] == dict.fromkeys(SPATIAL_KEYS, 0.0)
+    assert features["alone"] == dict.fromkeys(CONFIG.spatial_keys, 0.0)
 
 
 # --- process ------------------------------------------------------------------
@@ -308,7 +305,9 @@ def test_every_sensor_of_a_generated_window_gets_every_feature():
     features = PreProcess().process(telemetry)
     assert set(features) == {message["sensor_id"] for message in telemetry}
     for sensor_features in features.values():
-        assert tuple(sensor_features) == PreProcess().feature_keys(DEFAULT_METHOD)
+        assert tuple(sensor_features) == PreProcess().feature_keys(
+            CONFIG.default_method
+        )
         assert all(math.isfinite(value) for value in sensor_features.values())
 
 
