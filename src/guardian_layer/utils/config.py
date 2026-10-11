@@ -63,7 +63,7 @@ class PreprocessSettings(BaseModel):
     # decoupling
     min_samples: int = 4  # fewer readings than this give all-zero decoupling features
     haar_levels: int = 3  # also used for db4
-    method_keys: dict[str, tuple[str, ...]] = EXPECTED_KEYS["method_keys"]
+    method_keys: dict[str, tuple[str, ...]] = EXPECTED_KEYS["method_keys"].copy()
 
     # deduplication
     counter_keys: tuple[str, ...] = EXPECTED_KEYS["counter_keys"]

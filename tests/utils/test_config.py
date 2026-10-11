@@ -1,7 +1,12 @@
 import pytest
 from pydantic import ValidationError
 
-from guardian_layer.utils.config import InferenceSettings, PreprocessSettings, Settings
+from guardian_layer.utils.config import (
+    EXPECTED_KEYS,
+    InferenceSettings,
+    PreprocessSettings,
+    Settings,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -92,3 +97,9 @@ def test_without_a_project_root_the_defaults_apply(monkeypatch):
     settings = Settings()
     assert settings.preprocess == PreprocessSettings()
     assert settings.inference == InferenceSettings()
+
+
+def test_changing_an_instances_method_keys_leaves_the_defaults_alone():
+    PreprocessSettings().method_keys["fft"] = ("changed",)
+    assert PreprocessSettings().method_keys["fft"][0] == "fft_low"
+    assert EXPECTED_KEYS["method_keys"]["fft"][0] == "fft_low"
