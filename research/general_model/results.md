@@ -379,20 +379,23 @@ The test set holds 104,494 normal, 5,154 `sensor_malfunction` and 4,333
   expected to miss them; that it also flags more normal windows than spoofed ones was not
   expected. The cause was not investigated.
 - **Latency is not comparable with `research/evaluation/results.md`.** That table was
-  measured on 24 CPUs and Python 3.12.10, this one on 16 CPUs and Python 3.13.5. The
-  preprocessing time, which this change does not touch, differs by a similar factor
-  (100 sensors: 15.2 ms there, 42.8 ms here), so most of the difference is the machine.
-  The model's own time stays under 6 ms at every size. The 1000-sensor p99 (2.3 s) uses
-  22.6 % of the 10 s budget.
+  measured on 24 CPUs and Python 3.12.10, this one on 16 CPUs and Python 3.13.5.
+  Preprocessing, which this change does not touch, is 2.8 to 3.6 times slower here at 10,
+  100 and 500 sensors (for example 100 sensors: 15.2 ms there, 42.8 ms here), so the
+  machine or Python version explains those rows. The 1000-sensor row does not follow:
+  preprocessing p50 is faster here (434.5 ms against 694.8 ms) while its p99 is slower
+  (2,256 ms against 849 ms), and it is even faster than this run's own 500-sensor row.
+  The 500 and 1000 rows are noisy, so the 22.6 % budget figure rests on a shaky p99.
+  The model's own time stays under 6 ms at every size.
 
 **Caveats.**
 
 - One injection seed and one model seed, so no standard deviations; compare with the
   three-seed numbers above only loosely.
 - The fabricated kinds are synthetic shapes defined in the notebook and the model is
-  trained and tested on the same generator, so the 0.978-1.000 recall says the features separate these shapes,
-  not that real fabricated streams will be caught. The real-fault check of section 3 was
-  not run for the multiclass model.
+  trained and tested on the same generator, so the 0.978-1.000 recall says the features
+  separate these shapes, not that real fabricated streams will be caught. The real-fault
+  check of section 3 was not run for the multiclass model.
 - The static-check thresholds (`spoof_delta` 0.2, `down_after_seconds` 10 s,
   `min_neighbors` 3) are first values and were not tuned; the spoof result above shows the
   first one needs it. `out_of_range` and `sensor_is_down` were only unit-tested here, not
