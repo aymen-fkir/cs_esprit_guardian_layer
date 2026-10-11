@@ -23,3 +23,8 @@ repos:
     hooks:
       - id: commitizen
         stages: [commit-msg]
+
+  - repo: https://github.com/efrecon/pre-commit-hook-branch-check
+    rev: v0.3.0
+    hooks:
+      - id: branch-check

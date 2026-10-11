@@ -8,9 +8,41 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: astral-sh/setup-uv@v5
-      - run: uv python install
-      - run: uv sync --dev
-      - run: uv run ruff check .
-      - run: uv run basedpyright src/
-      - run: uv run pytest tests -v
+
+      - name: Install Python
+        run: uv python install
+
+      - name: Install dependencies
+        run: uv sync --dev
+
+      - name: Ruff lint
+        run: uv run ruff check .
+
+      - name: Type checking
+        run: uv run basedpyright src/
+
+      - name: Run tests
+        run: uv run pytest tests -v
+
+      - name: Build Dockerfiles
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mapfile -t dockerfiles < <(
+            find . -type f -iname 'Dockerfile*' \
+              -not -path './.git/*' | sort
+          )
+
+          if [ "${#dockerfiles[@]}" -eq 0 ]; then
+            echo "No Dockerfiles found; Docker build skipped."
+            exit 0
+          fi
+
+          for dockerfile in "${dockerfiles[@]}"; do
+            echo "Building ${dockerfile}"
+            context="$(dirname "$dockerfile")"
+            docker build --file "$dockerfile" --tag guardian-layer-ci "$context"
+          done
