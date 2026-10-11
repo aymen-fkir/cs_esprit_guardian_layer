@@ -56,24 +56,24 @@ class BaselineModel:
 
     def save(self, directory: Path) -> None:
         directory.mkdir(parents=True, exist_ok=True)
-        self.classifier.save_model(directory / get_settings().inference.model_file)
+        files = get_settings().inference
+        self.classifier.save_model(directory / files.model_file)
         meta = {
             "method": self.method,
             "threshold": self.threshold,
             "keys": list(self.keys),
         }
-        (directory / get_settings().inference.meta_file).write_text(
-            json.dumps(meta, indent=2)
-        )
+        (directory / files.meta_file).write_text(json.dumps(meta, indent=2))
 
     @classmethod
     def load(cls, directory: Path) -> "BaselineModel":
-        meta = json.loads((directory / get_settings().inference.meta_file).read_text())
+        files = get_settings().inference
+        meta = json.loads((directory / files.meta_file).read_text())
         model = cls(XGBClassifier(), meta["method"], meta["threshold"])
         if list(model.keys) != meta["keys"]:
             raise ValueError(
                 "model was trained on different features than feature_keys() "
                 "returns now; retrain it"
             )
-        model.classifier.load_model(directory / get_settings().inference.model_file)
+        model.classifier.load_model(directory / files.model_file)
         return model

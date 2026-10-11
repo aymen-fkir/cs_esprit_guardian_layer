@@ -55,3 +55,33 @@ def test_method_keys_must_include_none_and_fft_haar_db4_ssa():
 def test_default_method_must_be_a_known_method():
     with pytest.raises(ValidationError, match="default_method"):
         PreprocessSettings(default_method="wavelet")
+
+
+def renamed(keys):
+    return (*keys[:-1], "renamed")
+
+
+@pytest.mark.parametrize("field", ["value_keys", "counter_keys", "spatial_keys"])
+@pytest.mark.parametrize("change", [renamed, lambda k: k[:-1], lambda k: k[::-1]])
+def test_key_lists_must_equal_the_keys_the_code_writes(field, change):
+    default = getattr(PreprocessSettings(), field)
+    with pytest.raises(ValidationError, match=field):
+        PreprocessSettings(**{field: change(default)})
+
+
+@pytest.mark.parametrize("change", [renamed, lambda k: k[:-1], lambda k: k[::-1]])
+def test_method_keys_lists_must_equal_the_keys_the_code_writes(change):
+    method_keys = dict(PreprocessSettings().method_keys)
+    method_keys["fft"] = change(method_keys["fft"])
+    with pytest.raises(ValidationError, match="method_keys"):
+        PreprocessSettings(method_keys=method_keys)
+
+
+def test_a_misspelled_nested_key_raises(tmp_path, monkeypatch):
+    path = tmp_path / "settings.yaml"
+    path.write_text("preprocess:\n  neighbours: 3\n")
+    monkeypatch.setenv("GUARDIAN_CONFIG", str(path))
+    with pytest.raises(ValidationError, match="neighbours"):
+        Settings()
+    with pytest.raises(ValidationError, match="threshold"):
+        InferenceSettings(threshold=0.1)  # type: ignore[call-arg]
