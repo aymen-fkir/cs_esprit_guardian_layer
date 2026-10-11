@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 from message_factory import make_message_dict, make_reading
 
+from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.schema import Sensor, SensorSummary
@@ -221,26 +222,59 @@ def test_lonely_sensor_gets_zeros():
     assert features["alone"] == dict.fromkeys(CONFIG.spatial_keys, 0.0)
 
 
-# --- process ------------------------------------------------------------------
+# --- the stages chained per window --------------------------------------------
+# PreProcess.process is gone (the orchestrator will chain the stages), so these tests
+# chain the stages themselves and pin what each one guarantees to the next.
+
+
+def window_features(
+    window: list[Sensor], method: str | None = None
+) -> tuple[dict[str, dict[str, float]], list[SensorSummary]]:
+    """Value, counter and decoupling features per sensor, plus the spatial inputs."""
+    preprocessor = PreProcess(method)
+    unique, counters = preprocessor.deduplicate(preprocessor.finite(window))
+    features, summaries = {}, []
+    for sensor_id in dict.fromkeys(reading.sensor_id for reading in unique):
+        readings = [r for r in unique if r.sensor_id == sensor_id]
+        cluster = readings[0].cluster_id
+        peers = [r for r in unique if r.cluster_id == cluster]
+        value_range = preprocessor.find_range(readings, peers)
+        times, raw = preprocessor.sensor_series(readings)
+        values = preprocessor.normalize(raw, value_range)
+        features[sensor_id] = {
+            **preprocessor.value_features(times, values, value_range is not None),
+            **counters[sensor_id],
+            **Decompose().caller(
+                preprocessor.method, preprocessor.resample(times, values)
+            ),
+        }
+        lat, lon = preprocessor.location(readings)
+        summaries.append(
+            SensorSummary(
+                sensor_id, cluster, lat, lon, float(values.mean()), float(values[-1])
+            )
+        )
+    return features, summaries
 
 
 def test_every_sensor_of_a_generated_window_gets_every_feature():
     telemetry, _ = generate(seed=1, sensors=8, duration=20)
     readings = [Sensor.model_validate(message) for message in telemetry]
-    features = PreProcess().process(readings)
-    assert set(features) == {reading.sensor_id for reading in readings}
-    for sensor_features in features.values():
-        assert tuple(sensor_features) == PreProcess().feature_keys(
-            CONFIG.default_method
-        )
-        assert all(math.isfinite(value) for value in sensor_features.values())
+    features, summaries = window_features(readings)
+    spatial = PreProcess().spatial_features(summaries)
+    assert set(features) == set(spatial) == {reading.sensor_id for reading in readings}
+    for sensor_id, sensor_features in features.items():
+        row = {**sensor_features, **spatial[sensor_id]}
+        assert tuple(row) == PreProcess().feature_keys(CONFIG.default_method)
+        assert all(math.isfinite(value) for value in row.values())
 
 
 @pytest.mark.parametrize("method", ["none", "fft", "haar"])
 def test_method_selects_the_decoupling_keys(method):
     window = [make_reading(second=s, value=10.0 + s) for s in range(8)]
-    features = PreProcess(method).process(window)
-    assert tuple(features["water_level-01"]) == PreProcess().feature_keys(method)
+    features, _ = window_features(window, method)
+    keys = (*features["water_level-01"], *CONFIG.spatial_keys)
+    assert keys == PreProcess().feature_keys(method)
 
 
 def test_unknown_method_is_rejected():
@@ -251,7 +285,7 @@ def test_unknown_method_is_rejected():
 def test_duplicates_are_counted_not_double_used():
     first = make_reading(second=0, value=10.0)
     window = [first, make_reading(second=1, value=20.0), first.model_copy()]
-    features = PreProcess().process(window)["water_level-01"]
+    features = window_features(window)[0]["water_level-01"]
     assert features["duplicate_count"] == 1
     assert features["sample_count"] == 2
 
@@ -261,10 +295,11 @@ def test_message_without_metadata_still_gets_features():
         make_reading("bare", value=v, second=s, with_metadata=False)
         for s, v in enumerate([1.0, 2.0, 3.0, 4.0])
     ]
-    features = PreProcess().process(window)["bare"]
-    assert features["has_range"] == 0.0  # z-scored
-    assert features["replay_count"] == 0.0
-    assert features["neighbor_count"] == 0.0
+    features, summaries = window_features(window)
+    assert features["bare"]["has_range"] == 0.0  # z-scored
+    assert features["bare"]["replay_count"] == 0.0
+    spatial = PreProcess().spatial_features(summaries)
+    assert spatial["bare"]["neighbor_count"] == 0.0
 
 
 def test_spoofed_sensor_has_the_largest_spatial_delta():
@@ -280,8 +315,9 @@ def test_spoofed_sensor_has_the_largest_spatial_delta():
                     lat=36.79 + i / 1000,
                 )
             )
-    features = PreProcess().process(window)
-    deltas = {sid: abs(f["spatial_delta_mean"]) for sid, f in features.items()}
+    _, summaries = window_features(window)
+    spatial = PreProcess().spatial_features(summaries)
+    deltas = {sid: abs(f["spatial_delta_mean"]) for sid, f in spatial.items()}
     assert max(deltas, key=deltas.__getitem__) == "water_level-00"
 
 
@@ -295,13 +331,15 @@ def test_year_old_message_without_metadata_gives_finite_features_in_bounded_memo
     )
     window.insert(4, old)
     tracemalloc.start()
-    features = PreProcess().process(window)["water_level-01"]
+    features, summaries = window_features(window)
+    spatial = PreProcess().spatial_features(summaries)
     _, peak = tracemalloc.get_traced_memory()
     tracemalloc.stop()
     # memory, not wall time, so the check is deterministic: an unbounded 1 s grid
     # over a year is 31.5 M points (~250 MB per array)
     assert peak < 10_000_000
-    assert all(math.isfinite(value) for value in features.values())
+    row = {**features["water_level-01"], **spatial["water_level-01"]}
+    assert all(math.isfinite(value) for value in row.values())
 
 
 def test_nan_reading_leaves_every_feature_of_every_sensor_finite():
@@ -311,14 +349,17 @@ def test_nan_reading_leaves_every_feature_of_every_sensor_finite():
         for s in range(6)
     ]
     window[2] = window[2].model_copy(update={"value": float("nan")})
-    features = PreProcess().process(window)
-    assert set(features) == {"water_level-01", "water_level-02"}
-    for sensor_features in features.values():
-        assert all(math.isfinite(value) for value in sensor_features.values())
+    features, summaries = window_features(window)
+    spatial = PreProcess().spatial_features(summaries)
+    assert set(features) == set(spatial) == {"water_level-01", "water_level-02"}
+    for sensor_id, sensor_features in features.items():
+        row = {**sensor_features, **spatial[sensor_id]}
+        assert all(math.isfinite(value) for value in row.values())
 
 
 def test_empty_window_gives_no_features():
-    assert PreProcess().process([]) == {}
+    assert PreProcess().deduplicate(PreProcess().finite([])) == ([], {})
+    assert PreProcess().spatial_features([]) == {}
 
 
 def test_nan_reading_is_dropped_before_the_means():
@@ -327,7 +368,7 @@ def test_nan_reading_is_dropped_before_the_means():
     bad = [make_reading(second=3, value=float("nan")), make_reading(second=4)]
     bad[1].value = float("inf")
     assert PreProcess().finite([*readings, *bad]) == readings
-    features = PreProcess().process([*readings, *bad])
+    features, _ = window_features([*readings, *bad])
     assert list(features) == ["water_level-01"]
     assert features["water_level-01"]["sample_count"] == 3
     assert features["water_level-01"]["mean"] == pytest.approx(0.11)  # 10-12 of 100
@@ -339,6 +380,7 @@ def test_reading_without_metadata_gets_every_feature_key():
         make_reading("s1", value=1.0 + s, second=s, with_metadata=False)
         for s in range(6)
     ]
-    features = PreProcess().process(window)
-    assert tuple(features["s1"]) == PreProcess().feature_keys("none")
-    assert len(features["s1"]) == 15
+    features, summaries = window_features(window)
+    row = {**features["s1"], **PreProcess().spatial_features(summaries)["s1"]}
+    assert tuple(row) == PreProcess().feature_keys("none")
+    assert len(row) == 15

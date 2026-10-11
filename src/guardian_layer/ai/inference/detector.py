@@ -1,4 +1,4 @@
-"""Inference service: one 20 s window in, one verdict per sensor out."""
+"""Inference service: each sensor's window features in, one verdict per sensor out."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -6,7 +6,6 @@ from pathlib import Path
 import numpy as np
 
 from guardian_layer.ai.inference.model import BaselineModel
-from guardian_layer.pipelines.preprocess import PreProcess, Reading
 
 
 @dataclass(frozen=True)
@@ -21,7 +20,6 @@ class AnomalyDetector:
 
     def __init__(self, model: BaselineModel) -> None:
         self.model = model
-        self.preprocessor = PreProcess(model.method)
 
     @classmethod
     def from_directory(cls, directory: Path) -> "AnomalyDetector":
@@ -30,7 +28,7 @@ class AnomalyDetector:
     def predict_features(
         self, features: dict[str, dict[str, float]]
     ) -> dict[str, Verdict]:
-        """Verdicts from PreProcess.process output (a missing feature raises)."""
+        """Verdicts from per-sensor feature rows (a missing feature raises)."""
         if not features:
             return {}
         sensor_ids = list(features)
@@ -45,7 +43,3 @@ class AnomalyDetector:
             )
             for sensor_id, score in zip(sensor_ids, scores, strict=True)
         }
-
-    def predict_window(self, window: list[Reading]) -> dict[str, Verdict]:
-        """Preprocess one 20 s window of Sensor readings, then score each sensor."""
-        return self.predict_features(self.preprocessor.process(window))

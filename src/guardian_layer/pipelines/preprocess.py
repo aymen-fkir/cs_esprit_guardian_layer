@@ -1,7 +1,7 @@
 """Preprocessing for #9: dedup, decoupling and features per 20 s window.
 
-One class, ``PreProcess``: every stage is a method, and ``process`` chains
-them (dedup, normalization, features, decoupling, spatial deltas) for one window.
+One class, ``PreProcess``: every stage is a method (dedup, normalization, features,
+spatial deltas); chaining them per window is left to the orchestrator.
 Which decoupling method to keep was decided by the research notebook.
 """
 
@@ -12,7 +12,6 @@ from typing import Any, cast
 import numpy as np
 import numpy.typing as npt
 
-from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.utils.config import PreprocessSettings, get_settings
 from guardian_layer.utils.schema import Sensor, SensorSummary
 
@@ -35,10 +34,8 @@ class PreProcess:
             raise ValueError(f"unknown decoupling method: {method}")
         self.method = method
 
-    # --- the chain ------------------------------------------------------------
-
     def feature_keys(self, method: str | None = None) -> tuple[str, ...]:
-        """Every key PreProcess.process returns per sensor, in a fixed order."""
+        """Every feature key of one sensor-window, in a fixed order."""
         cfg = self.settings
         return (
             *cfg.value_keys,
@@ -46,44 +43,6 @@ class PreProcess:
             *cfg.method_keys[method or cfg.default_method],
             *cfg.spatial_keys,
         )
-
-    def process(self, window: list[Reading]) -> dict[str, dict[str, float]]:
-        """Map each sensor_id in the window to its features (keys: feature_keys)."""
-        unique, counters = self.deduplicate(self.finite(window))
-        by_sensor: dict[str, list[Reading]] = {}
-        by_cluster: dict[str, list[Reading]] = {}
-        for reading in unique:
-            by_sensor.setdefault(reading.sensor_id, []).append(reading)
-            by_cluster.setdefault(self.cluster_key(reading), []).append(reading)
-
-        features: dict[str, dict[str, float]] = {}
-        summaries = []
-        for sensor_id, readings in by_sensor.items():
-            cluster = self.cluster_key(readings[0])
-            value_range = self.find_range(readings, by_cluster[cluster])
-            times, raw = self.sensor_series(readings)
-            values = self.normalize(raw, value_range)
-            features[sensor_id] = {
-                **self.value_features(times, values, value_range is not None),
-                **counters[sensor_id],
-                **Decompose(self.settings).caller(
-                    self.method, self.resample(times, values)
-                ),
-            }
-            lat, lon = self.location(readings)
-            summaries.append(
-                SensorSummary(
-                    sensor_id,
-                    cluster,
-                    lat,
-                    lon,
-                    float(values.mean()),
-                    float(values[-1]),
-                )
-            )
-        for sensor_id, spatial in self.spatial_features(summaries).items():
-            features[sensor_id].update(spatial)
-        return features
 
     # --- readings: fields of the Sensor readings a Buffer holds ---------------
     # ``metadata`` is optional and may be None, so every metadata read guards it.
