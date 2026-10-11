@@ -7,7 +7,8 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
-from guardian_layer.managers.buffer_manger import BufferManager
+if TYPE_CHECKING:
+    from guardian_layer.managers.buffer_manger import BufferManager
 
 
 class Status(StrEnum):
