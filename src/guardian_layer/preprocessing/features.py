@@ -1,5 +1,7 @@
 """Turn one sensor's readings into a normalized series and value features."""
 
+from typing import cast
+
 import numpy as np
 import numpy.typing as npt
 
@@ -70,7 +72,7 @@ def resample(times: Array, values: Array) -> Array:
 
 def value_features(times: Array, values: Array, has_range: bool) -> dict[str, float]:
     """Level, spread, change and flatline features of one normalized series."""
-    features = dict.fromkeys(VALUE_KEYS, 0.0)
+    features = cast(dict[str, float], dict.fromkeys(VALUE_KEYS, 0.0))
     features["sample_count"] = float(len(values))
     features["has_range"] = float(has_range)
     if len(values) == 0:

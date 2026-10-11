@@ -148,9 +148,9 @@ def share(flagged: BoolArray, rows: BoolArray) -> float:
 
 def base(truth: BoolArray, flagged: BoolArray) -> Metrics:
     return {
-        "precision": float(precision_score(truth, flagged, zero_division=0)),
-        "recall": float(recall_score(truth, flagged, zero_division=0)),
-        "f1": float(f1_score(truth, flagged, zero_division=0)),
+        "precision": float(precision_score(truth, flagged, zero_division=0)),  # type: ignore
+        "recall": float(recall_score(truth, flagged, zero_division=0)),  # type: ignore
+        "f1": float(f1_score(truth, flagged, zero_division=0)),  # type: ignore
         "false_alarms": share(flagged, ~truth),
     }
 
