@@ -6,10 +6,9 @@ from guardian_layer.utils.schema import Ack, Buffer, Component, Sensor, Status
 
 
 class BufferManager(ManagerInterface):
-    """Manage sensor reading buffers for one cluster."""
+    """Manage sensor reading buffers."""
 
-    def __init__(self, cluster_id: str) -> None:
-        self.cluster_id = cluster_id
+    def __init__(self) -> None:
         self.buffers: dict[str, Buffer] = {}
 
     def validate(self, value: str) -> Ack:
@@ -35,9 +34,6 @@ class BufferManager(ManagerInterface):
     def create(self, sensor: Sensor) -> Buffer | None:
         """Create a buffer for a sensor if it does not already exist."""
 
-        if sensor.cluster_id != self.cluster_id:
-            return None
-
         if self.validate(sensor.sensor_id).ok:
             return None
 
@@ -45,7 +41,7 @@ class BufferManager(ManagerInterface):
         buffer = Buffer(
             id=sensor.sensor_id,
             sensor_id=sensor.sensor_id,
-            readings=(sensor,),
+            readings=[sensor],
             last_update=now,
         )
         self.buffers[sensor.sensor_id] = buffer
@@ -53,18 +49,6 @@ class BufferManager(ManagerInterface):
 
     def add(self, sensor: Sensor) -> Ack:
         """Add a sensor reading to its buffer."""
-
-        if sensor.cluster_id != self.cluster_id:
-            return Ack(
-                id=str(uuid4()),
-                detail=(
-                    f"Sensor {sensor.sensor_id} belongs to cluster "
-                    f"{sensor.cluster_id}, not {self.cluster_id}"
-                ),
-                status=Status.FAILED,
-                sender=Component.BUFFER,
-                receiver=Component.CLUSTER,
-            )
 
         validation = self.validate(sensor.sensor_id)
         if not validation.ok:
@@ -78,7 +62,7 @@ class BufferManager(ManagerInterface):
                 )
         else:
             buffer = self.buffers[sensor.sensor_id]
-            buffer.readings = (*buffer.readings, sensor)
+            buffer.readings.append(sensor)
             buffer.last_update = datetime.now(UTC)
 
         return Ack(

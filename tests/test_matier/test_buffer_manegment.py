@@ -37,7 +37,7 @@ def make_sensor(
 
 @pytest.fixture
 def manager() -> BufferManager:
-    return BufferManager("temperature")
+    return BufferManager()
 
 
 def test_create_stores_buffer_in_manager_dictionary(manager: BufferManager) -> None:
@@ -47,7 +47,7 @@ def test_create_stores_buffer_in_manager_dictionary(manager: BufferManager) -> N
 
     assert isinstance(buffer, Buffer)
     assert manager.buffers == {"sensor-1": buffer}
-    assert buffer.readings == (sensor,)
+    assert buffer.readings == [sensor]
 
 
 def test_create_does_not_replace_existing_buffer(manager: BufferManager) -> None:
@@ -60,14 +60,7 @@ def test_create_does_not_replace_existing_buffer(manager: BufferManager) -> None
     assert result is None
     assert manager.buffers["sensor-1"] is original
     assert original is not None
-    assert original.readings == (first,)
-
-
-def test_create_rejects_sensor_from_another_cluster(
-    manager: BufferManager,
-) -> None:
-    assert manager.create(make_sensor(cluster_id="humidity")) is None
-    assert manager.buffers == {}
+    assert original.readings == [first]
 
 
 def test_add_creates_buffer_when_missing(manager: BufferManager) -> None:
@@ -76,7 +69,7 @@ def test_add_creates_buffer_when_missing(manager: BufferManager) -> None:
     result = manager.add(sensor)
 
     assert result.ok
-    assert manager.buffers["sensor-1"].readings == (sensor,)
+    assert manager.buffers["sensor-1"].readings == [sensor]
     assert result.sender == Component.BUFFER
     assert result.receiver == Component.CLUSTER
 
@@ -89,14 +82,7 @@ def test_add_appends_reading_to_existing_buffer(manager: BufferManager) -> None:
     result = manager.add(second)
 
     assert result.ok
-    assert manager.buffers["sensor-1"].readings == (first, second)
-
-
-def test_add_rejects_sensor_from_another_cluster(manager: BufferManager) -> None:
-    result = manager.add(make_sensor(cluster_id="humidity"))
-
-    assert not result.ok
-    assert manager.buffers == {}
+    assert manager.buffers["sensor-1"].readings == [first, second]
 
 
 def test_validate_checks_buffer_existence(manager: BufferManager) -> None:
@@ -106,7 +92,9 @@ def test_validate_checks_buffer_existence(manager: BufferManager) -> None:
 
     assert isinstance(missing, Ack)
     assert missing.status is Status.FAILED
+    assert missing.sender is Component.BUFFER
     assert existing.status is Status.SUCCESS
+    assert existing.sender is Component.BUFFER
 
 
 def test_get_returns_buffer_or_missing_ack(manager: BufferManager) -> None:

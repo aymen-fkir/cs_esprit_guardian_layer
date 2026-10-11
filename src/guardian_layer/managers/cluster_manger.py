@@ -31,27 +31,38 @@ class ClusterManager(ManagerInterface):
             receiver=Component.CONSUMER,
         )
 
-    def create(self, sensor: Sensor) -> Buffer | None:
-        """Create a cluster buffer for a sensor."""
+    def create(self, sensor: Sensor) -> Cluster | None:
+        """Create a cluster and initialize its first sensor buffer manager."""
 
-        cluster = self._get_or_create_cluster(sensor)
-        buffer_manager = cluster.buffers.get(sensor.sensor_id)
-        if buffer_manager is None:
-            buffer_manager = BufferManager(cluster_id=cluster.id)
-            cluster.buffers[sensor.sensor_id] = buffer_manager
+        if self.validate(sensor.cluster_id).ok:
+            return None
 
-        buffer = buffer_manager.create(sensor)
-        if buffer is not None:
-            cluster.last_update = buffer.last_update
-        return buffer
+        sensor_type = (
+            sensor.metadata.type
+            if sensor.metadata is not None
+            else sensor.cluster_id
+        )
+        cluster = Cluster(id=sensor.cluster_id, sensor_type=sensor_type)
+        cluster.buffers[sensor.sensor_id] = BufferManager()
+        self.clusters[cluster.id] = cluster
+        return cluster
 
     def add(self, sensor: Sensor) -> Ack:
         """Add a sensor reading to its cluster buffer."""
 
-        cluster = self._get_or_create_cluster(sensor)
+        cluster = self.clusters.get(sensor.cluster_id)
+        if cluster is None:
+            return Ack(
+                id=str(uuid4()),
+                detail=f"Cluster {sensor.cluster_id} not found",
+                status=Status.FAILED,
+                sender=Component.CLUSTER,
+                receiver=Component.CONSUMER,
+            )
+
         buffer_manager = cluster.buffers.get(sensor.sensor_id)
         if buffer_manager is None:
-            buffer_manager = BufferManager(cluster_id=cluster.id)
+            buffer_manager = BufferManager()
             cluster.buffers[sensor.sensor_id] = buffer_manager
 
         buffer_ack = buffer_manager.add(sensor)
@@ -91,18 +102,6 @@ class ClusterManager(ManagerInterface):
         if not validation.ok:
             return validation
         return self.clusters[value]
-
-    def _get_or_create_cluster(self, sensor: Sensor) -> Cluster:
-        cluster = self.clusters.get(sensor.cluster_id)
-        if cluster is None:
-            sensor_type = (
-                sensor.metadata.type
-                if sensor.metadata is not None
-                else sensor.cluster_id
-            )
-            cluster = Cluster(id=sensor.cluster_id, sensor_type=sensor_type)
-            self.clusters[sensor.cluster_id] = cluster
-        return cluster
 
     def __len__(self) -> int:
         """Return the number of clusters."""
