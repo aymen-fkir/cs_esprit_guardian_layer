@@ -3,6 +3,7 @@ import pytest
 
 from guardian_layer.ai.inference import AnomalyDetector, BaselineModel, Verdict
 from guardian_layer.pipelines.preprocess import PreProcess
+from guardian_layer.utils.schema import Anomalies
 
 KEYS = PreProcess().feature_keys("none")
 VARIANCE = KEYS.index("variance")
@@ -19,15 +20,39 @@ def model():
     return BaselineModel.fit(features, labels)
 
 
-def feature_row(variance: float) -> dict[str, float]:
-    return {key: (variance if key == "variance" else 0.0) for key in KEYS}
+def feature_row(variance: float = 0.0, flatline: float = 0.0) -> dict[str, float]:
+    row = dict.fromkeys(KEYS, 0.0)
+    row["variance"] = variance
+    row["flatline_ratio"] = flatline
+    return row
 
 
-def test_predict_features_flags_only_the_abnormal_sensor(model):
-    detector = AnomalyDetector(model)
-    verdicts = detector.predict_features({"a": feature_row(0.0), "b": feature_row(5.0)})
-    assert verdicts["a"] == Verdict("a", verdicts["a"].score, False)
-    assert verdicts["b"].anomalous and verdicts["b"].score > 0.5
+def test_predict_features_names_each_label(model):
+    verdicts = AnomalyDetector(model).predict_features(
+        {
+            "fine": feature_row(),
+            "broken": feature_row(variance=5.0),
+            "fake": feature_row(flatline=5.0),
+        }
+    )
+    assert verdicts["fine"].label is None
+    assert verdicts["broken"].label == Anomalies.SENSOR_MALFUNCTION
+    assert verdicts["fake"].label == Anomalies.NOT_SENSOR_DATA
+    assert verdicts["broken"].score > 0.5 > verdicts["fine"].score
+
+
+def test_anomalous_follows_the_label():
+    assert not Verdict("a", 0.1, None).anomalous
+    assert Verdict("a", 0.9, Anomalies.SENSOR_MALFUNCTION).anomalous
+
+
+def test_a_score_above_the_threshold_always_gets_a_label(model):
+    # with a threshold of 0 every row is anomalous, also the ones whose single most
+    # likely class is "normal": they still get their most likely anomaly class
+    lenient = BaselineModel(model.classifier, model.method, threshold=0.0)
+    verdict = AnomalyDetector(lenient).predict_features({"fine": feature_row()})["fine"]
+    assert verdict.anomalous
+    assert verdict.label in lenient.classes
 
 
 def test_predict_features_empty_window(model):

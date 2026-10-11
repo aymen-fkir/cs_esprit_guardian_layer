@@ -6,13 +6,18 @@ from pathlib import Path
 import numpy as np
 
 from guardian_layer.ai.inference.model import BaselineModel
+from guardian_layer.utils.schema import Anomalies
 
 
 @dataclass(frozen=True)
 class Verdict:
     sensor_id: str
-    score: float  # anomaly score, 0-1
-    anomalous: bool  # score above the model's threshold
+    score: float  # anomaly score, 1 - P(normal), 0-1
+    label: Anomalies | None  # the anomaly the model names; None = normal
+
+    @property
+    def anomalous(self) -> bool:  # derived, cannot disagree with label
+        return self.label is not None
 
 
 class AnomalyDetector:
@@ -36,10 +41,15 @@ class AnomalyDetector:
             [[features[s][key] for key in self.model.keys] for s in sensor_ids],
             dtype=np.float64,
         )
-        scores = self.model.score(rows)
+        scores, classes = self.model.predict(rows)
         return {
             sensor_id: Verdict(
-                sensor_id, float(score), bool(score > self.model.threshold)
+                sensor_id,
+                float(score),
+                # the score decides whether it is an anomaly, the class says which
+                self.model.classes[int(index) - 1]
+                if score > self.model.threshold
+                else None,
             )
-            for sensor_id, score in zip(sensor_ids, scores, strict=True)
+            for sensor_id, score, index in zip(sensor_ids, scores, classes, strict=True)
         }
