@@ -6,14 +6,13 @@ Which decoupling method to keep was decided by the research notebook.
 """
 
 import math
-import warnings
 from datetime import UTC, datetime
 from typing import Any, cast
 
 import numpy as np
 import numpy.typing as npt
-import pywt  # type: ignore[import-untyped]
 
+from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.utils.config import PreprocessSettings, get_settings
 from guardian_layer.utils.schema import SensorSummary
 
@@ -70,7 +69,9 @@ class PreProcess:
             features[sensor_id] = {
                 **self.value_features(times, values, value_range is not None),
                 **counters[sensor_id],
-                **self.decompose(self.resample(times, values), self.method),
+                **Decompose(self.settings).caller(
+                    self.method, self.resample(times, values)
+                ),
             }
             lat, lon = self.location(messages)
             summaries.append(
@@ -235,87 +236,6 @@ class PreProcess:
                 features["rate_of_change_mean_abs"] = float(rates.mean())
                 features["rate_of_change_max_abs"] = float(rates.max())
             features["flatline_ratio"] = float(np.mean(changes == 0))
-        return features
-
-    # --- signal decoupling: decompose a series into components ----------------
-    # Each method returns fixed keys so one model can take any sensor type.
-
-    def fft_features(self, values: Array) -> dict[str, float]:
-        """Energy share in low/mid/high thirds of the spectrum, and the peak."""
-        features = dict.fromkeys(self.settings.method_keys["fft"], 0.0)
-        if np.ptp(values) == 0:  # constant (mean removal can leave ~1e-17 noise)
-            return features
-        energy = np.abs(np.fft.rfft(values - values.mean()))[1:] ** 2  # drop DC
-        total = energy.sum()
-        low, mid, high = np.array_split(energy, 3)
-        features["fft_low"] = float(low.sum() / total)
-        features["fft_mid"] = float(mid.sum() / total)
-        features["fft_high"] = float(high.sum() / total)
-        # bin i+1 of n/2 is the fraction of the Nyquist frequency
-        features["fft_peak"] = float((energy.argmax() + 1) / (len(values) / 2))
-        return features
-
-    def haar_features(self, values: Array) -> dict[str, float]:
-        """Haar wavelet detail energy per level, and the largest level-1 detail."""
-        features = dict.fromkeys(self.settings.method_keys["haar"], 0.0)
-        approx = values[-(2 ** int(np.log2(len(values)))) :]  # last 2^k samples
-        for level in range(1, self.settings.haar_levels + 1):
-            if len(approx) < 2:
-                break
-            pairs = approx.reshape(-1, 2)
-            detail = (pairs[:, 0] - pairs[:, 1]) / np.sqrt(2)
-            approx = (pairs[:, 0] + pairs[:, 1]) / np.sqrt(2)
-            features[f"haar_d{level}_energy"] = float(np.mean(detail**2))
-            if level == 1:
-                features["haar_d1_max_abs"] = float(np.abs(detail).max())
-        return features
-
-    def db4_features(self, values: Array) -> dict[str, float]:
-        """Daubechies-4 wavelet detail energy per level, and the level-1 maximum."""
-        features = dict.fromkeys(self.settings.method_keys["db4"], 0.0)
-        if np.ptp(values) == 0:  # constant: all details are zero
-            return features
-        window = values[-(2 ** int(np.log2(len(values)))) :]  # last 2^k samples
-        levels = min(self.settings.haar_levels, int(np.log2(len(window))))
-        # db4's filter is 8 long, so short windows exceed pywt's "safe" level; smooth
-        # mode extrapolates the edges linearly, so a steady trend gives no edge
-        # artefact
-        with warnings.catch_warnings():
-            warnings.filterwarnings(
-                "ignore", message="Level value", category=UserWarning
-            )
-            coefficients = pywt.wavedec(window, "db4", mode="smooth", level=levels)
-        details = coefficients[:0:-1]  # cD1 (finest) first
-        for level, detail in enumerate(details, start=1):
-            features[f"db4_d{level}_energy"] = float(np.mean(detail**2))
-        features["db4_d1_max_abs"] = float(np.abs(details[0]).max())
-        return features
-
-    def ssa_features(self, values: Array) -> dict[str, float]:
-        """Singular spectrum analysis: energy share of trend, oscillation and noise."""
-        features = dict.fromkeys(self.settings.method_keys["ssa"], 0.0)
-        if np.ptp(values) == 0:  # constant: nothing to decompose
-            return features
-        centered = values - values.mean()  # otherwise component 1 is just the level
-        trajectory = np.lib.stride_tricks.sliding_window_view(
-            centered, len(values) // 2
-        )
-        sigma = np.linalg.svd(trajectory, compute_uv=False)
-        energy = sigma**2
-        total = energy.sum()
-        features["ssa_trend"] = float(energy[0] / total)
-        features["ssa_oscillation"] = float(energy[1:3].sum() / total)
-        features["ssa_noise"] = float(energy[3:].sum() / total)
-        features["ssa_first_ratio"] = float(sigma[0] / sigma.sum())
-        return features
-
-    def decompose(self, values: Array, method: str) -> dict[str, float]:
-        """Decoupling features of a 1-second-grid series with the given method."""
-        if method not in self.settings.method_keys:
-            raise ValueError(f"unknown decoupling method: {method}")
-        if method == "none" or len(values) < self.settings.min_samples:
-            return dict.fromkeys(self.settings.method_keys[method], 0.0)
-        features: dict[str, float] = getattr(self, f"{method}_features")(values)
         return features
 
     # --- spatial deltas: distance to the same-cluster neighbours --------------

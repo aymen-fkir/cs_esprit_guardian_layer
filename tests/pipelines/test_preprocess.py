@@ -16,7 +16,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from mocks.telemetry_generator import generate  # noqa: E402
 
-SECONDS = np.arange(16, dtype=float)
 CONFIG = get_settings().preprocess
 
 
@@ -30,88 +29,6 @@ def orders(*packet_orders: int) -> list[dict]:
 
 def summary(sensor_id, mean=0.5, last=0.5, lat=36.79, lon=10.18, cluster="water"):
     return SensorSummary(sensor_id, cluster, lat, lon, mean, last)
-
-
-# --- decoupling ---------------------------------------------------------------
-
-
-@pytest.mark.parametrize("method", ["fft", "haar", "db4", "ssa"])
-@pytest.mark.parametrize("value", [0.5, 0.1])
-def test_constant_signal_has_no_component_energy(method, value):
-    features = PreProcess().decompose(np.full(16, value), method)
-    assert all(value == 0.0 for value in features.values())
-
-
-@pytest.mark.parametrize("method", list(CONFIG.method_keys))
-def test_keys_are_fixed_per_method_even_with_too_few_samples(method):
-    short = PreProcess().decompose(np.array([0.1, 0.9]), method)
-    assert tuple(short) == CONFIG.method_keys[method]
-    assert (
-        tuple(PreProcess().decompose(np.sin(SECONDS), method))
-        == CONFIG.method_keys[method]
-    )
-
-
-def test_decompose_rejects_an_unknown_method():
-    with pytest.raises(ValueError):
-        PreProcess().decompose(SECONDS, "wavelet9000")
-
-
-def test_fft_puts_slow_and_fast_signals_in_different_bands():
-    slow = PreProcess().decompose(np.sin(2 * np.pi * SECONDS / 16), "fft")
-    fast = PreProcess().decompose(
-        np.where(SECONDS % 2 == 0, 1.0, -1.0), "fft"
-    )  # Nyquist
-    assert slow["fft_low"] > 0.9
-    assert fast["fft_high"] > 0.9
-    assert fast["fft_peak"] == pytest.approx(1.0)
-
-
-def test_haar_spots_a_single_spike():
-    smooth = np.linspace(0.3, 0.5, 16)
-    spiky = smooth.copy()
-    spiky[9] += 0.5
-    assert PreProcess().decompose(spiky, "haar")["haar_d1_max_abs"] > 0.3
-    assert PreProcess().decompose(smooth, "haar")["haar_d1_max_abs"] < 0.01
-
-
-@pytest.mark.parametrize("value", [0.1, 0.7])
-def test_fft_ignores_rounding_noise_on_a_constant_signal(value):
-    features = PreProcess().decompose(np.full(7, value), "fft")
-    assert all(feature == 0.0 for feature in features.values())
-
-
-def test_db4_spots_a_single_spike():
-    smooth = np.linspace(0.3, 0.5, 16)
-    spiky = smooth.copy()
-    spiky[9] += 0.5
-    spike = PreProcess().decompose(spiky, "db4")["db4_d1_max_abs"]
-    assert spike > 0.25
-    assert PreProcess().decompose(smooth, "db4")["db4_d1_max_abs"] < spike / 4
-
-
-def test_db4_fills_only_the_levels_a_short_window_has():
-    features = PreProcess().decompose(
-        np.array([0.1, 0.4, 0.2, 0.9, 0.3]), "db4"
-    )  # last 4 used
-    assert features["db4_d1_energy"] > 0
-    assert features["db4_d3_energy"] == 0.0
-
-
-def test_ssa_shares_sum_to_one_and_separate_noise_from_smooth_signals():
-    smooth = PreProcess().decompose(np.linspace(0.3, 0.5, 16), "ssa")
-    noisy = PreProcess().decompose(np.random.default_rng(0).normal(size=16), "ssa")
-    for features in (smooth, noisy):
-        shares = features["ssa_trend"] + features["ssa_oscillation"]
-        assert shares + features["ssa_noise"] == pytest.approx(1.0)
-    assert smooth["ssa_noise"] < 0.01
-    assert noisy["ssa_noise"] > 0.3
-
-
-def test_db4_ignores_a_steady_trend():
-    features = PreProcess().decompose(np.linspace(0.0, 1.0, 16), "db4")
-    assert features["db4_d1_max_abs"] < 0.01
-    assert features["db4_d2_energy"] < 0.01
 
 
 # --- deduplication ------------------------------------------------------------
