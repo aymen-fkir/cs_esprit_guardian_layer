@@ -1,6 +1,6 @@
 """Preprocessing for #9: dedup, decoupling and features per 20 s window.
 
-One class, ``PreProcess``: every stage is a static method, and ``process`` chains
+One class, ``PreProcess``: every stage is a method, and ``process`` chains
 them (dedup, normalization, features, decoupling, spatial deltas) for one window.
 Which decoupling method to keep was decided by the research notebook.
 """
@@ -82,8 +82,7 @@ class PreProcess:
 
     # --- the chain ------------------------------------------------------------
 
-    @staticmethod
-    def feature_keys(method: str = DEFAULT_METHOD) -> tuple[str, ...]:
+    def feature_keys(self, method: str = DEFAULT_METHOD) -> tuple[str, ...]:
         """Every key PreProcess.process returns per sensor, in a fixed order."""
         return (*VALUE_KEYS, *COUNTER_KEYS, *METHOD_KEYS[method], *SPATIAL_KEYS)
 
@@ -92,26 +91,26 @@ class PreProcess:
         # precondition guard, not payload validation (that is upstream): one NaN or
         # inf would spread through the means and spatial deltas of the whole cluster
         finite = [m for m in window if math.isfinite(float(m["value"]))]
-        unique, counters = PreProcess.deduplicate(finite)
+        unique, counters = self.deduplicate(finite)
         by_sensor: dict[str, list[Message]] = {}
         by_cluster: dict[str, list[Message]] = {}
         for message in unique:
             by_sensor.setdefault(message["sensor_id"], []).append(message)
-            by_cluster.setdefault(PreProcess.cluster_key(message), []).append(message)
+            by_cluster.setdefault(self.cluster_key(message), []).append(message)
 
         features: dict[str, dict[str, float]] = {}
         summaries = []
         for sensor_id, messages in by_sensor.items():
-            cluster = PreProcess.cluster_key(messages[0])
-            value_range = PreProcess.find_range(messages, by_cluster[cluster])
-            times, raw = PreProcess.sensor_series(messages)
-            values = PreProcess.normalize(raw, value_range)
+            cluster = self.cluster_key(messages[0])
+            value_range = self.find_range(messages, by_cluster[cluster])
+            times, raw = self.sensor_series(messages)
+            values = self.normalize(raw, value_range)
             features[sensor_id] = {
-                **PreProcess.value_features(times, values, value_range is not None),
+                **self.value_features(times, values, value_range is not None),
                 **counters[sensor_id],
-                **PreProcess.decompose(PreProcess.resample(times, values), self.method),
+                **self.decompose(self.resample(times, values), self.method),
             }
-            lat, lon = PreProcess.location(messages)
+            lat, lon = self.location(messages)
             summaries.append(
                 SensorSummary(
                     sensor_id,
@@ -122,7 +121,7 @@ class PreProcess:
                     float(values[-1]),
                 )
             )
-        for sensor_id, spatial in PreProcess.spatial_features(summaries).items():
+        for sensor_id, spatial in self.spatial_features(summaries).items():
             features[sensor_id].update(spatial)
         return features
 
@@ -130,22 +129,17 @@ class PreProcess:
     # All of ``metadata`` is optional and may be missing entirely, so every metadata
     # read goes through ``metadata_field``.
 
-    @staticmethod
-    def metadata_field(message: Message, key: str) -> Any:
+    def metadata_field(self, message: Message, key: str) -> Any:
         """Value of ``metadata[key]``, or None when metadata or the key is missing."""
         metadata = message.get("metadata") or {}
         return metadata.get(key)
 
-    @staticmethod
-    def cluster_key(message: Message) -> str:
+    def cluster_key(self, message: Message) -> str:
         """Group of the sensor: cluster_id, else metadata.type, else its own id."""
-        cluster = message.get("cluster_id") or PreProcess.metadata_field(
-            message, "type"
-        )
+        cluster = message.get("cluster_id") or self.metadata_field(message, "type")
         return str(cluster or message["sensor_id"])
 
-    @staticmethod
-    def timestamp_seconds(message: Message) -> float:
+    def timestamp_seconds(self, message: Message) -> float:
         """ISO 8601 timestamp as seconds since the epoch; no offset means UTC."""
         parsed = datetime.fromisoformat(message["timestamp"])
         if parsed.tzinfo is None:  # else Python reads it as the machine's local time
@@ -157,16 +151,15 @@ class PreProcess:
     # Stateless on purpose: consecutive 20 s windows overlap, so a message
     # legitimately appears in two windows and must not be dropped the second time.
 
-    @staticmethod
-    def dedup_key(message: Message) -> tuple[Any, ...]:
+    def dedup_key(self, message: Message) -> tuple[Any, ...]:
         """(sensor_id, packet_order), or the exact content without a packet_order."""
-        order = PreProcess.metadata_field(message, "packet_order")
+        order = self.metadata_field(message, "packet_order")
         if order is not None:
             return (message["sensor_id"], order)
         return (message["sensor_id"], message["timestamp"], message["value"])
 
-    @staticmethod
     def deduplicate(
+        self,
         window: list[Message],
     ) -> tuple[list[Message], dict[str, dict[str, float]]]:
         """Return the window without repeats, plus packet counters per sensor.
@@ -182,13 +175,13 @@ class PreProcess:
         for message in window:
             sensor_id = message["sensor_id"]
             counts = counters.setdefault(sensor_id, dict.fromkeys(COUNTER_KEYS, 0.0))
-            key = PreProcess.dedup_key(message)
+            key = self.dedup_key(message)
             if key in seen:
                 counts["duplicate_count"] += 1
                 continue
             seen.add(key)
 
-            order = PreProcess.metadata_field(message, "packet_order")
+            order = self.metadata_field(message, "packet_order")
             if order is None:
                 unique.append(message)
                 continue
@@ -215,32 +208,29 @@ class PreProcess:
 
     # --- value features: one sensor's readings as a normalized series ---------
 
-    @staticmethod
-    def sensor_series(messages: list[Message]) -> tuple[Array, Array]:
+    def sensor_series(self, messages: list[Message]) -> tuple[Array, Array]:
         """Timestamps (seconds) and raw values of one sensor, sorted by time."""
-        pairs = sorted(
-            (PreProcess.timestamp_seconds(m), float(m["value"])) for m in messages
-        )
+        pairs = sorted((self.timestamp_seconds(m), float(m["value"])) for m in messages)
         times = np.array([time for time, _ in pairs], dtype=np.float64)
         values = np.array([value for _, value in pairs], dtype=np.float64)
         return times, values
 
-    @staticmethod
     def find_range(
-        messages: list[Message], cluster_messages: list[Message]
+        self, messages: list[Message], cluster_messages: list[Message]
     ) -> tuple[float, float] | None:
         """The sensor's own range, else its cluster's in this window, else None."""
         # if cluster peers report different ranges, the first found (arrival order)
         # wins; open question with the lead
         for message in (*messages, *cluster_messages):
-            low = PreProcess.metadata_field(message, "lower_range")
-            high = PreProcess.metadata_field(message, "upper_range")
+            low = self.metadata_field(message, "lower_range")
+            high = self.metadata_field(message, "upper_range")
             if low is not None and high is not None and high > low:
                 return float(low), float(high)
         return None
 
-    @staticmethod
-    def normalize(values: Array, value_range: tuple[float, float] | None) -> Array:
+    def normalize(
+        self, values: Array, value_range: tuple[float, float] | None
+    ) -> Array:
         """Scale to 0-1 inside the range; else z-score within the window."""
         if value_range is not None:
             low, high = value_range
@@ -249,8 +239,7 @@ class PreProcess:
             return np.zeros_like(values)
         return (values - values.mean()) / values.std()
 
-    @staticmethod
-    def resample(times: Array, values: Array) -> Array:
+    def resample(self, times: Array, values: Array) -> Array:
         """Values on a 1 s grid over the last MAX_SPAN_SECONDS, gaps interpolated."""
         if len(values) < 2:
             return values.copy()
@@ -258,9 +247,8 @@ class PreProcess:
         grid = np.arange(start, times[-1] + 0.5, 1.0)
         return np.interp(grid, times, values)
 
-    @staticmethod
     def value_features(
-        times: Array, values: Array, has_range: bool
+        self, times: Array, values: Array, has_range: bool
     ) -> dict[str, float]:
         """Level, spread, change and flatline features of one normalized series."""
         features = cast(dict[str, float], dict.fromkeys(VALUE_KEYS, 0.0))
@@ -286,8 +274,7 @@ class PreProcess:
     # --- signal decoupling: decompose a series into components ----------------
     # Each method returns fixed keys so one model can take any sensor type.
 
-    @staticmethod
-    def fft_features(values: Array) -> dict[str, float]:
+    def fft_features(self, values: Array) -> dict[str, float]:
         """Energy share in low/mid/high thirds of the spectrum, and the peak."""
         features = dict.fromkeys(METHOD_KEYS["fft"], 0.0)
         if np.ptp(values) == 0:  # constant (mean removal can leave ~1e-17 noise)
@@ -302,8 +289,7 @@ class PreProcess:
         features["fft_peak"] = float((energy.argmax() + 1) / (len(values) / 2))
         return features
 
-    @staticmethod
-    def haar_features(values: Array) -> dict[str, float]:
+    def haar_features(self, values: Array) -> dict[str, float]:
         """Haar wavelet detail energy per level, and the largest level-1 detail."""
         features = dict.fromkeys(METHOD_KEYS["haar"], 0.0)
         approx = values[-(2 ** int(np.log2(len(values)))) :]  # last 2^k samples
@@ -318,8 +304,7 @@ class PreProcess:
                 features["haar_d1_max_abs"] = float(np.abs(detail).max())
         return features
 
-    @staticmethod
-    def db4_features(values: Array) -> dict[str, float]:
+    def db4_features(self, values: Array) -> dict[str, float]:
         """Daubechies-4 wavelet detail energy per level, and the level-1 maximum."""
         features = dict.fromkeys(METHOD_KEYS["db4"], 0.0)
         if np.ptp(values) == 0:  # constant: all details are zero
@@ -340,8 +325,7 @@ class PreProcess:
         features["db4_d1_max_abs"] = float(np.abs(details[0]).max())
         return features
 
-    @staticmethod
-    def ssa_features(values: Array) -> dict[str, float]:
+    def ssa_features(self, values: Array) -> dict[str, float]:
         """Singular spectrum analysis: energy share of trend, oscillation and noise."""
         features = dict.fromkeys(METHOD_KEYS["ssa"], 0.0)
         if np.ptp(values) == 0:  # constant: nothing to decompose
@@ -359,30 +343,27 @@ class PreProcess:
         features["ssa_first_ratio"] = float(sigma[0] / sigma.sum())
         return features
 
-    @staticmethod
-    def decompose(values: Array, method: str) -> dict[str, float]:
+    def decompose(self, values: Array, method: str) -> dict[str, float]:
         """Decoupling features of a 1-second-grid series with the given method."""
         if method not in METHOD_KEYS:
             raise ValueError(f"unknown decoupling method: {method}")
         if method == "none" or len(values) < MIN_SAMPLES:
             return dict.fromkeys(METHOD_KEYS[method], 0.0)
-        features: dict[str, float] = getattr(PreProcess, f"{method}_features")(values)
+        features: dict[str, float] = getattr(self, f"{method}_features")(values)
         return features
 
     # --- spatial deltas: distance to the same-cluster neighbours --------------
 
-    @staticmethod
-    def location(messages: list[Message]) -> tuple[float | None, float | None]:
+    def location(self, messages: list[Message]) -> tuple[float | None, float | None]:
         """First lat/lon pair found in the sensor's messages."""
         for message in messages:
-            lat = PreProcess.metadata_field(message, "lat")
-            lon = PreProcess.metadata_field(message, "lon")
+            lat = self.metadata_field(message, "lat")
+            lon = self.metadata_field(message, "lon")
             if lat is not None and lon is not None:
                 return float(lat), float(lon)
         return None, None
 
-    @staticmethod
-    def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    def haversine_km(self, lat1: float, lon1: float, lat2: float, lon2: float) -> float:
         """Great-circle distance between two lat/lon points."""
         lat1, lon1, lat2, lon2 = map(math.radians, (lat1, lon1, lat2, lon2))
         h = (
@@ -391,9 +372,8 @@ class PreProcess:
         )
         return 2 * EARTH_RADIUS_KM * math.asin(math.sqrt(h))
 
-    @staticmethod
     def neighbors(
-        sensor: SensorSummary, sensors: list[SensorSummary]
+        self, sensor: SensorSummary, sensors: list[SensorSummary]
     ) -> list[SensorSummary]:
         """5 nearest located same-cluster sensors, else the whole cluster."""
         peers = [
@@ -405,7 +385,7 @@ class PreProcess:
             return peers
         by_distance = sorted(
             (
-                PreProcess.haversine_km(sensor.lat, sensor.lon, peer.lat, peer.lon),
+                self.haversine_km(sensor.lat, sensor.lon, peer.lat, peer.lon),
                 index,
                 peer,
             )
@@ -417,12 +397,13 @@ class PreProcess:
         return [peer for _, _, peer in by_distance[:NEIGHBORS]]
 
     # ponytail: O(n^2) over sensors per window; index by cluster if windows grow large
-    @staticmethod
-    def spatial_features(sensors: list[SensorSummary]) -> dict[str, dict[str, float]]:
+    def spatial_features(
+        self, sensors: list[SensorSummary]
+    ) -> dict[str, dict[str, float]]:
         """Delta of each sensor's mean and last value against its neighbours."""
         result = {}
         for sensor in sensors:
-            peers = PreProcess.neighbors(sensor, sensors)
+            peers = self.neighbors(sensor, sensors)
             if not peers:
                 result[sensor.sensor_id] = dict.fromkeys(SPATIAL_KEYS, 0.0)
                 continue

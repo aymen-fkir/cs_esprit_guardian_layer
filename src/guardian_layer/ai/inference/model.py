@@ -26,7 +26,7 @@ class BaselineModel:
         self.classifier = classifier
         self.method = method
         self.threshold = threshold
-        self.keys = PreProcess.feature_keys(method)
+        self.keys = PreProcess().feature_keys(method)
 
     @classmethod
     def fit(
@@ -38,7 +38,7 @@ class BaselineModel:
         seed: int = 0,
     ) -> "BaselineModel":
         """Train on rows whose columns are feature_keys(method)."""
-        if features.shape[1] != len(PreProcess.feature_keys(method)):
+        if features.shape[1] != len(PreProcess().feature_keys(method)):
             raise ValueError("features must have one column per feature_keys(method)")
         positives = int(labels.sum())
         if positives == 0 or positives == len(labels):

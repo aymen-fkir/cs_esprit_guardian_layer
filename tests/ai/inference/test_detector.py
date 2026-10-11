@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from mocks.telemetry_generator import generate  # noqa: E402
 
-KEYS = PreProcess.feature_keys("none")
+KEYS = PreProcess().feature_keys("none")
 VARIANCE = KEYS.index("variance")
 
 
