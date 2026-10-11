@@ -172,9 +172,9 @@ def report(
 ) -> dict[str, float]:
     """Precision/recall/F1/PR-AUC, plus recall per injected fault kind."""
     result = {
-        "precision": precision_score(truth, predicted, zero_division=0),
-        "recall": recall_score(truth, predicted, zero_division=0),
-        "f1": f1_score(truth, predicted, zero_division=0),
+        "precision": precision_score(truth, predicted, zero_division=0),  # type: ignore
+        "recall": recall_score(truth, predicted, zero_division=0),  # type: ignore
+        "f1": f1_score(truth, predicted, zero_division=0),  # type: ignore
         "pr_auc": average_precision_score(truth, scores),
     }
     for fault_kind in FAULT_KINDS:
@@ -209,7 +209,8 @@ def fit_isolation_forest(
 ) -> tuple[FloatArray, BoolArray]:
     """Unsupervised: contamination = training positive share (IF allows <= 0.5)."""
     model = IsolationForest(
-        random_state=seed, contamination=min(0.5, float(truth.mean()))
+        random_state=seed,
+        contamination=min(0.5, float(truth.mean())),  # type:ignore
     ).fit(train)
     return -model.score_samples(test), model.predict(test) == -1
 

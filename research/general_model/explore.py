@@ -50,7 +50,8 @@ def fit_lof(
     pick = rng.choice(len(train), size=min(LOF_MAX_TRAIN, len(train)), replace=False)
     scaler = StandardScaler().fit(train[pick])
     model = LocalOutlierFactor(
-        novelty=True, contamination=min(0.5, float(truth[pick].mean()))
+        novelty=True,
+        contamination=min(0.5, float(truth[pick].mean())),  # type: ignore
     ).fit(scaler.transform(train[pick]))
     scaled = scaler.transform(test)
     return -model.score_samples(scaled), model.predict(scaled) == -1

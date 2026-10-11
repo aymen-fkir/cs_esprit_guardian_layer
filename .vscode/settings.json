@@ -7,6 +7,7 @@
   "basedpyright.analysis.autoSearchPaths": true,
   "basedpyright.importStrategy": "useBundled",
   "basedpyright.analysis.configFilePath": "${workspaceFolder}/pyproject.toml",
+  
 
   // ==============================================================================
   // Format on Save & Native Ruff Integration
