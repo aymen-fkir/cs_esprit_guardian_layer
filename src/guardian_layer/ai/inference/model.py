@@ -7,14 +7,11 @@ import numpy as np
 import numpy.typing as npt
 from xgboost import XGBClassifier
 
-from guardian_layer.preprocessing import DEFAULT_METHOD, feature_keys
+from guardian_layer.pipelines.preprocess import PreProcess
+from guardian_layer.utils.config import get_settings
 
 Array = npt.NDArray[np.float64]
 BoolArray = npt.NDArray[np.bool_]
-
-MODEL_FILE = "model.json"  # XGBoost's own format: no pickle, safe to load
-META_FILE = "meta.json"
-DEFAULT_THRESHOLD = 0.5  # same as the research (research/general_model/results.md)
 
 
 class BaselineModel:
@@ -26,19 +23,24 @@ class BaselineModel:
         self.classifier = classifier
         self.method = method
         self.threshold = threshold
-        self.keys = feature_keys(method)
+        self.keys = PreProcess().feature_keys(method)
 
     @classmethod
     def fit(
         cls,
         features: Array,
         labels: BoolArray,
-        method: str = DEFAULT_METHOD,
-        threshold: float = DEFAULT_THRESHOLD,
+        method: str | None = None,
+        threshold: float | None = None,
         seed: int = 0,
     ) -> "BaselineModel":
         """Train on rows whose columns are feature_keys(method)."""
-        if features.shape[1] != len(feature_keys(method)):
+        settings = get_settings()
+        if method is None:
+            method = settings.preprocess.default_method
+        if threshold is None:
+            threshold = settings.inference.default_threshold
+        if features.shape[1] != len(PreProcess().feature_keys(method)):
             raise ValueError("features must have one column per feature_keys(method)")
         positives = int(labels.sum())
         if positives == 0 or positives == len(labels):
@@ -55,22 +57,24 @@ class BaselineModel:
 
     def save(self, directory: Path) -> None:
         directory.mkdir(parents=True, exist_ok=True)
-        self.classifier.save_model(directory / MODEL_FILE)
+        files = get_settings().inference
+        self.classifier.save_model(directory / files.model_file)
         meta = {
             "method": self.method,
             "threshold": self.threshold,
             "keys": list(self.keys),
         }
-        (directory / META_FILE).write_text(json.dumps(meta, indent=2))
+        (directory / files.meta_file).write_text(json.dumps(meta, indent=2))
 
     @classmethod
     def load(cls, directory: Path) -> "BaselineModel":
-        meta = json.loads((directory / META_FILE).read_text())
+        files = get_settings().inference
+        meta = json.loads((directory / files.meta_file).read_text())
         model = cls(XGBClassifier(), meta["method"], meta["threshold"])
         if list(model.keys) != meta["keys"]:
             raise ValueError(
                 "model was trained on different features than feature_keys() "
                 "returns now; retrain it"
             )
-        model.classifier.load_model(directory / MODEL_FILE)
+        model.classifier.load_model(directory / files.model_file)
         return model

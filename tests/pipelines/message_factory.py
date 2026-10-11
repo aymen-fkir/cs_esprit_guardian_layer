@@ -1,22 +1,24 @@
-"""Build telemetry messages in the agreed schema for preprocessing tests."""
+"""Build telemetry readings in the agreed schema for preprocessing tests."""
 
 from typing import Any
 
+from guardian_layer.utils.schema import Sensor
 
-def make_message(
+
+def make_message_dict(
     sensor_id: str = "water_level-01",
     value: float = 10.0,
     second: int = 0,
     *,
     packet_order: int | None = None,
-    cluster_id: str | None = "water_level",
+    cluster_id: str = "water_level",
     lat: float | None = 36.79,
     lon: float | None = 10.18,
     lower_range: float | None = 0.0,
     upper_range: float | None = 100.0,
     with_metadata: bool = True,
 ) -> dict[str, Any]:
-    """One message at 00:00:<second>Z; packet_order defaults to second + 1."""
+    """One raw message at 00:00:<second>Z; packet_order defaults to second + 1."""
     message: dict[str, Any] = {
         "sensor_id": sensor_id,
         "cluster_id": cluster_id,
@@ -35,3 +37,8 @@ def make_message(
             "lower_range": lower_range,
         }
     return message
+
+
+def make_reading(*args: Any, **kwargs: Any) -> Sensor:
+    """``make_message_dict`` validated as a Sensor, as Buffer.readings holds it."""
+    return Sensor.model_validate(make_message_dict(*args, **kwargs))

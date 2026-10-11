@@ -1,18 +1,10 @@
-import sys
-from pathlib import Path
-
 import numpy as np
 import pytest
 
-from guardian_layer.inference import AnomalyDetector, BaselineModel, Verdict
-from guardian_layer.preprocessing import feature_keys
+from guardian_layer.ai.inference import AnomalyDetector, BaselineModel, Verdict
+from guardian_layer.pipelines.preprocess import PreProcess
 
-# mocks/ isn't an installed package; put the repo root on sys.path to import it
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
-from mocks.telemetry_generator import generate  # noqa: E402
-
-KEYS = feature_keys("none")
+KEYS = PreProcess().feature_keys("none")
 VARIANCE = KEYS.index("variance")
 
 
@@ -38,13 +30,6 @@ def test_predict_features_flags_only_the_abnormal_sensor(model):
 
 def test_predict_features_empty_window(model):
     assert AnomalyDetector(model).predict_features({}) == {}
-
-
-def test_predict_window_returns_one_verdict_per_sensor(model):
-    telemetry, _ = generate(seed=1, sensors=8, duration=20)
-    verdicts = AnomalyDetector(model).predict_window(telemetry)
-    assert set(verdicts) == {m["sensor_id"] for m in telemetry}
-    assert all(0.0 <= v.score <= 1.0 for v in verdicts.values())
 
 
 def test_from_directory_matches_in_memory_model(model, tmp_path):

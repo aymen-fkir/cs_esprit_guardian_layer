@@ -85,3 +85,15 @@ class Cluster:
     @property
     def length(self) -> int:
         return len(self.buffers)
+
+
+@dataclass(frozen=True)
+class SensorSummary:
+    """What the spatial step needs from one sensor's normalized window."""
+
+    sensor_id: str
+    cluster: str
+    lat: float | None
+    lon: float | None
+    mean: float
+    last: float
