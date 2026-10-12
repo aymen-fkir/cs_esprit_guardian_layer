@@ -1,3 +1,12 @@
+# A service that needs the database adds `<<: *wait-for-postgres` to its definition
+# and starts only once Postgres is healthy. A merge key is replaced, not combined, by
+# a depends_on of the service's own, so such a service lists postgres there itself
+# (mapping form with a condition; the list form cannot carry one).
+x-wait-for-postgres: &wait-for-postgres
+  depends_on:
+    postgres:
+      condition: service_healthy
+
 services:
   kafka:
     image: apache/kafka:3.8.0
@@ -28,3 +37,24 @@ services:
       /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic telemetry-ingest --partitions 6 --replication-factor 1 &&
       /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic video-frames-ingest --partitions 4 --replication-factor 1 &&
       /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic spatial-anomalies --partitions 3 --replication-factor 1"
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: postgres
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-guardian}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (cp .env.example .env)}
+      POSTGRES_DB: ${POSTGRES_DB:-guardian}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+volumes:
+  postgres_data:
