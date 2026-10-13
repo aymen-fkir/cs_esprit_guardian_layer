@@ -1,11 +1,13 @@
 import numpy as np
 import pytest
 
-from guardian_layer.ai.inference import AnomalyDetector, BaselineModel, Verdict
+from guardian_layer.ai.inference import AnomalyDetector, BaselineModel
 from guardian_layer.pipelines.preprocess import PreProcess
-from guardian_layer.utils.schema import Anomalies
+from guardian_layer.utils.config import get_settings
+from guardian_layer.utils.schema import Anomalies, Verdict
 
 KEYS = PreProcess().feature_keys("none")
+CLASSES = get_settings().inference.classes
 VARIANCE = KEYS.index("variance")
 FLATLINE = KEYS.index("flatline_ratio")
 
@@ -17,7 +19,7 @@ def model():
     labels = rng.choice(3, size=600, p=(0.6, 0.2, 0.2))
     features[labels == 1, VARIANCE] += 5.0
     features[labels == 2, FLATLINE] += 5.0
-    return BaselineModel.fit(features, labels)
+    return BaselineModel.fit(features, labels, "none", 0.5, KEYS, CLASSES)
 
 
 def feature_row(variance: float = 0.0, flatline: float = 0.0) -> dict[str, float]:
@@ -49,7 +51,9 @@ def test_anomalous_follows_the_label():
 def test_a_score_above_the_threshold_always_gets_a_label(model):
     # with a threshold of 0 every row is anomalous, also the ones whose single most
     # likely class is "normal": they still get their most likely anomaly class
-    lenient = BaselineModel(model.classifier, model.method, threshold=0.0)
+    lenient = BaselineModel(
+        model.classifier, model.method, 0.0, model.keys, model.classes
+    )
     verdict = AnomalyDetector(lenient).predict_features({"fine": feature_row()})["fine"]
     assert verdict.anomalous
     assert verdict.label in lenient.classes

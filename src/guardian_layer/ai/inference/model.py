@@ -9,6 +9,7 @@ from xgboost import XGBClassifier
 
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.config import get_settings
+from guardian_layer.utils.schema import Anomalies
 
 Array = npt.NDArray[np.float64]
 BoolArray = npt.NDArray[np.bool_]
@@ -19,36 +20,37 @@ class BaselineModel:
     """Multiclass classifier: class 0 = normal, class i = classes[i - 1]."""
 
     def __init__(
-        self, classifier: XGBClassifier, method: str, threshold: float
+        self,
+        classifier: XGBClassifier,
+        method: str,
+        threshold: float,
+        keys: tuple[str, ...],
+        classes: tuple[Anomalies, ...],
     ) -> None:
         self.classifier = classifier
         self.method = method
         self.threshold = threshold
-        self.keys = PreProcess().feature_keys(method)
-        # the anomaly labels the model can name, from config/settings.yaml
-        self.classes = get_settings().inference.classes
+        self.keys = keys  # the feature columns: PreProcess.feature_keys(method)
+        self.classes = classes  # the anomaly labels the model can name, in order
 
     @classmethod
     def fit(
         cls,
         features: Array,
         labels: IntArray | BoolArray,
-        method: str | None = None,
-        threshold: float | None = None,
+        method: str,
+        threshold: float,
+        keys: tuple[str, ...],
+        classes: tuple[Anomalies, ...],
         seed: int = 0,
     ) -> "BaselineModel":
-        """Train on rows whose columns are feature_keys(method).
+        """Train on rows whose columns are ``keys`` (feature_keys(method)).
 
         ``labels`` holds one class index per row: 0 for normal, i for classes[i - 1].
         """
-        settings = get_settings()
-        if method is None:
-            method = settings.preprocess.default_method
-        if threshold is None:
-            threshold = settings.inference.default_threshold
-        if features.shape[1] != len(PreProcess().feature_keys(method)):
+        if features.shape[1] != len(keys):
             raise ValueError("features must have one column per feature_keys(method)")
-        class_count = len(settings.inference.classes) + 1  # plus normal
+        class_count = len(classes) + 1  # plus normal
         indices = labels.astype(np.int64)
         # checked here: XGBoost would train on fewer classes without complaining, and
         # every later class index would then point at the wrong label
@@ -62,7 +64,7 @@ class BaselineModel:
         classifier = XGBClassifier(random_state=seed).fit(
             features, indices, sample_weight=weights
         )
-        return cls(classifier, method, threshold)
+        return cls(classifier, method, threshold, keys, classes)
 
     def predict(self, features: Array) -> tuple[Array, IntArray]:
         """Per row: the anomaly score and the most likely anomaly class index.
@@ -102,17 +104,18 @@ class BaselineModel:
     def load(cls, directory: Path) -> "BaselineModel":
         files = get_settings().inference
         meta = json.loads((directory / files.meta_file).read_text())
-        model = cls(XGBClassifier(), meta["method"], meta["threshold"])
-        if list(model.keys) != meta["keys"]:
+        keys = PreProcess().feature_keys(meta["method"])
+        if list(keys) != meta["keys"]:
             raise ValueError(
                 "model was trained on different features than feature_keys() "
                 "returns now; retrain it"
             )
         # .get: a model saved before #55 has no classes and is binary
-        if meta.get("classes") != list(model.classes):
+        if meta.get("classes") != list(files.classes):
             raise ValueError(
                 "model was trained on different classes than settings.yaml lists "
                 "now; retrain it"
             )
-        model.classifier.load_model(directory / files.model_file)
-        return model
+        classifier = XGBClassifier()
+        classifier.load_model(directory / files.model_file)
+        return cls(classifier, meta["method"], meta["threshold"], keys, files.classes)

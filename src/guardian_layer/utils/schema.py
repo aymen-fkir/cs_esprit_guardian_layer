@@ -88,6 +88,17 @@ class Cluster:
 
 
 @dataclass(frozen=True)
+class Verdict:  # what the anomaly model says about one sensor's window
+    sensor_id: str
+    score: float  # anomaly score, 1 - P(normal), 0-1
+    label: Anomalies | None  # the anomaly the model names; None = normal
+
+    @property
+    def anomalous(self) -> bool:  # derived, cannot disagree with label
+        return self.label is not None
+
+
+@dataclass(frozen=True)
 class SensorSummary:
     """What the spatial step needs from one sensor's normalized window."""
 

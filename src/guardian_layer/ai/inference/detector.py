@@ -1,23 +1,11 @@
 """Inference service: each sensor's window features in, one verdict per sensor out."""
 
-from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
 from guardian_layer.ai.inference.model import BaselineModel
-from guardian_layer.utils.schema import Anomalies
-
-
-@dataclass(frozen=True)
-class Verdict:
-    sensor_id: str
-    score: float  # anomaly score, 1 - P(normal), 0-1
-    label: Anomalies | None  # the anomaly the model names; None = normal
-
-    @property
-    def anomalous(self) -> bool:  # derived, cannot disagree with label
-        return self.label is not None
+from guardian_layer.utils.schema import Verdict
 
 
 class AnomalyDetector:
