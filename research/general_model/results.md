@@ -4,6 +4,8 @@
 
 **Short answer.**
 
+- Since #55 the shipped model is multiclass and names the anomaly; see section 7. The
+  numbers below describe the earlier binary model.
 - One pooled model for all three sensor types, tested on subtle injected faults: XGBoost
   is best (F1 0.565 ± 0.005 and PR-AUC 0.695 ± 0.007 with `none`; 0.562 ± 0.007 and
   0.689 ± 0.008 with `fft`), then logistic regression (F1 0.275-0.290, PR-AUC
@@ -291,6 +293,115 @@ None of these is implemented or measured. The costs are rough reasoning, not ben
 - The threshold of XGBoost and logistic regression is the default 0.5; false alarms and
   flagged shares depend on it and on the contamination setting of Isolation Forest and LOF.
 
-## 7. Acknowledgement
+## 7. Update for #55: the model names the anomaly
+
+**What changed.** The shipped model is multiclass: normal, `sensor_malfunction`
+(`stuck`, `spike`, `drift`, `noise`, `oscillation`) and `not_sensor_data` (four new
+injected kinds that replace the window with an in-range synthetic stream: `sine`,
+`ramp`, `pattern`, `uniform`). The anomaly score is 1 - P(normal), so the threshold keeps
+its meaning. `spoof` windows are kept out of the model's training and test rows; the
+`spoofed_data` static check is scored on them instead. Sections 2 to 6 above still
+describe the binary model and were not rerun.
+
+**Setup.** Same data, time split, features (`none`) and injection seed 0 as section 2,
+one run, untuned XGBoost with balanced class weights, threshold 0.5. Injected windows
+are about 10 % of the eligible sensor-windows, split over ten kinds. Numbers are the
+`metrics.json` and printed output of section 4 of the notebook, run on Python 3.13.5.
+The test set holds 104,494 normal, 5,154 `sensor_malfunction` and 4,333
+`not_sensor_data` windows (the row sums of the confusion matrix).
+
+### Anomaly or not (score above the threshold)
+
+| | precision | recall | f1 | pr_auc |
+|---|---|---|---|---|
+| all injected kinds except spoof | 0.476 | 0.939 | 0.631 | 0.863 |
+
+### Per class (the class the model names, after the threshold)
+
+| | precision | recall | f1 |
+|---|---|---|---|
+| normal | 0.994 | 0.906 | 0.948 |
+| sensor_malfunction | 0.309 | 0.755 | 0.439 |
+| not_sensor_data | 0.611 | 0.866 | 0.717 |
+
+### Share of each injected kind flagged as an anomaly
+
+| stuck | spike | drift | noise | oscillation | sine | ramp | pattern | uniform |
+|---|---|---|---|---|---|---|---|---|
+| 0.528 | 0.901 | 0.964 | 0.985 | 0.992 | 0.995 | 0.994 | 0.978 | 1.000 |
+
+### Confusion matrix (rows = truth, columns = named class)
+
+| truth \ named | normal | sensor_malfunction | not_sensor_data |
+|---|---|---|---|
+| normal | 94,680 | 8,144 | 1,670 |
+| sensor_malfunction | 546 | 3,890 | 718 |
+| not_sensor_data | 36 | 545 | 3,752 |
+
+### The `spoofed_data` static check, on held-out windows
+
+| spoof windows flagged (recall) | normal windows flagged |
+|---|---|
+| 0.107 | 0.124 |
+
+### Latency (section 6, 50 timed runs per row)
+
+| | preprocess p50 | model p50 | total p50 | total p99 | 10 s budget used at p99 |
+|---|---|---|---|---|---|
+| 10 sensors | 3.8 ms | 1.1 ms | 4.9 ms | 6.9 ms | 0.07 % |
+| 100 sensors | 42.8 ms | 1.9 ms | 44.8 ms | 47.8 ms | 0.48 % |
+| 500 sensors | 476.1 ms | 5.2 ms | 486.2 ms | 905.0 ms | 9.05 % |
+| 1000 sensors | 434.5 ms | 3.7 ms | 437.9 ms | 2256.5 ms | 22.56 % |
+
+**What the numbers show.**
+
+- **The model flags what it was trained to flag.** Recall is 0.939 for any anomaly, and
+  every fabricated kind is flagged at 0.978 or more. The five malfunction kinds are flagged
+  at about the rates the binary model had in section 3 (stuck 0.528 against 0.547, spike
+  0.901 against 0.901, drift 0.964 against 0.961, noise 0.985 against 0.983, oscillation
+  0.992 against 0.982; those are three-seed means, these one seed). `stuck` stays the
+  weakest at about half.
+- **Precision is poor, because 9.4 % of normal windows are flagged.** 8,144 normal windows
+  are named `sensor_malfunction` and 1,670 `not_sensor_data`. That is why
+  `sensor_malfunction` precision is 0.309 although its recall is 0.755: only 3,890 of the
+  12,579 windows named `sensor_malfunction` really are. The false-alarm rate is about the
+  9.6-9.7 % the binary model had in section 3.
+- **The two anomaly classes are told apart most of the time.** 718 malfunction windows
+  (13.9 %) are named `not_sensor_data` and 545 fabricated ones (12.6 %) are named
+  `sensor_malfunction`. This run does not show which kinds are mixed up (for example
+  whether `sine` is confused with `oscillation`); that needs a per-kind breakdown.
+- **The binary PR-AUC of 0.863 cannot be compared with the 0.695 of section 3.** The
+  positive set changed: the spoof windows (recall about 0.2 before) are out, and four
+  easily flagged fabricated kinds are in, which raises the number by itself.
+- **The `spoofed_data` rule has no signal at its first threshold.** It flags 10.7 % of the
+  spoof windows and 12.4 % of the normal ones. The injected spoofs shift a window by 3 to
+  6 within-window spreads, far below the rule's 0.2 of the sensor's range, so it was
+  expected to miss them; that it also flags more normal windows than spoofed ones was not
+  expected. The cause was not investigated.
+- **Latency is not comparable with `research/evaluation/results.md`.** That table was
+  measured on 24 CPUs and Python 3.12.10, this one on 16 CPUs and Python 3.13.5.
+  Preprocessing, which this change does not touch, is 2.8 to 3.6 times slower here at 10,
+  100 and 500 sensors (for example 100 sensors: 15.2 ms there, 42.8 ms here), so the
+  machine or Python version explains those rows. The 1000-sensor row does not follow:
+  preprocessing p50 is faster here (434.5 ms against 694.8 ms) while its p99 is slower
+  (2,256 ms against 849 ms), and it is even faster than this run's own 500-sensor row.
+  The 500 and 1000 rows are noisy, so the 22.6 % budget figure rests on a shaky p99.
+  The model's own time stays under 6 ms at every size.
+
+**Caveats.**
+
+- One injection seed and one model seed, so no standard deviations; compare with the
+  three-seed numbers above only loosely.
+- The fabricated kinds are synthetic shapes defined in the notebook and the model is
+  trained and tested on the same generator, so the 0.978-1.000 recall says the features
+  separate these shapes, not that real fabricated streams will be caught. The real-fault
+  check of section 3 was not run for the multiclass model.
+- The static-check thresholds (`spoof_delta` 0.2, `down_after_seconds` 10 s,
+  `min_neighbors` 3) are first values and were not tuned; the spoof result above shows the
+  first one needs it. `out_of_range` and `sensor_is_down` were only unit-tested here, not
+  measured on the Intel data.
+- `research/evaluation/results.md` still describes the binary model.
+
+## 8. Acknowledgement
 
 Data: Intel Berkeley Research Lab, https://db.csail.mit.edu/labdata/labdata.html

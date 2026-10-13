@@ -6,7 +6,9 @@ from guardian_layer.utils.config import (
     InferenceSettings,
     PreprocessSettings,
     Settings,
+    StaticCheckSettings,
 )
+from guardian_layer.utils.schema import Anomalies
 
 
 @pytest.fixture(autouse=True)
@@ -28,6 +30,7 @@ def test_the_shipped_yaml_equals_the_class_defaults():
     # Settings() reads config/settings.yaml; the classes alone are the defaults
     assert Settings().preprocess == PreprocessSettings()
     assert Settings().inference == InferenceSettings()
+    assert Settings().static_check == StaticCheckSettings()
 
 
 def test_yaml_overrides_a_value(tmp_path, monkeypatch):
@@ -103,3 +106,27 @@ def test_changing_an_instances_method_keys_leaves_the_defaults_alone():
     PreprocessSettings().method_keys["fft"] = ("changed",)
     assert PreprocessSettings().method_keys["fft"][0] == "fft_low"
     assert EXPECTED_KEYS["method_keys"]["fft"][0] == "fft_low"
+
+
+def test_static_check_and_class_defaults():
+    settings = Settings()
+    assert settings.static_check.down_after_seconds == 10.0
+    assert settings.static_check.spoof_delta == 0.2
+    assert settings.static_check.min_neighbors == 3
+    assert settings.inference.classes == (
+        Anomalies.SENSOR_MALFUNCTION,
+        Anomalies.NOT_SENSOR_DATA,
+    )
+
+
+@pytest.mark.parametrize(
+    "classes",
+    [
+        ("not_a_label",),  # not an Anomalies value
+        (),  # the model needs at least one anomaly class
+        ("sensor_malfunction", "sensor_malfunction"),  # the same class twice
+    ],
+)
+def test_classes_must_be_distinct_anomaly_labels(classes):
+    with pytest.raises(ValidationError, match="classes"):
+        InferenceSettings(classes=classes)
