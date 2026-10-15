@@ -10,7 +10,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any, Self
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -122,12 +122,28 @@ class InferenceSettings(BaseModel):
         return self
 
 
+class ElasticsearchSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    url: str = ""
+    username: str = "elastic"
+    request_timeout_seconds: float = Field(default=5.0, gt=0)
+    retry_attempts: int = Field(default=3, ge=0)
+    retry_backoff_seconds: float = Field(default=0.5, ge=0)
+    batch_size: int = Field(default=50, gt=0)
+    batch_window_seconds: float = Field(default=0.05, ge=0)
+    queue_size: int = Field(default=1000, gt=0)
+    shutdown_timeout_seconds: float = Field(default=5.0, gt=0)
+    error_log_interval_seconds: float = Field(default=30.0, ge=0)
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(extra="forbid")
 
     preprocess: PreprocessSettings = PreprocessSettings()
     static_check: StaticCheckSettings = StaticCheckSettings()
     inference: InferenceSettings = InferenceSettings()
+    elasticsearch: ElasticsearchSettings = ElasticsearchSettings()
 
     @classmethod
     def settings_customise_sources(
