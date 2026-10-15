@@ -34,3 +34,20 @@
 ## 4. Limites
 
 Le consumer et l'orchestrateur n'ont pas été audités. Les commentaires de l'issue #20 n'ont pas été intégrés.
+
+## 5. Audit de l'API et de l'infrastructure (complément)
+
+**État du dépôt.** `orchestrator.py` est vide (0 ligne) et il n'existe aucun module consumer. Aucune route HTTP (FastAPI, Flask) n'est présente, ni sur la branche, ni sur `main`. Il n'y a donc pas d'API exposée à auditer aujourd'hui ; les points ci-dessous sont des exigences pour l'implémentation.
+
+**Recherche de motifs dangereux (`src/` et `main`).** Aucun usage de `pickle`, `eval`, `exec`, `subprocess`, `os.system`, `yaml.load`, `verify=False`, ni de secret écrit en dur. Le modèle XGBoost est chargé depuis `model.json` (format sans pickle).
+
+| # | Constat | Sévérité | Statut |
+|---|---------|----------|--------|
+| A1 | Couche Postgres : requêtes paramétrées, table choisie dans une liste fixe via `sql.Identifier`, validation Pydantic | - | Conforme |
+| A2 | Elasticsearch : mot de passe lu dans `ELASTICSEARCH_PASSWORD`, refus de démarrer s'il manque | - | Conforme |
+| A3 | Elasticsearch : aucun contrôle que l'endpoint est en `https://` ; l'authentification basique transiterait en clair avec `http://` | Moyenne | Ouvert : refuser un endpoint non HTTPS |
+| A4 | Clé privée RSA lue depuis un fichier PEM non chiffré (`password=None`) | Moyenne | Ouvert : privilégier Vault Transit (clés non exportables) |
+| A5 | Messages `LookupError` contenant identifiant et nom de table | Faible | Ouvert : ne pas renvoyer ces détails à un client |
+| A6 | Consumer et orchestrateur absents : authentification, limitation de débit, taille maximale des requêtes et anti-rejeu à prévoir | Haute | À implémenter |
+
+**Exigences pour le consumer et l'orchestrateur.** Authentifier chaque appel, valider le schéma du payload après déchiffrement, limiter le débit et la taille des messages, vérifier un nonce et un horodatage (anti-rejeu), ne jamais journaliser de clé, de mot de passe ni de payload en clair.
