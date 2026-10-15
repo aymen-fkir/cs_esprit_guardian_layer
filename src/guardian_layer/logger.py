@@ -5,7 +5,6 @@ from guardian_layer.utils.logger import (
     configure,
     disable,
     enable,
-    get_elasticsearch_url,
     get_logger,
     is_enabled,
 )
@@ -15,7 +14,6 @@ __all__ = [
     "configure",
     "disable",
     "enable",
-    "get_elasticsearch_url",
     "get_logger",
     "is_enabled",
 ]

@@ -57,3 +57,15 @@ inference:
   default_threshold: 0.5  # same as the research (research/general_model/results.md)
   # anomaly classes the model names, in order; class index 0 is always "normal"
   classes: [sensor_malfunction, not_sensor_data]
+
+elasticsearch:
+  url: ""
+  username: elastic
+  request_timeout_seconds: 5.0
+  retry_attempts: 3
+  retry_backoff_seconds: 0.5
+  batch_size: 50
+  batch_window_seconds: 0.05
+  queue_size: 1000
+  shutdown_timeout_seconds: 5.0
+  error_log_interval_seconds: 30.0

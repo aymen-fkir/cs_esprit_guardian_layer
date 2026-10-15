@@ -14,6 +14,8 @@ ENV_VARS = ("POSTGRES_PASSWORD", "POSTGRES_USER", "POSTGRES_DB")
 ALL_ENV_VARS = (
     *ENV_VARS,
     "GUARDIAN_ELASTICSEARCH_URL",
+    "ELASTIC_PASSWORD",
+    "ELASTICSEARCH_PASSWORD",
 )
 
 
@@ -63,6 +65,18 @@ def test_port_is_published_on_localhost_only(postgres: dict[str, Any]):
     assert postgres["ports"] == ["127.0.0.1:5432:5432"]
 
 
+def test_elasticsearch_requires_authentication_and_is_local_only(
+    compose: dict[str, Any],
+):
+    elasticsearch = compose["services"]["elasticsearch"]
+    environment = elasticsearch["environment"]
+    assert environment["xpack.security.enabled"] == "true"
+    assert environment["ELASTIC_PASSWORD"].startswith("${ELASTIC_PASSWORD:?")
+    assert elasticsearch["ports"] == ["127.0.0.1:9200:9200"]
+    healthcheck = " ".join(elasticsearch["healthcheck"]["test"])
+    assert "curl -fsS -u elastic:$${ELASTIC_PASSWORD}" in healthcheck
+
+
 def test_anchor_makes_a_service_wait_for_a_healthy_postgres(compose: dict[str, Any]):
     wait = compose["x-wait-for-postgres"]
     assert wait["depends_on"]["postgres"]["condition"] == "service_healthy"
@@ -84,6 +98,8 @@ def test_env_example_lists_every_variable_with_an_empty_password(root: Path):
     )
     assert values.keys() == set(ALL_ENV_VARS)
     assert values["POSTGRES_PASSWORD"] == ""
+    assert values["ELASTIC_PASSWORD"] == ""
+    assert values["ELASTICSEARCH_PASSWORD"] == ""
 
 
 def test_readme_documents_every_variable(root: Path):
