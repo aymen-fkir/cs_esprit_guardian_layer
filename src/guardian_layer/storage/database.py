@@ -7,7 +7,10 @@ from typing import Any
 
 from sqlalchemy import Engine, create_engine, insert
 
+from guardian_layer.logger import get_logger
 from guardian_layer.storage.models import Base
+
+logger = get_logger(__name__)
 
 
 def parse_iso_timestamp(value: str) -> datetime:
@@ -60,6 +63,19 @@ def insert_batch(
     unknown = {key for row in rows for key in row} - set(table.columns.keys())
     if unknown:
         raise ValueError(f"unknown columns for {table.name}: {sorted(unknown)}")
-    with engine.begin() as connection:
-        connection.execute(insert(table), [dict(row) for row in rows])
+    try:
+        with engine.begin() as connection:
+            connection.execute(insert(table), [dict(row) for row in rows])
+    except Exception:
+        logger.exception(
+            "Failed to persist reading batch",
+            table=table.name,
+            row_count=len(rows),
+        )
+        raise
+    logger.info(
+        "Persisted reading batch",
+        table=table.name,
+        row_count=len(rows),
+    )
     return len(rows)

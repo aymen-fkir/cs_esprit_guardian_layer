@@ -26,11 +26,17 @@ Example:
 
 """
 
+import json
 import logging
 import os
+import queue
 import sys
+import threading
 from collections.abc import MutableMapping
+from datetime import UTC, datetime
 from typing import Any
+from urllib import error as urllib_error
+from urllib import request as urllib_request
 
 # Name of the root logger and environment variable for this project
 PROJECT_LOGGER_NAME = "guardian_layer"
@@ -116,6 +122,113 @@ def _configure_default() -> None:
 LOG_RECORD_RESERVED_KEYS = {
     key: f"_{key}" for key in logging.makeLogRecord({}).__dict__
 }
+ELASTICSEARCH_ENV_VARS = (
+    "GUARDIAN_ELASTICSEARCH_URL",
+    "ELASTICSEARCH_URL",
+    "GUARDIAN_LOG_ELASTICSEARCH_URL",
+)
+
+
+def get_elasticsearch_url() -> str:
+    """Return the configured Elasticsearch endpoint, if any."""
+    for env_var in ELASTICSEARCH_ENV_VARS:
+        value = os.getenv(env_var)
+        if value:
+            return value.rstrip("/")
+    return ""
+
+
+class AsyncElasticSearchHandler(logging.Handler):
+    """Queue log records and flush them to Elasticsearch in a background thread.
+
+    The handler never blocks the application thread while writing to the database.
+    It copies the record into an in-memory queue and lets a worker thread send a
+    small bulk payload to the configured Elasticsearch endpoint.
+    """
+
+    def __init__(self, endpoint: str | None = None) -> None:
+        super().__init__()
+        self.endpoint = (endpoint or get_elasticsearch_url()).rstrip("/")
+        self.index_name = "guardian-logs"
+        self.queue: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=1000)
+        self._stop_event = threading.Event()
+        self._worker = threading.Thread(target=self._drain_queue, daemon=True)
+        self._worker.start()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if not self.endpoint:
+            return
+        try:
+            payload: dict[str, Any] = {
+                "timestamp": datetime.now(UTC).isoformat(),
+                "level": record.levelname,
+                "logger": record.name,
+                "message": self.format(record),
+            }
+            context = {
+                key: value
+                for key, value in record.__dict__.items()
+                if key not in LOG_RECORD_RESERVED_KEYS
+                and key not in {"asctime", "message"}
+                and not key.startswith("_")
+            }
+            if context:
+                payload["context"] = context
+            self.queue.put_nowait(payload)
+        except queue.Full:
+            self.handleError(record)
+        except Exception:
+            self.handleError(record)
+
+    def _drain_queue(self) -> None:
+        while not self._stop_event.is_set():
+            items: list[dict[str, Any]] = []
+            while len(items) < 50:
+                try:
+                    item = self.queue.get(timeout=0.25)
+                except queue.Empty:
+                    break
+                items.append(item)
+                if self.queue.empty():
+                    break
+            if items:
+                self._flush(items)
+
+    def _flush(self, items: list[dict[str, Any]]) -> None:
+        if not self.endpoint or not items:
+            return
+        bulk_lines = []
+        for item in items:
+            bulk_lines.append(json.dumps({"index": {"_index": self.index_name}}))
+            bulk_lines.append(json.dumps(item, default=str))
+        body = "\n".join(bulk_lines) + "\n"
+        request = urllib_request.Request(
+            f"{self.endpoint}/{self.index_name}/_bulk",
+            data=body.encode("utf-8"),
+            headers={"Content-Type": "application/x-ndjson"},
+            method="POST",
+        )
+        try:
+            with urllib_request.urlopen(request, timeout=2) as response:
+                result = json.loads(response.read())
+            if result.get("errors"):
+                sys.stderr.write(
+                    "Elasticsearch rejected one or more guardian log records.\n"
+                )
+        except (urllib_error.URLError, TimeoutError, OSError) as exc:
+            sys.stderr.write(f"Unable to send guardian logs to Elasticsearch: {exc}\n")
+        except (json.JSONDecodeError, AttributeError) as exc:
+            sys.stderr.write(f"Invalid Elasticsearch bulk response: {exc}\n")
+
+    def close(self) -> None:
+        self._stop_event.set()
+        try:
+            while True:
+                item = self.queue.get_nowait()
+                self._flush([item])
+        except queue.Empty:
+            pass
+        super().close()
 
 
 class LoggerAdapter(logging.LoggerAdapter):
@@ -215,8 +328,10 @@ def configure(
     # Get the guardian_layer logger
     logger = logging.getLogger(PROJECT_LOGGER_NAME)
 
-    # Remove existing handlers
-    logger.handlers = []
+    # Remove any previously configured handlers and close them cleanly.
+    for existing_handler in list(logger.handlers):
+        logger.removeHandler(existing_handler)
+        existing_handler.close()
 
     # Prevent propagation to avoid duplicate logs
     logger.propagate = False
@@ -241,6 +356,14 @@ def configure(
 
     # Add handler to logger
     logger.addHandler(handler)
+
+    elastic_url = get_elasticsearch_url()
+    if elastic_url:
+        elastic_handler = AsyncElasticSearchHandler(elastic_url)
+        elastic_handler.setLevel(getattr(logging, log_level))
+        elastic_handler.setFormatter(logging.Formatter(log_format))
+        logger.addHandler(elastic_handler)
+
     logger.setLevel(getattr(logging, log_level))
 
     _configured = True

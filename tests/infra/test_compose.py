@@ -11,6 +11,10 @@ from guardian_layer.utils.helpers import find_project_root
 
 DATA_DIR = "/var/lib/postgresql/data"
 ENV_VARS = ("POSTGRES_PASSWORD", "POSTGRES_USER", "POSTGRES_DB")
+ALL_ENV_VARS = (
+    *ENV_VARS,
+    "GUARDIAN_ELASTICSEARCH_URL",
+)
 
 
 @pytest.fixture(scope="module")
@@ -78,11 +82,11 @@ def test_env_example_lists_every_variable_with_an_empty_password(root: Path):
     values = dict(
         line.split("=", 1) for line in lines if line.strip() and line[0] != "#"
     )
-    assert values.keys() == set(ENV_VARS)
+    assert values.keys() == set(ALL_ENV_VARS)
     assert values["POSTGRES_PASSWORD"] == ""
 
 
 def test_readme_documents_every_variable(root: Path):
     readme = (root / "README.md").read_text(encoding="utf-8")
-    for name in ENV_VARS:
+    for name in ALL_ENV_VARS:
         assert f"`{name}`" in readme

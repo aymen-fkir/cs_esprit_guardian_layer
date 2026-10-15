@@ -29,6 +29,31 @@ The app reads `GUARDIAN_DATABASE_URL`:
 
 Use a password of letters and digits (as `openssl rand -hex 16` gives), or percent-encode it in the URL: characters such as `@ / : # ? %` break it.
 
+## Log storage (Elasticsearch)
+
+The stack also includes a non-blocking Elasticsearch service for application logs. Start it with:
+
+```bash
+docker compose up -d elasticsearch
+```
+
+The logger automatically sends records to Elasticsearch when `GUARDIAN_ELASTICSEARCH_URL` is set (or `ELASTICSEARCH_URL`). Configure `GUARDIAN_LAYER_LOG=INFO` to include normal service events; warnings and errors are logged by default. `.env.example` sets the endpoint to `http://localhost:9200`; export that variable in the process environment when running the Python service directly, since Python does not load `.env` files automatically. The sink is intentionally asynchronous: log records are queued in memory and flushed by a background worker, so the application does not block waiting for the database write to complete.
+
+| Variable | Required | Default | Meaning |
+|---|---|---|---|
+| `GUARDIAN_ELASTICSEARCH_URL` | no | `http://localhost:9200` | Elasticsearch endpoint for application logs |
+
+Use the Elasticsearch endpoint in your service configuration:
+
+```python
+from guardian_layer.logger import get_logger
+
+logger = get_logger(__name__)
+logger.info("service started", component="guardian")
+```
+
+The documents are indexed in the `guardian-logs` index.
+
 ### Making a service wait for Postgres
 
 Postgres has a healthcheck (`pg_isready`). A service that needs the database adds one line, and Compose then starts it only once Postgres is healthy:
