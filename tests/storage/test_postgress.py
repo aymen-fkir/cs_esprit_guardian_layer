@@ -71,8 +71,10 @@ def mock_pool(storage):
     """Replace storage pool with an in-memory mock."""
     pool = MagicMock()
 
-    cursor = pool.connection.return_value.__enter__.return_value.cursor.return_value.__enter__.return_value
-
+    cursor = (
+        pool.connection.return_value.__enter__.return_value.cursor.return_value
+        .__enter__.return_value
+    )
     with patch.object(
         Postgress,
         "pool",
