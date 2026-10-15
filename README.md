@@ -48,3 +48,19 @@ A service that already has its own `depends_on` must list postgres there itself,
       postgres:
         condition: service_healthy
 ```
+
+## Payload decryption and security audit (issue #20)
+
+Payloads are encrypted with RSA-OAEP (SHA-256) and decrypted in
+`src/guardian_layer/utils/helpers.py`.
+
+- `load_private_key(path)` loads an RSA private key from a PEM file. It returns
+  `None` if the key is not RSA or is smaller than 2048 bits, so callers must
+  check for `None`.
+- `decrypt_data(data, private_key)` decrypts raw bytes.
+- Never commit `.pem` files or `.env`. In production, keep keys in Vault.
+
+Security tests: `python -m pytest tests/utils/test_helpers_security.py -v`
+(Python 3.11 or newer is required).
+
+Full audit report: [docs/audit_issue_20.md](docs/audit_issue_20.md)
