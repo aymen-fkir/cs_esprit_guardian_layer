@@ -4,6 +4,9 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 
+MIN_RSA_KEY_SIZE = 2048
+
+
 def find_project_root(
     start: Path | None = None, markers: tuple[str, ...] = (".git", "pyproject.toml")
 ) -> Path | None:
@@ -28,6 +31,9 @@ def load_private_key(path: str) -> rsa.RSAPrivateKey | None:
     private_key = serialization.load_pem_private_key(private_key_pem, password=None)
 
     if not isinstance(private_key, rsa.RSAPrivateKey):
+        return None
+
+    if private_key.key_size < MIN_RSA_KEY_SIZE:
         return None
 
     return private_key
