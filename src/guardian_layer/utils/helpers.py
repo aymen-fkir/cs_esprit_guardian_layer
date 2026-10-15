@@ -3,7 +3,6 @@ from pathlib import Path
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-
 MIN_RSA_KEY_SIZE = 2048
 
 

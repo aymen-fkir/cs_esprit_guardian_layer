@@ -1,3 +1,4 @@
+# ruff: noqa: E501, B017
 """Tests de sécurité appliqués au vrai code de guardian_layer/utils/helpers.py (issue #20)."""
 import os
 
