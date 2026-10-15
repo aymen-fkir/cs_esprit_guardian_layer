@@ -11,6 +11,8 @@ from guardian_layer.logger import (
 from guardian_layer.utils.config import ElasticsearchSettings
 from guardian_layer.utils.elastic import AsyncElasticSearchHandler
 
+MOCK_PASSWORD = "x"
+
 
 def test_logger_module_exports_and_can_be_configured(monkeypatch: Any) -> None:
     monkeypatch.delenv("GUARDIAN_ELASTICSEARCH_URL", raising=False)
@@ -52,7 +54,7 @@ def test_application_logs_are_sent_to_elasticsearch_async(
         batch_window_seconds=0,
         retry_backoff_seconds=0,
     )
-    monkeypatch.setenv("ELASTICSEARCH_PASSWORD", "test-secret")
+    monkeypatch.setenv("ELASTICSEARCH_PASSWORD", MOCK_PASSWORD)
     monkeypatch.setattr("guardian_layer.utils.elastic.httpx.post", fake_post)
     handler = AsyncElasticSearchHandler(settings)
     assert handler._worker is None
@@ -83,7 +85,7 @@ def test_application_logs_are_sent_to_elasticsearch_async(
         }
         assert payload["@timestamp"]
         assert captured["url"] == "http://localhost:9200/_bulk"
-        assert captured["kwargs"]["auth"] == ("elastic", "test-secret")
+        assert captured["kwargs"]["auth"] == ("elastic", MOCK_PASSWORD)
         assert captured["kwargs"]["timeout"] == settings.request_timeout_seconds
     finally:
         handler.close()
@@ -106,7 +108,7 @@ def test_elasticsearch_handler_retries_transient_responses(monkeypatch: Any) -> 
         attempts.append(url)
         return Response(503 if len(attempts) == 1 else 200)
 
-    monkeypatch.setenv("ELASTICSEARCH_PASSWORD", "test-secret")
+    monkeypatch.setenv("ELASTICSEARCH_PASSWORD", MOCK_PASSWORD)
     monkeypatch.setattr("guardian_layer.utils.elastic.httpx.post", fake_post)
     handler = AsyncElasticSearchHandler(
         ElasticsearchSettings(
@@ -154,7 +156,7 @@ def test_close_flushes_queued_records_and_joins_worker(monkeypatch: Any) -> None
         sent.set()
         return Response()
 
-    monkeypatch.setenv("ELASTICSEARCH_PASSWORD", "test-secret")
+    monkeypatch.setenv("ELASTICSEARCH_PASSWORD", MOCK_PASSWORD)
     monkeypatch.setattr("guardian_layer.utils.elastic.httpx.post", fake_post)
     handler = AsyncElasticSearchHandler(
         ElasticsearchSettings(url="http://localhost:9200", batch_window_seconds=0)
