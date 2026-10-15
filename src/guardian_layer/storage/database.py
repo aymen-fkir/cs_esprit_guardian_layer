@@ -7,8 +7,8 @@ from typing import Any
 
 from sqlalchemy import Engine, create_engine, insert
 
-from guardian_layer.logger import get_logger
 from guardian_layer.storage.models import Base
+from guardian_layer.utils import get_logger
 
 logger = get_logger(__name__)
 

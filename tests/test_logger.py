@@ -3,7 +3,7 @@ import logging
 import threading
 from typing import Any
 
-from guardian_layer.logger import (
+from guardian_layer.utils import (
     configure,
     get_logger,
     is_enabled,

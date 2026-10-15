@@ -1,6 +1,6 @@
-from . import logger
+from . import utils
 
-_logger = logger.get_logger(__name__)
+_logger = utils.get_logger(__name__)
 
 
 def main() -> None:
@@ -8,4 +8,4 @@ def main() -> None:
     print("Hello from cs-esprit-guardian-layer!")
 
 
-__all__ = ["logger", "main"]
+__all__ = ["utils", "main"]

@@ -52,7 +52,7 @@ Records are serialized before entering a bounded in-memory queue and sent by a l
 Use the Elasticsearch endpoint in your service configuration:
 
 ```python
-from guardian_layer.logger import get_logger
+from guardian_layer.utils import get_logger
 
 logger = get_logger(__name__)
 logger.info("service started", component="guardian")
