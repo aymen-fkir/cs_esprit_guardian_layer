@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from threading import Lock
 from typing import Any
 
@@ -34,75 +35,99 @@ class DatabaseConnection:
 
             return cls._instance
 
-    def __init__(self) -> None:
-        """Initialize the manager state in __new__."""
-        pass
+    @classmethod
+    def _reset_for_tests(cls) -> None:
+        """Reset singleton state for isolated unit tests."""
+        with cls._instance_lock:
+            if cls._instance is not None:
+                try:
+                    cls._instance.shutdown()
+                finally:
+                    cls._instance = None
 
-    def startup(self, connection_string: str) -> None:
-        """Create and open the shared connection pool."""
+    def startup(
+        self,
+        connection_string: str,
+        min_size: int = 1,
+        max_size: int = 10,
+        timeout: float = 10.0,
+    ) -> None:
+        """Initialize the shared PostgreSQL connection pool."""
         with self._lock:
             if self._pool is not None:
-                logger.warning("Database connection pool is already initialized")
                 raise RuntimeError("Database connection pool already initialized")
-
-            logger.info("Initializing PostgreSQL connection pool")
 
             pool = ConnectionPool(
                 conninfo=connection_string,
-                min_size=1,
-                max_size=10,
+                min_size=min_size,
+                max_size=max_size,
+                timeout=timeout,
+                check=ConnectionPool.check_connection,
+                name="guardian-layer-pool",
                 open=False,
             )
 
             try:
                 pool.open(wait=True)
-            except Exception:
-                logger.exception("Failed to initialize PostgreSQL connection pool")
-                pool.close()
-                raise
+            except Exception as exc:
+                try:
+                    pool.close()
+                except Exception:
+                    logger.exception("Failed to clean up connection pool")
+
+                raise RuntimeError(
+                    "Failed to initialize PostgreSQL connection pool"
+                ) from exc
 
             self._pool = pool
             logger.info("PostgreSQL connection pool initialized")
 
     @property
-    def pool(self) -> ConnectionPool:
-        """Return the active shared connection pool."""
-        with self._lock:
-            if self._pool is None:
-                logger.error("Database pool accessed before initialization")
-                raise RuntimeError("Database pool is not initialized")
+    def pool(self) -> ConnectionPool[Any]:
+        """Return the active shared PostgreSQL connection pool."""
+        pool = self._pool
 
-            logger.debug("Accessing shared PostgreSQL pool")
-            return self._pool
+        if pool is None:
+            raise RuntimeError("Database pool is not initialized")
+
+        return pool
 
     def shutdown(self) -> None:
         """Close the shared PostgreSQL connection pool."""
         with self._lock:
-            if self._pool is None:
-                logger.debug("Database shutdown skipped: no active pool")
+            pool = self._pool
+
+            if pool is None:
                 return
 
-            logger.info("Closing PostgreSQL connection pool")
-
             try:
-                self._pool.close()
-            except Exception:
-                logger.exception("Failed to close PostgreSQL connection pool")
-                raise
+                pool.close()
+            finally:
+                self._pool = None
 
-            self._pool = None
             logger.info("PostgreSQL connection pool closed")
 
 
-def lifespan(connection_string: str) -> Iterator[None]:
-    """Manage database startup and shutdown for the application."""
+@contextmanager
+def lifespan(
+    connection_string: str,
+    min_size: int = 1,
+    max_size: int = 10,
+    timeout: float = 10.0,
+) -> Iterator[None]:
+    """Manage PostgreSQL startup and shutdown."""
     database = DatabaseConnection()
 
-    database.startup(connection_string)
+    database.startup(
+        connection_string=connection_string,
+        min_size=min_size,
+        max_size=max_size,
+        timeout=timeout,
+    )
 
     try:
         logger.info("Application database lifespan started")
         yield
     finally:
-        logger.info("Application database lifespan stopping")
         database.shutdown()
+        logger.info("Application database lifespan stopped")

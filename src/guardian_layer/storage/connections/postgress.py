@@ -1,19 +1,20 @@
-import json
-from dataclasses import asdict, is_dataclass
-from typing import TypeVar
+from collections.abc import Sequence
+from typing import Any, TypeVar, cast
 
 from psycopg import sql
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel
+from psycopg_pool.pool import ConnectionPool
+from pydantic import TypeAdapter
 
 from guardian_layer.utils.connection import DatabaseConnection
+from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import (
-    Anomalies,
     Sensor,
     SensorSummary,
     Verdict,
 )
 
+logger = get_logger(__name__)
 T = TypeVar("T", Sensor, SensorSummary, Verdict)
 
 
@@ -31,68 +32,142 @@ class Postgress:
         self._database = DatabaseConnection()
 
     @property
-    def pool(self):
+    def pool(self) -> ConnectionPool[Any]:
         """Access the active application-wide connection pool."""
         return self._database.pool
 
-    def _get_table(self, model_type: type) -> str:
-        """Retrieve the PostgreSQL table associated with a model."""
-        table = self.TABLES.get(model_type)
+    def _get_table(self, model_or_instance: type | object) -> str:
+        """Retrieve the table for a model class or instance."""
+        model_type = (
+            model_or_instance
+            if isinstance(model_or_instance, type)
+            else type(model_or_instance)
+        )
 
-        if table is None:
-            raise ValueError(f"Unsupported model type: {model_type}")
+        for model, table in self.TABLES.items():
+            if issubclass(model_type, model):
+                return table
 
-        return table
+        raise ValueError(f"Unsupported model: {model_type}")
 
-    def _serialize(self, data: T) -> dict:
-        """Convert a supported model into a JSON-compatible dictionary."""
-        if isinstance(data, BaseModel):
-            return data.model_dump(mode="json")
+    def _serialize(self, data: T) -> dict[str, Any]:
+        """Serialize a model or dataclass into JSON-compatible data."""
+        self._get_table(type(data))
 
-        if is_dataclass(data) and not isinstance(data, type):
-            return json.loads(json.dumps(asdict(data), default=str))
-
-        raise TypeError(f"Unsupported data type: {type(data)}")
+        adapter = TypeAdapter(type(data))
+        return adapter.dump_python(data, mode="json")
 
     def _deserialize(
         self,
         model_type: type[T],
-        data: dict,
+        data: dict[str, Any],
     ) -> T:
-        """Reconstruct a model instance from stored JSON data."""
-        if issubclass(model_type, BaseModel):
-            return model_type.model_validate(data)
+        """Validate and reconstruct a model from JSONB data."""
+        self._get_table(model_type)
 
-        if model_type is Verdict:
-            data = data.copy()
+        adapter = TypeAdapter(model_type)
+        return cast(T, adapter.validate_python(data))
 
-            if data["label"] is not None:
-                data["label"] = Anomalies(data["label"])
+    def _execute(
+        self,
+        query: sql.Composable,
+        params: Sequence[Any] = (),
+        fetch: bool = False,
+    ) -> tuple[tuple[Any, ...] | None, int]:
+        """Execute a SQL query using the shared connection pool."""
+        with self.pool.connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(query, params)
 
-        return model_type(**data)
+                row = cursor.fetchone() if fetch else None
+
+                return row, cursor.rowcount
+
+    def _check_affected_rows(
+        self,
+        rowcount: int,
+        record_id: int,
+        table: str,
+    ) -> None:
+        """Raise an error when no database record was affected."""
+        if rowcount == 0:
+            raise LookupError(f"Record {record_id} not found in {table}")
 
     def create(self, data: T) -> int:
         """Insert a new record into the corresponding database table."""
-        table = self._get_table(type(data))
+        table = self._get_table(data)
         payload = self._serialize(data)
+
+        query = sql.SQL("""
+            INSERT INTO {} (data)
+            VALUES (%s)
+            RETURNING id
+        """).format(sql.Identifier(table))
+
+        row, _ = self._execute(
+            query,
+            (Jsonb(payload),),
+            fetch=True,
+        )
+
+        if row is None:
+            raise RuntimeError("Insert returned no ID")
+
+        return cast(int, row[0])
+
+    def create_batch(self, data: Sequence[T]) -> list[int]:
+        """Insert multiple records in a single transaction."""
+        if not data:
+            return []
+
+        table = self._get_table(data[0])
+
+        payloads: list[dict[str, Any]] = []
+
+        for item in data:
+            if self._get_table(item) != table:
+                raise ValueError("All records must belong to the same table")
+
+            payloads.append(self._serialize(item))
+
+        batch_size = 500
+        ids: list[int] = []
 
         with self.pool.connection() as conn:
             with conn.cursor() as cursor:
-                cursor.execute(
-                    sql.SQL("""
-                    INSERT INTO {} (data)
-                    VALUES (%s)
-                    RETURNING id
-                    """).format(sql.Identifier(table)),
-                    (Jsonb(payload),),
-                )
+                for start in range(0, len(payloads), batch_size):
+                    batch = payloads[start : start + batch_size]
 
-                row = cursor.fetchone()
+                    placeholders = sql.SQL(", ").join(sql.SQL("(%s)") for _ in batch)
 
-                if row is None:
-                    raise RuntimeError("Insert returned no ID")
+                    query = sql.SQL("""
+                        INSERT INTO {} (data)
+                        VALUES {}
+                        RETURNING id
+                    """).format(
+                        sql.Identifier(table),
+                        placeholders,
+                    )
 
-                return row[0]
+                    cursor.execute(
+                        query,
+                        tuple(Jsonb(item) for item in batch),
+                    )
+
+                    rows = cursor.fetchall()
+
+                    if len(rows) != len(batch):
+                        raise RuntimeError(
+                            "Batch insertion returned an unexpected number of IDs"
+                        )
+
+                    ids.extend(cast(int, row[0]) for row in rows)
+                    logger.info(
+                        "Successfully inserted %d records into %s",
+                        len(ids),
+                        table,
+                    )
+        return ids
 
     def get(
         self,
@@ -102,42 +177,40 @@ class Postgress:
         """Retrieve a database record by its primary key."""
         table = self._get_table(model_type)
 
-        with self.pool.connection() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    sql.SQL("""
-                    SELECT data
-                    FROM {}
-                    WHERE id = %s
-                    """).format(sql.Identifier(table)),
-                    (record_id,),
-                )
+        query = sql.SQL("""
+            SELECT data
+            FROM {}
+            WHERE id = %s
+        """).format(sql.Identifier(table))
 
-                row = cursor.fetchone()
+        row, _ = self._execute(
+            query,
+            (record_id,),
+            fetch=True,
+        )
 
-                if row is None:
-                    raise LookupError(f"Record {record_id} not found in {table}")
+        if row is None:
+            raise LookupError(f"Record {record_id} not found in {table}")
 
-                return self._deserialize(model_type, row[0])
+        return self._deserialize(model_type, row[0])
 
-    def update(self, record_id: int, data: T) -> None:
+    def update(self, data: T, record_id: int) -> None:
         """Update an existing database record."""
-        table = self._get_table(type(data))
+        table = self._get_table(data)
         payload = self._serialize(data)
 
-        with self.pool.connection() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    sql.SQL("""
-                    UPDATE {}
-                    SET data = %s
-                    WHERE id = %s
-                    """).format(sql.Identifier(table)),
-                    (Jsonb(payload), record_id),
-                )
+        query = sql.SQL("""
+            UPDATE {}
+            SET data = %s
+            WHERE id = %s
+        """).format(sql.Identifier(table))
 
-                if cursor.rowcount == 0:
-                    raise LookupError(f"Record {record_id} not found in {table}")
+        _, rowcount = self._execute(
+            query,
+            (Jsonb(payload), record_id),
+        )
+
+        self._check_affected_rows(rowcount, record_id, table)
 
     def delete(
         self,
@@ -147,15 +220,14 @@ class Postgress:
         """Delete a database record by its primary key."""
         table = self._get_table(model_type)
 
-        with self.pool.connection() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    sql.SQL("""
-                    DELETE FROM {}
-                    WHERE id = %s
-                    """).format(sql.Identifier(table)),
-                    (record_id,),
-                )
+        query = sql.SQL("""
+            DELETE FROM {}
+            WHERE id = %s
+        """).format(sql.Identifier(table))
 
-                if cursor.rowcount == 0:
-                    raise LookupError(f"Record {record_id} not found in {table}")
+        _, rowcount = self._execute(
+            query,
+            (record_id,),
+        )
+
+        self._check_affected_rows(rowcount, record_id, table)
