@@ -22,9 +22,9 @@ x-kafka-environment: &kafka-environment
   KAFKA_DEFAULT_REPLICATION_FACTOR: 3
   KAFKA_MIN_INSYNC_REPLICAS: 2
   KAFKA_LOG_DIRS: /var/lib/kafka/data
-  KAFKA_BROKER_PASSWORD: ${KAFKA_BROKER_PASSWORD:?set KAFKA_BROKER_PASSWORD in .env}
-  KAFKA_ADMIN_PASSWORD: ${KAFKA_ADMIN_PASSWORD:?set KAFKA_ADMIN_PASSWORD in .env}
-  KAFKA_CLIENT_PASSWORD: ${KAFKA_CLIENT_PASSWORD:?set KAFKA_CLIENT_PASSWORD in .env}
+  KAFKA_BROKER_PASSWORD: ${KAFKA_BROKER_PASSWORD:?Required in .env}
+  KAFKA_ADMIN_PASSWORD: ${KAFKA_ADMIN_PASSWORD:?Required in .env}
+  KAFKA_CLIENT_PASSWORD: ${KAFKA_CLIENT_PASSWORD:?Required in .env}
 
 x-kafka-common: &kafka-common
   image: apache/kafka:3.8.0
@@ -83,7 +83,7 @@ services:
       - kafka-2
       - kafka-3
     environment:
-      KAFKA_ADMIN_PASSWORD: ${KAFKA_ADMIN_PASSWORD:?set KAFKA_ADMIN_PASSWORD in .env}
+      KAFKA_ADMIN_PASSWORD: ${KAFKA_ADMIN_PASSWORD:?Required in .env}
     volumes:
       - ./scripts/kafka-init.sh:/scripts/kafka-init.sh:ro
     entrypoint: ["/bin/sh", "/scripts/kafka-init.sh"]
