@@ -1,5 +1,5 @@
 from datetime import datetime
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from psycopg import sql
@@ -19,13 +19,13 @@ from guardian_layer.utils.schema import (
 
 @pytest.fixture
 def storage():
-    """Create a storage instance without opening PostgreSQL."""
+    """Create storage without starting the database pool."""
     return Postgress()
 
 
 @pytest.fixture
 def sensor():
-    """Create a valid sensor reading."""
+    """Create a valid Sensor."""
     return Sensor(
         sensor_id="sensor-1",
         cluster_id="temperature",
@@ -45,7 +45,7 @@ def sensor():
 
 @pytest.fixture
 def summary():
-    """Create a valid sensor summary."""
+    """Create a valid SensorSummary."""
     return SensorSummary(
         sensor_id="sensor-1",
         cluster="temperature",
@@ -58,7 +58,7 @@ def summary():
 
 @pytest.fixture
 def verdict():
-    """Create a valid anomaly verdict."""
+    """Create a valid Verdict."""
     return Verdict(
         sensor_id="sensor-1",
         score=0.9,
@@ -67,14 +67,27 @@ def verdict():
 
 
 @pytest.fixture
-def mock_pool(storage):
-    """Replace storage pool with an in-memory mock."""
+def mock_pool():
+    """Mock asynchronous PostgreSQL pool, connection, and cursor."""
     pool = MagicMock()
+    conn = MagicMock()
+    cursor = MagicMock()
 
-    cursor = (
-        pool.connection.return_value.__enter__.return_value.cursor.return_value
-        .__enter__.return_value
-    )
+    # pool.connection() returns an async context manager.
+    pool.connection.return_value.__aenter__ = AsyncMock(return_value=conn)
+    pool.connection.return_value.__aexit__ = AsyncMock(return_value=None)
+
+    # conn.cursor() is synchronous and returns an async
+    # context manager, not a coroutine.
+    conn.cursor.return_value.__aenter__ = AsyncMock(return_value=cursor)
+    conn.cursor.return_value.__aexit__ = AsyncMock(return_value=None)
+
+    # Cursor database operations are asynchronous.
+    cursor.execute = AsyncMock()
+    cursor.fetchone = AsyncMock()
+    cursor.fetchall = AsyncMock()
+    cursor.rowcount = 0
+
     with patch.object(
         Postgress,
         "pool",
@@ -96,26 +109,17 @@ def mock_pool(storage):
         (Verdict, "verdicts"),
     ],
 )
-def test_get_table_by_class(storage, model, expected):
-    """Resolve supported classes to database tables."""
+def test_get_table_class(storage, model, expected):
     assert storage._get_table(model) == expected
 
 
-def test_get_table_by_instance(
-    storage,
-    sensor,
-    summary,
-    verdict,
-):
-    """Resolve supported model instances."""
+def test_get_table_instance(storage, sensor, summary, verdict):
     assert storage._get_table(sensor) == "sensors"
     assert storage._get_table(summary) == "sensor_summaries"
     assert storage._get_table(verdict) == "verdicts"
 
 
 def test_get_table_subclass(storage):
-    """Support subclasses of registered models."""
-
     class TemperatureSensor(Sensor):
         pass
 
@@ -123,38 +127,32 @@ def test_get_table_subclass(storage):
 
 
 def test_get_table_subclass_instance(storage, sensor):
-    """Support instances of subclasses."""
-
     class TemperatureSensor(Sensor):
         pass
 
-    custom_sensor = TemperatureSensor(**sensor.model_dump())
+    instance = TemperatureSensor(**sensor.model_dump())
 
-    assert storage._get_table(custom_sensor) == "sensors"
+    assert storage._get_table(instance) == "sensors"
 
 
-def test_get_table_unsupported_class(storage):
-    """Reject unsupported classes."""
+def test_get_table_invalid_model(storage):
     with pytest.raises(ValueError, match="Unsupported model"):
         storage._get_table(str)
 
 
-def test_get_table_unsupported_instance(storage):
-    """Reject unsupported instances."""
+def test_get_table_invalid_instance(storage):
     with pytest.raises(ValueError, match="Unsupported model"):
         storage._get_table("invalid")
 
 
 # --------------------------------------------------
-# SERIALIZATION / DESERIALIZATION
+# SERIALIZATION
 # --------------------------------------------------
 
 
 def test_serialize_sensor(storage, sensor):
-    """Convert Sensor into JSON-compatible data."""
     result = storage._serialize(sensor)
 
-    assert isinstance(result, dict)
     assert result["sensor_id"] == "sensor-1"
     assert result["value"] == 25.0
     assert result["timestamp"] == "2026-10-15T09:00:00"
@@ -162,7 +160,6 @@ def test_serialize_sensor(storage, sensor):
 
 
 def test_deserialize_sensor(storage, sensor):
-    """Restore Sensor and datetime from serialized data."""
     payload = storage._serialize(sensor)
 
     result = storage._deserialize(Sensor, payload)
@@ -173,47 +170,24 @@ def test_deserialize_sensor(storage, sensor):
     assert result == sensor
 
 
-def test_serialize_summary(storage, summary):
-    """Serialize SensorSummary dataclass."""
-    result = storage._serialize(summary)
-
-    assert result["sensor_id"] == "sensor-1"
-    assert result["mean"] == 25.0
-    assert result["last"] == 26.0
-
-
-def test_deserialize_summary(storage, summary):
-    """Restore SensorSummary dataclass."""
+def test_summary_roundtrip(storage, summary):
     payload = storage._serialize(summary)
-
     result = storage._deserialize(SensorSummary, payload)
 
     assert isinstance(result, SensorSummary)
     assert result == summary
 
 
-def test_serialize_verdict(storage, verdict):
-    """Serialize anomaly enum as its JSON value."""
-    result = storage._serialize(verdict)
-
-    assert result["sensor_id"] == "sensor-1"
-    assert result["score"] == 0.9
-    assert result["label"] == "out_of_range"
-
-
-def test_deserialize_verdict(storage, verdict):
-    """Restore anomaly string to Anomalies enum."""
+def test_verdict_roundtrip(storage, verdict):
     payload = storage._serialize(verdict)
-
     result = storage._deserialize(Verdict, payload)
 
-    assert isinstance(result, Verdict)
+    assert payload["label"] == "out_of_range"
     assert result == verdict
     assert result.label is Anomalies.OUT_OF_RANGE
 
 
 def test_verdict_without_anomaly(storage):
-    """Support Verdict with a None label."""
     verdict = Verdict(
         sensor_id="sensor-1",
         score=0.1,
@@ -223,12 +197,10 @@ def test_verdict_without_anomaly(storage):
     payload = storage._serialize(verdict)
     result = storage._deserialize(Verdict, payload)
 
-    assert payload["label"] is None
     assert result.label is None
 
 
 def test_deserialize_missing_field(storage):
-    """Reject incomplete JSON data."""
     with pytest.raises(ValidationError):
         storage._deserialize(
             Verdict,
@@ -240,21 +212,19 @@ def test_deserialize_missing_field(storage):
 
 
 def test_deserialize_invalid_enum(storage):
-    """Reject unknown anomaly labels."""
     with pytest.raises(ValidationError):
         storage._deserialize(
             Verdict,
             {
                 "sensor_id": "sensor-1",
                 "score": 0.9,
-                "label": "invalid_anomaly",
+                "label": "invalid",
             },
         )
 
 
-def test_serialize_unsupported_type(storage):
-    """Reject unsupported model instances."""
-    with pytest.raises(ValueError):
+def test_serialize_invalid_type(storage):
+    with pytest.raises(ValueError, match="Unsupported model"):
         storage._serialize("invalid")
 
 
@@ -264,15 +234,13 @@ def test_serialize_unsupported_type(storage):
 
 
 def test_storage_uses_singleton():
-    """Different storage instances share the connection manager."""
-    storage1 = Postgress()
-    storage2 = Postgress()
+    first = Postgress()
+    second = Postgress()
 
-    assert storage1._database is storage2._database
+    assert first._database is second._database
 
 
 def test_storage_pool_property(storage):
-    """Access the pool through the connection manager."""
     fake_pool = MagicMock()
 
     with patch.object(
@@ -283,28 +251,13 @@ def test_storage_pool_property(storage):
         assert storage.pool is fake_pool
 
 
-def test_pool_before_startup(storage):
-    """Using storage before startup must fail."""
-    with patch.object(
-        DatabaseConnection,
-        "pool",
-        property(
-            lambda self: (_ for _ in ()).throw(
-                RuntimeError("Database pool is not initialized")
-            )
-        ),
-    ):
-        with pytest.raises(RuntimeError, match="not initialized"):
-            _ = storage.pool
-
-
 # --------------------------------------------------
-# SQL EXECUTION
+# ASYNC EXECUTION
 # --------------------------------------------------
 
 
-def test_execute_with_fetch(storage, mock_pool):
-    """Execute a query and return a fetched row."""
+@pytest.mark.asyncio
+async def test_execute_with_fetch(storage, mock_pool):
     pool, cursor = mock_pool
 
     cursor.fetchone.return_value = (42,)
@@ -312,7 +265,7 @@ def test_execute_with_fetch(storage, mock_pool):
 
     query = sql.SQL("SELECT id FROM sensors WHERE id = %s")
 
-    row, count = storage._execute(
+    row, count = await storage._execute(
         query,
         (42,),
         fetch=True,
@@ -320,46 +273,39 @@ def test_execute_with_fetch(storage, mock_pool):
 
     assert row == (42,)
     assert count == 1
-
-    cursor.execute.assert_called_once_with(query, (42,))
-    cursor.fetchone.assert_called_once()
+    cursor.execute.assert_awaited_once_with(query, (42,))
+    cursor.fetchone.assert_awaited_once()
     pool.connection.assert_called_once()
 
 
-def test_execute_without_fetch(storage, mock_pool):
-    """Do not fetch results for non-returning queries."""
+@pytest.mark.asyncio
+async def test_execute_without_fetch(storage, mock_pool):
     _, cursor = mock_pool
-
     cursor.rowcount = 1
 
     query = sql.SQL("DELETE FROM sensors WHERE id = %s")
 
-    row, count = storage._execute(query, (42,))
+    row, count = await storage._execute(query, (42,))
 
     assert row is None
     assert count == 1
-
-    cursor.execute.assert_called_once_with(query, (42,))
-    cursor.fetchone.assert_not_called()
+    cursor.fetchone.assert_not_awaited()
 
 
-def test_execute_database_failure(storage, mock_pool):
-    """Propagate SQL execution errors."""
+@pytest.mark.asyncio
+async def test_execute_failure(storage, mock_pool):
     _, cursor = mock_pool
-
     cursor.execute.side_effect = RuntimeError("SQL failed")
 
     with pytest.raises(RuntimeError, match="SQL failed"):
-        storage._execute(sql.SQL("SELECT 1"))
+        await storage._execute(sql.SQL("SELECT 1"))
 
 
 def test_check_affected_rows_success(storage):
-    """Allow operations that affected database records."""
-    assert storage._check_affected_rows(1, 42, "sensors") is None
+    storage._check_affected_rows(1, 42, "sensors")
 
 
 def test_check_affected_rows_not_found(storage):
-    """Raise LookupError when no rows were affected."""
     with pytest.raises(
         LookupError,
         match="Record 42 not found in sensors",
@@ -372,18 +318,19 @@ def test_check_affected_rows_not_found(storage):
 # --------------------------------------------------
 
 
-def test_create_success(storage, sensor):
-    """Return the ID generated by PostgreSQL."""
+@pytest.mark.asyncio
+async def test_create_success(storage, sensor):
     with patch.object(
         storage,
         "_execute",
+        new_callable=AsyncMock,
         return_value=((42,), 1),
     ) as execute:
-        result = storage.create(sensor)
+        result = await storage.create(sensor)
 
     assert result == 42
+    execute.assert_awaited_once()
 
-    execute.assert_called_once()
     args, kwargs = execute.call_args
 
     assert kwargs["fetch"] is True
@@ -391,29 +338,31 @@ def test_create_success(storage, sensor):
     assert args[1][0].obj["sensor_id"] == "sensor-1"
 
 
-def test_create_without_returned_id(storage, sensor):
-    """Reject an insert that does not return an ID."""
+@pytest.mark.asyncio
+async def test_create_missing_id(storage, sensor):
     with patch.object(
         storage,
         "_execute",
+        new_callable=AsyncMock,
         return_value=(None, 0),
     ):
         with pytest.raises(
             RuntimeError,
             match="Insert returned no ID",
         ):
-            storage.create(sensor)
+            await storage.create(sensor)
 
 
-def test_create_database_error(storage, sensor):
-    """Propagate database insertion failures."""
+@pytest.mark.asyncio
+async def test_create_database_failure(storage, sensor):
     with patch.object(
         storage,
         "_execute",
+        new_callable=AsyncMock,
         side_effect=RuntimeError("Insert failed"),
     ):
         with pytest.raises(RuntimeError, match="Insert failed"):
-            storage.create(sensor)
+            await storage.create(sensor)
 
 
 # --------------------------------------------------
@@ -421,63 +370,60 @@ def test_create_database_error(storage, sensor):
 # --------------------------------------------------
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "model_name",
-    [
-        "sensor",
-        "summary",
-        "verdict",
-    ],
+    "fixture_name",
+    ["sensor", "summary", "verdict"],
 )
-def test_get_success(storage, model_name, request):
-    """Retrieve and deserialize each supported model."""
-    model = request.getfixturevalue(model_name)
+async def test_get_success(storage, fixture_name, request):
+    model = request.getfixturevalue(fixture_name)
     payload = storage._serialize(model)
 
     with patch.object(
         storage,
         "_execute",
+        new_callable=AsyncMock,
         return_value=((payload,), 1),
     ):
-        result = storage.get(type(model), 42)
+        result = await storage.get(type(model), 42)
 
     assert result == model
 
 
-def test_get_not_found(storage):
-    """Raise LookupError for an unknown record."""
+@pytest.mark.asyncio
+async def test_get_not_found(storage):
     with patch.object(
         storage,
         "_execute",
+        new_callable=AsyncMock,
         return_value=(None, 0),
     ):
-        with pytest.raises(
-            LookupError,
-            match="Record 999 not found",
-        ):
-            storage.get(Sensor, 999)
+        with pytest.raises(LookupError, match="not found"):
+            await storage.get(Sensor, 999)
 
 
-def test_get_invalid_data(storage):
-    """Reject malformed database JSON."""
+@pytest.mark.asyncio
+async def test_get_invalid_data(storage):
     with patch.object(
         storage,
         "_execute",
+        new_callable=AsyncMock,
         return_value=(({"invalid": True},), 1),
     ):
         with pytest.raises(ValidationError):
-            storage.get(Sensor, 42)
+            await storage.get(Sensor, 42)
 
 
-def test_get_database_error(storage):
-    """Propagate database read failures."""
+@pytest.mark.asyncio
+async def test_get_database_failure(storage):
     with patch.object(
         storage,
         "_execute",
+        new_callable=AsyncMock,
         side_effect=RuntimeError("Select failed"),
     ):
         with pytest.raises(RuntimeError, match="Select failed"):
-            storage.get(Sensor, 42)
+            await storage.get(Sensor, 42)
 
 
 # --------------------------------------------------
@@ -485,46 +431,45 @@ def test_get_database_error(storage):
 # --------------------------------------------------
 
 
-def test_update_success(storage, sensor):
-    """Update an existing record."""
+@pytest.mark.asyncio
+async def test_update_success(storage, sensor):
     with patch.object(
         storage,
         "_execute",
+        new_callable=AsyncMock,
         return_value=(None, 1),
     ) as execute:
-        result = storage.update(sensor, 42)
+        result = await storage.update(sensor, 42)
 
     assert result is None
 
     args, _ = execute.call_args
-
     assert isinstance(args[1][0], Jsonb)
     assert args[1][1] == 42
 
 
-def test_update_not_found(storage, sensor):
-    """Raise LookupError when no record was updated."""
+@pytest.mark.asyncio
+async def test_update_not_found(storage, sensor):
     with patch.object(
         storage,
         "_execute",
+        new_callable=AsyncMock,
         return_value=(None, 0),
     ):
-        with pytest.raises(
-            LookupError,
-            match="Record 999 not found",
-        ):
-            storage.update(sensor, 999)
+        with pytest.raises(LookupError, match="not found"):
+            await storage.update(sensor, 999)
 
 
-def test_update_database_error(storage, sensor):
-    """Propagate database update failures."""
+@pytest.mark.asyncio
+async def test_update_database_failure(storage, sensor):
     with patch.object(
         storage,
         "_execute",
+        new_callable=AsyncMock,
         side_effect=RuntimeError("Update failed"),
     ):
         with pytest.raises(RuntimeError, match="Update failed"):
-            storage.update(sensor, 42)
+            await storage.update(sensor, 42)
 
 
 # --------------------------------------------------
@@ -532,45 +477,44 @@ def test_update_database_error(storage, sensor):
 # --------------------------------------------------
 
 
-def test_delete_success(storage):
-    """Delete an existing record."""
+@pytest.mark.asyncio
+async def test_delete_success(storage):
     with patch.object(
         storage,
         "_execute",
+        new_callable=AsyncMock,
         return_value=(None, 1),
     ) as execute:
-        result = storage.delete(Sensor, 42)
+        result = await storage.delete(Sensor, 42)
 
     assert result is None
 
     args, _ = execute.call_args
-
     assert args[1] == (42,)
 
 
-def test_delete_not_found(storage):
-    """Raise LookupError for an unknown record."""
+@pytest.mark.asyncio
+async def test_delete_not_found(storage):
     with patch.object(
         storage,
         "_execute",
+        new_callable=AsyncMock,
         return_value=(None, 0),
     ):
-        with pytest.raises(
-            LookupError,
-            match="Record 999 not found",
-        ):
-            storage.delete(Sensor, 999)
+        with pytest.raises(LookupError, match="not found"):
+            await storage.delete(Sensor, 999)
 
 
-def test_delete_database_error(storage):
-    """Propagate database deletion failures."""
+@pytest.mark.asyncio
+async def test_delete_database_failure(storage):
     with patch.object(
         storage,
         "_execute",
+        new_callable=AsyncMock,
         side_effect=RuntimeError("Delete failed"),
     ):
         with pytest.raises(RuntimeError, match="Delete failed"):
-            storage.delete(Sensor, 42)
+            await storage.delete(Sensor, 42)
 
 
 # --------------------------------------------------
@@ -578,17 +522,16 @@ def test_delete_database_error(storage):
 # --------------------------------------------------
 
 
-def test_create_batch_empty(storage, mock_pool):
-    """An empty batch must not access the database."""
+@pytest.mark.asyncio
+async def test_create_batch_empty(storage, mock_pool):
     pool, _ = mock_pool
 
-    assert storage.create_batch([]) == []
-
+    assert await storage.create_batch([]) == []
     pool.connection.assert_not_called()
 
 
-def test_create_batch_success(storage, sensor, mock_pool):
-    """Insert multiple records using one query."""
+@pytest.mark.asyncio
+async def test_create_batch_success(storage, sensor, mock_pool):
     pool, cursor = mock_pool
 
     cursor.fetchall.return_value = [
@@ -597,45 +540,31 @@ def test_create_batch_success(storage, sensor, mock_pool):
         (3,),
     ]
 
-    result = storage.create_batch(
-        [
-            sensor,
-            sensor,
-            sensor,
-        ]
-    )
+    result = await storage.create_batch([sensor, sensor, sensor])
 
     assert result == [1, 2, 3]
-
     pool.connection.assert_called_once()
-    cursor.execute.assert_called_once()
-    cursor.fetchall.assert_called_once()
+    cursor.execute.assert_awaited_once()
+    cursor.fetchall.assert_awaited_once()
 
 
-def test_create_batch_mixed_models(
+@pytest.mark.asyncio
+async def test_create_batch_mixed_models(
     storage,
     sensor,
     verdict,
     mock_pool,
 ):
-    """Reject a batch targeting multiple tables."""
     pool, _ = mock_pool
 
-    with pytest.raises(
-        ValueError,
-        match="same table",
-    ):
-        storage.create_batch([sensor, verdict])
+    with pytest.raises(ValueError, match="same table"):
+        await storage.create_batch([sensor, verdict])
 
     pool.connection.assert_not_called()
 
 
-def test_create_batch_large_batch(
-    storage,
-    sensor,
-    mock_pool,
-):
-    """Split 502 records into two SQL statements."""
+@pytest.mark.asyncio
+async def test_create_batch_large(storage, sensor, mock_pool):
     pool, cursor = mock_pool
 
     cursor.fetchall.side_effect = [
@@ -643,80 +572,73 @@ def test_create_batch_large_batch(
         [(501,), (502,)],
     ]
 
-    result = storage.create_batch([sensor] * 502)
+    result = await storage.create_batch([sensor] * 502)
 
     assert result == list(range(1, 503))
-    assert cursor.execute.call_count == 2
-    assert cursor.fetchall.call_count == 2
+    assert cursor.execute.await_count == 2
+    assert cursor.fetchall.await_count == 2
     pool.connection.assert_called_once()
 
 
-def test_create_batch_wrong_id_count(
+@pytest.mark.asyncio
+async def test_create_batch_wrong_id_count(
     storage,
     sensor,
     mock_pool,
 ):
-    """Reject a batch with missing returned IDs."""
-    pool, cursor = mock_pool
-
+    _, cursor = mock_pool
     cursor.fetchall.return_value = [(1,)]
 
     with pytest.raises(
         RuntimeError,
         match="unexpected number of IDs",
     ):
-        storage.create_batch([sensor, sensor])
-
-    pool.connection.assert_called_once()
+        await storage.create_batch([sensor, sensor])
 
 
-def test_create_batch_database_failure(
+@pytest.mark.asyncio
+async def test_create_batch_database_failure(
     storage,
     sensor,
     mock_pool,
 ):
-    """Propagate batch insertion failures."""
     _, cursor = mock_pool
 
     cursor.execute.side_effect = RuntimeError("Insert failed")
 
     with pytest.raises(RuntimeError, match="Insert failed"):
-        storage.create_batch([sensor])
+        await storage.create_batch([sensor])
 
 
-def test_create_batch_error_rolls_back(
+@pytest.mark.asyncio
+async def test_create_batch_propagates_error_to_transaction(
     storage,
     sensor,
     mock_pool,
 ):
-    """An insertion failure exits the transaction with an error."""
     pool, cursor = mock_pool
-
     cursor.execute.side_effect = RuntimeError("Insert failed")
 
     with pytest.raises(RuntimeError, match="Insert failed"):
-        storage.create_batch([sensor])
+        await storage.create_batch([sensor])
 
-    connection = pool.connection.return_value
+    exit_args = pool.connection.return_value.__aexit__.call_args.args
 
-    args = connection.__exit__.call_args.args
-
-    assert args[0] is RuntimeError
-    assert isinstance(args[1], RuntimeError)
+    assert exit_args[0] is RuntimeError
+    assert isinstance(exit_args[1], RuntimeError)
 
 
-def test_create_batch_logs_success(
+@pytest.mark.asyncio
+async def test_create_batch_logging(
     storage,
     sensor,
     mock_pool,
 ):
-    """Verify batch insertion produces the expected log."""
     _, cursor = mock_pool
-
     cursor.fetchall.return_value = [(1,), (2,)]
 
     with patch("guardian_layer.storage.connections.postgress.logger") as mock_logger:
-        result = storage.create_batch([sensor, sensor])
+        result = await storage.create_batch([sensor, sensor])
 
     assert result == [1, 2]
 

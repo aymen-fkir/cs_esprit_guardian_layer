@@ -3,7 +3,7 @@ from typing import Any, TypeVar, cast
 
 from psycopg import sql
 from psycopg.types.json import Jsonb
-from psycopg_pool.pool import ConnectionPool
+from psycopg_pool import AsyncConnectionPool
 from pydantic import TypeAdapter
 
 from guardian_layer.utils.connection import DatabaseConnection
@@ -19,7 +19,7 @@ T = TypeVar("T", Sensor, SensorSummary, Verdict)
 
 
 class Postgress:
-    """Manage PostgreSQL CRUD operations for sensor-related models."""
+    """Manage asynchronous PostgreSQL CRUD operations."""
 
     TABLES = {
         Sensor: "sensors",
@@ -28,16 +28,16 @@ class Postgress:
     }
 
     def __init__(self) -> None:
-        """Use the shared PostgreSQL connection manager."""
+        """Use the shared asynchronous database manager."""
         self._database = DatabaseConnection()
 
     @property
-    def pool(self) -> ConnectionPool[Any]:
-        """Access the active application-wide connection pool."""
+    def pool(self) -> AsyncConnectionPool[Any]:
+        """Access the shared asynchronous connection pool."""
         return self._database.pool
 
     def _get_table(self, model_or_instance: type | object) -> str:
-        """Retrieve the table for a model class or instance."""
+        """Resolve a table for a model class or instance."""
         model_type = (
             model_or_instance
             if isinstance(model_or_instance, type)
@@ -51,9 +51,8 @@ class Postgress:
         raise ValueError(f"Unsupported model: {model_type}")
 
     def _serialize(self, data: T) -> dict[str, Any]:
-        """Serialize a model or dataclass into JSON-compatible data."""
-        self._get_table(type(data))
-
+        """Serialize a model into JSON-compatible data."""
+        self._get_table(data)
         adapter = TypeAdapter(type(data))
         return adapter.dump_python(data, mode="json")
 
@@ -62,24 +61,23 @@ class Postgress:
         model_type: type[T],
         data: dict[str, Any],
     ) -> T:
-        """Validate and reconstruct a model from JSONB data."""
+        """Validate and reconstruct a model from JSONB."""
         self._get_table(model_type)
-
         adapter = TypeAdapter(model_type)
         return cast(T, adapter.validate_python(data))
 
-    def _execute(
+    async def _execute(
         self,
         query: sql.Composable,
         params: Sequence[Any] = (),
         fetch: bool = False,
     ) -> tuple[tuple[Any, ...] | None, int]:
-        """Execute a SQL query using the shared connection pool."""
-        with self.pool.connection() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute(query, params)
+        """Execute a query with an asynchronous pooled connection."""
+        async with self.pool.connection() as conn:
+            async with conn.cursor() as cursor:
+                await cursor.execute(query, params)
 
-                row = cursor.fetchone() if fetch else None
+                row = await cursor.fetchone() if fetch else None
 
                 return row, cursor.rowcount
 
@@ -89,12 +87,12 @@ class Postgress:
         record_id: int,
         table: str,
     ) -> None:
-        """Raise an error when no database record was affected."""
+        """Raise an error if no database record was affected."""
         if rowcount == 0:
             raise LookupError(f"Record {record_id} not found in {table}")
 
-    def create(self, data: T) -> int:
-        """Insert a new record into the corresponding database table."""
+    async def create(self, data: T) -> int:
+        """Insert one record asynchronously and return its ID."""
         table = self._get_table(data)
         payload = self._serialize(data)
 
@@ -104,7 +102,7 @@ class Postgress:
             RETURNING id
         """).format(sql.Identifier(table))
 
-        row, _ = self._execute(
+        row, _ = await self._execute(
             query,
             (Jsonb(payload),),
             fetch=True,
@@ -113,15 +111,15 @@ class Postgress:
         if row is None:
             raise RuntimeError("Insert returned no ID")
 
+        logger.debug("Created record in %s", table)
         return cast(int, row[0])
 
-    def create_batch(self, data: Sequence[T]) -> list[int]:
-        """Insert multiple records in a single transaction."""
+    async def create_batch(self, data: Sequence[T]) -> list[int]:
+        """Insert records asynchronously in one transaction."""
         if not data:
             return []
 
         table = self._get_table(data[0])
-
         payloads: list[dict[str, Any]] = []
 
         for item in data:
@@ -133,8 +131,8 @@ class Postgress:
         batch_size = 500
         ids: list[int] = []
 
-        with self.pool.connection() as conn:
-            with conn.cursor() as cursor:
+        async with self.pool.connection() as conn:
+            async with conn.cursor() as cursor:
                 for start in range(0, len(payloads), batch_size):
                     batch = payloads[start : start + batch_size]
 
@@ -149,12 +147,12 @@ class Postgress:
                         placeholders,
                     )
 
-                    cursor.execute(
+                    await cursor.execute(
                         query,
                         tuple(Jsonb(item) for item in batch),
                     )
 
-                    rows = cursor.fetchall()
+                    rows = await cursor.fetchall()
 
                     if len(rows) != len(batch):
                         raise RuntimeError(
@@ -162,19 +160,20 @@ class Postgress:
                         )
 
                     ids.extend(cast(int, row[0]) for row in rows)
-                    logger.info(
-                        "Successfully inserted %d records into %s",
-                        len(ids),
-                        table,
-                    )
+
+        logger.info(
+            "Successfully inserted %d records into %s",
+            len(ids),
+            table,
+        )
         return ids
 
-    def get(
+    async def get(
         self,
         model_type: type[T],
         record_id: int,
     ) -> T:
-        """Retrieve a database record by its primary key."""
+        """Retrieve and reconstruct one record asynchronously."""
         table = self._get_table(model_type)
 
         query = sql.SQL("""
@@ -183,7 +182,7 @@ class Postgress:
             WHERE id = %s
         """).format(sql.Identifier(table))
 
-        row, _ = self._execute(
+        row, _ = await self._execute(
             query,
             (record_id,),
             fetch=True,
@@ -194,8 +193,8 @@ class Postgress:
 
         return self._deserialize(model_type, row[0])
 
-    def update(self, data: T, record_id: int) -> None:
-        """Update an existing database record."""
+    async def update(self, data: T, record_id: int) -> None:
+        """Update an existing record asynchronously."""
         table = self._get_table(data)
         payload = self._serialize(data)
 
@@ -205,19 +204,20 @@ class Postgress:
             WHERE id = %s
         """).format(sql.Identifier(table))
 
-        _, rowcount = self._execute(
+        _, rowcount = await self._execute(
             query,
             (Jsonb(payload), record_id),
         )
 
         self._check_affected_rows(rowcount, record_id, table)
+        logger.debug("Updated record %s in %s", record_id, table)
 
-    def delete(
+    async def delete(
         self,
         model_type: type[T],
         record_id: int,
     ) -> None:
-        """Delete a database record by its primary key."""
+        """Delete an existing record asynchronously."""
         table = self._get_table(model_type)
 
         query = sql.SQL("""
@@ -225,9 +225,10 @@ class Postgress:
             WHERE id = %s
         """).format(sql.Identifier(table))
 
-        _, rowcount = self._execute(
+        _, rowcount = await self._execute(
             query,
             (record_id,),
         )
 
         self._check_affected_rows(rowcount, record_id, table)
+        logger.debug("Deleted record %s from %s", record_id, table)

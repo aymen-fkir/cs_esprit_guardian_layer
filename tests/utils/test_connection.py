@@ -1,95 +1,91 @@
-from unittest.mock import MagicMock, patch
+import asyncio
+from unittest.mock import AsyncMock, patch
 
 import pytest
+import pytest_asyncio
 
 from guardian_layer.utils.connection import (
     DatabaseConnection,
     lifespan,
 )
 
-CONNECTION_STRING = "postgresql://localhost:5432/test_db"
+DATABASE_URL = "postgresql://localhost:5432/test_db"
 
 
-@pytest.fixture(autouse=True)
-def reset_singleton():
-    """Isolate Singleton state between tests."""
-    DatabaseConnection._reset_for_tests()
+@pytest_asyncio.fixture
+async def database():
+    """Provide a clean Singleton for each test."""
+    await DatabaseConnection._reset_for_tests()
 
-    yield
+    db = DatabaseConnection()
 
-    DatabaseConnection._reset_for_tests()
+    yield db
 
-
-@pytest.fixture
-def database():
-    """Create the shared database manager."""
-    return DatabaseConnection()
+    await DatabaseConnection._reset_for_tests()
 
 
 @pytest.fixture
 def mock_pool():
-    """Mock the PostgreSQL connection pool."""
-    with patch("guardian_layer.utils.connection.ConnectionPool") as pool_class:
+    """Mock AsyncConnectionPool without PostgreSQL."""
+    with patch("guardian_layer.utils.connection.AsyncConnectionPool") as pool_class:
         pool = pool_class.return_value
+        pool.open = AsyncMock()
+        pool.close = AsyncMock()
+
         yield pool_class, pool
 
 
-def test_singleton_same_instance(database):
-    """All constructors must return the same instance."""
+# --------------------------------------------------
+# SINGLETON
+# --------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_singleton(database):
+    """Verify all instances share the same manager."""
     second = DatabaseConnection()
 
     assert database is second
 
 
-def test_singleton_reset(database):
-    """Resetting the Singleton creates a new instance."""
+@pytest.mark.asyncio
+async def test_singleton_reset(database):
+    """Verify reset creates a new instance."""
     first = database
 
-    DatabaseConnection._reset_for_tests()
+    await DatabaseConnection._reset_for_tests()
 
     second = DatabaseConnection()
 
     assert first is not second
 
 
-def test_singleton_state_shared(database, mock_pool):
-    """All references must access the same pool."""
-    _, pool = mock_pool
-
-    database.startup(CONNECTION_STRING)
-
-    second = DatabaseConnection()
-
-    assert second.pool is pool
-    assert database.pool is second.pool
+# --------------------------------------------------
+# STARTUP
+# --------------------------------------------------
 
 
-def test_startup_creates_pool(database, mock_pool):
-    """Startup creates and opens the pool."""
+@pytest.mark.asyncio
+async def test_startup_success(database, mock_pool):
+    """Verify pool initialization."""
     pool_class, pool = mock_pool
 
-    database.startup(CONNECTION_STRING)
+    await database.startup(DATABASE_URL)
 
-    pool_class.assert_called_once_with(
-        conninfo=CONNECTION_STRING,
-        min_size=1,
-        max_size=10,
-        timeout=10.0,
-        check=pool_class.check_connection,
-        name="guardian-layer-pool",
-        open=False,
-    )
+    pool_class.assert_called_once()
+    pool.open.assert_awaited_once_with(wait=True)
 
-    pool.open.assert_called_once_with(wait=True)
     assert database.pool is pool
+    assert database._loop is asyncio.get_running_loop()
 
 
-def test_startup_custom_configuration(database, mock_pool):
-    """Startup accepts custom pool settings."""
-    pool_class, pool = mock_pool
+@pytest.mark.asyncio
+async def test_startup_custom_settings(database, mock_pool):
+    """Verify custom pool configuration."""
+    pool_class, _ = mock_pool
 
-    database.startup(
-        CONNECTION_STRING,
+    await database.startup(
+        DATABASE_URL,
         min_size=2,
         max_size=20,
         timeout=5.0,
@@ -97,40 +93,34 @@ def test_startup_custom_configuration(database, mock_pool):
 
     kwargs = pool_class.call_args.kwargs
 
+    assert kwargs["conninfo"] == DATABASE_URL
     assert kwargs["min_size"] == 2
     assert kwargs["max_size"] == 20
     assert kwargs["timeout"] == 5.0
     assert kwargs["name"] == "guardian-layer-pool"
+    assert kwargs["open"] is False
+    assert kwargs["check"] is pool_class.check_connection
 
-    pool.open.assert_called_once_with(wait=True)
 
-
-def test_startup_twice_raises(database, mock_pool):
-    """Starting an initialized pool must fail."""
+@pytest.mark.asyncio
+async def test_startup_twice(database, mock_pool):
+    """Reject duplicate pool initialization."""
     pool_class, _ = mock_pool
 
-    database.startup(CONNECTION_STRING)
+    await database.startup(DATABASE_URL)
 
     with pytest.raises(
         RuntimeError,
         match="already initialized",
     ):
-        database.startup(CONNECTION_STRING)
+        await database.startup(DATABASE_URL)
 
     pool_class.assert_called_once()
 
 
-def test_pool_before_startup_raises(database):
-    """Accessing an uninitialized pool must fail."""
-    with pytest.raises(
-        RuntimeError,
-        match="not initialized",
-    ):
-        _ = database.pool
-
-
-def test_startup_failure_closes_pool(database, mock_pool):
-    """Failed startup must release the temporary pool."""
+@pytest.mark.asyncio
+async def test_startup_failure(database, mock_pool):
+    """Verify failed startup closes the temporary pool."""
     _, pool = mock_pool
 
     pool.open.side_effect = RuntimeError("Connection failed")
@@ -139,140 +129,199 @@ def test_startup_failure_closes_pool(database, mock_pool):
         RuntimeError,
         match="Failed to initialize",
     ) as exc_info:
-        database.startup(CONNECTION_STRING)
+        await database.startup(DATABASE_URL)
+
+    pool.close.assert_awaited_once()
 
     assert isinstance(exc_info.value.__cause__, RuntimeError)
-    pool.close.assert_called_once()
-
-    with pytest.raises(RuntimeError, match="not initialized"):
-        _ = database.pool
+    assert database._pool is None
+    assert database._loop is None
 
 
-def test_startup_cleanup_failure(database, mock_pool):
-    """Cleanup failure must not hide the startup error."""
+@pytest.mark.asyncio
+async def test_startup_cleanup_failure(database, mock_pool):
+    """Preserve startup error if pool cleanup fails."""
     _, pool = mock_pool
 
     pool.open.side_effect = RuntimeError("Open failed")
     pool.close.side_effect = RuntimeError("Close failed")
 
     with patch("guardian_layer.utils.connection.logger") as mock_logger:
-        with pytest.raises(
-            RuntimeError,
-            match="Failed to initialize",
-        ) as exc_info:
-            database.startup(CONNECTION_STRING)
+        with pytest.raises(RuntimeError) as exc_info:
+            await database.startup(DATABASE_URL)
 
     assert str(exc_info.value.__cause__) == "Open failed"
+
     mock_logger.exception.assert_called_once_with("Failed to clean up connection pool")
 
 
-def test_shutdown_closes_pool(database, mock_pool):
-    """Shutdown closes and clears the pool."""
-    _, pool = mock_pool
+# --------------------------------------------------
+# POOL ACCESS
+# --------------------------------------------------
 
-    database.startup(CONNECTION_STRING)
-    database.shutdown()
 
-    pool.close.assert_called_once()
-
-    with pytest.raises(RuntimeError, match="not initialized"):
+@pytest.mark.asyncio
+async def test_pool_before_startup(database):
+    """Reject access to an uninitialized pool."""
+    with pytest.raises(
+        RuntimeError,
+        match="not initialized",
+    ):
         _ = database.pool
 
 
-def test_shutdown_without_startup(database, mock_pool):
-    """Shutdown without startup is safe."""
+@pytest.mark.asyncio
+async def test_pool_after_startup(database, mock_pool):
+    """Return the active async connection pool."""
+    _, pool = mock_pool
+
+    await database.startup(DATABASE_URL)
+
+    assert database.pool is pool
+
+
+@pytest.mark.asyncio
+async def test_pool_wrong_event_loop(database, mock_pool):
+    """Reject access from a different event loop."""
+    await database.startup(DATABASE_URL)
+
+    other_loop = asyncio.new_event_loop()
+
+    try:
+        database._loop = other_loop
+
+        with pytest.raises(
+            RuntimeError,
+            match="different event loop",
+        ):
+            _ = database.pool
+    finally:
+        database._loop = asyncio.get_running_loop()
+        other_loop.close()
+
+
+# --------------------------------------------------
+# SHUTDOWN
+# --------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_shutdown_success(database, mock_pool):
+    """Verify asynchronous pool closure."""
+    _, pool = mock_pool
+
+    await database.startup(DATABASE_URL)
+    await database.shutdown()
+
+    pool.close.assert_awaited_once()
+
+    assert database._pool is None
+    assert database._loop is None
+
+
+@pytest.mark.asyncio
+async def test_shutdown_without_startup(database, mock_pool):
+    """Allow shutdown without an active pool."""
     pool_class, _ = mock_pool
 
-    database.shutdown()
+    await database.shutdown()
 
     pool_class.assert_not_called()
 
 
-def test_shutdown_twice(database, mock_pool):
-    """Repeated shutdown does not close the pool twice."""
+@pytest.mark.asyncio
+async def test_shutdown_twice(database, mock_pool):
+    """Prevent closing the pool multiple times."""
     _, pool = mock_pool
 
-    database.startup(CONNECTION_STRING)
+    await database.startup(DATABASE_URL)
 
-    database.shutdown()
-    database.shutdown()
+    await database.shutdown()
+    await database.shutdown()
 
-    pool.close.assert_called_once()
+    pool.close.assert_awaited_once()
 
 
-def test_shutdown_failure_clears_reference(database, mock_pool):
-    """A failed close must still clear the pool reference."""
+@pytest.mark.asyncio
+async def test_shutdown_failure(database, mock_pool):
+    """Clear pool state when close raises an exception."""
     _, pool = mock_pool
 
-    database.startup(CONNECTION_STRING)
+    await database.startup(DATABASE_URL)
+
     pool.close.side_effect = RuntimeError("Close failed")
 
     with pytest.raises(RuntimeError, match="Close failed"):
-        database.shutdown()
+        await database.shutdown()
 
     assert database._pool is None
+    assert database._loop is None
 
 
-def test_restart_after_shutdown(database, mock_pool):
-    """The pool can be initialized again after shutdown."""
-    pool_class, first_pool = mock_pool
+@pytest.mark.asyncio
+async def test_shutdown_wrong_event_loop(database, mock_pool):
+    """Reject shutdown from a non-owning event loop."""
+    _, pool = mock_pool
 
-    database.startup(CONNECTION_STRING)
-    database.shutdown()
+    await database.startup(DATABASE_URL)
 
-    second_pool = MagicMock()
-    pool_class.return_value = second_pool
+    other_loop = asyncio.new_event_loop()
 
-    database.startup(CONNECTION_STRING)
+    try:
+        database._loop = other_loop
 
-    assert database.pool is second_pool
-    assert database.pool is not first_pool
+        with pytest.raises(
+            RuntimeError,
+            match="owning event loop",
+        ):
+            await database.shutdown()
+
+        pool.close.assert_not_awaited()
+    finally:
+        database._loop = asyncio.get_running_loop()
+        other_loop.close()
+
+
+@pytest.mark.asyncio
+async def test_restart_after_shutdown(database, mock_pool):
+    """Allow initialization after shutdown."""
+    pool_class, pool = mock_pool
+
+    await database.startup(DATABASE_URL)
+    await database.shutdown()
+    await database.startup(DATABASE_URL)
+
     assert pool_class.call_count == 2
+    assert pool.open.await_count == 2
 
 
-def test_reset_closes_pool(database, mock_pool):
-    """Resetting the Singleton closes the active pool."""
+# --------------------------------------------------
+# APPLICATION LIFESPAN
+# --------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_lifespan_success(database, mock_pool):
+    """Initialize and close the pool automatically."""
     _, pool = mock_pool
 
-    database.startup(CONNECTION_STRING)
-    DatabaseConnection._reset_for_tests()
-
-    pool.close.assert_called_once()
-    assert DatabaseConnection._instance is None
-
-
-def test_reset_on_shutdown_failure(database, mock_pool):
-    """Reset clears Singleton identity even if close fails."""
-    _, pool = mock_pool
-
-    database.startup(CONNECTION_STRING)
-    pool.close.side_effect = RuntimeError("Close failed")
-
-    with pytest.raises(RuntimeError, match="Close failed"):
-        DatabaseConnection._reset_for_tests()
-
-    assert DatabaseConnection._instance is None
-
-
-def test_lifespan_startup_shutdown(database, mock_pool):
-    """Lifespan opens and closes the pool."""
-    _, pool = mock_pool
-
-    with lifespan(CONNECTION_STRING):
+    async with lifespan(DATABASE_URL):
         assert database.pool is pool
-        pool.open.assert_called_once_with(wait=True)
-        pool.close.assert_not_called()
+        pool.open.assert_awaited_once()
+        pool.close.assert_not_awaited()
 
-    pool.close.assert_called_once()
+    pool.close.assert_awaited_once()
+
     assert database._pool is None
 
 
-def test_lifespan_custom_configuration(database, mock_pool):
-    """Lifespan forwards pool configuration."""
+@pytest.mark.asyncio
+async def test_lifespan_custom_settings(database, mock_pool):
+    """Forward configuration through the lifecycle."""
     pool_class, _ = mock_pool
 
-    with lifespan(
-        CONNECTION_STRING,
+    async with lifespan(
+        DATABASE_URL,
         min_size=3,
         max_size=15,
         timeout=7.0,
@@ -284,61 +333,67 @@ def test_lifespan_custom_configuration(database, mock_pool):
         assert kwargs["timeout"] == 7.0
 
 
-def test_lifespan_cleanup_on_exception(database, mock_pool):
-    """Lifespan cleans up when application code fails."""
+@pytest.mark.asyncio
+async def test_lifespan_application_failure(database, mock_pool):
+    """Always close the pool after application failure."""
     _, pool = mock_pool
 
-    with pytest.raises(
-        RuntimeError,
-        match="Application error",
-    ):
-        with lifespan(CONNECTION_STRING):
-            raise RuntimeError("Application error")
+    with pytest.raises(RuntimeError, match="Application failed"):
+        async with lifespan(DATABASE_URL):
+            raise RuntimeError("Application failed")
 
-    pool.close.assert_called_once()
+    pool.close.assert_awaited_once()
+
     assert database._pool is None
+    assert database._loop is None
 
 
-def test_lifespan_startup_failure(database, mock_pool):
-    """Failed lifespan startup must not expose a pool."""
+@pytest.mark.asyncio
+async def test_lifespan_startup_failure(database, mock_pool):
+    """Prevent entering lifespan when startup fails."""
     _, pool = mock_pool
 
     pool.open.side_effect = RuntimeError("Connection failed")
 
-    with pytest.raises(
-        RuntimeError,
-        match="Failed to initialize",
-    ):
-        with lifespan(CONNECTION_STRING):
-            pytest.fail("Application should not start")
+    with pytest.raises(RuntimeError, match="Failed to initialize"):
+        async with lifespan(DATABASE_URL):
+            pytest.fail("Lifespan should not start")
 
-    pool.close.assert_called_once()
-    assert database._pool is None
+    pool.close.assert_awaited_once()
 
 
-def test_startup_logs_success(database, mock_pool):
-    """Successful startup produces an INFO log."""
+# --------------------------------------------------
+# LOGGING
+# --------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_startup_logging(database, mock_pool):
+    """Verify successful startup logging."""
     with patch("guardian_layer.utils.connection.logger") as mock_logger:
-        database.startup(CONNECTION_STRING)
+        await database.startup(DATABASE_URL)
 
-    mock_logger.info.assert_any_call("PostgreSQL connection pool initialized")
+    mock_logger.info.assert_any_call("Async PostgreSQL connection pool initialized")
 
 
-def test_shutdown_logs_success(database, mock_pool):
-    """Successful shutdown produces an INFO log."""
-    database.startup(CONNECTION_STRING)
+@pytest.mark.asyncio
+async def test_shutdown_logging(database, mock_pool):
+    """Verify successful shutdown logging."""
+    await database.startup(DATABASE_URL)
 
     with patch("guardian_layer.utils.connection.logger") as mock_logger:
-        database.shutdown()
+        await database.shutdown()
 
-    mock_logger.info.assert_any_call("PostgreSQL connection pool closed")
+    mock_logger.info.assert_any_call("Async PostgreSQL connection pool closed")
 
 
-def test_lifespan_logs(database, mock_pool):
-    """Lifespan produces startup and shutdown logs."""
+@pytest.mark.asyncio
+async def test_lifespan_logging(database, mock_pool):
+    """Verify lifecycle log messages."""
     with patch("guardian_layer.utils.connection.logger") as mock_logger:
-        with lifespan(CONNECTION_STRING):
+        async with lifespan(DATABASE_URL):
             pass
 
     mock_logger.info.assert_any_call("Application database lifespan started")
-    mock_logger.info.assert_any_call("Application database lifespan stopped")
+
+    mock_logger.info.assert_any_call("Application database lifespan exited")

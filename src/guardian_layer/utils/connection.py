@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from threading import Lock
 from typing import Any
 
-from psycopg_pool import ConnectionPool
+from psycopg_pool import AsyncConnectionPool
 
 from guardian_layer.utils.logger import get_logger
 
@@ -13,12 +14,13 @@ logger = get_logger(__name__)
 
 
 class DatabaseConnection:
-    """Manage a single shared PostgreSQL connection pool."""
+    """Manage one shared asynchronous PostgreSQL connection pool."""
 
-    _pool: ConnectionPool[Any] | None
-    _lock: Lock
     _instance: DatabaseConnection | None = None
     _instance_lock = Lock()
+    _pool: AsyncConnectionPool[Any] | None
+    _lock: asyncio.Lock
+    _loop: asyncio.AbstractEventLoop | None
 
     def __new__(cls) -> DatabaseConnection:
         """Create or return the singleton database manager."""
@@ -26,52 +28,55 @@ class DatabaseConnection:
             if cls._instance is None:
                 instance = super().__new__(cls)
                 instance._pool = None
-                instance._lock = Lock()
+                instance._lock = asyncio.Lock()
+                instance._loop = None
                 cls._instance = instance
 
                 logger.debug("DatabaseConnection singleton created")
-            else:
-                logger.debug("Reusing DatabaseConnection singleton")
 
             return cls._instance
 
     @classmethod
-    def _reset_for_tests(cls) -> None:
-        """Reset singleton state for isolated unit tests."""
+    async def _reset_for_tests(cls) -> None:
+        """Reset singleton state between isolated async tests."""
         with cls._instance_lock:
-            if cls._instance is not None:
-                try:
-                    cls._instance.shutdown()
-                finally:
-                    cls._instance = None
+            instance = cls._instance
 
-    def startup(
+        if instance is not None:
+            try:
+                await instance.shutdown()
+            finally:
+                with cls._instance_lock:
+                    if cls._instance is instance:
+                        cls._instance = None
+
+    async def startup(
         self,
         connection_string: str,
         min_size: int = 1,
         max_size: int = 10,
         timeout: float = 10.0,
     ) -> None:
-        """Initialize the shared PostgreSQL connection pool."""
-        with self._lock:
+        """Initialize the asynchronous PostgreSQL connection pool."""
+        async with self._lock:
             if self._pool is not None:
                 raise RuntimeError("Database connection pool already initialized")
 
-            pool = ConnectionPool(
+            pool = AsyncConnectionPool(
                 conninfo=connection_string,
                 min_size=min_size,
                 max_size=max_size,
                 timeout=timeout,
-                check=ConnectionPool.check_connection,
+                check=AsyncConnectionPool.check_connection,
                 name="guardian-layer-pool",
                 open=False,
             )
 
             try:
-                pool.open(wait=True)
+                await pool.open(wait=True)
             except Exception as exc:
                 try:
-                    pool.close()
+                    await pool.close()
                 except Exception:
                     logger.exception("Failed to clean up connection pool")
 
@@ -80,45 +85,55 @@ class DatabaseConnection:
                 ) from exc
 
             self._pool = pool
-            logger.info("PostgreSQL connection pool initialized")
+            self._loop = asyncio.get_running_loop()
+            logger.info("Async PostgreSQL connection pool initialized")
 
     @property
-    def pool(self) -> ConnectionPool[Any]:
-        """Return the active shared PostgreSQL connection pool."""
+    def pool(self) -> AsyncConnectionPool[Any]:
+        """Return the active pool owned by the current event loop."""
         pool = self._pool
 
         if pool is None:
             raise RuntimeError("Database pool is not initialized")
 
+        if self._loop is not asyncio.get_running_loop():
+            raise RuntimeError("Database pool belongs to a different event loop")
+
         return pool
 
-    def shutdown(self) -> None:
-        """Close the shared PostgreSQL connection pool."""
-        with self._lock:
+    async def shutdown(self) -> None:
+        """Close the asynchronous PostgreSQL connection pool."""
+        async with self._lock:
             pool = self._pool
 
             if pool is None:
                 return
 
+            if self._loop is not asyncio.get_running_loop():
+                raise RuntimeError(
+                    "Database pool must be closed on its owning event loop"
+                )
+
             try:
-                pool.close()
+                await pool.close()
             finally:
                 self._pool = None
+                self._loop = None
 
-            logger.info("PostgreSQL connection pool closed")
+            logger.info("Async PostgreSQL connection pool closed")
 
 
-@contextmanager
-def lifespan(
+@asynccontextmanager
+async def lifespan(
     connection_string: str,
     min_size: int = 1,
     max_size: int = 10,
     timeout: float = 10.0,
-) -> Iterator[None]:
-    """Manage PostgreSQL startup and shutdown."""
+) -> AsyncIterator[None]:
+    """Start and stop the database pool with the application."""
     database = DatabaseConnection()
 
-    database.startup(
+    await database.startup(
         connection_string=connection_string,
         min_size=min_size,
         max_size=max_size,
@@ -129,5 +144,7 @@ def lifespan(
         logger.info("Application database lifespan started")
         yield
     finally:
-        database.shutdown()
-        logger.info("Application database lifespan stopped")
+        try:
+            await database.shutdown()
+        finally:
+            logger.info("Application database lifespan exited")
