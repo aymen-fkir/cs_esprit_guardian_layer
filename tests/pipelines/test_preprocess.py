@@ -499,3 +499,10 @@ def test_corrupt_check_ignores_readings_without_metadata():
 def test_rejected_packets_are_logged(preprocess_log):
     PreProcess().deduplicate(orders(10, 11, 99999, 12))
     assert "bad packet_order" in preprocess_log.text
+
+
+def test_a_repeated_corrupt_packet_cannot_outvote_the_good_ones():
+    # duplicates must not weigh in the median, or a replayed bogus packet wins
+    unique, counters = PreProcess().deduplicate(orders(10, 11, 12, *[99999] * 4))
+    assert tuple(r.metadata.packet_order for r in unique if r.metadata) == (10, 11, 12)
+    assert counters["water_level-01"]["replay_count"] == 1

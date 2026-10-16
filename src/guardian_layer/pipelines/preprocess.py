@@ -110,14 +110,17 @@ class PreProcess:
         A packet_order more than max_jump from its sensor's median in the window is
         corrupt: dropped and never used as the reference for later packets.
         """
-        by_sensor: dict[str, list[int]] = {}
+        # distinct orders: a repeated bogus packet must not outvote the good ones
+        by_sensor: dict[str, set[int]] = {}
         for reading in window:
             if reading.metadata is not None:
-                by_sensor.setdefault(reading.sensor_id, []).append(
+                by_sensor.setdefault(reading.sensor_id, set()).add(
                     reading.metadata.packet_order
                 )
         # median_low: for (10, 99999) it keeps 10; the median would drop both
-        medians = {sid: statistics.median_low(o) for sid, o in by_sensor.items()}
+        medians = {
+            sid: statistics.median_low(sorted(o)) for sid, o in by_sensor.items()
+        }
         seen: set[tuple[Any, ...]] = set()
         unique: list[Reading] = []
         counters: dict[str, dict[str, float]] = {}
