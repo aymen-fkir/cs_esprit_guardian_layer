@@ -17,6 +17,12 @@ SECRET_FILES = (
     "kafka_broker_password",
     "kafka_admin_password",
     "kafka_client_password",
+ENV_VARS = ("POSTGRES_PASSWORD", "POSTGRES_USER", "POSTGRES_DB")
+ALL_ENV_VARS = (
+    *ENV_VARS,
+    "GUARDIAN_ELASTICSEARCH_URL",
+    "ELASTIC_PASSWORD",
+    "ELASTICSEARCH_PASSWORD",
 )
 
 
@@ -76,6 +82,18 @@ def test_port_is_published_on_localhost_only(postgres: dict[str, Any]):
     assert postgres["ports"] == ["127.0.0.1:5432:5432"]
 
 
+def test_elasticsearch_requires_authentication_and_is_local_only(
+    compose: dict[str, Any],
+):
+    elasticsearch = compose["services"]["elasticsearch"]
+    environment = elasticsearch["environment"]
+    assert environment["xpack.security.enabled"] == "true"
+    assert environment["ELASTIC_PASSWORD"].startswith("${ELASTIC_PASSWORD:?")
+    assert elasticsearch["ports"] == ["127.0.0.1:9200:9200"]
+    healthcheck = " ".join(elasticsearch["healthcheck"]["test"])
+    assert "curl -fsS -u elastic:$${ELASTIC_PASSWORD}" in healthcheck
+
+
 def test_anchor_makes_a_service_wait_for_a_healthy_postgres(compose: dict[str, Any]):
     wait = compose["x-wait-for-postgres"]
     assert wait["depends_on"]["postgres"]["condition"] == "service_healthy"
@@ -103,6 +121,10 @@ def test_env_example_documents_settings_and_secret_files(root: Path):
         for line in lines
         if line.strip() and not line.lstrip().startswith("#")
     )
+    assert values.keys() == set(ALL_ENV_VARS)
+    assert values["POSTGRES_PASSWORD"] == ""
+    assert values["ELASTIC_PASSWORD"] == ""
+    assert values["ELASTICSEARCH_PASSWORD"] == ""
 
     assert values.keys() == {"POSTGRES_USER", "POSTGRES_DB"}
 
@@ -163,3 +185,5 @@ def test_each_kafka_node_has_its_own_volume(compose):
 
 def test_kafka_init_service_exists(compose):
     assert "kafka-init" in compose["services"]
+    for name in ALL_ENV_VARS:
+        assert f"`{name}`" in readme

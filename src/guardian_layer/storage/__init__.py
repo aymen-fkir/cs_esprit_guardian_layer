@@ -1,5 +1,6 @@
 """Database models and batched persistence for Guardian data."""
 
+from guardian_layer.storage.connections.postgress import Postgress
 from guardian_layer.storage.database import (
     create_schema,
     insert_batch,
@@ -18,6 +19,7 @@ from guardian_layer.storage.models import (
 __all__ = [
     "Base",
     "ModelOutput",
+    "Postgress",
     "ProcessedReading",
     "RawReading",
     "TransformedWindow",
