@@ -126,7 +126,13 @@ def test_env_example_documents_settings_and_secret_files(root: Path):
     assert values["ELASTIC_PASSWORD"] == ""
     assert values["ELASTICSEARCH_PASSWORD"] == ""
 
-    assert values.keys() == {"POSTGRES_USER", "POSTGRES_DB"}
+    assert values.keys() == {
+        "POSTGRES_USER",
+        "POSTGRES_DB",
+        "ELASTIC_PASSWORD",
+        "ELASTICSEARCH_PASSWORD",
+        "GUARDIAN_ELASTICSEARCH_URL",
+    }
 
     content = "\n".join(lines)
     for name in SECRET_FILES:
