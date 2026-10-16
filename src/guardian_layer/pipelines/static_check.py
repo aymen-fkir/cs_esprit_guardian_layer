@@ -44,18 +44,22 @@ class StaticCheck:
     def sensor_is_down(
         self, readings: list[Sensor], window_end: datetime
     ) -> Anomalies | CheckResult:
-        """Anomalies.SENSOR_IS_DOWN: no finite reading lately (down_after_seconds)."""
-        newest = max(
-            (
-                epoch_seconds(reading.timestamp)
-                for reading in readings
-                if math.isfinite(reading.value)
-            ),
-            default=None,
-        )
+        """Anomalies.SENSOR_IS_DOWN: no finite reading lately (down_after_seconds).
+
+        Readings dated after the window end (plus future_tolerance_seconds) are
+        ignored, so one wrong clock cannot hide an outage.
+        """
+        end = epoch_seconds(window_end)
+        latest_allowed = end + self.settings.future_tolerance_seconds
+        times = [
+            epoch_seconds(reading.timestamp)
+            for reading in readings
+            if math.isfinite(reading.value)
+        ]
+        newest = max((t for t in times if t <= latest_allowed), default=None)
         if newest is None:  # nothing usable in the whole window
             return Anomalies.SENSOR_IS_DOWN
-        silence = epoch_seconds(window_end) - newest
+        silence = end - newest
         if silence > self.settings.down_after_seconds:
             return Anomalies.SENSOR_IS_DOWN
         return CheckResult.PASS

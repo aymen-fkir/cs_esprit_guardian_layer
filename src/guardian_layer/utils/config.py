@@ -104,6 +104,9 @@ class StaticCheckSettings(BaseModel):
     # distance from the neighbours' mean in range-scaled units (0.2 = 20 % of the range)
     spoof_delta: float = 0.2
     min_neighbors: int = 3  # fewer neighbours than this skip the spoof check
+    # readings dated later than the window end plus this are ignored: one wrong or
+    # spoofed clock must not make a silent sensor look alive (small skew is normal)
+    future_tolerance_seconds: float = 2.0
 
 
 class InferenceSettings(BaseModel):

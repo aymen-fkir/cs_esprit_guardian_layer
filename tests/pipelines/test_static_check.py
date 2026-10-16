@@ -155,3 +155,22 @@ def test_thresholds_come_from_the_settings():
         strict.sensor_is_down([make_reading(second=18)], WINDOW_END)
         is Anomalies.SENSOR_IS_DOWN
     )
+
+
+# --- future timestamps ----------------------------------------------------------
+
+
+def test_a_future_reading_does_not_hide_an_outage(check):
+    # last real reading 17 s before the end, then one dated 30 s after it
+    readings = [make_reading(second=3), make_reading(second=50)]
+    assert check.sensor_is_down(readings, WINDOW_END) is Anomalies.SENSOR_IS_DOWN
+
+
+def test_only_future_readings_mean_the_sensor_is_down(check):
+    readings = [make_reading(second=50)]
+    assert check.sensor_is_down(readings, WINDOW_END) is Anomalies.SENSOR_IS_DOWN
+
+
+def test_small_clock_skew_is_tolerated(check):
+    readings = [make_reading(second=21)]  # 1 s past the end, tolerance is 2 s
+    assert check.sensor_is_down(readings, WINDOW_END) is CheckResult.PASS
