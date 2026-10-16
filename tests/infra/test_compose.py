@@ -17,9 +17,11 @@ SECRET_FILES = (
     "kafka_broker_password",
     "kafka_admin_password",
     "kafka_client_password",
-ENV_VARS = ("POSTGRES_PASSWORD", "POSTGRES_USER", "POSTGRES_DB")
+)
+
 ALL_ENV_VARS = (
-    *ENV_VARS,
+    "POSTGRES_USER",
+    "POSTGRES_DB",
     "GUARDIAN_ELASTICSEARCH_URL",
     "ELASTIC_PASSWORD",
     "ELASTICSEARCH_PASSWORD",
@@ -121,18 +123,10 @@ def test_env_example_documents_settings_and_secret_files(root: Path):
         for line in lines
         if line.strip() and not line.lstrip().startswith("#")
     )
+
     assert values.keys() == set(ALL_ENV_VARS)
-    assert values["POSTGRES_PASSWORD"] == ""
     assert values["ELASTIC_PASSWORD"] == ""
     assert values["ELASTICSEARCH_PASSWORD"] == ""
-
-    assert values.keys() == {
-        "POSTGRES_USER",
-        "POSTGRES_DB",
-        "ELASTIC_PASSWORD",
-        "ELASTICSEARCH_PASSWORD",
-        "GUARDIAN_ELASTICSEARCH_URL",
-    }
 
     content = "\n".join(lines)
     for name in SECRET_FILES:
@@ -191,5 +185,3 @@ def test_each_kafka_node_has_its_own_volume(compose):
 
 def test_kafka_init_service_exists(compose):
     assert "kafka-init" in compose["services"]
-    for name in ALL_ENV_VARS:
-        assert f"`{name}`" in readme

@@ -2,22 +2,44 @@
 
 ## 1. Prerequisites
 
-This project uses Docker Compose to run PostgreSQL and a three-broker Apache Kafka cluster.
+Guardian Layer uses Docker Compose to run PostgreSQL, a three-broker Apache Kafka cluster, and Elasticsearch for application logs.
 
 Requirements:
+
 - Docker Engine or Docker Desktop running.
 - Docker Compose.
-- Python and `uv` to run the project tests.
+- Python and `uv` to run the project and its tests.
+- OpenSSL to generate secure Kafka passwords.
 
 ## 2. Environment Configuration
 
-Create your local environment file:
+### Create the environment file
+
+Create a local `.env` file from the example:
 
 ```bash
 cp .env.example .env
 ```
 
-The `.env` file contains optional PostgreSQL settings. Passwords are stored in local files under `secrets/`, not in `.env`.
+The `.env.example` file documents the environment variables used by the project. Configure the Elasticsearch password values when needed.
+
+The following variables are documented:
+
+| Variable | Purpose |
+|---|---|
+| `POSTGRES_USER` | PostgreSQL username |
+| `POSTGRES_DB` | PostgreSQL database name |
+| `ELASTIC_PASSWORD` | Password for Elasticsearch's built-in `elastic` user in Compose |
+| `ELASTICSEARCH_PASSWORD` | Password used by the Python Elasticsearch logger |
+| `GUARDIAN_ELASTICSEARCH_URL` | Elasticsearch endpoint for application logs; an empty value disables Elasticsearch logging |
+
+Set `ELASTICSEARCH_PASSWORD` to the same value as `ELASTIC_PASSWORD` when the Python logger connects to the Elasticsearch service.
+
+**Important:** The Compose configuration requires `ELASTIC_PASSWORD`. Because Compose validates the configuration as a whole, commands that start other services may also require this variable to be set.
+
+### Required secret files
+
+Passwords for PostgreSQL and Kafka are stored in local files under `secrets/`, not directly in `.env`.
 
 The following secret files are required:
 
@@ -26,9 +48,9 @@ The following secret files are required:
 | `secrets/postgres_password.txt` | PostgreSQL password |
 | `secrets/kafka_broker_password.txt` | Kafka broker-to-broker authentication |
 | `secrets/kafka_admin_password.txt` | Kafka administration and initialization |
-| `secrets/kafka_client_password.txt` | Guardian client authentication |
+| `secrets/kafka_client_password.txt` | Guardian application client authentication |
 
-If the files do not exist, create them locally. Generate strong hexadecimal passwords for Kafka with:
+Create these files locally if they do not already exist. Generate a hexadecimal password with:
 
 ```bash
 openssl rand -hex 32
@@ -36,7 +58,7 @@ openssl rand -hex 32
 
 Use a different password for each Kafka account. Kafka passwords must contain only hexadecimal characters and must not be empty.
 
-Never commit the `secrets/` directory or share its contents. The directory is excluded by `.gitignore`.
+Never commit the `secrets/` directory or share its contents. The directory must be excluded by `.gitignore`.
 
 **Important:** If PostgreSQL has already initialized its data volume, changing `secrets/postgres_password.txt` does not automatically change the password stored in PostgreSQL. Keep the existing password unless you intentionally update the database credentials too.
 
@@ -44,65 +66,50 @@ Never commit the `secrets/` directory or share its contents. The directory is ex
 
 The database uses the `postgres:16-alpine` image.
 
-Start PostgreSQL:
+### Start PostgreSQL
 
 ```bash
 docker compose up -d postgres
 ```
 
 PostgreSQL listens on `127.0.0.1:5432` on the host and stores its data in the persistent `postgres_data` volume.
-# edit .env and set POSTGRES_PASSWORD and ELASTIC_PASSWORD to strong values
-docker compose up -d postgres
-```
 
-Until `.env` has `POSTGRES_PASSWORD` and `ELASTIC_PASSWORD`, **every** `docker compose` command fails (also kafka-only ones such as `docker compose up kafka`), because Compose reads the whole file first.
+### Password configuration
+
+PostgreSQL uses the password stored in `secrets/postgres_password.txt`. The Compose configuration reads it through the Docker secret `postgres_password`.
+
+Do not set `POSTGRES_PASSWORD` in `.env` for this configuration. The PostgreSQL password is supplied through the secret file.
 
 The application reads its database connection from the `GUARDIAN_DATABASE_URL` variable.
 
 - **From the host:** connect to `127.0.0.1:5432`.
 - **From another Compose service:** connect to `postgres:5432`.
 
-Use the configured PostgreSQL username and database name, and the password stored locally in `secrets/postgres_password.txt`, when constructing the connection URL. Do not commit real credentials to Git.
+Use the configured PostgreSQL username and database name, along with the password stored locally in `secrets/postgres_password.txt`, when constructing the connection URL. Do not commit real credentials to Git.
 
 If the password contains special URL characters, percent-encode them when constructing the URL.
 
-PostgreSQL initializes its user and database when the data volume is empty. Changing the environment variables later does not automatically update an existing database.
+PostgreSQL initializes its user and database when the data volume is empty. Changing the initialization settings later does not automatically update an existing database password.
 
 **Warning:** `docker compose down -v` deletes persistent volumes and can permanently remove database data. Use it only when you intentionally want to delete that data.
 
+### Making a service wait for PostgreSQL
+
+PostgreSQL has a healthcheck based on `pg_isready`.
+
+A Compose service that depends on PostgreSQL can wait for the database to become healthy:
+
+```yaml
+services:
+  my-service:
+    depends_on:
+      postgres:
+        condition: service_healthy
+```
+
+If a service also depends on Kafka, configure its Kafka dependencies separately. The `depends_on` directive alone does not guarantee that Kafka is ready to accept authenticated requests. A Kafka readiness check is still required.
+
 ## 4. Kafka Cluster
-## Log storage (Elasticsearch)
-
-The stack also includes a non-blocking Elasticsearch service for application logs. Start it with:
-
-```bash
-docker compose up -d elasticsearch
-```
-
-Set `ELASTIC_PASSWORD` in `.env` to a strong password. Pass the same value to the Python process as `ELASTICSEARCH_PASSWORD`; the logger authenticates as the `elastic` user by default. Elasticsearch security is enabled, and its HTTP port is published on localhost only. HTTP TLS is disabled for this local Compose setup, so do not expose the service beyond a trusted development machine.
-
-The logger sends records only when `GUARDIAN_ELASTICSEARCH_URL` is set to a non-empty endpoint. Use `http://localhost:9200` when Python runs on the host, or `http://elasticsearch:9200` from a container on the Compose network. Endpoint, batching, retry, and shutdown settings live in the `elasticsearch` section of `config/settings.yaml`; the endpoint can be overridden by environment, while credentials remain in environment variables. Python does not load `.env` files automatically, so export them when running the app directly. Set `GUARDIAN_LAYER_LOG=INFO` to include informational events; warnings and errors are logged by default.
-
-Records are serialized before entering a bounded in-memory queue and sent by a lazily started background worker in short batches. Transient connection errors, HTTP 429, and HTTP 5xx responses are retried using exponential backoff. During an outage, errors written to stderr are rate-limited, and dropped records are counted on the handler. `flush()` and `logging.shutdown()` wait for queued events up to the configured shutdown timeout. Each event gets a stable ID so a retried batch does not create duplicate documents. Context is stored as JSON text to avoid Elasticsearch mapping conflicts when callers use the same context key with different value types.
-
-| Variable | Required | Default | Meaning |
-|---|---|---|---|
-| `ELASTIC_PASSWORD` | yes | none | Password for Elasticsearch's built-in `elastic` user in Compose |
-| `ELASTICSEARCH_PASSWORD` | yes for the Python logger | none | Password for the Python client; set it to the same value as `ELASTIC_PASSWORD` |
-| `GUARDIAN_ELASTICSEARCH_URL` | no | empty (disabled) | Authenticated Elasticsearch endpoint for application logs |
-
-Use the Elasticsearch endpoint in your service configuration:
-
-```python
-from guardian_layer.utils import get_logger
-
-logger = get_logger(__name__)
-logger.info("service started", component="guardian")
-```
-
-The documents are indexed in the `guardian-logs` index.
-
-### Making a service wait for Postgres
 
 The Kafka infrastructure uses `apache/kafka:4.3.1` in KRaft mode. KRaft allows Kafka to manage cluster metadata without a separate ZooKeeper service.
 
@@ -126,7 +133,9 @@ Each broker has its own persistent volume:
 
 ### Start the cluster
 
-After creating the required secret files listed in Section 2, start the services:
+First, create the required secret files described in Section 2 and configure the required environment variables.
+
+Start the services:
 
 ```bash
 docker compose up -d
@@ -144,7 +153,7 @@ Inspect the initialization logs:
 docker compose logs kafka-init
 ```
 
-The initialization service waits for Kafka to become available, creates the topics if they do not exist, and configures producer permissions. It exits after successful initialization.
+The initialization service waits for Kafka to become available, creates the topics if they do not exist, and configures application permissions. It exits after successful initialization.
 
 ### Topics
 
@@ -179,9 +188,11 @@ The initialization script configures the following permissions for the `guardian
 
 The `broker` and `admin` accounts are configured as Kafka superusers.
 
-**Note:** If the cluster was initialized previously with broader permissions, inspect the existing Kafka ACLs and remove obsolete permissions carefully. Updating the initialization script does not automatically remove ACLs already stored in Kafka.
+**Note:** If the cluster was initialized previously with broader permissions, inspect existing Kafka ACLs and remove obsolete permissions carefully. Updating the initialization script does not automatically remove ACLs already stored in Kafka.
 
-For applications running on the host, use these bootstrap servers:
+### Connect from the host
+
+Use these bootstrap servers for applications running on the host:
 
 ```text
 localhost:29094,localhost:29095,localhost:29096
@@ -200,40 +211,93 @@ Replace `<KAFKA_CLIENT_PASSWORD>` with the value stored locally in `secrets/kafk
 
 **Security note:** `SASL_PLAINTEXT` provides authentication but does not encrypt network traffic. For production or untrusted networks, configure TLS and use `SASL_SSL`.
 
-## 5. Tests and Validation
+## 5. Log Storage (Elasticsearch)
 
-Run the infrastructure configuration tests:
+The stack includes an Elasticsearch service for application logs. The logging integration is designed to run in the background so application logging does not block normal application work during ordinary operation.
+
+### Start Elasticsearch
+
+```bash
+docker compose up -d elasticsearch
+```
+
+Set `ELASTIC_PASSWORD` in `.env` to a strong password. Pass the same value to the Python process as `ELASTICSEARCH_PASSWORD`; the logger authenticates as the `elastic` user by default.
+
+Elasticsearch security is enabled, and its HTTP port is published on localhost only. HTTP TLS is disabled for this local Compose setup, so do not expose the service beyond a trusted development machine.
+
+### Logger configuration
+
+The logger sends records only when `GUARDIAN_ELASTICSEARCH_URL` is set to a non-empty endpoint.
+
+Use:
+
+- `http://localhost:9200` when Python runs on the host.
+- `http://elasticsearch:9200` from a container on the Compose network.
+
+Endpoint, batching, retry, and shutdown settings live in the `elasticsearch` section of `config/settings.yaml`. The endpoint can be overridden by environment variables, while credentials remain in environment variables.
+
+Python does not load `.env` files automatically. Export the required environment variables when running the application directly from the host.
+
+Set `GUARDIAN_LAYER_LOG=INFO` to include informational events; warnings and errors are logged by default.
+
+### Logging behavior
+
+Records are serialized before entering a bounded in-memory queue and sent by a lazily started background worker in short batches.
+
+- Transient connection errors, HTTP 429, and HTTP 5xx responses are retried using exponential backoff.
+- During an outage, errors written to stderr are rate-limited.
+- Dropped records are counted by the handler.
+- `flush()` and `logging.shutdown()` wait for queued events up to the configured shutdown timeout.
+- Each event receives a stable ID so a retried batch does not create duplicate documents.
+- Context is stored as JSON text to avoid Elasticsearch mapping conflicts when callers use the same context key with different value types.
+
+The documents are indexed in the `guardian-logs` index.
+
+Example:
+
+```python
+from guardian_layer.utils import get_logger
+
+logger = get_logger(__name__)
+logger.info("service started", component="guardian")
+```
+
+## 6. Tests and Validation
+
+### Run the infrastructure tests
 
 ```bash
 uv run pytest tests/infra/test_compose.py -q
 ```
 
-Run the complete test suite:
+### Run the complete test suite
 
 ```bash
 uv run pytest tests -v
 ```
 
-Validate the Docker Compose configuration:
+### Validate the Docker Compose configuration
 
 ```bash
 docker compose config
 ```
 
-Python tests validate the configuration structure and expected settings. They do not prove that Kafka starts successfully, that authentication works at runtime, or that broker failover succeeds. These checks require a working Docker environment.
+Compose configuration validation requires the variables referenced by the Compose file to be set. For a local syntax check, if `ELASTIC_PASSWORD` is otherwise unset, you can use a temporary value:
 
-## 6. Waiting for PostgreSQL
-
-PostgreSQL has a healthcheck based on `pg_isready`.
-
-A Compose service that depends on PostgreSQL can wait for the database to become healthy:
-
-```yaml
-services:
-  my-service:
-    depends_on:
-      postgres:
-        condition: service_healthy
+```bash
+ELASTIC_PASSWORD=temporary-validation-value docker compose config -q
 ```
 
-If a service also depends on Kafka, configure its Kafka dependencies separately. The `depends_on` directive alone does not guarantee that Kafka is ready to accept authenticated requests. A Kafka readiness check is still required.
+This command validates the Compose configuration; it does not start containers or verify that the supplied password is suitable for a real deployment.
+
+Python tests validate configuration structure and expected settings. They do not prove that Kafka starts successfully, authentication works at runtime, Elasticsearch accepts logs, or broker failover succeeds. These checks require a working Docker environment.
+
+## 7. Data and Security Notes
+
+- Never commit `.env` or files containing real credentials.
+- Keep the existing PostgreSQL password consistent with the password stored in its initialized database.
+- Keep separate credentials for Kafka broker, administrator, and application accounts.
+- Remember that `SASL_PLAINTEXT` does not encrypt Kafka traffic.
+- Do not expose local Elasticsearch or PostgreSQL ports to untrusted networks.
+- Do not use `docker compose down -v` unless you intentionally want to delete persistent data.
+- Verify authentication, topic permissions, log delivery, and broker failover in a running environment before treating the stack as production-ready.

@@ -151,6 +151,7 @@ volumes:
   kafka1_data:
   kafka2_data:
   kafka3_data:
+  elasticsearch_data:
 
 secrets:
   kafka_broker_password:
@@ -161,4 +162,3 @@ secrets:
     file: ./secrets/kafka_client_password.txt
   postgres_password:
     file: ./secrets/postgres_password.txt
-  elasticsearch_data:
