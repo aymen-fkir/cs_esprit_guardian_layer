@@ -166,6 +166,37 @@ class IntelLabSettings(BaseModel):
     skipped: dict[str, str] = {"voltage": "housekeeping; used only for the fault label"}
 
 
+class NabSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folder: str = "nab"
+    windows_file: str = "labels__combined_windows.json"
+    # local file = local_prefix + NAB name with "/" as "__"
+    local_prefix: str = "data__"
+    # NAB name -> (station, type, unit). NAB states no units: likely mph, %, s (MnDOT
+    # detectors) and degrees F (values 57-86 indoors), but none is documented
+    series: dict[str, tuple[str, str, str]] = {
+        "realTraffic/speed_6005.csv": ("6005", "speed", "unknown"),
+        "realTraffic/speed_7578.csv": ("7578", "speed", "unknown"),
+        "realTraffic/speed_t4013.csv": ("t4013", "speed", "unknown"),
+        "realTraffic/occupancy_6005.csv": ("6005", "occupancy", "unknown"),
+        "realTraffic/occupancy_t4013.csv": ("t4013", "occupancy", "unknown"),
+        "realTraffic/TravelTime_387.csv": ("387", "travel_time", "unknown"),
+        "realTraffic/TravelTime_451.csv": ("451", "travel_time", "unknown"),
+        "realKnownCause/ambient_temperature_system_failure.csv": (
+            "office",
+            "temperature",
+            "unknown",
+        ),
+    }
+    skipped: dict[str, str] = {
+        "realKnownCause/machine_temperature_system_failure.csv": (
+            "inside an industrial machine"
+        ),
+        "realKnownCause/nyc_taxi.csv": "passenger counts, not a sensor",
+    }
+
+
 class DatasetSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -173,6 +204,7 @@ class DatasetSettings(BaseModel):
     # or absolute
     root: str = "../datasets"
     intel_lab: IntelLabSettings = IntelLabSettings()
+    nab: NabSettings = NabSettings()
 
 
 class Settings(BaseSettings):
