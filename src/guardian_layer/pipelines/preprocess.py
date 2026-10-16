@@ -36,10 +36,13 @@ class PreProcess:
         self.method = method
 
     def feature_keys(self, method: str | None = None) -> tuple[str, ...]:
-        """Every feature key of one sensor-window, in a fixed order."""
+        """Every feature key of one sensor-window, in a fixed order.
+
+        Without ``method``, the keys of this instance's own method.
+        """
         cfg = self.settings
         if method is None:
-            method = cfg.default_method
+            method = self.method
         return (
             *cfg.value_keys,
             *cfg.counter_keys,
@@ -215,6 +218,7 @@ class PreProcess:
             math.sin((lat2 - lat1) / 2) ** 2
             + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
         )
+        h = min(1.0, max(0.0, h))  # rounding can push h past [0, 1]: asin/sqrt raise
         return 2 * self.settings.earth_radius_km * math.asin(math.sqrt(h))
 
     def neighbors(

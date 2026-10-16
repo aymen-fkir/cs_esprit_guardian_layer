@@ -391,3 +391,26 @@ def test_reading_without_metadata_gets_every_feature_key():
     row = {**features["s1"], **PreProcess().spatial_features(summaries)["s1"]}
     assert tuple(row) == PreProcess().feature_keys("none")
     assert len(row) == 15
+
+
+# --- #13 remediation ------------------------------------------------------------
+
+
+def test_feature_keys_default_to_the_instance_method():
+    assert PreProcess("ssa").feature_keys() == PreProcess().feature_keys("ssa")
+
+
+@pytest.mark.parametrize(
+    ("point", "expected"),
+    [((-36.79, -169.82), math.pi * CONFIG.earth_radius_km), ((36.79, 10.18), 0.0)],
+)
+def test_haversine_survives_rounding_at_the_extremes(point, expected):
+    # the antipode and the same point: h can round to just past 1 or below 0
+    assert PreProcess().haversine_km(36.79, 10.18, *point) == pytest.approx(expected)
+
+
+def test_haversine_clamps_h_rounded_past_one(monkeypatch):
+    # rounding on some inputs/platforms pushes h just past 1; simulate it through cos
+    monkeypatch.setattr(math, "cos", lambda _: 1.0 + 1e-12)
+    distance = PreProcess().haversine_km(0.0, 0.0, 0.0, 180.0)
+    assert distance == pytest.approx(math.pi * CONFIG.earth_radius_km)
