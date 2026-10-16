@@ -17,24 +17,28 @@ Create your local environment file:
 cp .env.example .env
 ```
 
-Edit `.env` and set all required passwords. Generate strong random passwords with:
+The `.env` file contains optional PostgreSQL settings. Passwords are stored in local files under `secrets/`, not in `.env`.
+
+The following secret files are required:
+
+| File | Purpose |
+|---|---|
+| `secrets/postgres_password.txt` | PostgreSQL password |
+| `secrets/kafka_broker_password.txt` | Kafka broker-to-broker authentication |
+| `secrets/kafka_admin_password.txt` | Kafka administration and initialization |
+| `secrets/kafka_client_password.txt` | Guardian client authentication |
+
+If the files do not exist, create them locally. Generate strong hexadecimal passwords for Kafka with:
 
 ```bash
 openssl rand -hex 32
 ```
 
-Use a different password for each variable. Never commit the real `.env` file to Git.
+Use a different password for each Kafka account. Kafka passwords must contain only hexadecimal characters and must not be empty.
 
-| Variable | Required | Default | Description |
-|---|---|---|---|
-| `POSTGRES_PASSWORD` | Yes | None | Password for the PostgreSQL user |
-| `POSTGRES_USER` | No | `guardian` | PostgreSQL username |
-| `POSTGRES_DB` | No | `guardian` | PostgreSQL database name |
-| `KAFKA_BROKER_PASSWORD` | Yes | None | Shared password used for broker-to-broker authentication |
-| `KAFKA_ADMIN_PASSWORD` | Yes | None | Password used by the Kafka initialization service to create topics and ACLs |
-| `KAFKA_CLIENT_PASSWORD` | Yes | None | Password for the Guardian application producer (`guardian`) |
+Never commit the `secrets/` directory or share its contents. The directory is excluded by `.gitignore`.
 
-All four password variables must be set to non-empty values before running Docker Compose. Compose validates the full configuration even when only one service is requested.
+**Important:** If PostgreSQL has already initialized its data volume, changing `secrets/postgres_password.txt` does not automatically change the password stored in PostgreSQL. Keep the existing password unless you intentionally update the database credentials too.
 
 ## 3. PostgreSQL
 
@@ -48,17 +52,14 @@ docker compose up -d postgres
 
 PostgreSQL listens on `127.0.0.1:5432` on the host and stores its data in the persistent `postgres_data` volume.
 
-The application reads the `GUARDIAN_DATABASE_URL` variable:
+The application reads its database connection from the `GUARDIAN_DATABASE_URL` variable.
 
-- From the host:
+- **From the host:** connect to `127.0.0.1:5432`.
+- **From another Compose service:** connect to `postgres:5432`.
 
-  `postgresql+psycopg://guardian:<POSTGRES_PASSWORD>@127.0.0.1:5432/guardian`
+Use the configured PostgreSQL username and database name, and the password stored locally in `secrets/postgres_password.txt`, when constructing the connection URL. Do not commit real credentials to Git.
 
-- From another Compose service:
-
-  `postgresql+psycopg://guardian:<POSTGRES_PASSWORD>@postgres:5432/guardian`
-
-Replace `<POSTGRES_PASSWORD>` with the configured password. If the password contains special URL characters, percent-encode them.
+If the password contains special URL characters, percent-encode them when constructing the URL.
 
 PostgreSQL initializes its user and database when the data volume is empty. Changing the environment variables later does not automatically update an existing database.
 
@@ -66,7 +67,7 @@ PostgreSQL initializes its user and database when the data volume is empty. Chan
 
 ## 4. Kafka Cluster
 
-The Kafka infrastructure uses `apache/kafka:3.8.0` in KRaft mode. KRaft allows Kafka to manage cluster metadata without a separate ZooKeeper service.
+The Kafka infrastructure uses `apache/kafka:4.3.1` in KRaft mode. KRaft allows Kafka to manage cluster metadata without a separate ZooKeeper service.
 
 ### Cluster topology
 
@@ -88,7 +89,7 @@ Each broker has its own persistent volume:
 
 ### Start the cluster
 
-After configuring `.env`, start the services:
+After creating the required secret files listed in Section 2, start the services:
 
 ```bash
 docker compose up -d
@@ -132,7 +133,16 @@ Kafka clients use SASL/PLAIN authentication.
 - `admin` is used by the initialization service.
 - `guardian` is the application producer account.
 
-The initialization script grants `guardian` the `Write` and `Describe` permissions on the three application topics. The `broker` and `admin` accounts are configured as Kafka superusers.
+The initialization script configures the following permissions for the `guardian` application account:
+
+- `Read` and `Describe` on `telemetry-ingest`.
+- `Read` and `Describe` on `video-frames-ingest`.
+- `Write` and `Describe` on `spatial-anomalies`.
+- `Read` on the `guardian-processor` consumer group.
+
+The `broker` and `admin` accounts are configured as Kafka superusers.
+
+**Note:** If the cluster was initialized previously with broader permissions, inspect the existing Kafka ACLs and remove obsolete permissions carefully. Updating the initialization script does not automatically remove ACLs already stored in Kafka.
 
 For applications running on the host, use these bootstrap servers:
 
@@ -149,7 +159,7 @@ sasl.mechanism=PLAIN
 sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username="guardian" password="<KAFKA_CLIENT_PASSWORD>";
 ```
 
-Replace `<KAFKA_CLIENT_PASSWORD>` with the value configured in `.env`. Do not commit real passwords or credentials to Git.
+Replace `<KAFKA_CLIENT_PASSWORD>` with the value stored locally in `secrets/kafka_client_password.txt`. Do not commit real passwords or credentials to Git.
 
 **Security note:** `SASL_PLAINTEXT` provides authentication but does not encrypt network traffic. For production or untrusted networks, configure TLS and use `SASL_SSL`.
 

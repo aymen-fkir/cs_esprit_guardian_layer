@@ -11,11 +11,12 @@ from guardian_layer.utils.helpers import find_project_root
 
 DATA_DIR = "/var/lib/postgresql/data"
 
-POSTGRES_ENV_VARS = ("POSTGRES_PASSWORD", "POSTGRES_USER", "POSTGRES_DB")
-ENV_VARS = POSTGRES_ENV_VARS + (
-    "KAFKA_BROKER_PASSWORD",
-    "KAFKA_ADMIN_PASSWORD",
-    "KAFKA_CLIENT_PASSWORD",
+POSTGRES_ENV_VARS = ("POSTGRES_USER", "POSTGRES_DB")
+SECRET_FILES = (
+    "postgres_password",
+    "kafka_broker_password",
+    "kafka_admin_password",
+    "kafka_client_password",
 )
 
 
@@ -41,10 +42,20 @@ def test_credentials_come_from_env_vars_not_literals(postgres: dict[str, Any]):
         assert postgres["environment"][name].startswith("${"), name
 
 
-def test_password_is_required_and_has_no_default(postgres: dict[str, Any]):
-    password = postgres["environment"]["POSTGRES_PASSWORD"]
-    assert ":?" in password
-    assert ":-" not in password and "=" not in password
+def test_postgres_password_comes_from_docker_secret(postgres: dict[str, Any]):
+    environment = postgres["environment"]
+
+    assert environment["POSTGRES_PASSWORD_FILE"] == "/run/secrets/postgres_password"
+    assert "POSTGRES_PASSWORD" not in environment
+    assert "postgres_password" in postgres["secrets"]
+
+
+def test_docker_secrets_are_declared(compose: dict[str, Any]):
+    secrets = compose["secrets"]
+
+    for name in SECRET_FILES:
+        assert name in secrets
+        assert Path(secrets[name]["file"]).name == f"{name}.txt"
 
 
 def test_data_is_persisted_in_a_declared_named_volume(
@@ -85,19 +96,30 @@ def test_env_file_is_gitignored(root: Path):
     assert ".env" in ignored
 
 
-def test_env_example_lists_every_variable_with_an_empty_password(root: Path):
+def test_env_example_documents_settings_and_secret_files(root: Path):
     lines = (root / ".env.example").read_text(encoding="utf-8").splitlines()
     values = dict(
-        line.split("=", 1) for line in lines if line.strip() and line[0] != "#"
+        line.split("=", 1)
+        for line in lines
+        if line.strip() and not line.lstrip().startswith("#")
     )
-    assert values.keys() == set(ENV_VARS)
-    assert values["POSTGRES_PASSWORD"] == ""
+
+    assert values.keys() == {"POSTGRES_USER", "POSTGRES_DB"}
+
+    content = "\n".join(lines)
+    for name in SECRET_FILES:
+        assert f"secrets/{name}.txt" in content
 
 
-def test_readme_documents_every_variable(root: Path):
+def test_readme_documents_postgres_settings_and_secrets(root: Path):
     readme = (root / "README.md").read_text(encoding="utf-8")
-    for name in POSTGRES_ENV_VARS:
-        assert f"`{name}`" in readme
+    readme_lower = readme.lower()
+
+    for name in SECRET_FILES:
+        assert f"{name}.txt" in readme
+
+    assert "postgres" in readme_lower
+    assert "secret" in readme_lower
 
 
 def test_three_kafka_nodes_share_quorum(compose):

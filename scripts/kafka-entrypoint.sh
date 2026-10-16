@@ -1,13 +1,38 @@
 #!/bin/sh
 set -eu
-
-: "${KAFKA_BROKER_PASSWORD:?KAFKA_BROKER_PASSWORD is required}"
-: "${KAFKA_ADMIN_PASSWORD:?KAFKA_ADMIN_PASSWORD is required}"
-: "${KAFKA_CLIENT_PASSWORD:?KAFKA_CLIENT_PASSWORD is required}"
-
 umask 077
-cat > /tmp/kafka_server_jaas.conf <<JAAS
+
+read_secret() {
+  secret_file="$1"
+  secret_value="$(cat "$secret_file")"
+
+  # Hexadecimal passwords avoid JAAS quoting and backslash problems.
+  case "$secret_value" in
+    ''|*[!0123456789abcdefABCDEF]*)
+      echo "ERROR: $secret_file must contain a non-empty hexadecimal password." >&2
+      exit 1
+      ;;
+  esac
+
+  printf '%s' "$secret_value"
+}
+
+KAFKA_BROKER_PASSWORD="$(read_secret /run/secrets/kafka_broker_password)"
+KAFKA_ADMIN_PASSWORD="$(read_secret /run/secrets/kafka_admin_password)"
+KAFKA_CLIENT_PASSWORD="$(read_secret /run/secrets/kafka_client_password)"
+
+JAAS_FILE=/tmp/kafka_server_jaas.conf
+
+cat > "$JAAS_FILE" <<JAAS
 KafkaServer {
+  org.apache.kafka.common.security.plain.PlainLoginModule required
+  username="broker"
+  password="${KAFKA_BROKER_PASSWORD}"
+  user_broker="${KAFKA_BROKER_PASSWORD}"
+  user_admin="${KAFKA_ADMIN_PASSWORD}"
+  user_guardian="${KAFKA_CLIENT_PASSWORD}";
+};
+controller.KafkaServer {
   org.apache.kafka.common.security.plain.PlainLoginModule required
   username="broker"
   password="${KAFKA_BROKER_PASSWORD}"
@@ -22,5 +47,9 @@ KafkaClient {
 };
 JAAS
 
-export KAFKA_OPTS="${KAFKA_OPTS:-} -Djava.security.auth.login.config=/tmp/kafka_server_jaas.conf"
-exec /etc/kafka/docker/launch
+unset KAFKA_BROKER_PASSWORD KAFKA_ADMIN_PASSWORD KAFKA_CLIENT_PASSWORD
+
+export KAFKA_OPTS="${KAFKA_OPTS:-} -Djava.security.auth.login.config=$JAAS_FILE"
+
+# Preserve the official Apache image's configuration and storage initialization.
+exec /etc/kafka/docker/run
