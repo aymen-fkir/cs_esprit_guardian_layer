@@ -1,4 +1,6 @@
-from guardian_layer.utils.helpers import find_project_root
+from datetime import UTC, datetime, timedelta, timezone
+
+from guardian_layer.utils.helpers import epoch_seconds, find_project_root
 
 
 def test_finds_the_folder_with_pyproject_toml_from_a_nested_folder(tmp_path):
@@ -32,3 +34,16 @@ def test_default_start_finds_this_repository():
     root = find_project_root()
     assert root is not None
     assert (root / "config" / "settings.yaml").is_file()
+
+
+def test_epoch_seconds_reads_a_naive_timestamp_as_utc():
+    aware = datetime(2026, 10, 2, 0, 0, 5, tzinfo=UTC)
+    assert epoch_seconds(aware.replace(tzinfo=None)) == aware.timestamp()
+
+
+def test_epoch_seconds_keeps_an_explicit_offset():
+    plus_one = datetime(2026, 10, 2, 1, 0, 5, tzinfo=timezone(timedelta(hours=1)))
+    assert (
+        epoch_seconds(plus_one)
+        == datetime(2026, 10, 2, 0, 0, 5, tzinfo=UTC).timestamp()
+    )

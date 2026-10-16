@@ -7,13 +7,13 @@ Which decoupling method to keep was decided by the research notebook.
 
 import math
 import statistics
-from datetime import UTC
 from typing import Any, cast
 
 import numpy as np
 import numpy.typing as npt
 
 from guardian_layer.utils.config import PreprocessSettings, get_settings
+from guardian_layer.utils.helpers import epoch_seconds
 from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import Sensor, SensorSummary
 
@@ -83,10 +83,7 @@ class PreProcess:
 
     def timestamp_seconds(self, reading: Reading) -> float:
         """Timestamp as seconds since the epoch; no offset means UTC."""
-        timestamp = reading.timestamp
-        if timestamp.tzinfo is None:  # else Python reads it as the machine's local time
-            timestamp = timestamp.replace(tzinfo=UTC)
-        return timestamp.timestamp()
+        return epoch_seconds(reading.timestamp)
 
     # --- deduplication --------------------------------------------------------
     # Drop repeated readings within one window and count packet-level problems.

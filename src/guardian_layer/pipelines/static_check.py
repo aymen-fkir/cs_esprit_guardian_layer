@@ -6,9 +6,10 @@ model is left to the orchestrator.
 """
 
 import math
-from datetime import UTC, datetime
+from datetime import datetime
 
 from guardian_layer.utils.config import StaticCheckSettings, get_settings
+from guardian_layer.utils.helpers import epoch_seconds
 from guardian_layer.utils.schema import Anomalies, CheckResult, Sensor
 
 
@@ -17,12 +18,6 @@ class StaticCheck:
 
     def __init__(self, settings: StaticCheckSettings | None = None) -> None:
         self.settings = settings or get_settings().static_check
-
-    def seconds(self, timestamp: datetime) -> float:
-        """Seconds since the epoch; no offset means UTC, as in PreProcess."""
-        if timestamp.tzinfo is None:  # else Python reads it as the machine's local time
-            timestamp = timestamp.replace(tzinfo=UTC)
-        return timestamp.timestamp()
 
     def out_of_range(
         self, readings: list[Sensor], value_range: tuple[float, float] | None
@@ -48,7 +43,7 @@ class StaticCheck:
         """Anomalies.SENSOR_IS_DOWN: no finite reading lately (down_after_seconds)."""
         newest = max(
             (
-                self.seconds(reading.timestamp)
+                epoch_seconds(reading.timestamp)
                 for reading in readings
                 if math.isfinite(reading.value)
             ),
@@ -56,7 +51,7 @@ class StaticCheck:
         )
         if newest is None:  # nothing usable in the whole window
             return Anomalies.SENSOR_IS_DOWN
-        silence = self.seconds(window_end) - newest
+        silence = epoch_seconds(window_end) - newest
         if silence > self.settings.down_after_seconds:
             return Anomalies.SENSOR_IS_DOWN
         return CheckResult.PASS
