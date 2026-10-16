@@ -75,3 +75,8 @@ elasticsearch:
   queue_size: 1000
   shutdown_timeout_seconds: 5.0
   error_log_interval_seconds: 30.0
+
+datasets:
+  # the shared datasets folder next to the repository; relative to the project root,
+  # or absolute
+  root: ../datasets

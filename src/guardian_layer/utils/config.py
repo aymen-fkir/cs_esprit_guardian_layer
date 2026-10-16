@@ -143,6 +143,14 @@ class ElasticsearchSettings(BaseModel):
     error_log_interval_seconds: float = Field(default=30.0, ge=0)
 
 
+class DatasetSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # the shared datasets folder next to the repository; relative to the project root,
+    # or absolute
+    root: str = "../datasets"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(extra="forbid")
 
@@ -150,6 +158,7 @@ class Settings(BaseSettings):
     static_check: StaticCheckSettings = StaticCheckSettings()
     inference: InferenceSettings = InferenceSettings()
     elasticsearch: ElasticsearchSettings = ElasticsearchSettings()
+    datasets: DatasetSettings = DatasetSettings()
 
     @classmethod
     def settings_customise_sources(
