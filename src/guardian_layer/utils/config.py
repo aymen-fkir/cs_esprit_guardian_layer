@@ -197,6 +197,22 @@ class NabSettings(BaseModel):
     }
 
 
+class ArrayOfThingsSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folder: str = "array_of_things"
+    data_file: str = "AoT_Chicago_2018-01-01_to_2019-12-31.csv.gz"
+    time_format: str = "%Y/%m/%d %H:%M:%S"
+    # shortcut: sensors.csv with the units is not in the local folder; read it once
+    # it is added
+    unit: str = "unknown"
+    skipped_parameters: dict[str, str] = {"id": "a chip id, not a measurement"}
+    skipped: dict[str, str] = {
+        "value_raw": "uncalibrated; value_hrf is the calibrated value",
+        "subsystem": "board name; sensor and parameter identify the measurement",
+    }
+
+
 class DatasetSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -205,6 +221,7 @@ class DatasetSettings(BaseModel):
     root: str = "../datasets"
     intel_lab: IntelLabSettings = IntelLabSettings()
     nab: NabSettings = NabSettings()
+    array_of_things: ArrayOfThingsSettings = ArrayOfThingsSettings()
 
 
 class Settings(BaseSettings):

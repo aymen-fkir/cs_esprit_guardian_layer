@@ -118,3 +118,14 @@ datasets:
     skipped:
       realKnownCause/machine_temperature_system_failure.csv: inside an industrial machine
       realKnownCause/nyc_taxi.csv: passenger counts, not a sensor
+  array_of_things:
+    folder: array_of_things
+    data_file: AoT_Chicago_2018-01-01_to_2019-12-31.csv.gz
+    time_format: "%Y/%m/%d %H:%M:%S"
+    # sensors.csv with the units is not in the local folder yet
+    unit: unknown
+    skipped_parameters:
+      id: a chip id, not a measurement
+    skipped:
+      value_raw: uncalibrated; value_hrf is the calibrated value
+      subsystem: board name; sensor and parameter identify the measurement
