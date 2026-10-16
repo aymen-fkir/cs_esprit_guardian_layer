@@ -13,7 +13,10 @@ import numpy as np
 import numpy.typing as npt
 
 from guardian_layer.utils.config import PreprocessSettings, get_settings
+from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import Sensor, SensorSummary
+
+logger = get_logger(__name__)
 
 Array = npt.NDArray[np.float64]
 Reading = Sensor
@@ -57,7 +60,12 @@ class PreProcess:
         """The window without NaN or inf values (pydantic accepts both as floats)."""
         # precondition guard, not payload validation (that is upstream): one NaN or
         # inf would spread through the means and spatial deltas of the whole cluster
-        return [reading for reading in window if math.isfinite(reading.value)]
+        kept = [reading for reading in window if math.isfinite(reading.value)]
+        if len(kept) < len(window):
+            logger.warning(
+                "Dropped non-finite readings", dropped=len(window) - len(kept)
+            )
+        return kept
 
     def cluster_key(self, reading: Reading) -> str:
         """Group of the sensor: its cluster_id."""
@@ -143,14 +151,34 @@ class PreProcess:
     def find_range(
         self, readings: list[Reading], cluster_readings: list[Reading]
     ) -> tuple[float, float] | None:
-        """The sensor's own range, else its cluster's in this window, else None."""
+        """The sensor's own range, else its cluster's in this window, else None.
+
+        A range with an inf or NaN bound is skipped: it would scale every value to 0
+        or NaN.
+        """
         # if cluster peers report different ranges, the first found (arrival order)
         # wins; open question with the lead
-        for reading in (*readings, *cluster_readings):
+        own = len(readings)
+        warned = False
+        for index, reading in enumerate((*readings, *cluster_readings)):
             if reading.metadata is None:
                 continue
             low, high = reading.metadata.lower_range, reading.metadata.upper_range
-            if low is not None and high is not None and high > low:
+            if low is None or high is None:
+                continue
+            if not (math.isfinite(low) and math.isfinite(high)):
+                # only the sensor's own readings: a bad peer is logged when it is
+                # processed itself, not once per sensor of its cluster
+                if index < own and not warned:
+                    logger.warning(
+                        "Skipped a non-finite range",
+                        sensor_id=reading.sensor_id,
+                        lower_range=low,
+                        upper_range=high,
+                    )
+                    warned = True
+                continue
+            if high > low:
                 return low, high
         return None
 
@@ -231,6 +259,9 @@ class PreProcess:
             if peer.cluster == sensor.cluster and peer.sensor_id != sensor.sensor_id
         ]
         if sensor.lat is None or sensor.lon is None:
+            logger.debug(
+                "Neighbours fell back to the whole cluster", sensor_id=sensor.sensor_id
+            )
             return peers
         by_distance = sorted(
             (
@@ -242,6 +273,9 @@ class PreProcess:
             if peer.lat is not None and peer.lon is not None
         )
         if not by_distance:
+            logger.debug(
+                "Neighbours fell back to the whole cluster", sensor_id=sensor.sensor_id
+            )
             return peers
         return [peer for _, _, peer in by_distance[: self.settings.neighbors]]
 

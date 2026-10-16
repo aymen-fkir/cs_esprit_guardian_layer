@@ -1,3 +1,4 @@
+import logging
 import math
 import sys
 import tracemalloc
@@ -414,3 +415,40 @@ def test_haversine_clamps_h_rounded_past_one(monkeypatch):
     monkeypatch.setattr(math, "cos", lambda _: 1.0 + 1e-12)
     distance = PreProcess().haversine_km(0.0, 0.0, 0.0, 180.0)
     assert distance == pytest.approx(math.pi * CONFIG.earth_radius_km)
+
+
+@pytest.fixture
+def preprocess_log(caplog):
+    # the guardian_layer logger does not propagate: caplog's root handler sees nothing
+    module_logger = logging.getLogger("guardian_layer.pipelines.preprocess")
+    module_logger.addHandler(caplog.handler)
+    caplog.set_level(logging.DEBUG, logger="guardian_layer.pipelines.preprocess")
+    yield caplog
+    module_logger.removeHandler(caplog.handler)
+
+
+@pytest.mark.parametrize(
+    ("low", "high"),
+    [(0.0, math.inf), (-math.inf, 100.0), (math.nan, 100.0), (0.0, math.nan)],
+)
+def test_non_finite_own_range_falls_back_to_the_cluster(preprocess_log, low, high):
+    own = [make_reading(lower_range=low, upper_range=high)]
+    peer = [make_reading("water_level-02", lower_range=0.0, upper_range=50.0)]
+    assert PreProcess().find_range(own, peer) == (0.0, 50.0)
+    assert "non-finite range" in preprocess_log.text
+
+
+def test_only_non_finite_ranges_give_none():
+    bad = [make_reading(lower_range=0.0, upper_range=math.inf)]
+    assert PreProcess().find_range(bad, bad) is None
+
+
+def test_dropped_non_finite_readings_are_logged(preprocess_log):
+    PreProcess().finite([make_reading(value=math.nan), make_reading(second=1)])
+    assert "non-finite" in preprocess_log.text
+
+
+def test_whole_cluster_fallback_is_logged(preprocess_log):
+    lonely = summary("a", lat=None, lon=None)
+    PreProcess().neighbors(lonely, [lonely, summary("b")])
+    assert "whole cluster" in preprocess_log.text
