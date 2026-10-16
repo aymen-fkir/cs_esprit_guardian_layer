@@ -143,12 +143,36 @@ class ElasticsearchSettings(BaseModel):
     error_log_interval_seconds: float = Field(default=30.0, ge=0)
 
 
+class IntelLabSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folder: str = "intel_lab"
+    data_file: str = "data.txt.gz"
+    locations_file: str = "mote_locs.txt"
+    # type -> (unit, lower_range, upper_range), in the file's column order; light
+    # saturates at 1847.36 lux
+    types: dict[str, tuple[str, float, float]] = {
+        "temperature": ("C", 0.0, 50.0),
+        "humidity": ("%", 0.0, 100.0),
+        "light": ("lux", 0.0, 1847.36),
+    }
+    voltage_min: float = 2.4  # below this, readings go bad
+    first_mote: int = 1
+    last_mote: int = 54  # ids 55-58 in the file are not real motes
+    bad_epoch: int = 65535  # 16-bit counter artefact
+    origin_lat: float = 36.79  # mote x/y metres become offsets from here
+    origin_lon: float = 10.18
+    metres_per_degree: float = 111_320.0
+    skipped: dict[str, str] = {"voltage": "housekeeping; used only for the fault label"}
+
+
 class DatasetSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     # the shared datasets folder next to the repository; relative to the project root,
     # or absolute
     root: str = "../datasets"
+    intel_lab: IntelLabSettings = IntelLabSettings()
 
 
 class Settings(BaseSettings):
