@@ -56,11 +56,20 @@ class PreProcess:
     # --- readings: fields of the Sensor readings a Buffer holds ---------------
     # ``metadata`` is optional and may be None, so every metadata read guards it.
 
+    def require_value(self, reading: Reading) -> float:
+        """The reading's value; None means the sensor is not working, so it raises."""
+        # pydantic rejects None, this guards readings built without validation
+        if reading.value is None:
+            raise ValueError(
+                f"sensor {reading.sensor_id} sent no value: it is not working"
+            )
+        return reading.value
+
     def finite(self, window: list[Reading]) -> list[Reading]:
         """The window without NaN or inf values (pydantic accepts both as floats)."""
         # precondition guard, not payload validation (that is upstream): one NaN or
         # inf would spread through the means and spatial deltas of the whole cluster
-        kept = [reading for reading in window if math.isfinite(reading.value)]
+        kept = [r for r in window if math.isfinite(self.require_value(r))]
         if len(kept) < len(window):
             logger.warning(
                 "Dropped non-finite readings", dropped=len(window) - len(kept)
@@ -85,6 +94,7 @@ class PreProcess:
 
     def dedup_key(self, reading: Reading) -> tuple[Any, ...]:
         """(sensor_id, packet_order), or the exact content without metadata."""
+        self.require_value(reading)
         if reading.metadata is not None:
             return (reading.sensor_id, reading.metadata.packet_order)
         return (reading.sensor_id, reading.timestamp, reading.value)

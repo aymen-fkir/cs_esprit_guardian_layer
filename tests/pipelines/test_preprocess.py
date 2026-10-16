@@ -452,3 +452,16 @@ def test_whole_cluster_fallback_is_logged(preprocess_log):
     lonely = summary("a", lat=None, lon=None)
     PreProcess().neighbors(lonely, [lonely, summary("b")])
     assert "whole cluster" in preprocess_log.text
+
+
+def dead_reading() -> Sensor:
+    # pydantic rejects value=None, so build it the way a bypassing caller would
+    alive = make_reading()
+    fields = {**alive.model_dump(), "value": None, "metadata": alive.metadata}
+    return Sensor.model_construct(**fields)
+
+
+@pytest.mark.parametrize("step", ["finite", "deduplicate"])
+def test_a_reading_without_value_raises(step):
+    with pytest.raises(ValueError, match="water_level-01 sent no value"):
+        getattr(PreProcess(), step)([make_reading(second=1), dead_reading()])
