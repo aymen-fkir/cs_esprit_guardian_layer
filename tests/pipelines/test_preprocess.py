@@ -506,3 +506,23 @@ def test_a_repeated_corrupt_packet_cannot_outvote_the_good_ones():
     unique, counters = PreProcess().deduplicate(orders(10, 11, 12, *[99999] * 4))
     assert tuple(r.metadata.packet_order for r in unique if r.metadata) == (10, 11, 12)
     assert counters["water_level-01"]["replay_count"] == 1
+
+
+@pytest.mark.parametrize(
+    ("lat", "lon"),
+    [(math.nan, 10.0), (36.0, math.inf), (90.5, 10.0), (-91.0, 10.0), (36.0, 180.5)],
+)
+def test_invalid_coordinates_are_skipped_and_logged(preprocess_log, lat, lon):
+    bad = make_reading(lat=lat, lon=lon)
+    good = make_reading(second=1, lat=1.0, lon=2.0)
+    assert PreProcess().location([bad, good]) == (1.0, 2.0)
+    assert PreProcess().location([bad]) == (None, None)
+    assert "invalid coordinates" in preprocess_log.text
+
+
+def test_dropped_non_finite_readings_name_their_sensors(preprocess_log):
+    window = [make_reading("a", value=math.nan), make_reading("b", value=math.inf)]
+    PreProcess().finite([*window, make_reading("c")])
+    records = {id(r): r for r in preprocess_log.records}.values()
+    (record,) = [r for r in records if r.getMessage() == "Dropped non-finite readings"]
+    assert record.sensor_ids == ["a", "b"]

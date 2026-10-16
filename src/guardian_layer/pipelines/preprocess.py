@@ -67,13 +67,21 @@ class PreProcess:
         return reading.value
 
     def finite(self, window: list[Reading]) -> list[Reading]:
-        """The window without NaN or inf values (pydantic accepts both as floats)."""
+        """The window without NaN or inf values (pydantic accepts both as floats).
+
+        Raises ValueError if a reading has no value (see require_value).
+        """
         # precondition guard, not payload validation (that is upstream): one NaN or
         # inf would spread through the means and spatial deltas of the whole cluster
-        kept = [r for r in window if math.isfinite(self.require_value(r))]
-        if len(kept) < len(window):
+        kept, dropped = [], []
+        for reading in window:
+            finite = math.isfinite(self.require_value(reading))
+            (kept if finite else dropped).append(reading)
+        if dropped:
             logger.warning(
-                "Dropped non-finite readings", dropped=len(window) - len(kept)
+                "Dropped non-finite readings",
+                dropped=len(dropped),
+                sensor_ids=sorted({r.sensor_id for r in dropped}),
             )
         return kept
 
@@ -264,13 +272,28 @@ class PreProcess:
     # --- spatial deltas: distance to the same-cluster neighbours --------------
 
     def location(self, readings: list[Reading]) -> tuple[float | None, float | None]:
-        """First lat/lon pair found in the sensor's readings."""
+        """First valid lat/lon pair found in the sensor's readings.
+
+        A NaN, inf or out-of-range pair (lat beyond ±90, lon beyond ±180) is skipped:
+        it would give NaN distances and pick wrong neighbours.
+        """
+        warned = False
         for reading in readings:
             if reading.metadata is None:
                 continue
             lat, lon = reading.metadata.lat, reading.metadata.lon
-            if lat is not None and lon is not None:
+            if lat is None or lon is None:
+                continue
+            if -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0:  # NaN fails both
                 return lat, lon
+            if not warned:  # once per sensor, not per reading
+                logger.warning(
+                    "Skipped invalid coordinates",
+                    sensor_id=reading.sensor_id,
+                    lat=lat,
+                    lon=lon,
+                )
+                warned = True
         return None, None
 
     def haversine_km(self, lat1: float, lon1: float, lat2: float, lon2: float) -> float:
