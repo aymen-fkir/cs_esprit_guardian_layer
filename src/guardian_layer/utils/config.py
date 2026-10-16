@@ -70,6 +70,9 @@ class PreprocessSettings(BaseModel):
     counter_keys: tuple[str, ...] = EXPECTED_KEYS["counter_keys"]
     # packet_order this far behind the highest seen is reordering; further is a replay
     out_of_order_tolerance: int = 2
+    # packet_order this far from the sensor's median in the window is corrupt, not a
+    # reference; 1 packet/s gives ~20 per 20 s window, so 1000 is generous
+    max_jump: int = 1000
 
     # value features
     value_keys: tuple[str, ...] = EXPECTED_KEYS["value_keys"]

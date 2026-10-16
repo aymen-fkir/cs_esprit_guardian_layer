@@ -6,6 +6,7 @@ Which decoupling method to keep was decided by the research notebook.
 """
 
 import math
+import statistics
 from datetime import UTC
 from typing import Any, cast
 
@@ -106,7 +107,17 @@ class PreProcess:
         """Return the window without repeats, plus packet counters per sensor.
 
         ``window`` must be in arrival order; the first arrival of each key is kept.
+        A packet_order more than max_jump from its sensor's median in the window is
+        corrupt: dropped and never used as the reference for later packets.
         """
+        by_sensor: dict[str, list[int]] = {}
+        for reading in window:
+            if reading.metadata is not None:
+                by_sensor.setdefault(reading.sensor_id, []).append(
+                    reading.metadata.packet_order
+                )
+        # median_low: for (10, 99999) it keeps 10; the median would drop both
+        medians = {sid: statistics.median_low(o) for sid, o in by_sensor.items()}
         seen: set[tuple[Any, ...]] = set()
         unique: list[Reading] = []
         counters: dict[str, dict[str, float]] = {}
@@ -128,6 +139,12 @@ class PreProcess:
                 unique.append(reading)
                 continue
             order = reading.metadata.packet_order
+            # shortcut: a window where most of a sensor's packets are corrupt fools the
+            # median; keep state across windows if that shows up
+            if abs(order - medians[sensor_id]) > self.settings.max_jump:
+                # replay_count = packets rejected for a bad order (replays + corrupt)
+                counts["replay_count"] += 1
+                continue
             behind = highest.get(sensor_id, order) - order
             if behind > self.settings.out_of_order_tolerance:
                 # counted only: its stale value and old timestamp would corrupt the
@@ -147,6 +164,13 @@ class PreProcess:
                 for before, after in zip(ordered, ordered[1:], strict=False)
             ]
             counters[sensor_id]["packet_gap_max"] = float(max(gaps, default=0))
+        for sensor_id, counts in counters.items():
+            if counts["replay_count"]:
+                logger.warning(
+                    "Dropped packets with a bad packet_order",
+                    sensor_id=sensor_id,
+                    rejected=int(counts["replay_count"]),
+                )
         return unique, counters
 
     # --- value features: one sensor's readings as a normalized series ---------

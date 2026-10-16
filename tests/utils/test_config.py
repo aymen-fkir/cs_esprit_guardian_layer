@@ -132,3 +132,7 @@ def test_static_check_and_class_defaults():
 def test_classes_must_be_distinct_anomaly_labels(classes):
     with pytest.raises(ValidationError, match="classes"):
         InferenceSettings(classes=classes)
+
+
+def test_max_jump_default():
+    assert Settings().preprocess.max_jump == 1000

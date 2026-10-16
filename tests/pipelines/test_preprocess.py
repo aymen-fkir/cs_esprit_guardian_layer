@@ -465,3 +465,37 @@ def dead_reading() -> Sensor:
 def test_a_reading_without_value_raises(step):
     with pytest.raises(ValueError, match="water_level-01 sent no value"):
         getattr(PreProcess(), step)([make_reading(second=1), dead_reading()])
+
+
+@pytest.mark.parametrize(
+    ("packet_orders", "kept", "rejected"),
+    [
+        ((10, 11, 99999, 12), (10, 11, 12), 1),
+        ((99999, 10, 11, 12), (10, 11, 12), 1),
+        ((10, 11, 99999, 3), (10, 11), 2),  # 99999 corrupt, 3 a replay (tolerance 2)
+        ((10, 99999), (10,), 1),
+    ],
+)
+def test_absurd_packet_order_is_rejected_not_the_reference(
+    packet_orders, kept, rejected
+):
+    unique, counters = PreProcess().deduplicate(orders(*packet_orders))
+    assert tuple(r.metadata.packet_order for r in unique if r.metadata) == kept
+    assert counters["water_level-01"]["replay_count"] == rejected
+    assert counters["water_level-01"]["packet_gap_max"] == 0
+
+
+def test_single_reading_is_never_corrupt():
+    unique, _ = PreProcess().deduplicate(orders(99999))
+    assert len(unique) == 1
+
+
+def test_corrupt_check_ignores_readings_without_metadata():
+    window = [*orders(10, 11), make_reading(second=5, with_metadata=False)]
+    unique, _ = PreProcess().deduplicate(window)
+    assert len(unique) == 3
+
+
+def test_rejected_packets_are_logged(preprocess_log):
+    PreProcess().deduplicate(orders(10, 11, 99999, 12))
+    assert "bad packet_order" in preprocess_log.text
