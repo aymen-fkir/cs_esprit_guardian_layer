@@ -3,7 +3,7 @@ import sys
 
 import pytest
 
-from guardian_layer.utils.schema import SensorSummary
+from guardian_layer.utils.schema import CheckResult, SensorSummary
 
 
 def test_schema_imports_in_a_fresh_interpreter():
@@ -23,3 +23,7 @@ def test_sensor_summary_is_in_schema():
     )
     with pytest.raises(AttributeError):
         summary.mean = 1.0  # type: ignore[misc]
+
+
+def test_check_result_pass_is_a_string_enum():
+    assert CheckResult.PASS == "pass"

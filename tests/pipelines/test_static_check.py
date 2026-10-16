@@ -5,7 +5,7 @@ from message_factory import make_reading
 
 from guardian_layer.pipelines.static_check import StaticCheck
 from guardian_layer.utils.config import StaticCheckSettings
-from guardian_layer.utils.schema import Anomalies
+from guardian_layer.utils.schema import Anomalies, CheckResult
 
 WINDOW_END = datetime(2026, 10, 2, 0, 0, 20, tzinfo=UTC)
 RANGE = (0.0, 100.0)
@@ -37,20 +37,20 @@ def test_out_of_range_flags_a_value_past_either_bound(check, value):
 
 def test_out_of_range_accepts_values_on_the_bounds(check):
     readings = [make_reading(value=0.0, second=0), make_reading(value=100.0, second=1)]
-    assert check.out_of_range(readings, RANGE) is None
+    assert check.out_of_range(readings, RANGE) is CheckResult.PASS
 
 
 def test_out_of_range_is_skipped_without_a_range(check):
-    assert check.out_of_range([make_reading(value=1e9)], None) is None
+    assert check.out_of_range([make_reading(value=1e9)], None) is CheckResult.PASS
 
 
 @pytest.mark.parametrize("readings", [[], [make_reading(value=NAN)]])
 def test_out_of_range_is_false_with_nothing_to_judge(check, readings):
-    assert check.out_of_range(readings, RANGE) is None
+    assert check.out_of_range(readings, RANGE) is CheckResult.PASS
 
 
 def test_out_of_range_ignores_non_finite_values(check):
-    assert check.out_of_range([make_reading(value=INF)], RANGE) is None
+    assert check.out_of_range([make_reading(value=INF)], RANGE) is CheckResult.PASS
 
 
 # --- sensor_is_down -------------------------------------------------------------
@@ -70,12 +70,14 @@ def test_sensor_is_down_when_the_newest_reading_is_too_old(check):
 
 
 def test_sensor_is_up_at_exactly_the_allowed_silence(check):
-    assert check.sensor_is_down([make_reading(second=10)], WINDOW_END) is None
+    assert (
+        check.sensor_is_down([make_reading(second=10)], WINDOW_END) is CheckResult.PASS
+    )
 
 
 def test_sensor_is_up_with_a_recent_reading(check):
     readings = [make_reading(second=2), make_reading(second=18)]
-    assert check.sensor_is_down(readings, WINDOW_END) is None
+    assert check.sensor_is_down(readings, WINDOW_END) is CheckResult.PASS
 
 
 def test_sensor_is_down_when_only_a_nan_is_recent(check):
@@ -85,7 +87,9 @@ def test_sensor_is_down_when_only_a_nan_is_recent(check):
 
 def test_sensor_is_down_reads_a_naive_window_end_as_utc(check):
     naive_end = WINDOW_END.replace(tzinfo=None)
-    assert check.sensor_is_down([make_reading(second=18)], naive_end) is None
+    assert (
+        check.sensor_is_down([make_reading(second=18)], naive_end) is CheckResult.PASS
+    )
     assert (
         check.sensor_is_down([make_reading(second=3)], naive_end)
         is Anomalies.SENSOR_IS_DOWN
@@ -101,21 +105,23 @@ def test_spoofed_data_flags_a_mean_far_from_the_neighbours(check, delta):
 
 
 def test_spoofed_data_accepts_a_small_delta(check):
-    assert check.spoofed_data(feature_row(0.2)) is None  # the threshold itself is fine
+    assert (
+        check.spoofed_data(feature_row(0.2)) is CheckResult.PASS
+    )  # the threshold itself is fine
 
 
 def test_spoofed_data_is_skipped_without_a_range(check):
-    assert check.spoofed_data(feature_row(0.9, has_range=0.0)) is None
+    assert check.spoofed_data(feature_row(0.9, has_range=0.0)) is CheckResult.PASS
 
 
 def test_spoofed_data_is_skipped_with_too_few_neighbours(check):
-    assert check.spoofed_data(feature_row(0.9, neighbors=2.0)) is None
+    assert check.spoofed_data(feature_row(0.9, neighbors=2.0)) is CheckResult.PASS
     assert check.spoofed_data(feature_row(0.9, neighbors=3.0)) is Anomalies.SPOOFED_DATA
 
 
 @pytest.mark.parametrize("features", [{}, feature_row(NAN)])
 def test_spoofed_data_never_raises_on_a_bad_row(check, features):
-    assert check.spoofed_data(features) is None
+    assert check.spoofed_data(features) is CheckResult.PASS
 
 
 def test_thresholds_come_from_the_settings():
