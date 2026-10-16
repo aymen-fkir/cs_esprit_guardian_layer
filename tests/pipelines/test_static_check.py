@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, datetime
 
 import pytest
@@ -174,3 +175,78 @@ def test_only_future_readings_mean_the_sensor_is_down(check):
 def test_small_clock_skew_is_tolerated(check):
     readings = [make_reading(second=21)]  # 1 s past the end, tolerance is 2 s
     assert check.sensor_is_down(readings, WINDOW_END) is CheckResult.PASS
+
+
+# --- logging --------------------------------------------------------------------
+
+
+@pytest.fixture
+def check_log(caplog):
+    # the guardian_layer logger does not propagate: caplog's root handler sees nothing
+    module_logger = logging.getLogger("guardian_layer.pipelines.static_check")
+    module_logger.addHandler(caplog.handler)
+    caplog.set_level(logging.DEBUG, logger="guardian_layer.pipelines.static_check")
+    yield caplog
+    module_logger.removeHandler(caplog.handler)
+
+
+def only_record(caplog, level):
+    # by identity: when the logger also propagates, root's caplog handler sees it too
+    unique = {id(r): r for r in caplog.records}.values()
+    records = [r for r in unique if r.levelno == level]
+    assert len(records) == 1
+    return records[0]
+
+
+def test_a_fired_rule_logs_rule_sensor_value_and_threshold(check, check_log):
+    check.out_of_range([make_reading(value=150.0)], RANGE)
+    record = only_record(check_log, logging.WARNING)
+    assert (record.rule, record.sensor_id, record.value, record.threshold) == (
+        "out_of_range",
+        SENSOR,
+        150.0,
+        RANGE,
+    )
+
+
+def test_a_down_sensor_logs_its_silence(check, check_log):
+    check.sensor_is_down([make_reading(second=3)], WINDOW_END)
+    record = only_record(check_log, logging.WARNING)
+    assert (record.rule, record.sensor_id, record.value, record.threshold) == (
+        "sensor_is_down",
+        SENSOR,
+        17.0,
+        10.0,
+    )
+
+
+def test_a_spoof_logs_its_delta(check, check_log):
+    check.spoofed_data(SENSOR, feature_row(0.5))
+    record = only_record(check_log, logging.WARNING)
+    assert (record.rule, record.sensor_id, record.value, record.threshold) == (
+        "spoofed_data",
+        SENSOR,
+        0.5,
+        0.2,
+    )
+
+
+def test_a_skipped_check_logs_its_reason(check, check_log):
+    check.spoofed_data(SENSOR, feature_row(0.9, has_range=0.0))
+    record = only_record(check_log, logging.DEBUG)
+    assert (record.rule, record.sensor_id, record.reason) == (
+        "spoofed_data",
+        SENSOR,
+        "no range",
+    )
+
+
+def test_ignored_future_readings_are_logged(check, check_log):
+    check.sensor_is_down([make_reading(second=19), make_reading(second=50)], WINDOW_END)
+    record = only_record(check_log, logging.WARNING)
+    assert (record.sensor_id, record.ignored) == (SENSOR, 1)
+
+
+def test_a_clean_check_logs_nothing(check, check_log):
+    check.out_of_range([make_reading(value=50.0)], RANGE)
+    assert check_log.records == []
