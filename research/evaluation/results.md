@@ -204,7 +204,8 @@ the fix (5 runs: one run takes about 30 s).
 2. **Time now grows close to linearly** (1,000 to 2,000 sensors: 2.0 times longer). The
    largest remaining cost is the per-sensor loop (series, normalization, value features),
    not the spatial step. The neighbour search is still O(cluster²) per window; a KD-tree
-   is the next step if one consumer holds more than about 3,000 sensors per cluster.
+   is the next step if one consumer holds more than about 3,000 sensors per cluster
+   (an estimate, not measured here).
 3. **The static checks cost about 14 % of a window** (57 ms at 2,000 sensors). The #12
    benchmark did not time them.
 

@@ -359,7 +359,11 @@ class PreProcess:
     def neighbors(
         self, sensor: SensorSummary, sensors: list[SensorSummary]
     ) -> list[SensorSummary]:
-        """The k nearest located same-cluster sensors, else the whole cluster."""
+        """The k nearest located same-cluster sensors, else the whole cluster.
+
+        For one-off lookups: it searches the whole cluster (and logs every member that
+        falls back). ``spatial_features`` does all sensors in one pass.
+        """
         peers = [
             peer
             for peer in sensors
