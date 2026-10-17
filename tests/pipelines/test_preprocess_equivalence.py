@@ -173,3 +173,14 @@ def test_a_non_finite_cluster_range_is_skipped_like_the_reference():
     ]
     assert PreProcess().find_range(own, cluster) == reference_range(own, cluster)
     assert PreProcess().find_range(own, cluster) == (0.0, 50.0)
+
+
+def test_find_range_stops_at_the_first_valid_range():
+    class Exploding(list):
+        def __iter__(self):
+            yield self[0]
+            raise AssertionError("read the whole cluster")
+
+    own = [make_reading("a", lower_range=None, upper_range=None)]
+    cluster = Exploding([make_reading("b", lower_range=0.0, upper_range=50.0), *own])
+    assert PreProcess().find_range(own, cluster) == (0.0, 50.0)

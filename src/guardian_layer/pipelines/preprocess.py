@@ -5,6 +5,7 @@ spatial deltas); chaining them per window is left to the orchestrator.
 Which decoupling method to keep was decided by the research notebook.
 """
 
+import itertools
 import math
 import statistics
 from typing import Any, cast
@@ -202,7 +203,7 @@ class PreProcess:
         # wins; open question with the lead
         own = len(readings)
         warned = False
-        for index, reading in enumerate((*readings, *cluster_readings)):
+        for index, reading in enumerate(itertools.chain(readings, cluster_readings)):
             if reading.metadata is None:
                 continue
             low, high = reading.metadata.lower_range, reading.metadata.upper_range
