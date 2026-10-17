@@ -62,7 +62,12 @@ class IntelLab:
                 if len(parts) != 5 + len(config.types) or None in numbers:
                     skipped += 1
                     continue
-                epoch, mote = int(parts[2]), int(parts[3])
+                try:
+                    epoch, mote = int(parts[2]), int(parts[3])
+                    timestamp = to_utc(f"{parts[0]} {parts[1]}")
+                except ValueError:  # an epoch like 3.5, or a date like Feb 30
+                    skipped += 1
+                    continue
                 if epoch == config.bad_epoch or not (
                     config.first_mote <= mote <= config.last_mote
                 ):
@@ -77,7 +82,6 @@ class IntelLab:
                         values, config.types.values(), strict=True
                     )
                 )
-                timestamp = to_utc(f"{parts[0]} {parts[1]}")
                 rows.append((timestamp, mote, epoch, values, faulty))
         if skipped:
             logger.warning("Skipped Intel Lab rows", path=str(path), skipped=skipped)

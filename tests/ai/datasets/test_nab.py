@@ -98,3 +98,14 @@ def test_skipped_files_are_not_loaded():
     assert "machine_temperature" not in names
     assert "nyc_taxi" not in names
     assert len(NabSettings().series) == 8
+
+
+def test_malformed_timestamp_is_skipped_not_fatal(tmp_path):
+    folder = tmp_path / "nab"
+    folder.mkdir()
+    rows = "timestamp,value\nnot a time,50\n2015-09-16 18:30:00,80\n"
+    (folder / "data__realTraffic__speed_6005.csv").write_bytes(rows.encode())
+    (folder / "labels__combined_windows.json").write_text(json.dumps({SPEED: []}))
+    series = {SPEED: NabSettings().series[SPEED]}
+    settings = DatasetSettings(root=str(tmp_path), nab=NabSettings(series=series))
+    assert [r.sensor.value for r in Nab(settings).load()] == [80.0]

@@ -54,10 +54,13 @@ class Nab:
             with open_text(path) as file:
                 for row in csv.DictReader(file):
                     value = parse_float(row.get("value") or "")
-                    if value is None:
+                    try:
+                        timestamp = to_utc(row.get("timestamp") or "")
+                    except ValueError:
+                        timestamp = None
+                    if value is None or timestamp is None:
                         skipped += 1
                         continue
-                    timestamp = to_utc(row["timestamp"])
                     sensor_id = f"nab:{station}:{kind}"
                     sensor = Sensor(
                         sensor_id=sensor_id,

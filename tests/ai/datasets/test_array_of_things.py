@@ -94,3 +94,15 @@ def test_one_chip_on_two_boards_is_two_sensors(tmp_path):
         "array_of_things:001e0610e532:metsense_tsl250rd_intensity"
     )
     assert light.sensor.cluster_id != met.sensor.cluster_id
+
+
+def test_malformed_rows_are_skipped_not_fatal(tmp_path):
+    # one bad line hours into the 33 GB file must not end the pass
+    rows = """\
+timestamp,node_id,subsystem,sensor,parameter,value_raw,value_hrf
+2018/01/01 00:00:06,001e0610e532,chemsense,co
+not a time,001e0610e532,chemsense,co,concentration,10,0.5
+2018/01/01 00:00:31,001e0610e532,chemsense,co,concentration,12,0.6
+"""
+    readings = load(tmp_path, rows)
+    assert [r.sensor.value for r in readings] == [0.6]

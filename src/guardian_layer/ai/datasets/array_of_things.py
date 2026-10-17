@@ -33,8 +33,18 @@ class ArrayOfThings:
         skipped = 0
         with open_text(path) as file:
             for row in csv.DictReader(file):
+                if (
+                    None in row.values()
+                    or row["parameter"] in config.skipped_parameters
+                ):
+                    skipped += 1  # a short row leaves None in its missing fields
+                    continue
                 value = parse_float(row["value_hrf"])  # "NA" and NaN give None
-                if row["parameter"] in config.skipped_parameters or value is None:
+                try:
+                    timestamp = to_utc(row["timestamp"], config.time_format)
+                except ValueError:
+                    timestamp = None
+                if value is None or timestamp is None:
                     skipped += 1
                     continue
                 # parameter alone would put CO, NO2, O3... in one cluster, and one chip
@@ -46,7 +56,7 @@ class ArrayOfThings:
                     cluster_id=f"array_of_things:{kind}",
                     value=value,
                     unit=config.unit,
-                    timestamp=to_utc(row["timestamp"], config.time_format),
+                    timestamp=timestamp,
                     metadata=Metadata(packet_order=next(orders[sensor_id]), type=kind),
                 )
                 yield LabeledReading(sensor=sensor)

@@ -126,3 +126,19 @@ def test_readings_come_in_time_order_not_epoch_order(tmp_path):
         3,
         2,
     ]  # packet_order stays the epoch, as in the notebook
+
+
+def test_malformed_epoch_or_date_is_skipped_not_fatal(tmp_path):
+    rows = """\
+2004-02-28 00:59:16 3.5 1 19.0 38.0 45.0 2.6
+2004-02-30 00:59:16 4 1 19.0 38.0 45.0 2.6
+2004-02-28 01:00:00 5 1 21.0 38.0 45.0 2.6
+"""
+    folder = tmp_path / "intel_lab"
+    folder.mkdir()
+    (folder / "data.txt.gz").write_bytes(gzip.compress(rows.encode()))
+    (folder / "mote_locs.txt").write_bytes(b"1 21.5 23\n")
+    readings = list(IntelLab(DatasetSettings(root=str(tmp_path))).load())
+    assert {r.sensor.metadata.packet_order for r in readings if r.sensor.metadata} == {
+        5
+    }
