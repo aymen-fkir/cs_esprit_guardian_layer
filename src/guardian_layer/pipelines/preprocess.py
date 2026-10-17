@@ -378,8 +378,6 @@ class PreProcess:
             clusters.setdefault(sensor.cluster, []).append(sensor)
         result = {}
         for members in clusters.values():
-            means = np.array([m.mean for m in members], dtype=np.float64)
-            lasts = np.array([m.last for m in members], dtype=np.float64)
             for sensor, peers in zip(
                 members, self.cluster_neighbors(members), strict=True
             ):
@@ -388,11 +386,13 @@ class PreProcess:
                         self.settings.spatial_keys, 0.0
                     )
                     continue
+                # builtin sum, in the peers' order: it rounds like the code the model
+                # was trained on (ndarray.sum would change the features by a few ulps)
                 result[sensor.sensor_id] = {
                     "spatial_delta_mean": sensor.mean
-                    - float(means[peers].sum()) / len(peers),
+                    - sum(members[i].mean for i in peers) / len(peers),
                     "spatial_delta_last": sensor.last
-                    - float(lasts[peers].sum()) / len(peers),
+                    - sum(members[i].last for i in peers) / len(peers),
                     "neighbor_count": float(len(peers)),
                 }
         return result

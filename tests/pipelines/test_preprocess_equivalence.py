@@ -189,9 +189,7 @@ def test_find_range_stops_at_the_first_valid_range():
 def assert_matches_reference(sensors):
     expected = reference_spatial(sensors)
     actual = PreProcess().spatial_features(sensors)
-    assert actual.keys() == expected.keys()
-    for sensor_id, features in expected.items():
-        assert actual[sensor_id] == pytest.approx(features, rel=1e-12, abs=1e-12)
+    assert actual == expected  # exact: the model was trained on these floats
 
 
 def test_single_sensor_cluster_gets_zeros():
@@ -217,6 +215,11 @@ def test_cluster_neighbors_gives_indices_in_tie_order():
     picked = PreProcess().cluster_neighbors(TIES)
     assert picked[0].tolist() == [1, 2, 3, 4, 5]  # 4 ring, then the first far
     assert picked[8].tolist() == list(range(8))  # no location: whole cluster
+
+
+@pytest.mark.parametrize(("seed", "sensors"), [(0, 60), (1, 200)])
+def test_spatial_features_equal_the_reference_bit_for_bit(seed, sensors):
+    assert_matches_reference(summaries_of(generated_window(seed, sensors)))
 
 
 def test_chunking_does_not_change_neighbours():
