@@ -103,3 +103,26 @@ def test_bad_rows_are_skipped_and_counted(tmp_path, intel_log):
     # caplog may see the one warning through two handlers
     warnings = [r for r in intel_log.records if r.levelno == logging.WARNING]
     assert {r.skipped for r in warnings} == {4}  # short row, bad epoch, mote 55, nan
+
+
+def test_readings_come_in_time_order_not_epoch_order(tmp_path):
+    # data.txt is sorted by epoch, and a mote's epoch restarts when it reboots
+    rows = """\
+2004-03-31 03:38:15 2 1 19.0 38.0 45.0 2.6
+2004-02-28 00:59:16 3 1 20.0 38.0 45.0 2.6
+"""
+    folder = tmp_path / "intel_lab"
+    folder.mkdir()
+    (folder / "data.txt.gz").write_bytes(gzip.compress(rows.encode()))
+    (folder / "mote_locs.txt").write_bytes(b"1 21.5 23\n")
+    readings = list(IntelLab(DatasetSettings(root=str(tmp_path))).load())
+    temperature = [
+        r for r in readings if r.sensor.sensor_id == "intel_lab:1:temperature"
+    ]
+    assert [r.sensor.value for r in temperature] == [20.0, 19.0]
+    assert [
+        r.sensor.metadata.packet_order for r in temperature if r.sensor.metadata
+    ] == [
+        3,
+        2,
+    ]  # packet_order stays the epoch, as in the notebook

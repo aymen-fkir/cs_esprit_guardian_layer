@@ -6,6 +6,7 @@ rescaled to one slot per second.
 
 import math
 from collections.abc import Iterator
+from datetime import datetime
 
 from guardian_layer.ai.datasets.common import (
     dataset_path,
@@ -43,11 +44,15 @@ class IntelLab:
                     )
         return locations
 
-    def load(self) -> Iterator[LabeledReading]:
-        """One reading per type for each good row; packet_order is the mote's epoch."""
+    def rows(self) -> list[tuple[datetime, int, int, list[float], bool]]:
+        """Good rows as (time, mote, epoch, values, faulty), in time order.
+
+        data.txt is sorted by epoch, and a mote's epoch restarts when it reboots, so
+        file order jumps between months; the file is small enough to sort in memory.
+        """
         config = self.settings.intel_lab
-        locations = self.locations()
         path = dataset_path(self.settings, config.folder, config.data_file)
+        rows: list[tuple[datetime, int, int, list[float], bool]] = []
         skipped = 0
         with open_text(path) as file:
             for line in file:
@@ -64,7 +69,6 @@ class IntelLab:
                     skipped += 1
                     continue
                 values = [float(p) for p in parts[4:-1]]
-                timestamp = to_utc(f"{parts[0]} {parts[1]}")
                 # a battery fault: low voltage or a physically impossible value; it
                 # spoils the whole row, as in the notebook's real_fault
                 faulty = float(parts[-1]) < config.voltage_min or any(
@@ -73,26 +77,40 @@ class IntelLab:
                         values, config.types.values(), strict=True
                     )
                 )
-                lat, lon = locations.get(mote, (None, None))
-                for value, (name, (unit, low, high)) in zip(
-                    values, config.types.items(), strict=True
-                ):
-                    sensor = Sensor(
-                        sensor_id=f"intel_lab:{mote}:{name}",
-                        cluster_id=f"intel_lab:{name}",
-                        value=value,
-                        unit=unit,
-                        timestamp=timestamp,
-                        metadata=Metadata(
-                            lat=lat,
-                            lon=lon,
-                            packet_order=epoch,
-                            type=name,
-                            lower_range=low,
-                            upper_range=high,
-                        ),
-                    )
-                    label = Anomalies.SENSOR_MALFUNCTION if faulty else None
-                    yield LabeledReading(sensor=sensor, label=label)
+                timestamp = to_utc(f"{parts[0]} {parts[1]}")
+                rows.append((timestamp, mote, epoch, values, faulty))
         if skipped:
             logger.warning("Skipped Intel Lab rows", path=str(path), skipped=skipped)
+        rows.sort(key=lambda row: (row[0], row[1]))  # as the notebook's lexsort
+        return rows
+
+    def load(self) -> Iterator[LabeledReading]:
+        """One reading per type for each good row, in time order.
+
+        packet_order is the mote's epoch, so a reboot shows up as a replay, as in the
+        notebook.
+        """
+        config = self.settings.intel_lab
+        locations = self.locations()
+        for timestamp, mote, epoch, values, faulty in self.rows():
+            lat, lon = locations.get(mote, (None, None))
+            label = Anomalies.SENSOR_MALFUNCTION if faulty else None
+            for value, (name, (unit, low, high)) in zip(
+                values, config.types.items(), strict=True
+            ):
+                sensor = Sensor(
+                    sensor_id=f"intel_lab:{mote}:{name}",
+                    cluster_id=f"intel_lab:{name}",
+                    value=value,
+                    unit=unit,
+                    timestamp=timestamp,
+                    metadata=Metadata(
+                        lat=lat,
+                        lon=lon,
+                        packet_order=epoch,
+                        type=name,
+                        lower_range=low,
+                        upper_range=high,
+                    ),
+                )
+                yield LabeledReading(sensor=sensor, label=label)
