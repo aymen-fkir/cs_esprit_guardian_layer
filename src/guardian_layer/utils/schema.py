@@ -73,6 +73,10 @@ class Buffer:  # what workers receive
     readings: list[Sensor]
     last_update: datetime
     last_flush: datetime = field(default_factory=datetime.now)
+    window_size: int = field(
+        default=10
+    )  # how many readings to keep in memory (10 sec of readings)
+    high_watermark: int = field(default=20)  # when to flush to disk (every 20 sec)
 
     @property
     def length(self) -> int:
