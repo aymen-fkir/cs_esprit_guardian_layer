@@ -72,6 +72,7 @@ class Buffer:  # what workers receive
     sensor_id: str
     readings: list[Sensor]
     last_update: datetime
+    last_flush: datetime = field(default_factory=datetime.now)
 
     @property
     def length(self) -> int:
