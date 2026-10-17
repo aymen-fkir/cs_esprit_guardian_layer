@@ -205,7 +205,10 @@ class VaultClient:
         # Only the public field is read. The private key lives at a separate KV
         # path that the API policy does not grant.
         public_pem = body["data"]["data"]["public_key_pem"]
-        return {"version": body["data"]["metadata"]["version"], "public_key_pem": public_pem}
+        return {
+            "version": body["data"]["metadata"]["version"],
+            "public_key_pem": public_pem,
+        }
 
     def transit_decrypt(self, name: str, ciphertext: str) -> str:
         body = self._request(
@@ -250,7 +253,9 @@ def create_app(
     def require_token(view: Callable[..., Any]) -> Callable[..., Any]:
         @functools.wraps(view)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
-            scheme, _, presented = request.headers.get("Authorization", "").partition(" ")
+            scheme, _, presented = request.headers.get("Authorization", "").partition(
+                " "
+            )
             if scheme != "Bearer" or not hmac.compare_digest(
                 presented.encode(), api_token.encode()
             ):
@@ -296,7 +301,7 @@ def create_app(
             return _error(404, "not found")
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict) or set(payload) != {"ciphertext"}:
-            return _error(400, "body must be {\"ciphertext\": \"vault:vN:...\"}")
+            return _error(400, 'body must be {"ciphertext": "vault:vN:..."}')
         ciphertext = payload["ciphertext"]
         if not isinstance(ciphertext, str) or not CIPHERTEXT_RE.fullmatch(ciphertext):
             return _error(400, "invalid ciphertext")

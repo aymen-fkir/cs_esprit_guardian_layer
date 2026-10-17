@@ -3,9 +3,6 @@ import os
 
 import pytest
 import requests
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
-
 from app import (
     VaultClient,
     VaultError,
@@ -14,6 +11,8 @@ from app import (
     VaultUnavailable,
     create_app,
 )
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 TOKEN = "t" * 40  # >= 32 chars, test value only
 
@@ -22,9 +21,13 @@ TOKEN = "t" * 40  # >= 32 chars, test value only
 def mock_key_pair():
     # Mock RSA-4096 key pair used only in tests (matches the Transit key size).
     private = rsa.generate_private_key(public_exponent=65537, key_size=4096)
-    public_pem = private.public_key().public_bytes(
-        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
-    ).decode()
+    public_pem = (
+        private.public_key()
+        .public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+        .decode()
+    )
     private_pem = private.private_bytes(
         serialization.Encoding.PEM,
         serialization.PrivateFormat.PKCS8,
@@ -196,7 +199,9 @@ def test_error_messages_do_not_leak_details(mock_key_pair) -> None:
         def read_transit_public_key(self, name):
             raise VaultError("internal detail: policy path secret/xyz")
 
-    settings = VaultSettings("https://v", "a", "b", "c", allowed_transit_keys=frozenset({"dept-a"}))
+    settings = VaultSettings(
+        "https://v", "a", "b", "c", allowed_transit_keys=frozenset({"dept-a"})
+    )
     app = create_app(client=Failing(*mock_key_pair), settings=settings, api_token=TOKEN)
     response = app.test_client().get("/v1/transit/dept-a/public", headers=AUTH)
 
@@ -209,17 +214,25 @@ def test_vault_unavailable_maps_to_503(mock_key_pair) -> None:
         def transit_decrypt(self, name, ciphertext):
             raise VaultUnavailable("sealed")
 
-    settings = VaultSettings("https://v", "a", "b", "c", allowed_transit_keys=frozenset({"dept-a"}))
+    settings = VaultSettings(
+        "https://v", "a", "b", "c", allowed_transit_keys=frozenset({"dept-a"})
+    )
     app = create_app(client=Down(*mock_key_pair), settings=settings, api_token=TOKEN)
     response = app.test_client().post(
-        "/v1/transit/dept-a/decrypt", headers=AUTH, json={"ciphertext": "vault:v1:abcd=="}
+        "/v1/transit/dept-a/decrypt",
+        headers=AUTH,
+        json={"ciphertext": "vault:v1:abcd=="},
     )
     assert response.status_code == 503
 
 
 def test_short_api_token_refused(fake) -> None:
     with pytest.raises(RuntimeError, match="at least 32"):
-        create_app(client=fake, settings=VaultSettings("https://v", "a", "b", "c"), api_token="short")
+        create_app(
+            client=fake,
+            settings=VaultSettings("https://v", "a", "b", "c"),
+            api_token="short",
+        )
 
 
 def test_settings_reject_bad_allowlist_entry() -> None:
@@ -263,7 +276,11 @@ class ScriptedSession:
 @pytest.fixture
 def secret_files(tmp_path):
     files = {}
-    for key, value in {"role": "role-id-value", "secret": "secret-id-value", "token": TOKEN}.items():
+    for key, value in {
+        "role": "role-id-value",
+        "secret": "secret-id-value",
+        "token": TOKEN,
+    }.items():
         path = tmp_path / key
         path.write_text(value)
         files[key] = str(path)
@@ -284,8 +301,26 @@ def test_client_logs_in_and_reuses_token(secret_files) -> None:
     session = ScriptedSession(
         [
             ScriptedResponse(200, {"auth": {"client_token": "tok-1"}}),
-            ScriptedResponse(200, {"data": {"type": "rsa-4096", "latest_version": 1, "keys": {"1": {"public_key": "PUB"}}}}),
-            ScriptedResponse(200, {"data": {"type": "rsa-4096", "latest_version": 1, "keys": {"1": {"public_key": "PUB"}}}}),
+            ScriptedResponse(
+                200,
+                {
+                    "data": {
+                        "type": "rsa-4096",
+                        "latest_version": 1,
+                        "keys": {"1": {"public_key": "PUB"}},
+                    }
+                },
+            ),
+            ScriptedResponse(
+                200,
+                {
+                    "data": {
+                        "type": "rsa-4096",
+                        "latest_version": 1,
+                        "keys": {"1": {"public_key": "PUB"}},
+                    }
+                },
+            ),
         ]
     )
     vault = VaultClient(_settings(secret_files), session=session)
@@ -352,7 +387,16 @@ def test_non_rsa_transit_key_refused(secret_files) -> None:
     session = ScriptedSession(
         [
             ScriptedResponse(200, {"auth": {"client_token": "tok"}}),
-            ScriptedResponse(200, {"data": {"type": "aes256-gcm96", "latest_version": 1, "keys": {"1": {}}}}),
+            ScriptedResponse(
+                200,
+                {
+                    "data": {
+                        "type": "aes256-gcm96",
+                        "latest_version": 1,
+                        "keys": {"1": {}},
+                    }
+                },
+            ),
         ]
     )
     vault = VaultClient(_settings(secret_files), session=session)
@@ -366,7 +410,9 @@ def test_non_rsa_transit_key_refused(secret_files) -> None:
 LIVE = os.getenv("VAULT_INTEGRATION") == "1"
 
 
-@pytest.mark.skipif(not LIVE, reason="set VAULT_INTEGRATION=1 with a running, unsealed Vault")
+@pytest.mark.skipif(
+    not LIVE, reason="set VAULT_INTEGRATION=1 with a running, unsealed Vault"
+)
 def test_live_mock_public_key_is_rsa() -> None:
     from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
