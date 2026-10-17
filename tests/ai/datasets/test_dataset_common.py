@@ -14,6 +14,7 @@ from guardian_layer.utils.config import DatasetSettings
 
 
 def test_relative_root_is_joined_to_the_project_root(tmp_path, monkeypatch):
+    (tmp_path / "repo").mkdir()  # Linux resolves ".." only through a real folder
     monkeypatch.setattr(common, "find_project_root", lambda: tmp_path / "repo")
     target = tmp_path / "data" / "nab" / "x.csv"
     target.parent.mkdir(parents=True)
