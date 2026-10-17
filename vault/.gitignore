@@ -1,0 +1,7 @@
+# Vault runtime state — never commit real keys, certs, or secrets.
+data/
+tls/*.pem
+init-output.json
+*.log
+.env
+secrets/

@@ -1,0 +1,18 @@
+# create manger interface for all managers to implement
+
+from abc import ABC, abstractmethod
+
+from guardian_layer.utils.schema import Ack, Buffer, Cluster, Sensor
+
+
+class ManagerInterface(ABC):
+    @abstractmethod
+    def add(self, sensor: Sensor) -> Ack: ...
+    @abstractmethod
+    def delete(self, id: str) -> Ack: ...
+    @abstractmethod
+    def validate(self, value: str) -> Ack: ...
+    @abstractmethod
+    def create(self, sensor: Sensor) -> Buffer | Cluster | None: ...
+    @abstractmethod
+    def get(self, value: str) -> Buffer | Cluster | Ack: ...

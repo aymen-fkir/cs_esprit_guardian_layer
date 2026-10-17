@@ -1,0 +1,178 @@
+"""Settings for the AI pipeline, read only from config/settings.yaml.
+
+The defaults below equal the shipped file, so tests need no file. Set
+GUARDIAN_CONFIG to read another file (it must exist); environment variables
+for the fields themselves are not read.
+"""
+
+import os
+from functools import cache
+from pathlib import Path
+from typing import Any, Self
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic_settings import (
+    BaseSettings,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+    YamlConfigSettingsSource,
+)
+
+from guardian_layer.utils.helpers import find_project_root
+from guardian_layer.utils.schema import Anomalies
+
+# the keys PreProcess actually writes; the YAML lists must equal these exactly (order
+# too), or the model's feature columns would change silently
+EXPECTED_KEYS: dict[str, Any] = {
+    "method_keys": {
+        "none": (),
+        "fft": ("fft_low", "fft_mid", "fft_high", "fft_peak"),
+        "haar": (
+            "haar_d1_energy",
+            "haar_d2_energy",
+            "haar_d3_energy",
+            "haar_d1_max_abs",
+        ),
+        "db4": ("db4_d1_energy", "db4_d2_energy", "db4_d3_energy", "db4_d1_max_abs"),
+        "ssa": ("ssa_trend", "ssa_oscillation", "ssa_noise", "ssa_first_ratio"),
+    },
+    "counter_keys": (
+        "duplicate_count",
+        "out_of_order_count",
+        "replay_count",
+        "packet_gap_max",
+    ),
+    "value_keys": (
+        "sample_count",
+        "has_range",
+        "mean",
+        "variance",
+        "rolling_variance_max",
+        "rate_of_change_mean_abs",
+        "rate_of_change_max_abs",
+        "flatline_ratio",
+    ),
+    "spatial_keys": ("spatial_delta_mean", "spatial_delta_last", "neighbor_count"),
+}
+
+
+class PreprocessSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # a misspelled key must not be ignored
+
+    default_method: str = "none"
+
+    # decoupling
+    min_samples: int = 4  # fewer readings than this give all-zero decoupling features
+    haar_levels: int = 3  # also used for db4
+    method_keys: dict[str, tuple[str, ...]] = EXPECTED_KEYS["method_keys"].copy()
+
+    # deduplication
+    counter_keys: tuple[str, ...] = EXPECTED_KEYS["counter_keys"]
+    # packet_order this far behind the highest seen is reordering; further is a replay
+    out_of_order_tolerance: int = 2
+    # packet_order this far from the sensor's median in the window is corrupt, not a
+    # reference; 1 packet/s gives ~20 per 20 s window, so 1000 is generous
+    max_jump: int = 1000
+
+    # value features
+    value_keys: tuple[str, ...] = EXPECTED_KEYS["value_keys"]
+    rolling_samples: int = 5  # sub-window length for rolling variance
+    # the window length: a replay without packet_order (or a bad clock) can carry a
+    # timestamp years old, and a 1 s grid back to it would need gigabytes
+    max_span_seconds: int = 20
+
+    # spatial deltas
+    spatial_keys: tuple[str, ...] = EXPECTED_KEYS["spatial_keys"]
+    neighbors: int = 5  # k nearest, from the report's k-NN (k = 5)
+    earth_radius_km: float = 6371.0
+
+    @model_validator(mode="after")
+    def check_methods(self) -> Self:
+        for field, expected in EXPECTED_KEYS.items():
+            if getattr(self, field) != expected:
+                raise ValueError(f"{field} must equal the keys PreProcess writes")
+        if self.default_method not in self.method_keys:
+            raise ValueError(f"default_method {self.default_method!r} is unknown")
+        return self
+
+
+class StaticCheckSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # silence before the window end that counts as down (half the 20 s window)
+    down_after_seconds: float = 10.0
+    # distance from the neighbours' mean in range-scaled units (0.2 = 20 % of the range)
+    spoof_delta: float = 0.2
+    min_neighbors: int = 3  # fewer neighbours than this skip the spoof check
+    # readings dated later than the window end plus this are ignored: one wrong or
+    # spoofed clock must not make a silent sensor look alive (small skew is normal)
+    future_tolerance_seconds: float = 2.0
+
+
+class InferenceSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model_file: str = "model.json"  # XGBoost's own format: no pickle, safe to load
+    meta_file: str = "meta.json"
+    default_threshold: float = 0.5  # same as the research (research/general_model)
+    # anomaly classes the model names, in order; class index 0 is always "normal"
+    classes: tuple[Anomalies, ...] = (
+        Anomalies.SENSOR_MALFUNCTION,
+        Anomalies.NOT_SENSOR_DATA,
+    )
+
+    @model_validator(mode="after")
+    def check_classes(self) -> Self:
+        if not self.classes or len(set(self.classes)) != len(self.classes):
+            raise ValueError("classes must list at least one label, each once")
+        return self
+
+
+class ElasticsearchSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    url: str = ""
+    username: str = "elastic"
+    request_timeout_seconds: float = Field(default=5.0, gt=0)
+    retry_attempts: int = Field(default=3, ge=0)
+    retry_backoff_seconds: float = Field(default=0.5, ge=0)
+    batch_size: int = Field(default=50, gt=0)
+    batch_window_seconds: float = Field(default=0.05, ge=0)
+    queue_size: int = Field(default=1000, gt=0)
+    shutdown_timeout_seconds: float = Field(default=5.0, gt=0)
+    error_log_interval_seconds: float = Field(default=30.0, ge=0)
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(extra="forbid")
+
+    preprocess: PreprocessSettings = PreprocessSettings()
+    static_check: StaticCheckSettings = StaticCheckSettings()
+    inference: InferenceSettings = InferenceSettings()
+    elasticsearch: ElasticsearchSettings = ElasticsearchSettings()
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        *args: PydanticBaseSettingsSource,
+        **kwargs: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        # YAML only: init arguments, env vars and dotenv are left out on purpose
+        override = os.environ.get("GUARDIAN_CONFIG")
+        if override:
+            path = Path(override)
+            # the YAML source skips a missing file; an explicitly named one is a mistake
+            if not path.is_file():
+                raise FileNotFoundError(f"GUARDIAN_CONFIG file not found: {path}")
+        else:
+            root = find_project_root()
+            if root is None:  # no repository around (installed package): use defaults
+                return ()
+            path = root / "config" / "settings.yaml"
+        return (YamlConfigSettingsSource(settings_cls, yaml_file=path),)
+
+
+@cache
+def get_settings() -> Settings:
+    return Settings()
