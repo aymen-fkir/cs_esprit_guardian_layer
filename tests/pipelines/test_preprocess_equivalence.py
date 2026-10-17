@@ -4,6 +4,7 @@ The references below are the plain O(n^2) versions. A faster PreProcess must mat
 exactly (same neighbours, same tie order, same range), so the model needs no retrain.
 """
 
+import math
 import sys
 from pathlib import Path
 
@@ -67,7 +68,10 @@ def reference_range(
         if reading.metadata is None:
             continue
         low, high = reading.metadata.lower_range, reading.metadata.upper_range
-        if low is not None and high is not None and high > low:
+        if low is None or high is None:
+            continue
+        # as find_range since #75: a range with an inf or NaN bound is skipped
+        if math.isfinite(low) and math.isfinite(high) and high > low:
             return low, high
     return None
 
@@ -158,3 +162,14 @@ def test_own_range_wins_over_an_earlier_cluster_range():
     cluster = [make_reading("c", lower_range=0.0, upper_range=50.0), *own]
     assert PreProcess().find_range(own, cluster) == reference_range(own, cluster)
     assert PreProcess().find_range(own, cluster) == (0.0, 80.0)
+
+
+def test_a_non_finite_cluster_range_is_skipped_like_the_reference():
+    own = [make_reading("a", lower_range=None, upper_range=None)]
+    cluster = [
+        *own,
+        make_reading("b", lower_range=0.0, upper_range=math.inf),
+        make_reading("c", lower_range=0.0, upper_range=50.0),
+    ]
+    assert PreProcess().find_range(own, cluster) == reference_range(own, cluster)
+    assert PreProcess().find_range(own, cluster) == (0.0, 50.0)
