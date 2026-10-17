@@ -209,7 +209,6 @@ class ArrayOfThingsSettings(BaseModel):
     skipped_parameters: dict[str, str] = {"id": "a chip id, not a measurement"}
     skipped: dict[str, str] = {
         "value_raw": "uncalibrated; value_hrf is the calibrated value",
-        "subsystem": "board name; sensor and parameter identify the measurement",
     }
 
 

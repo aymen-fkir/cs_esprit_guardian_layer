@@ -26,7 +26,7 @@ class ArrayOfThings:
         self.settings = settings or get_settings().datasets
 
     def load(self) -> Iterator[LabeledReading]:
-        """One reading per measurement row; type is ``<sensor>_<parameter>``."""
+        """One reading per row; type is ``<subsystem>_<sensor>_<parameter>``."""
         config = self.settings.array_of_things
         path = dataset_path(self.settings, config.folder, config.data_file)
         orders: defaultdict[str, count[int]] = defaultdict(lambda: count(1))
@@ -37,8 +37,9 @@ class ArrayOfThings:
                 if row["parameter"] in config.skipped_parameters or value is None:
                     skipped += 1
                     continue
-                # parameter alone would put CO, NO2, O3... in one cluster
-                kind = f"{row['sensor']}_{row['parameter']}"
+                # parameter alone would put CO, NO2, O3... in one cluster, and one chip
+                # model sits on two boards of a node (tsl250rd: lightsense, metsense)
+                kind = f"{row['subsystem']}_{row['sensor']}_{row['parameter']}"
                 sensor_id = f"array_of_things:{row['node_id']}:{kind}"
                 sensor = Sensor(
                     sensor_id=sensor_id,

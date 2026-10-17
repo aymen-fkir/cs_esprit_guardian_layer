@@ -29,11 +29,11 @@ def aot_log(caplog):
     module_logger.removeHandler(caplog.handler)
 
 
-def load(tmp_path):
+def load(tmp_path, rows=ROWS):
     folder = tmp_path / "array_of_things"
     folder.mkdir()
     (folder / ArrayOfThingsSettings().data_file).write_bytes(
-        gzip.compress(ROWS.encode())
+        gzip.compress(rows.encode())
     )
     return list(ArrayOfThings(DatasetSettings(root=str(tmp_path))).load())
 
@@ -41,13 +41,13 @@ def load(tmp_path):
 def test_type_is_sensor_and_parameter(tmp_path):
     readings = load(tmp_path)
     first = readings[0].sensor
-    assert first.sensor_id == "array_of_things:001e0610e532:co_concentration"
-    assert first.cluster_id == "array_of_things:co_concentration"
+    assert first.sensor_id == "array_of_things:001e0610e532:chemsense_co_concentration"
+    assert first.cluster_id == "array_of_things:chemsense_co_concentration"
     assert first.metadata is not None
-    assert first.metadata.type == "co_concentration"
-    assert readings[1].sensor.cluster_id == "array_of_things:o3_concentration"
+    assert first.metadata.type == "chemsense_co_concentration"
+    assert readings[1].sensor.cluster_id == "array_of_things:chemsense_o3_concentration"
     types = {r.sensor.metadata.type for r in readings if r.sensor.metadata}
-    assert "tmp112_temperature" in types
+    assert "metsense_tmp112_temperature" in types
 
 
 def test_time_and_value(tmp_path):
@@ -76,5 +76,21 @@ def test_packet_order_counts_per_sensor(tmp_path):
         orders.setdefault(reading.sensor.sensor_id, []).append(
             reading.sensor.metadata.packet_order
         )
-    assert orders["array_of_things:001e0610e532:co_concentration"] == [1, 2]
-    assert orders["array_of_things:001e0610e540:co_concentration"] == [1]
+    assert orders["array_of_things:001e0610e532:chemsense_co_concentration"] == [1, 2]
+    assert orders["array_of_things:001e0610e540:chemsense_co_concentration"] == [1]
+
+
+def test_one_chip_on_two_boards_is_two_sensors(tmp_path):
+    # the real file has tsl250rd/intensity on both the lightsense and metsense boards
+    rows = """timestamp,node_id,subsystem,sensor,parameter,value_raw,value_hrf
+2018/01/01 00:00:06,001e0610e532,lightsense,tsl250rd,intensity,123,0.21
+2018/01/01 00:00:06,001e0610e532,metsense,tsl250rd,intensity,10,0.504
+"""
+    light, met = load(tmp_path, rows)
+    assert light.sensor.sensor_id == (
+        "array_of_things:001e0610e532:lightsense_tsl250rd_intensity"
+    )
+    assert met.sensor.sensor_id == (
+        "array_of_things:001e0610e532:metsense_tsl250rd_intensity"
+    )
+    assert light.sensor.cluster_id != met.sensor.cluster_id

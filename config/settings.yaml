@@ -128,4 +128,3 @@ datasets:
       id: a chip id, not a measurement
     skipped:
       value_raw: uncalibrated; value_hrf is the calibrated value
-      subsystem: board name; sensor and parameter identify the measurement
