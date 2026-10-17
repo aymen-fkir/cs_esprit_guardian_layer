@@ -21,6 +21,7 @@ from guardian_layer.utils.schema import Sensor, SensorSummary
 logger = get_logger(__name__)
 
 Array = npt.NDArray[np.float64]
+IndexArray = npt.NDArray[np.intp]
 Reading = Sensor
 
 
@@ -307,6 +308,54 @@ class PreProcess:
         h = min(1.0, max(0.0, h))  # rounding can push h past [0, 1]: asin/sqrt raise
         return 2 * self.settings.earth_radius_km * math.asin(math.sqrt(h))
 
+    # shortcut: O(cluster²) distances per window; a KD-tree (scipy cKDTree on unit
+    # vectors, tie-aware) if one consumer holds more than ~3,000 sensors per cluster
+    def cluster_neighbors(self, members: list[SensorSummary]) -> list[IndexArray]:
+        """For each member, in order, the indices into ``members`` of its neighbours.
+
+        The k nearest located members (equal distance: the earlier one in
+        ``members``); the whole cluster when it or every peer has no location.
+        """
+        n = len(members)
+        located = np.array([m.lat is not None and m.lon is not None for m in members])
+        lat = np.radians([m.lat if m.lat is not None else 0.0 for m in members])
+        lon = np.radians([m.lon if m.lon is not None else 0.0 for m in members])
+        cand = np.flatnonzero(located)  # only located members search by distance
+        nearest: dict[int, IndexArray] = {}
+        chunk, k = self.settings.spatial_chunk_rows, self.settings.neighbors
+        for start in range(0, len(cand), chunk):
+            rows = cand[start : start + chunk]
+            # the haversine of haversine_km, one block of rows at a time
+            h = (
+                np.sin((lat[cand][None, :] - lat[rows][:, None]) / 2) ** 2
+                + np.cos(lat[rows])[:, None]
+                * np.cos(lat[cand])[None, :]
+                * np.sin((lon[cand][None, :] - lon[rows][:, None]) / 2) ** 2
+            )
+            # clip as in haversine_km: rounding can push h past [0, 1]
+            dist = (
+                2
+                * self.settings.earth_radius_km
+                * np.arcsin(np.sqrt(np.clip(h, 0.0, 1.0)))
+            )
+            dist[cand[None, :] == rows[:, None]] = np.inf  # never your own neighbour
+            # stable: equal distances keep input order, as the sorted() it replaces
+            order = np.argsort(dist, axis=1, kind="stable")[:, :k]
+            for row, index in enumerate(rows):
+                picked = order[row][np.isfinite(dist[row, order[row]])]
+                if len(picked):
+                    nearest[int(index)] = cand[picked]
+        everyone = np.arange(n)
+        result = []
+        for index in range(n):
+            if index not in nearest:
+                logger.debug(
+                    "Neighbours fell back to the whole cluster",
+                    sensor_id=members[index].sensor_id,
+                )
+            result.append(nearest.get(index, np.delete(everyone, index)))
+        return result
+
     def neighbors(
         self, sensor: SensorSummary, sensors: list[SensorSummary]
     ) -> list[SensorSummary]:
@@ -316,45 +365,34 @@ class PreProcess:
             for peer in sensors
             if peer.cluster == sensor.cluster and peer.sensor_id != sensor.sensor_id
         ]
-        if sensor.lat is None or sensor.lon is None:
-            logger.debug(
-                "Neighbours fell back to the whole cluster", sensor_id=sensor.sensor_id
-            )
-            return peers
-        by_distance = sorted(
-            (
-                self.haversine_km(sensor.lat, sensor.lon, peer.lat, peer.lon),
-                index,
-                peer,
-            )
-            for index, peer in enumerate(peers)
-            if peer.lat is not None and peer.lon is not None
-        )
-        if not by_distance:
-            logger.debug(
-                "Neighbours fell back to the whole cluster", sensor_id=sensor.sensor_id
-            )
-            return peers
-        return [peer for _, _, peer in by_distance[: self.settings.neighbors]]
+        # self first: every peer index shifts by one, so the tie order is kept
+        members = [sensor, *peers]
+        return [members[i] for i in self.cluster_neighbors(members)[0]]
 
-    # ponytail: O(n^2) over sensors per window; index by cluster if windows grow large
     def spatial_features(
         self, sensors: list[SensorSummary]
     ) -> dict[str, dict[str, float]]:
         """Delta of each sensor's mean and last value against its neighbours."""
+        clusters: dict[str, list[SensorSummary]] = {}
+        for sensor in sensors:  # input order kept inside each cluster: tie order
+            clusters.setdefault(sensor.cluster, []).append(sensor)
         result = {}
-        for sensor in sensors:
-            peers = self.neighbors(sensor, sensors)
-            if not peers:
-                result[sensor.sensor_id] = dict.fromkeys(
-                    self.settings.spatial_keys, 0.0
-                )
-                continue
-            result[sensor.sensor_id] = {
-                "spatial_delta_mean": sensor.mean
-                - sum(p.mean for p in peers) / len(peers),
-                "spatial_delta_last": sensor.last
-                - sum(p.last for p in peers) / len(peers),
-                "neighbor_count": float(len(peers)),
-            }
+        for members in clusters.values():
+            means = np.array([m.mean for m in members], dtype=np.float64)
+            lasts = np.array([m.last for m in members], dtype=np.float64)
+            for sensor, peers in zip(
+                members, self.cluster_neighbors(members), strict=True
+            ):
+                if not len(peers):
+                    result[sensor.sensor_id] = dict.fromkeys(
+                        self.settings.spatial_keys, 0.0
+                    )
+                    continue
+                result[sensor.sensor_id] = {
+                    "spatial_delta_mean": sensor.mean
+                    - float(means[peers].sum()) / len(peers),
+                    "spatial_delta_last": sensor.last
+                    - float(lasts[peers].sum()) / len(peers),
+                    "neighbor_count": float(len(peers)),
+                }
         return result

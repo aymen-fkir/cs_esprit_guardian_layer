@@ -22,6 +22,7 @@ def test_defaults_match_the_former_constants():
     assert settings.preprocess.default_method == "none"
     assert settings.preprocess.min_samples == 4
     assert settings.preprocess.neighbors == 5
+    assert settings.preprocess.spatial_chunk_rows == 256
     assert settings.preprocess.method_keys["fft"][0] == "fft_low"
     assert settings.inference.model_file == "model.json"
     assert settings.inference.default_threshold == 0.5

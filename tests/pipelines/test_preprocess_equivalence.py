@@ -184,3 +184,42 @@ def test_find_range_stops_at_the_first_valid_range():
     own = [make_reading("a", lower_range=None, upper_range=None)]
     cluster = Exploding([make_reading("b", lower_range=0.0, upper_range=50.0), *own])
     assert PreProcess().find_range(own, cluster) == (0.0, 50.0)
+
+
+def assert_matches_reference(sensors):
+    expected = reference_spatial(sensors)
+    actual = PreProcess().spatial_features(sensors)
+    assert actual.keys() == expected.keys()
+    for sensor_id, features in expected.items():
+        assert actual[sensor_id] == pytest.approx(features, rel=1e-12, abs=1e-12)
+
+
+def test_single_sensor_cluster_gets_zeros():
+    lone = [tied_summary("only", 36.0, 10.0, 0.5)]
+    assert PreProcess().spatial_features(lone)["only"] == dict.fromkeys(
+        CONFIG.spatial_keys, 0.0
+    )
+
+
+def test_only_self_located_falls_back_to_cluster():
+    assert_matches_reference(
+        [tied_summary("a", 36.0, 10.0, 0.1), tied_summary("b", None, None, 0.9)]
+    )
+
+
+def test_colocated_sensors_are_neighbours():
+    assert_matches_reference(
+        [tied_summary(f"s{i}", 36.0, 10.0, i / 10) for i in range(7)]
+    )
+
+
+def test_cluster_neighbors_gives_indices_in_tie_order():
+    picked = PreProcess().cluster_neighbors(TIES)
+    assert picked[0].tolist() == [1, 2, 3, 4, 5]  # 4 ring, then the first far
+    assert picked[8].tolist() == list(range(8))  # no location: whole cluster
+
+
+def test_chunking_does_not_change_neighbours():
+    summaries = summaries_of(generated_window(0, 60))
+    small = PreProcess(settings=CONFIG.model_copy(update={"spatial_chunk_rows": 3}))
+    assert small.spatial_features(summaries) == PreProcess().spatial_features(summaries)

@@ -85,6 +85,8 @@ class PreprocessSettings(BaseModel):
     spatial_keys: tuple[str, ...] = EXPECTED_KEYS["spatial_keys"]
     neighbors: int = 5  # k nearest, from the report's k-NN (k = 5)
     earth_radius_km: float = 6371.0
+    # rows of the distance matrix per numpy call; 256 x 10,000 floats ~ 20 MB
+    spatial_chunk_rows: int = 256
 
     @model_validator(mode="after")
     def check_methods(self) -> Self:

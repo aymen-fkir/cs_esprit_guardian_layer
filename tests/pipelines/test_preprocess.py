@@ -454,6 +454,12 @@ def test_whole_cluster_fallback_is_logged(preprocess_log):
     assert "whole cluster" in preprocess_log.text
 
 
+def test_spatial_features_log_the_whole_cluster_fallback(preprocess_log):
+    lonely = summary("a", lat=None, lon=None)
+    PreProcess().spatial_features([lonely, summary("b")])
+    assert "whole cluster" in preprocess_log.text
+
+
 def dead_reading() -> Sensor:
     # pydantic rejects value=None, so build it the way a bypassing caller would
     alive = make_reading()
