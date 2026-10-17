@@ -30,6 +30,11 @@ class Anomalies(StrEnum):
     SENSOR_IS_DOWN = "sensor_is_down"
 
 
+class CheckResult(StrEnum):  # a static check that names no anomaly, instead of None
+    PASS = "pass"  # checked, nothing wrong
+    NOT_CHECKED = "not_checked"  # could not check (no range, bad input): not "clean"
+
+
 class Metadata(BaseModel):
     lat: float | None = None
     lon: float | None = None

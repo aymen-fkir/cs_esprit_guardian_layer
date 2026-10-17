@@ -6,14 +6,18 @@ Which decoupling method to keep was decided by the research notebook.
 """
 
 import math
-from datetime import UTC
+import statistics
 from typing import Any, cast
 
 import numpy as np
 import numpy.typing as npt
 
 from guardian_layer.utils.config import PreprocessSettings, get_settings
+from guardian_layer.utils.helpers import epoch_seconds
+from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import Sensor, SensorSummary
+
+logger = get_logger(__name__)
 
 Array = npt.NDArray[np.float64]
 Reading = Sensor
@@ -36,10 +40,13 @@ class PreProcess:
         self.method = method
 
     def feature_keys(self, method: str | None = None) -> tuple[str, ...]:
-        """Every feature key of one sensor-window, in a fixed order."""
+        """Every feature key of one sensor-window, in a fixed order.
+
+        Without ``method``, the keys of this instance's own method.
+        """
         cfg = self.settings
         if method is None:
-            method = cfg.default_method
+            method = self.method
         return (
             *cfg.value_keys,
             *cfg.counter_keys,
@@ -50,11 +57,33 @@ class PreProcess:
     # --- readings: fields of the Sensor readings a Buffer holds ---------------
     # ``metadata`` is optional and may be None, so every metadata read guards it.
 
+    def require_value(self, reading: Reading) -> float:
+        """The reading's value; None means the sensor is not working, so it raises."""
+        # pydantic rejects None, this guards readings built without validation
+        if reading.value is None:
+            raise ValueError(
+                f"sensor {reading.sensor_id} sent no value: it is not working"
+            )
+        return reading.value
+
     def finite(self, window: list[Reading]) -> list[Reading]:
-        """The window without NaN or inf values (pydantic accepts both as floats)."""
+        """The window without NaN or inf values (pydantic accepts both as floats).
+
+        Raises ValueError if a reading has no value (see require_value).
+        """
         # precondition guard, not payload validation (that is upstream): one NaN or
         # inf would spread through the means and spatial deltas of the whole cluster
-        return [reading for reading in window if math.isfinite(reading.value)]
+        kept, dropped = [], []
+        for reading in window:
+            finite = math.isfinite(self.require_value(reading))
+            (kept if finite else dropped).append(reading)
+        if dropped:
+            logger.warning(
+                "Dropped non-finite readings",
+                dropped=len(dropped),
+                sensor_ids=sorted({r.sensor_id for r in dropped}),
+            )
+        return kept
 
     def cluster_key(self, reading: Reading) -> str:
         """Group of the sensor: its cluster_id."""
@@ -62,10 +91,7 @@ class PreProcess:
 
     def timestamp_seconds(self, reading: Reading) -> float:
         """Timestamp as seconds since the epoch; no offset means UTC."""
-        timestamp = reading.timestamp
-        if timestamp.tzinfo is None:  # else Python reads it as the machine's local time
-            timestamp = timestamp.replace(tzinfo=UTC)
-        return timestamp.timestamp()
+        return epoch_seconds(reading.timestamp)
 
     # --- deduplication --------------------------------------------------------
     # Drop repeated readings within one window and count packet-level problems.
@@ -74,6 +100,7 @@ class PreProcess:
 
     def dedup_key(self, reading: Reading) -> tuple[Any, ...]:
         """(sensor_id, packet_order), or the exact content without metadata."""
+        self.require_value(reading)
         if reading.metadata is not None:
             return (reading.sensor_id, reading.metadata.packet_order)
         return (reading.sensor_id, reading.timestamp, reading.value)
@@ -85,7 +112,20 @@ class PreProcess:
         """Return the window without repeats, plus packet counters per sensor.
 
         ``window`` must be in arrival order; the first arrival of each key is kept.
+        A packet_order more than max_jump from its sensor's median in the window is
+        corrupt: dropped and never used as the reference for later packets.
         """
+        # distinct orders: a repeated bogus packet must not outvote the good ones
+        by_sensor: dict[str, set[int]] = {}
+        for reading in window:
+            if reading.metadata is not None:
+                by_sensor.setdefault(reading.sensor_id, set()).add(
+                    reading.metadata.packet_order
+                )
+        # median_low: for (10, 99999) it keeps 10; the median would drop both
+        medians = {
+            sid: statistics.median_low(sorted(o)) for sid, o in by_sensor.items()
+        }
         seen: set[tuple[Any, ...]] = set()
         unique: list[Reading] = []
         counters: dict[str, dict[str, float]] = {}
@@ -107,6 +147,12 @@ class PreProcess:
                 unique.append(reading)
                 continue
             order = reading.metadata.packet_order
+            # shortcut: a window where most of a sensor's packets are corrupt fools the
+            # median; keep state across windows if that shows up
+            if abs(order - medians[sensor_id]) > self.settings.max_jump:
+                # replay_count = packets rejected for a bad order (replays + corrupt)
+                counts["replay_count"] += 1
+                continue
             behind = highest.get(sensor_id, order) - order
             if behind > self.settings.out_of_order_tolerance:
                 # counted only: its stale value and old timestamp would corrupt the
@@ -126,6 +172,13 @@ class PreProcess:
                 for before, after in zip(ordered, ordered[1:], strict=False)
             ]
             counters[sensor_id]["packet_gap_max"] = float(max(gaps, default=0))
+        for sensor_id, counts in counters.items():
+            if counts["replay_count"]:
+                logger.warning(
+                    "Dropped packets with a bad packet_order",
+                    sensor_id=sensor_id,
+                    rejected=int(counts["replay_count"]),
+                )
         return unique, counters
 
     # --- value features: one sensor's readings as a normalized series ---------
@@ -140,14 +193,34 @@ class PreProcess:
     def find_range(
         self, readings: list[Reading], cluster_readings: list[Reading]
     ) -> tuple[float, float] | None:
-        """The sensor's own range, else its cluster's in this window, else None."""
+        """The sensor's own range, else its cluster's in this window, else None.
+
+        A range with an inf or NaN bound is skipped: it would scale every value to 0
+        or NaN.
+        """
         # if cluster peers report different ranges, the first found (arrival order)
         # wins; open question with the lead
-        for reading in (*readings, *cluster_readings):
+        own = len(readings)
+        warned = False
+        for index, reading in enumerate((*readings, *cluster_readings)):
             if reading.metadata is None:
                 continue
             low, high = reading.metadata.lower_range, reading.metadata.upper_range
-            if low is not None and high is not None and high > low:
+            if low is None or high is None:
+                continue
+            if not (math.isfinite(low) and math.isfinite(high)):
+                # only the sensor's own readings: a bad peer is logged when it is
+                # processed itself, not once per sensor of its cluster
+                if index < own and not warned:
+                    logger.warning(
+                        "Skipped a non-finite range",
+                        sensor_id=reading.sensor_id,
+                        lower_range=low,
+                        upper_range=high,
+                    )
+                    warned = True
+                continue
+            if high > low:
                 return low, high
         return None
 
@@ -199,13 +272,28 @@ class PreProcess:
     # --- spatial deltas: distance to the same-cluster neighbours --------------
 
     def location(self, readings: list[Reading]) -> tuple[float | None, float | None]:
-        """First lat/lon pair found in the sensor's readings."""
+        """First valid lat/lon pair found in the sensor's readings.
+
+        A NaN, inf or out-of-range pair (lat beyond ±90, lon beyond ±180) is skipped:
+        it would give NaN distances and pick wrong neighbours.
+        """
+        warned = False
         for reading in readings:
             if reading.metadata is None:
                 continue
             lat, lon = reading.metadata.lat, reading.metadata.lon
-            if lat is not None and lon is not None:
+            if lat is None or lon is None:
+                continue
+            if -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0:  # NaN fails both
                 return lat, lon
+            if not warned:  # once per sensor, not per reading
+                logger.warning(
+                    "Skipped invalid coordinates",
+                    sensor_id=reading.sensor_id,
+                    lat=lat,
+                    lon=lon,
+                )
+                warned = True
         return None, None
 
     def haversine_km(self, lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -215,6 +303,7 @@ class PreProcess:
             math.sin((lat2 - lat1) / 2) ** 2
             + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
         )
+        h = min(1.0, max(0.0, h))  # rounding can push h past [0, 1]: asin/sqrt raise
         return 2 * self.settings.earth_radius_km * math.asin(math.sqrt(h))
 
     def neighbors(
@@ -227,6 +316,9 @@ class PreProcess:
             if peer.cluster == sensor.cluster and peer.sensor_id != sensor.sensor_id
         ]
         if sensor.lat is None or sensor.lon is None:
+            logger.debug(
+                "Neighbours fell back to the whole cluster", sensor_id=sensor.sensor_id
+            )
             return peers
         by_distance = sorted(
             (
@@ -238,6 +330,9 @@ class PreProcess:
             if peer.lat is not None and peer.lon is not None
         )
         if not by_distance:
+            logger.debug(
+                "Neighbours fell back to the whole cluster", sensor_id=sensor.sensor_id
+            )
             return peers
         return [peer for _, _, peer in by_distance[: self.settings.neighbors]]
 

@@ -115,6 +115,7 @@ def test_static_check_and_class_defaults():
     assert settings.static_check.down_after_seconds == 10.0
     assert settings.static_check.spoof_delta == 0.2
     assert settings.static_check.min_neighbors == 3
+    assert settings.static_check.future_tolerance_seconds == 2.0
     assert settings.inference.classes == (
         Anomalies.SENSOR_MALFUNCTION,
         Anomalies.NOT_SENSOR_DATA,
@@ -132,3 +133,7 @@ def test_static_check_and_class_defaults():
 def test_classes_must_be_distinct_anomaly_labels(classes):
     with pytest.raises(ValidationError, match="classes"):
         InferenceSettings(classes=classes)
+
+
+def test_max_jump_default():
+    assert Settings().preprocess.max_jump == 1000

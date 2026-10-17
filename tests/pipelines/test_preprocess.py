@@ -1,3 +1,4 @@
+import logging
 import math
 import sys
 import tracemalloc
@@ -391,3 +392,137 @@ def test_reading_without_metadata_gets_every_feature_key():
     row = {**features["s1"], **PreProcess().spatial_features(summaries)["s1"]}
     assert tuple(row) == PreProcess().feature_keys("none")
     assert len(row) == 15
+
+
+# --- #13 remediation ------------------------------------------------------------
+
+
+def test_feature_keys_default_to_the_instance_method():
+    assert PreProcess("ssa").feature_keys() == PreProcess().feature_keys("ssa")
+
+
+@pytest.mark.parametrize(
+    ("point", "expected"),
+    [((-36.79, -169.82), math.pi * CONFIG.earth_radius_km), ((36.79, 10.18), 0.0)],
+)
+def test_haversine_survives_rounding_at_the_extremes(point, expected):
+    # the antipode and the same point: h can round to just past 1 or below 0
+    assert PreProcess().haversine_km(36.79, 10.18, *point) == pytest.approx(expected)
+
+
+def test_haversine_clamps_h_rounded_past_one(monkeypatch):
+    # rounding on some inputs/platforms pushes h just past 1; simulate it through cos
+    monkeypatch.setattr(math, "cos", lambda _: 1.0 + 1e-12)
+    distance = PreProcess().haversine_km(0.0, 0.0, 0.0, 180.0)
+    assert distance == pytest.approx(math.pi * CONFIG.earth_radius_km)
+
+
+@pytest.fixture
+def preprocess_log(caplog):
+    # the guardian_layer logger does not propagate: caplog's root handler sees nothing
+    module_logger = logging.getLogger("guardian_layer.pipelines.preprocess")
+    module_logger.addHandler(caplog.handler)
+    caplog.set_level(logging.DEBUG, logger="guardian_layer.pipelines.preprocess")
+    yield caplog
+    module_logger.removeHandler(caplog.handler)
+
+
+@pytest.mark.parametrize(
+    ("low", "high"),
+    [(0.0, math.inf), (-math.inf, 100.0), (math.nan, 100.0), (0.0, math.nan)],
+)
+def test_non_finite_own_range_falls_back_to_the_cluster(preprocess_log, low, high):
+    own = [make_reading(lower_range=low, upper_range=high)]
+    peer = [make_reading("water_level-02", lower_range=0.0, upper_range=50.0)]
+    assert PreProcess().find_range(own, peer) == (0.0, 50.0)
+    assert "non-finite range" in preprocess_log.text
+
+
+def test_only_non_finite_ranges_give_none():
+    bad = [make_reading(lower_range=0.0, upper_range=math.inf)]
+    assert PreProcess().find_range(bad, bad) is None
+
+
+def test_dropped_non_finite_readings_are_logged(preprocess_log):
+    PreProcess().finite([make_reading(value=math.nan), make_reading(second=1)])
+    assert "non-finite" in preprocess_log.text
+
+
+def test_whole_cluster_fallback_is_logged(preprocess_log):
+    lonely = summary("a", lat=None, lon=None)
+    PreProcess().neighbors(lonely, [lonely, summary("b")])
+    assert "whole cluster" in preprocess_log.text
+
+
+def dead_reading() -> Sensor:
+    # pydantic rejects value=None, so build it the way a bypassing caller would
+    alive = make_reading()
+    fields = {**alive.model_dump(), "value": None, "metadata": alive.metadata}
+    return Sensor.model_construct(**fields)
+
+
+@pytest.mark.parametrize("step", ["finite", "deduplicate"])
+def test_a_reading_without_value_raises(step):
+    with pytest.raises(ValueError, match="water_level-01 sent no value"):
+        getattr(PreProcess(), step)([make_reading(second=1), dead_reading()])
+
+
+@pytest.mark.parametrize(
+    ("packet_orders", "kept", "rejected"),
+    [
+        ((10, 11, 99999, 12), (10, 11, 12), 1),
+        ((99999, 10, 11, 12), (10, 11, 12), 1),
+        ((10, 11, 99999, 3), (10, 11), 2),  # 99999 corrupt, 3 a replay (tolerance 2)
+        ((10, 99999), (10,), 1),
+    ],
+)
+def test_absurd_packet_order_is_rejected_not_the_reference(
+    packet_orders, kept, rejected
+):
+    unique, counters = PreProcess().deduplicate(orders(*packet_orders))
+    assert tuple(r.metadata.packet_order for r in unique if r.metadata) == kept
+    assert counters["water_level-01"]["replay_count"] == rejected
+    assert counters["water_level-01"]["packet_gap_max"] == 0
+
+
+def test_single_reading_is_never_corrupt():
+    unique, _ = PreProcess().deduplicate(orders(99999))
+    assert len(unique) == 1
+
+
+def test_corrupt_check_ignores_readings_without_metadata():
+    window = [*orders(10, 11), make_reading(second=5, with_metadata=False)]
+    unique, _ = PreProcess().deduplicate(window)
+    assert len(unique) == 3
+
+
+def test_rejected_packets_are_logged(preprocess_log):
+    PreProcess().deduplicate(orders(10, 11, 99999, 12))
+    assert "bad packet_order" in preprocess_log.text
+
+
+def test_a_repeated_corrupt_packet_cannot_outvote_the_good_ones():
+    # duplicates must not weigh in the median, or a replayed bogus packet wins
+    unique, counters = PreProcess().deduplicate(orders(10, 11, 12, *[99999] * 4))
+    assert tuple(r.metadata.packet_order for r in unique if r.metadata) == (10, 11, 12)
+    assert counters["water_level-01"]["replay_count"] == 1
+
+
+@pytest.mark.parametrize(
+    ("lat", "lon"),
+    [(math.nan, 10.0), (36.0, math.inf), (90.5, 10.0), (-91.0, 10.0), (36.0, 180.5)],
+)
+def test_invalid_coordinates_are_skipped_and_logged(preprocess_log, lat, lon):
+    bad = make_reading(lat=lat, lon=lon)
+    good = make_reading(second=1, lat=1.0, lon=2.0)
+    assert PreProcess().location([bad, good]) == (1.0, 2.0)
+    assert PreProcess().location([bad]) == (None, None)
+    assert "invalid coordinates" in preprocess_log.text
+
+
+def test_dropped_non_finite_readings_name_their_sensors(preprocess_log):
+    window = [make_reading("a", value=math.nan), make_reading("b", value=math.inf)]
+    PreProcess().finite([*window, make_reading("c")])
+    records = {id(r): r for r in preprocess_log.records}.values()
+    (record,) = [r for r in records if r.getMessage() == "Dropped non-finite readings"]
+    assert record.sensor_ids == ["a", "b"]
