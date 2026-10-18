@@ -314,3 +314,11 @@ datasets:
     unit: mHz  # f - f_nominal, the paper's Table 2; times are UTC
     skipped:
       reference columns: the DE_KA series repeated in other stations' files
+  ett:
+    folder: ett_transformer
+    files:
+      ETTm1.csv: transformer1
+      ETTm2.csv: transformer2
+    # loads (high/middle/low useful and useless) and oil temperature: type = lower case
+    columns: [HUFL, HULL, MUFL, MULL, LUFL, LULL, OT]
+    unit: unknown  # the ETT release states no units

@@ -468,6 +468,16 @@ class GridFrequencySettings(BaseModel):
     }
 
 
+class EttSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folder: str = "ett_transformer"
+    files: dict[str, str] = {"ETTm1.csv": "transformer1", "ETTm2.csv": "transformer2"}
+    # loads (high/middle/low useful and useless) and oil temperature: type = lower case
+    columns: tuple[str, ...] = ("HUFL", "HULL", "MUFL", "MULL", "LUFL", "LULL", "OT")
+    unit: str = "unknown"  # the ETT release states no units
+
+
 class DatasetSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -485,6 +495,7 @@ class DatasetSettings(BaseModel):
     bellinge: BellingeSettings = BellingeSettings()
     chicago_beach: ChicagoBeachSettings = ChicagoBeachSettings()
     grid_frequency: GridFrequencySettings = GridFrequencySettings()
+    ett: EttSettings = EttSettings()
 
 
 class Settings(BaseSettings):
