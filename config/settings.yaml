@@ -355,3 +355,20 @@ datasets:
     unit: kW  # UCI page: "values in kW of each 15 min"
     skipped:
       leading zeros: "a meter's zeros before its first reading: not installed yet"
+  uci_household:
+    folder: uci_household_power
+    zip_file: data.zip
+    member: household_power_consumption.txt
+    time_format: "%d/%m/%Y %H:%M:%S"
+    station: household  # one house near Paris
+    missing: ["?"]
+    # column -> [type, unit], from the UCI page
+    columns:
+      Global_active_power: [global_active_power, kW]
+      Global_reactive_power: [global_reactive_power, kW]
+      Voltage: [voltage, V]
+      Sub_metering_1: [sub_metering_1, Wh]
+      Sub_metering_2: [sub_metering_2, Wh]
+      Sub_metering_3: [sub_metering_3, Wh]
+    skipped:
+      Global_intensity: current, about active power divided by voltage

@@ -522,6 +522,29 @@ class UciLoadSettings(BaseModel):
     }
 
 
+class UciHouseholdSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folder: str = "uci_household_power"
+    zip_file: str = "data.zip"
+    member: str = "household_power_consumption.txt"
+    time_format: str = "%d/%m/%Y %H:%M:%S"
+    station: str = "household"  # one house near Paris
+    missing: tuple[str, ...] = ("?",)
+    # column -> (type, unit), from the UCI page
+    columns: dict[str, tuple[str, str]] = {
+        "Global_active_power": ("global_active_power", "kW"),
+        "Global_reactive_power": ("global_reactive_power", "kW"),
+        "Voltage": ("voltage", "V"),
+        "Sub_metering_1": ("sub_metering_1", "Wh"),
+        "Sub_metering_2": ("sub_metering_2", "Wh"),
+        "Sub_metering_3": ("sub_metering_3", "Wh"),
+    }
+    skipped: dict[str, str] = {
+        "Global_intensity": "current, about active power divided by voltage",
+    }
+
+
 class DatasetSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -542,6 +565,7 @@ class DatasetSettings(BaseModel):
     ett: EttSettings = EttSettings()
     uci_air_quality: UciAirQualitySettings = UciAirQualitySettings()
     uci_load: UciLoadSettings = UciLoadSettings()
+    uci_household: UciHouseholdSettings = UciHouseholdSettings()
 
 
 class Settings(BaseSettings):
