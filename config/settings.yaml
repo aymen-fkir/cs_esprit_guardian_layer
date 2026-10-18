@@ -372,3 +372,26 @@ datasets:
       Sub_metering_3: [sub_metering_3, Wh]
     skipped:
       Global_intensity: current, about active power divided by voltage
+  beijing:
+    folder: beijing_air_quality
+    zip_file: data.zip
+    inner_zip: PRSA2017_Data_20130301-20170228.zip  # the 12 station CSVs
+    missing: [NA]
+    # column -> [type, unit], from the UCI page
+    columns:
+      PM2.5: [pm25, "µg/m³"]
+      PM10: [pm10, "µg/m³"]
+      SO2: [so2, "µg/m³"]
+      NO2: [no2, "µg/m³"]
+      CO: [co, "µg/m³"]
+      O3: [o3, "µg/m³"]
+      TEMP: [temperature, "°C"]
+      PRES: [pressure, hPa]
+      DEWP: [dew_point, "°C"]
+      RAIN: [rain, mm]
+      WSPM: [wind_speed, m/s]
+    skipped:
+      "No": row number
+      wd: wind direction as compass text (categorical)
+      year/month/day/hour: the time
+      data.csv, test.csv: stock prices in the same archive, not sensor data

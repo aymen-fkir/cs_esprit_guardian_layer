@@ -545,6 +545,35 @@ class UciHouseholdSettings(BaseModel):
     }
 
 
+class BeijingSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folder: str = "beijing_air_quality"
+    zip_file: str = "data.zip"
+    inner_zip: str = "PRSA2017_Data_20130301-20170228.zip"  # the 12 station CSVs
+    missing: tuple[str, ...] = ("NA",)
+    # column -> (type, unit), from the UCI page
+    columns: dict[str, tuple[str, str]] = {
+        "PM2.5": ("pm25", "µg/m³"),
+        "PM10": ("pm10", "µg/m³"),
+        "SO2": ("so2", "µg/m³"),
+        "NO2": ("no2", "µg/m³"),
+        "CO": ("co", "µg/m³"),
+        "O3": ("o3", "µg/m³"),
+        "TEMP": ("temperature", "°C"),
+        "PRES": ("pressure", "hPa"),
+        "DEWP": ("dew_point", "°C"),
+        "RAIN": ("rain", "mm"),
+        "WSPM": ("wind_speed", "m/s"),
+    }
+    skipped: dict[str, str] = {
+        "No": "row number",
+        "wd": "wind direction as compass text (categorical)",
+        "year/month/day/hour": "the time",
+        "data.csv, test.csv": "stock prices in the same archive, not sensor data",
+    }
+
+
 class DatasetSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -566,6 +595,7 @@ class DatasetSettings(BaseModel):
     uci_air_quality: UciAirQualitySettings = UciAirQualitySettings()
     uci_load: UciLoadSettings = UciLoadSettings()
     uci_household: UciHouseholdSettings = UciHouseholdSettings()
+    beijing: BeijingSettings = BeijingSettings()
 
 
 class Settings(BaseSettings):
