@@ -231,6 +231,23 @@ class TrafficSpeedsSettings(BaseModel):
     }
 
 
+class UkTrafficSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folder: str = "uk_traffic"
+    pattern: str = "site_*.json"
+    # column -> (type, unit); the units are in the column names
+    columns: dict[str, tuple[str, str]] = {
+        "Avg mph": ("average_speed", "mph"),
+        "Total Volume": ("volume", "vehicles"),
+    }
+    skipped: dict[str, str] = {
+        "length and speed bins": "a breakdown of Total Volume",
+        "Time Interval": "row index within the day",
+        "Site Name": "the file name is the station",
+    }
+
+
 class DatasetSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -241,6 +258,7 @@ class DatasetSettings(BaseModel):
     nab: NabSettings = NabSettings()
     array_of_things: ArrayOfThingsSettings = ArrayOfThingsSettings()
     traffic_speeds: TrafficSpeedsSettings = TrafficSpeedsSettings()
+    uk_traffic: UkTrafficSettings = UkTrafficSettings()
 
 
 class Settings(BaseSettings):
