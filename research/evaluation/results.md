@@ -18,9 +18,10 @@ window. Two questions:
   every window. Deployed as is, the Guardian would quarantine almost every sensor.
 - **Two simple rules** (a value outside its range; the same value 3 times in a row) flag
   no healthy window and catch 68.5 % of value faults, but only 6.4 % of spoofed readings.
-- **Latency is not a constraint.** At 1,000 sensors a window takes 699 ms (p50) and
-  849 ms (p99), 8.5 % of the 10 s between two windows. The model takes 4 ms of it;
-  preprocessing takes 99 %.
+- **Latency was not a constraint up to about 1,000 sensors.** At 1,000 sensors a window
+  took 699 ms (p50) and 849 ms (p99), 8.5 % of the 10 s between two windows; the model
+  takes 4 ms of it, preprocessing 99 %. Above that the spatial step made it miss the 1 s
+  target; section 7 (#13) measures the fix: 2,000 sensors now take 0.40 s.
 
 **Metrics.** The issue names MAE, RMSE and MAPE, which measure the error of a predicted
 value. The baseline model is a binary classifier (1 = the sensor's window is faulty), so
@@ -168,3 +169,56 @@ timed runs per row: 50, after 3 warm-up runs
 - **The ± values** cover the 3 generator seeds only, with one trained model; no
   significance test was run.
 - **The threshold** is the model's default 0.5; the sweep shows no threshold works.
+
+## 7. Latency after the spatial fix (#13)
+
+**Target.** The report asks for sub-second feedback loops, and `telemetry-ingest` has 6
+partitions, so each consumer must finish one window in under 1 s.
+
+**Change.** `PreProcess.find_range` no longer copies the cluster's readings for every
+sensor, and the spatial step searches neighbours once per cluster with vectorized
+distances (`PreProcess.cluster_neighbors`) instead of once per sensor over every sensor.
+The features are unchanged (`tests/pipelines/test_preprocess_equivalence.py` pins them
+against the old code), so the model needs no retrain.
+
+**Setup.** The "Latency benchmark" section of `research/research.ipynb`, now with 2,000
+and 5,000 sensors and the static checks (`out_of_range`, `sensor_is_down`,
+`spoofed_data`) timed per window. Before = the code before the fix (`b685da1`), after =
+the fix, same notebook code and model. Machine: laptop, Windows, 16 logical CPUs,
+Python 3.12.12; 50 timed runs per row after 3 warm-up runs, except 5,000 sensors before
+the fix (5 runs: one run takes about 30 s).
+
+| sensors | preprocess p50 before | preprocess p50 after | checks p50 after | total p50 before | total p50 after | total p99 after |
+|---|---|---|---|---|---|---|
+| 10 | 1.7 ms | 1.9 ms | 0.4 ms | 2.6 ms | 2.9 ms | 3.4 ms |
+| 100 | 22.1 ms | 18.3 ms | 4.1 ms | 28.1 ms | 23.6 ms | 25.4 ms |
+| 500 | 173.7 ms | 97.5 ms | 15.4 ms | 199.8 ms | 115.8 ms | 207.5 ms |
+| 1,000 | 494.8 ms | 169.5 ms | 27.9 ms | 593.5 ms | 201.2 ms | 216.5 ms |
+| 2,000 | 1,658.7 ms | 335.5 ms | 56.6 ms | 2,002.7 ms | 399.7 ms | 592.2 ms |
+| 5,000 | 26,472.9 ms | 1,136.8 ms | 139.2 ms | 32,753.1 ms | 1,292.2 ms | 1,478.1 ms |
+
+**Reading.**
+
+1. **2,000 sensors per consumer now fit the 1 s target** (0.40 s p50, 0.59 s p99, against
+   2.0 s before). 5,000 do not (1.29 s p50), but they now take 4 % of the old time.
+2. **Time now grows close to linearly** (1,000 to 2,000 sensors: 2.0 times longer). The
+   largest remaining cost is the per-sensor loop (series, normalization, value features),
+   not the spatial step. The neighbour search is still O(cluster²) per window; a KD-tree
+   is the next step if one consumer holds more than about 3,000 sensors per cluster
+   (an estimate, not measured here).
+3. **The static checks cost about 14 % of a window** (57 ms at 2,000 sensors). The #12
+   benchmark did not time them.
+
+**Not timed.** Kafka consumption, message validation (a Buffer already holds `Sensor`
+readings), DB and Elasticsearch writes, and RSA decryption of payloads (not wired in
+`src/` yet).
+
+**Open question.** The target holds per consumer only if a consumer receives whole
+clusters: `find_range` and the spatial step compare a sensor with its cluster, so if
+`telemetry-ingest` is not keyed by `cluster_id`, a consumer sees part of each cluster and
+both give wrong results. No message key is set yet.
+
+**Caveats.** One laptop with uncontrolled power settings. Two earlier runs of the same
+"after" code were disturbed by other load on the machine (1.1 s and 1.4 s p50 at 2,000
+sensors); a direct loop over `process_window` gives 0.34 s, matching the table. The p95
+and p99 of the 5,000-sensor "before" row (60 s) are not reliable.
