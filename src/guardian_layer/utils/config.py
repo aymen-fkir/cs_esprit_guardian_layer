@@ -574,6 +574,36 @@ class BeijingSettings(BaseModel):
     }
 
 
+class JenaSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folder: str = "jena_weather"
+    pattern: str = "mpi_roof_*.zip"  # one CSV per zip, named like the zip
+    encoding: str = "latin-1"  # the header's unit symbols (µ, ²) are latin-1
+    time_format: str = "%d.%m.%Y %H:%M:%S"
+    station: str = "mpi_roof"  # the Max Planck Institute roof station
+    missing: tuple[str, ...] = ("-9999", "-9999.00")
+    # header -> (type, unit); the units are in the headers
+    columns: dict[str, tuple[str, str]] = {
+        "p (mbar)": ("pressure", "mbar"),
+        "T (degC)": ("temperature", "°C"),
+        "rh (%)": ("humidity", "%"),
+        "wv (m/s)": ("wind_speed", "m/s"),
+        "max. wv (m/s)": ("max_wind_speed", "m/s"),
+        "wd (deg)": ("wind_direction", "°"),
+        "rain (mm)": ("rain", "mm"),
+        "raining (s)": ("raining_time", "s"),
+        "SWDR (W/m²)": ("shortwave_radiation", "W/m²"),
+        "PAR (µmol/m²/s)": ("par", "µmol/m²/s"),
+        "max. PAR (µmol/m²/s)": ("max_par", "µmol/m²/s"),
+        "CO2 (ppm)": ("co2", "ppm"),
+    }
+    skipped: dict[str, str] = {
+        "Tpot, Tdew, VPmax, VPact, VPdef, sh, H2OC, rho": "derived from p, T and rh",
+        "Tlog": "the logger's own temperature (housekeeping)",
+    }
+
+
 class DatasetSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -596,6 +626,7 @@ class DatasetSettings(BaseModel):
     uci_load: UciLoadSettings = UciLoadSettings()
     uci_household: UciHouseholdSettings = UciHouseholdSettings()
     beijing: BeijingSettings = BeijingSettings()
+    jena: JenaSettings = JenaSettings()
 
 
 class Settings(BaseSettings):

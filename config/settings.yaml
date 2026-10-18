@@ -395,3 +395,27 @@ datasets:
       wd: wind direction as compass text (categorical)
       year/month/day/hour: the time
       data.csv, test.csv: stock prices in the same archive, not sensor data
+  jena:
+    folder: jena_weather
+    pattern: mpi_roof_*.zip  # one CSV per zip, named like the zip
+    encoding: latin-1  # the header's unit symbols (µ, ²) are latin-1
+    time_format: "%d.%m.%Y %H:%M:%S"
+    station: mpi_roof  # the Max Planck Institute roof station
+    missing: ["-9999", "-9999.00"]
+    # header -> [type, unit]; the units are in the headers
+    columns:
+      p (mbar): [pressure, mbar]
+      T (degC): [temperature, "°C"]
+      rh (%): [humidity, "%"]
+      wv (m/s): [wind_speed, m/s]
+      max. wv (m/s): [max_wind_speed, m/s]
+      wd (deg): [wind_direction, "°"]
+      rain (mm): [rain, mm]
+      raining (s): [raining_time, s]
+      SWDR (W/m²): [shortwave_radiation, "W/m²"]
+      PAR (µmol/m²/s): [par, "µmol/m²/s"]
+      max. PAR (µmol/m²/s): [max_par, "µmol/m²/s"]
+      CO2 (ppm): [co2, ppm]
+    skipped:
+      Tpot, Tdew, VPmax, VPact, VPdef, sh, H2OC, rho: derived from p, T and rh
+      Tlog: the logger's own temperature (housekeeping)
