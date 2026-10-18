@@ -509,6 +509,19 @@ class UciAirQualitySettings(BaseModel):
     }
 
 
+class UciLoadSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folder: str = "uci_load_370_meters"
+    zip_file: str = "data.zip"
+    member: str = "LD2011_2014.txt"
+    kind: str = "load"
+    unit: str = "kW"  # UCI page: "values in kW of each 15 min"
+    skipped: dict[str, str] = {
+        "leading zeros": "a meter's zeros before its first reading: not installed yet",
+    }
+
+
 class DatasetSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -528,6 +541,7 @@ class DatasetSettings(BaseModel):
     grid_frequency: GridFrequencySettings = GridFrequencySettings()
     ett: EttSettings = EttSettings()
     uci_air_quality: UciAirQualitySettings = UciAirQualitySettings()
+    uci_load: UciLoadSettings = UciLoadSettings()
 
 
 class Settings(BaseSettings):

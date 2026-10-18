@@ -347,3 +347,11 @@ datasets:
     skipped:
       AH: absolute humidity, derived from T and RH
       trailing columns: two empty columns after AH
+  uci_load:
+    folder: uci_load_370_meters
+    zip_file: data.zip
+    member: LD2011_2014.txt
+    kind: load
+    unit: kW  # UCI page: "values in kW of each 15 min"
+    skipped:
+      leading zeros: "a meter's zeros before its first reading: not installed yet"
