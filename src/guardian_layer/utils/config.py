@@ -248,6 +248,22 @@ class UkTrafficSettings(BaseModel):
     }
 
 
+class UkFloodSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folder: str = "uk_flood"
+    pattern: str = "readings-full-*.csv"
+    skipped: dict[str, str] = {
+        "date": "part of dateTime",
+        "label": "station name text",
+        "station": "station URL; the measure id names the station",
+        "valueType": "part of the measure id",
+        "period": "part of the measure id",
+        "datumType": "part of the measure id",
+        "location": "lat/lon need the stations API",
+    }
+
+
 class DatasetSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -259,6 +275,7 @@ class DatasetSettings(BaseModel):
     array_of_things: ArrayOfThingsSettings = ArrayOfThingsSettings()
     traffic_speeds: TrafficSpeedsSettings = TrafficSpeedsSettings()
     uk_traffic: UkTrafficSettings = UkTrafficSettings()
+    uk_flood: UkFloodSettings = UkFloodSettings()
 
 
 class Settings(BaseSettings):

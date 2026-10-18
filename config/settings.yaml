@@ -153,3 +153,14 @@ datasets:
       length and speed bins: a breakdown of Total Volume
       Time Interval: row index within the day
       Site Name: the file name is the station
+  uk_flood:
+    folder: uk_flood
+    pattern: readings-full-*.csv
+    skipped:
+      date: part of dateTime
+      label: station name text
+      station: station URL; the measure id names the station
+      valueType: part of the measure id
+      period: part of the measure id
+      datumType: part of the measure id
+      location: lat/lon need the stations API
