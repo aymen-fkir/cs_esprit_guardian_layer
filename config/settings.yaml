@@ -201,3 +201,34 @@ datasets:
       "99247": prediction limit of a regression
       "99409": sediment concentration estimated by regression
       _cd: qualifier columns (only P, provisional)
+  noaa_tides:
+    folder: noaa_tides
+    pattern: "*_*.csv"  # <station>_<product>.csv
+    # product -> value column -> [type, unit]; metric, as the values show (CO-OPS
+    # units=metric: mb, °C, m, m/s)
+    products:
+      air_pressure:
+        Pressure: [air_pressure, mb]
+      air_temperature:
+        Air Temperature: [air_temperature, "°C"]
+      water_temperature:
+        Water Temperature: [water_temperature, "°C"]
+      water_level:
+        Water Level: [water_level, m]
+      wind:
+        Speed: [wind_speed, m/s]
+        Direction: [wind_direction, "°"]
+        Gust: [wind_gust, m/s]
+    # flag column set to 1 -> label, checked in this order (CO-OPS response help):
+    # X/N max/min expected exceeded, L water level limit, R rate of change, F flat
+    flag_labels:
+      X: out_of_range
+      N: out_of_range
+      L: out_of_range
+      R: sensor_malfunction
+      F: sensor_malfunction
+    skipped:
+      Sigma: spread of the 1 s samples, not a measurement
+      O or I (for verified): a count of samples outside 3 sigma, not a flag
+      Quality: preliminary or verified
+      Direction (second): compass text of the numeric direction

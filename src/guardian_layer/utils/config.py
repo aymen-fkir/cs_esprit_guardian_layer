@@ -308,6 +308,41 @@ class UsgsSettings(BaseModel):
     }
 
 
+class NoaaTidesSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folder: str = "noaa_tides"
+    pattern: str = "*_*.csv"  # <station>_<product>.csv
+    # product -> value column -> (type, unit); metric, as the values show (CO-OPS
+    # units=metric: mb, °C, m, m/s)
+    products: dict[str, dict[str, tuple[str, str]]] = {
+        "air_pressure": {"Pressure": ("air_pressure", "mb")},
+        "air_temperature": {"Air Temperature": ("air_temperature", "°C")},
+        "water_temperature": {"Water Temperature": ("water_temperature", "°C")},
+        "water_level": {"Water Level": ("water_level", "m")},
+        "wind": {
+            "Speed": ("wind_speed", "m/s"),
+            "Direction": ("wind_direction", "°"),
+            "Gust": ("wind_gust", "m/s"),
+        },
+    }
+    # flag column set to 1 -> label, checked in this order (CO-OPS response help):
+    # X/N max/min expected exceeded, L water level limit, R rate of change, F flat
+    flag_labels: dict[str, Anomalies] = {
+        "X": Anomalies.OUT_OF_RANGE,
+        "N": Anomalies.OUT_OF_RANGE,
+        "L": Anomalies.OUT_OF_RANGE,
+        "R": Anomalies.SENSOR_MALFUNCTION,
+        "F": Anomalies.SENSOR_MALFUNCTION,
+    }
+    skipped: dict[str, str] = {
+        "Sigma": "spread of the 1 s samples, not a measurement",
+        "O or I (for verified)": "a count of samples outside 3 sigma, not a flag",
+        "Quality": "preliminary or verified",
+        "Direction (second)": "compass text of the numeric direction",
+    }
+
+
 class DatasetSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -321,6 +356,7 @@ class DatasetSettings(BaseModel):
     uk_traffic: UkTrafficSettings = UkTrafficSettings()
     uk_flood: UkFloodSettings = UkFloodSettings()
     usgs: UsgsSettings = UsgsSettings()
+    noaa_tides: NoaaTidesSettings = NoaaTidesSettings()
 
 
 class Settings(BaseSettings):
