@@ -15,22 +15,22 @@ from guardian_layer.utils.schema import (
 
 def make_sensor(
     sensor_id: str = "sensor-1",
-    cluster_id: str = "temperature",
+    cluster_id: str = "water_level",
     value: float = 25.0,
 ) -> Sensor:
     return Sensor(
         sensor_id=sensor_id,
         cluster_id=cluster_id,
         value=value,
-        unit="C",
+        unit="cm",
         timestamp=datetime.now(),
         metadata=Metadata(
             lat=36.8,
             lon=10.18,
             packet_order=1,
-            type=cluster_id,
-            lower_range=-20,
-            upper_range=60,
+            type="water_level",
+            lower_range=0,
+            upper_range=300,
         ),
     )
 

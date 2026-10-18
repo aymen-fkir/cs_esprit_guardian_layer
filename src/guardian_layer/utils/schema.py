@@ -5,7 +5,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 if TYPE_CHECKING:
     from guardian_layer.managers.buffer_manger import BufferManager
@@ -30,6 +30,12 @@ class Anomalies(StrEnum):
     SENSOR_IS_DOWN = "sensor_is_down"
 
 
+class SensorType(StrEnum):
+    WATER_LEVEL = "water_level"
+    POWER_LOAD = "power_load"
+    AIR_QUALITY = "air_quality"
+
+
 class CheckResult(StrEnum):  # a static check that names no anomaly, instead of None
     PASS = "pass"  # checked, nothing wrong
     NOT_CHECKED = "not_checked"  # could not check (no range, bad input): not "clean"
@@ -51,6 +57,7 @@ class Sensor(BaseModel):
     unit: str
     timestamp: datetime
     metadata: Metadata | None = None
+    quality_flags: list[Anomalies] = Field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
