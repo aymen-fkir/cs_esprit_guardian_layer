@@ -400,6 +400,51 @@ class BellingeSettings(BaseModel):
     }
 
 
+class ChicagoBeachSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folder: str = "chicago_beach"
+    time_column: str = "Measurement Timestamp"
+    time_format: str = "%m/%d/%Y %I:%M:%S %p"
+    # file -> (station column, column -> (type, unit)); units from the Chicago Data
+    # Portal column descriptions
+    files: dict[str, tuple[str, dict[str, tuple[str, str]]]] = {
+        "water_sensors.csv": (
+            "Beach Name",
+            {
+                "Water Temperature": ("water_temperature", "°C"),
+                "Turbidity": ("turbidity", "NTU"),
+                "Transducer Depth": ("transducer_depth", "m"),
+                "Wave Height": ("wave_height", "m"),
+                "Wave Period": ("wave_period", "s"),
+            },
+        ),
+        "weather_stations.csv": (
+            "Station Name",
+            {
+                "Air Temperature": ("air_temperature", "°C"),
+                "Wet Bulb Temperature": ("wet_bulb_temperature", "°C"),
+                "Humidity": ("humidity", "%"),
+                "Rain Intensity": ("rain_intensity", "mm/h"),
+                "Interval Rain": ("interval_rain", "mm"),
+                "Wind Direction": ("wind_direction", "°"),
+                "Wind Speed": ("wind_speed", "m/s"),
+                "Maximum Wind Speed": ("max_wind_speed", "m/s"),
+                "Barometric Pressure": ("barometric_pressure", "hPa"),
+                "Solar Radiation": ("solar_radiation", "W/m²"),
+            },
+        ),
+    }
+    skipped: dict[str, str] = {
+        "Battery Life": "housekeeping",
+        "Heading": "housekeeping: the wind unit's heading",
+        "Precipitation Type": "categorical",
+        "Total Rain": "cumulative of Interval Rain since midnight",
+        "Measurement Timestamp Label": "text copy of the timestamp",
+        "Measurement ID": "record id",
+    }
+
+
 class DatasetSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -415,6 +460,7 @@ class DatasetSettings(BaseModel):
     usgs: UsgsSettings = UsgsSettings()
     noaa_tides: NoaaTidesSettings = NoaaTidesSettings()
     bellinge: BellingeSettings = BellingeSettings()
+    chicago_beach: ChicagoBeachSettings = ChicagoBeachSettings()
 
 
 class Settings(BaseSettings):
