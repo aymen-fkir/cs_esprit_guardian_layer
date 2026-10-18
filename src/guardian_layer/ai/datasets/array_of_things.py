@@ -1,0 +1,66 @@
+"""Array of Things, Chicago 2018-2019: street-pole nodes with many small sensors.
+
+The file is 33 GB of gzip, in time order: it is streamed, never sorted or collected.
+"""
+
+import csv
+from collections import defaultdict
+from collections.abc import Iterator
+from itertools import count
+
+from guardian_layer.ai.datasets.common import (
+    dataset_path,
+    open_text,
+    parse_float,
+    to_utc,
+)
+from guardian_layer.utils.config import DatasetSettings, get_settings
+from guardian_layer.utils.logger import get_logger
+from guardian_layer.utils.schema import LabeledReading, Metadata, Sensor
+
+logger = get_logger(__name__)
+
+
+class ArrayOfThings:
+    def __init__(self, settings: DatasetSettings | None = None) -> None:
+        self.settings = settings or get_settings().datasets
+
+    def load(self) -> Iterator[LabeledReading]:
+        """One reading per row; type is ``<subsystem>_<sensor>_<parameter>``."""
+        config = self.settings.array_of_things
+        path = dataset_path(self.settings, config.folder, config.data_file)
+        orders: defaultdict[str, count[int]] = defaultdict(lambda: count(1))
+        skipped = 0
+        with open_text(path) as file:
+            for row in csv.DictReader(file):
+                if (
+                    None in row.values()
+                    or row["parameter"] in config.skipped_parameters
+                ):
+                    skipped += 1  # a short row leaves None in its missing fields
+                    continue
+                value = parse_float(row["value_hrf"])  # "NA" and NaN give None
+                try:
+                    timestamp = to_utc(row["timestamp"], config.time_format)
+                except ValueError:
+                    timestamp = None
+                if value is None or timestamp is None:
+                    skipped += 1
+                    continue
+                # parameter alone would put CO, NO2, O3... in one cluster, and one chip
+                # model sits on two boards of a node (tsl250rd: lightsense, metsense)
+                kind = f"{row['subsystem']}_{row['sensor']}_{row['parameter']}"
+                sensor_id = f"array_of_things:{row['node_id']}:{kind}"
+                sensor = Sensor(
+                    sensor_id=sensor_id,
+                    cluster_id=f"array_of_things:{kind}",
+                    value=value,
+                    unit=config.unit,
+                    timestamp=timestamp,
+                    metadata=Metadata(packet_order=next(orders[sensor_id]), type=kind),
+                )
+                yield LabeledReading(sensor=sensor)
+        if skipped:
+            logger.warning(
+                "Skipped Array of Things rows", path=str(path), skipped=skipped
+            )
