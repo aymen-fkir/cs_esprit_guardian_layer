@@ -641,6 +641,37 @@ class SensorCommunitySettings(BaseModel):
     }
 
 
+class MelbourneSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folder: str = "melbourne"
+    microclimate_file: str = "microclimate.csv"
+    # column -> type; the City of Melbourne open data API states no units
+    microclimate_columns: dict[str, str] = {
+        "minimumwinddirection": "wind_direction_min",
+        "averagewinddirection": "wind_direction_avg",
+        "maximumwinddirection": "wind_direction_max",
+        "minimumwindspeed": "wind_speed_min",
+        "averagewindspeed": "wind_speed_avg",
+        "gustwindspeed": "wind_speed_gust",
+        "airtemperature": "air_temperature",
+        "relativehumidity": "humidity",
+        "atmosphericpressure": "pressure",
+        "pm25": "pm25",
+        "pm10": "pm10",
+        "noise": "noise",
+    }
+    microclimate_unit: str = "unknown"
+    pedestrian_file: str = "pedestrian_counts.csv"
+    pedestrian_kind: str = "pedestrian_count"
+    pedestrian_unit: str = "people/h"  # the dataset: monthly counts per hour
+    skipped: dict[str, str] = {
+        "sensorlocation": "location text",
+        "direction_1, direction_2": "a split of pedestriancount",
+        "id, location_id": "record and location ids; sensor_name is the station",
+    }
+
+
 class DatasetSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -665,6 +696,7 @@ class DatasetSettings(BaseModel):
     beijing: BeijingSettings = BeijingSettings()
     jena: JenaSettings = JenaSettings()
     sensor_community: SensorCommunitySettings = SensorCommunitySettings()
+    melbourne: MelbourneSettings = MelbourneSettings()
 
 
 class Settings(BaseSettings):

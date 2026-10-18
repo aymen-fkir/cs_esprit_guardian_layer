@@ -450,3 +450,28 @@ datasets:
       noise_LA01, noise_LA95: percentiles of the noise level, derived
       hv_pulses, tube, counts, sample_time_ms: radiation counter housekeeping
       location: location id; lat/lon are kept
+  melbourne:
+    folder: melbourne
+    microclimate_file: microclimate.csv
+    # column -> type; the City of Melbourne open data API states no units
+    microclimate_columns:
+      minimumwinddirection: wind_direction_min
+      averagewinddirection: wind_direction_avg
+      maximumwinddirection: wind_direction_max
+      minimumwindspeed: wind_speed_min
+      averagewindspeed: wind_speed_avg
+      gustwindspeed: wind_speed_gust
+      airtemperature: air_temperature
+      relativehumidity: humidity
+      atmosphericpressure: pressure
+      pm25: pm25
+      pm10: pm10
+      noise: noise
+    microclimate_unit: unknown
+    pedestrian_file: pedestrian_counts.csv
+    pedestrian_kind: pedestrian_count
+    pedestrian_unit: people/h  # the dataset: monthly counts per hour
+    skipped:
+      sensorlocation: location text
+      direction_1, direction_2: a split of pedestriancount
+      id, location_id: record and location ids; sensor_name is the station
