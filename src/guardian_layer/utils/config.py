@@ -143,6 +143,86 @@ class ElasticsearchSettings(BaseModel):
     error_log_interval_seconds: float = Field(default=30.0, ge=0)
 
 
+class IntelLabSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folder: str = "intel_lab"
+    data_file: str = "data.txt.gz"
+    locations_file: str = "mote_locs.txt"
+    # type -> (unit, lower_range, upper_range), in the file's column order; light
+    # saturates at 1847.36 lux
+    types: dict[str, tuple[str, float, float]] = {
+        "temperature": ("C", 0.0, 50.0),
+        "humidity": ("%", 0.0, 100.0),
+        "light": ("lux", 0.0, 1847.36),
+    }
+    voltage_min: float = 2.4  # below this, readings go bad
+    first_mote: int = 1
+    last_mote: int = 54  # ids 55-58 in the file are not real motes
+    bad_epoch: int = 65535  # 16-bit counter artefact
+    origin_lat: float = 36.79  # mote x/y metres become offsets from here
+    origin_lon: float = 10.18
+    metres_per_degree: float = 111_320.0
+    skipped: dict[str, str] = {"voltage": "housekeeping; used only for the fault label"}
+
+
+class NabSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folder: str = "nab"
+    windows_file: str = "labels__combined_windows.json"
+    # local file = local_prefix + NAB name with "/" as "__"
+    local_prefix: str = "data__"
+    # NAB name -> (station, type, unit). NAB states no units: likely mph, %, s (MnDOT
+    # detectors) and degrees F (values 57-86 indoors), but none is documented
+    series: dict[str, tuple[str, str, str]] = {
+        "realTraffic/speed_6005.csv": ("6005", "speed", "unknown"),
+        "realTraffic/speed_7578.csv": ("7578", "speed", "unknown"),
+        "realTraffic/speed_t4013.csv": ("t4013", "speed", "unknown"),
+        "realTraffic/occupancy_6005.csv": ("6005", "occupancy", "unknown"),
+        "realTraffic/occupancy_t4013.csv": ("t4013", "occupancy", "unknown"),
+        "realTraffic/TravelTime_387.csv": ("387", "travel_time", "unknown"),
+        "realTraffic/TravelTime_451.csv": ("451", "travel_time", "unknown"),
+        "realKnownCause/ambient_temperature_system_failure.csv": (
+            "office",
+            "temperature",
+            "unknown",
+        ),
+    }
+    skipped: dict[str, str] = {
+        "realKnownCause/machine_temperature_system_failure.csv": (
+            "inside an industrial machine"
+        ),
+        "realKnownCause/nyc_taxi.csv": "passenger counts, not a sensor",
+    }
+
+
+class ArrayOfThingsSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folder: str = "array_of_things"
+    data_file: str = "AoT_Chicago_2018-01-01_to_2019-12-31.csv.gz"
+    time_format: str = "%Y/%m/%d %H:%M:%S"
+    # shortcut: sensors.csv with the units is not in the local folder; read it once
+    # it is added
+    unit: str = "unknown"
+    skipped_parameters: dict[str, str] = {"id": "a chip id, not a measurement"}
+    skipped: dict[str, str] = {
+        "value_raw": "uncalibrated; value_hrf is the calibrated value",
+    }
+
+
+class DatasetSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # the shared datasets folder next to the repository; relative to the project root,
+    # or absolute
+    root: str = "../datasets"
+    intel_lab: IntelLabSettings = IntelLabSettings()
+    nab: NabSettings = NabSettings()
+    array_of_things: ArrayOfThingsSettings = ArrayOfThingsSettings()
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(extra="forbid")
 
@@ -150,6 +230,7 @@ class Settings(BaseSettings):
     static_check: StaticCheckSettings = StaticCheckSettings()
     inference: InferenceSettings = InferenceSettings()
     elasticsearch: ElasticsearchSettings = ElasticsearchSettings()
+    datasets: DatasetSettings = DatasetSettings()
 
     @classmethod
     def settings_customise_sources(

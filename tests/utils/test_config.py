@@ -3,6 +3,7 @@ from pydantic import ValidationError
 
 from guardian_layer.utils.config import (
     EXPECTED_KEYS,
+    DatasetSettings,
     ElasticsearchSettings,
     InferenceSettings,
     PreprocessSettings,
@@ -25,6 +26,7 @@ def test_defaults_match_the_former_constants():
     assert settings.preprocess.method_keys["fft"][0] == "fft_low"
     assert settings.inference.model_file == "model.json"
     assert settings.inference.default_threshold == 0.5
+    assert settings.datasets.root == "../datasets"
 
 
 def test_the_shipped_yaml_equals_the_class_defaults():
@@ -33,6 +35,7 @@ def test_the_shipped_yaml_equals_the_class_defaults():
     assert Settings().inference == InferenceSettings()
     assert Settings().static_check == StaticCheckSettings()
     assert Settings().elasticsearch == ElasticsearchSettings()
+    assert Settings().datasets == DatasetSettings()
 
 
 def test_yaml_overrides_a_value(tmp_path, monkeypatch):

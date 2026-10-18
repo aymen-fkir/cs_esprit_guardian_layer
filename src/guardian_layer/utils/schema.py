@@ -53,6 +53,13 @@ class Sensor(BaseModel):
     metadata: Metadata | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class LabeledReading:  # one loaded dataset reading and what the source says about it
+    sensor: Sensor
+    label: Anomalies | None = None  # from a source fault flag; None = no flag (normal)
+    event: bool = False  # inside a real-world event window (NAB); not a fault
+
+
 @dataclass(slots=True)
 class Ack:  # renamed from Message to avoid clashing with the telemetry dict type
     id: str  # unique message id
