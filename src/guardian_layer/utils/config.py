@@ -445,6 +445,29 @@ class ChicagoBeachSettings(BaseModel):
     }
 
 
+class GridFrequencySettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folder: str = "grid_frequency"
+    # FrequencyData__<station>__<file>; the Numbers.txt summaries are not data
+    patterns: tuple[str, ...] = (
+        "FrequencyData__*__*.csv",
+        "FrequencyData__*__*_100ms.zip",
+    )
+    # station keys left out (matched case-insensitively inside the key)
+    skipped_keys: dict[str, str] = {
+        "sync01": "a 1 s copy of the 100 ms DE_KA, DE_OL, PT_LI, TUR_IS recordings",
+        "solar_eclipse": "no timestamps",
+    }
+    # quality indicator 1 = invalid, 2 = interpolated (Jumar et al., Table 3)
+    bad_qi: tuple[str, ...] = ("1", "2")
+    kind: str = "frequency_deviation"
+    unit: str = "mHz"  # f - f_nominal, the paper's Table 2; times are UTC
+    skipped: dict[str, str] = {
+        "reference columns": "the DE_KA series repeated in other stations' files",
+    }
+
+
 class DatasetSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -461,6 +484,7 @@ class DatasetSettings(BaseModel):
     noaa_tides: NoaaTidesSettings = NoaaTidesSettings()
     bellinge: BellingeSettings = BellingeSettings()
     chicago_beach: ChicagoBeachSettings = ChicagoBeachSettings()
+    grid_frequency: GridFrequencySettings = GridFrequencySettings()
 
 
 class Settings(BaseSettings):

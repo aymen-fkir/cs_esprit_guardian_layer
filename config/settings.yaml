@@ -300,3 +300,17 @@ datasets:
       Total Rain: cumulative of Interval Rain since midnight
       Measurement Timestamp Label: text copy of the timestamp
       Measurement ID: record id
+  grid_frequency:
+    folder: grid_frequency
+    # FrequencyData__<station>__<file>; the Numbers.txt summaries are not data
+    patterns: ["FrequencyData__*__*.csv", "FrequencyData__*__*_100ms.zip"]
+    # station keys left out (matched case-insensitively inside the key)
+    skipped_keys:
+      sync01: a 1 s copy of the 100 ms DE_KA, DE_OL, PT_LI, TUR_IS recordings
+      solar_eclipse: no timestamps
+    # quality indicator 1 = invalid, 2 = interpolated (Jumar et al., Table 3)
+    bad_qi: ["1", "2"]
+    kind: frequency_deviation
+    unit: mHz  # f - f_nominal, the paper's Table 2; times are UTC
+    skipped:
+      reference columns: the DE_KA series repeated in other stations' files

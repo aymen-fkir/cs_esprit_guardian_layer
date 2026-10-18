@@ -1,0 +1,73 @@
+"""Power grid frequency recordings (Jumar et al., Database of Power Grid Frequency
+Measurements): deviation from the nominal 50/60 Hz, one file per campaign.
+
+Each file holds the station's own series in columns 1-2; columns after that repeat
+the Karlsruhe reference and are ignored. Files go up to 1.3 GB: they are streamed.
+"""
+
+import csv
+from collections.abc import Iterator
+from pathlib import Path
+
+from guardian_layer.ai.datasets.common import (
+    dataset_path,
+    open_text,
+    parse_float,
+    to_readings,
+    to_utc,
+    zip_names,
+)
+from guardian_layer.utils.config import DatasetSettings, get_settings
+from guardian_layer.utils.logger import get_logger
+from guardian_layer.utils.schema import DatasetRow, LabeledReading
+
+logger = get_logger(__name__)
+
+
+class GridFrequency:
+    def __init__(self, settings: DatasetSettings | None = None) -> None:
+        self.settings = settings or get_settings().datasets
+
+    def files(self) -> list[tuple[str, Path]]:
+        """(station, file) for every recording, the skipped keys left out."""
+        config = self.settings.grid_frequency
+        folder = dataset_path(self.settings, config.folder)
+        found = []
+        for pattern in config.patterns:
+            for path in sorted(folder.glob(pattern)):
+                station = path.name.split("__")[1]
+                if not any(key in station.lower() for key in config.skipped_keys):
+                    found.append((station, path))
+        return found
+
+    def rows(self) -> Iterator[DatasetRow]:
+        config = self.settings.grid_frequency
+        for station, path in self.files():
+            members = zip_names(path)[:1] if path.suffix == ".zip" else []
+            skipped = 0
+            with open_text(path, *members) as file:
+                reader = csv.reader(file, delimiter=";")
+                next(reader, None)  # header; column 0 is the time whatever its name
+                for cells in reader:
+                    if len(cells) < 3 or cells[2] in config.bad_qi:
+                        skipped += 1
+                        continue
+                    value = parse_float(cells[1])
+                    try:
+                        timestamp = to_utc(cells[0])
+                    except ValueError:
+                        timestamp = None
+                    if value is None or timestamp is None:
+                        skipped += 1
+                        continue
+                    yield DatasetRow(
+                        timestamp, station, config.kind, config.unit, value
+                    )
+            if skipped:
+                logger.warning(
+                    "Skipped grid frequency rows", path=str(path), skipped=skipped
+                )
+
+    def load(self) -> Iterator[LabeledReading]:
+        """One frequency series per station; the files are in time order."""
+        return to_readings("grid_frequency", self.rows())
