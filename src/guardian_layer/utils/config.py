@@ -215,6 +215,22 @@ class ArrayOfThingsSettings(BaseModel):
     }
 
 
+class TrafficSpeedsSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folder: str = "traffic_speeds"
+    chicago_file: str = "chicago_bus_regions.csv"
+    nyc_file: str = "nyc_links.csv"
+    unit: str = "unknown"  # neither dataset page states the speed unit
+    skipped: dict[str, str] = {
+        "bus_count": "metadata of the Chicago estimate",
+        "num_reads": "metadata of the Chicago estimate",
+        "travel_time": "derived from speed; 0 marks a NYC row with no measurement",
+        "status": "not a measurement",
+        "id": "row id",
+    }
+
+
 class DatasetSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -224,6 +240,7 @@ class DatasetSettings(BaseModel):
     intel_lab: IntelLabSettings = IntelLabSettings()
     nab: NabSettings = NabSettings()
     array_of_things: ArrayOfThingsSettings = ArrayOfThingsSettings()
+    traffic_speeds: TrafficSpeedsSettings = TrafficSpeedsSettings()
 
 
 class Settings(BaseSettings):

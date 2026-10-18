@@ -131,3 +131,14 @@ datasets:
       id: a chip id, not a measurement
     skipped:
       value_raw: uncalibrated; value_hrf is the calibrated value
+  traffic_speeds:
+    folder: traffic_speeds
+    chicago_file: chicago_bus_regions.csv
+    nyc_file: nyc_links.csv
+    unit: unknown  # neither dataset page states the speed unit
+    skipped:
+      bus_count: metadata of the Chicago estimate
+      num_reads: metadata of the Chicago estimate
+      travel_time: derived from speed; 0 marks a NYC row with no measurement
+      status: not a measurement
+      id: row id
