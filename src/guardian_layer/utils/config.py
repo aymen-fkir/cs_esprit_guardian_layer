@@ -604,6 +604,43 @@ class JenaSettings(BaseModel):
     }
 
 
+class SensorCommunitySettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folder: str = "sensor_community"
+    pattern: str = "*.csv"  # <date>_<model>_sensor_<id>.csv, one day each
+    # column -> quantity; type = <model>_<quantity>. P0/P1/P2/P4 follow the network's
+    # convention (PM1, PM10, PM2.5, PM4); no data dictionary states it or the units
+    columns: dict[str, str] = {
+        "pressure": "pressure",
+        "temperature": "temperature",
+        "humidity": "humidity",
+        "P0": "pm1",
+        "P1": "pm10",
+        "P2": "pm25",
+        "P4": "pm4",
+        "N05": "number_pm05",
+        "N1": "number_pm1",
+        "N25": "number_pm25",
+        "N4": "number_pm4",
+        "N10": "number_pm10",
+        "noise_LAeq": "noise_laeq",
+        "noise_LA_min": "noise_min",
+        "noise_LA_max": "noise_max",
+        "counts_per_minute": "counts_per_minute",
+        "co2_ppm": "co2",
+    }
+    unit: str = "unknown"
+    skipped: dict[str, str] = {
+        "altitude, pressure_sealevel": "empty or derived from pressure",
+        "durP1, ratioP1, durP2, ratioP2": "raw pulse timing of the PM sensor",
+        "TS": "typical particle size, derived",
+        "noise_LA01, noise_LA95": "percentiles of the noise level, derived",
+        "hv_pulses, tube, counts, sample_time_ms": "radiation counter housekeeping",
+        "location": "location id; lat/lon are kept",
+    }
+
+
 class DatasetSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -627,6 +664,7 @@ class DatasetSettings(BaseModel):
     uci_household: UciHouseholdSettings = UciHouseholdSettings()
     beijing: BeijingSettings = BeijingSettings()
     jena: JenaSettings = JenaSettings()
+    sensor_community: SensorCommunitySettings = SensorCommunitySettings()
 
 
 class Settings(BaseSettings):
