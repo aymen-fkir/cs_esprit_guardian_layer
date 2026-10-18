@@ -343,6 +343,63 @@ class NoaaTidesSettings(BaseModel):
     }
 
 
+class BellingeSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folder: str = "bellinge"
+    # cleaned SCADA series: <location>_<measurement>_<system>p<period>_proc_v6.csv
+    cleaned_zip: str = "2_cleaned_data.zip"
+    file_pattern: str = (
+        r"(?P<location>[A-Z0-9]+)_(?:(?P<measurement>[A-Za-z0-9]+)_)?"
+        r"(?P<system>iFix|System2000|Danova)p(?P<period>\d+)_proc_v6\.csv"
+    )
+    measurements: tuple[str, ...] = (
+        "Level1",
+        "Level2",
+        "LevelBasin",
+        "LevelInlet",
+        "LevelPS",
+    )
+    danova_measurement: str = "Level"  # Danova files name no measurement
+    level_kind: str = "water_depth"
+    level_unit: str = "m"  # 2_Sensordata_v2.pdf; both systems give 0-2 m after cleaning
+    skip_flags: tuple[str, ...] = ("ffill", "stamp", "man_remove")
+    # flag -> label, checked in this order after the skip flags
+    flag_labels: dict[str, Anomalies] = {
+        "outbound": Anomalies.OUT_OF_RANGE,
+        "frozen": Anomalies.SENSOR_MALFUNCTION,
+        "frozen_high": Anomalies.SENSOR_MALFUNCTION,
+        "outlier": Anomalies.SENSOR_MALFUNCTION,
+    }
+    # rain gauges: zip member -> (station, time format)
+    gauges_zip: str = "3a_Raingauges.zip"
+    gauges: dict[str, tuple[str, str]] = {
+        "#3a_Raingauges/5425_ts.txt": ("5425", "%Y-%m-%d %H:%M:%S"),
+        "#3a_Raingauges/5427_ts.txt": ("5427", "%Y-%m-%d %H:%M:%S"),
+        "#3a_Raingauges/Aabakken_bellinge_vandvaerk_v2_ts.txt": (
+            "aabakken",
+            "%d-%m-%Y %H:%M:%S",
+        ),
+    }
+    gauge_kind: str = "rain_intensity"
+    gauge_unit: str = "µm/s"  # the _ts.txt header: mu-m/sec
+    # a gauge's periods with no or unaccepted data (UTC): readings inside are skipped
+    period_files: tuple[str, ...] = (
+        "_missing_data.txt",
+        "_planned_closing_and_not_accepted_data.txt",
+    )
+    period_time_format: str = "%Y%m%d %H:%M"
+    skipped: dict[str, str] = {
+        "position": "throttle position: a gate actuator, not a sensor",
+        "G71F68Yp1": "pump (power and flow), not a level sensor",
+        "value_no_errors": "derived from raw_value and the flags",
+        "depth_s": "derived from raw_value",
+        "level": "depth plus the 0-point",
+        ".kmd": "the same rain series in an undocumented format",
+        "location": "coordinates are UTM: converting needs a new dependency",
+    }
+
+
 class DatasetSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -357,6 +414,7 @@ class DatasetSettings(BaseModel):
     uk_flood: UkFloodSettings = UkFloodSettings()
     usgs: UsgsSettings = UsgsSettings()
     noaa_tides: NoaaTidesSettings = NoaaTidesSettings()
+    bellinge: BellingeSettings = BellingeSettings()
 
 
 class Settings(BaseSettings):
