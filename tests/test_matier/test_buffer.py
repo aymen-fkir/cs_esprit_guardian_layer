@@ -1,510 +1,225 @@
-from __future__ import annotations
-
 import threading
 import time
+from _thread import LockType
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from typing import cast
 from unittest.mock import patch
 
 import pytest
 
-from guardian_layer.utils.schema import Buffer, Metadata, Sensor
+from guardian_layer.utils.schema import Buffer, FlushedBatch
 
 
 @pytest.fixture
-def make_sensor():
-    def _make_sensor(value: int = 0) -> Sensor:
+def sensor_factory():
+    """Create an independent Sensor factory for this test module."""
+    from datetime import UTC, datetime
+
+    from guardian_layer.utils.schema import Metadata, Sensor
+
+    def make(value=1, sensor_id="sensor-1", cluster_id="temperature"):
         return Sensor(
-            sensor_id="sensor-1",
-            cluster_id="temperature",
+            sensor_id=sensor_id,
+            cluster_id=cluster_id,
             value=float(value),
             unit="C",
             timestamp=datetime.now(UTC),
-            metadata=Metadata(
-                lat=36.8,
-                lon=10.18,
-                packet_order=value,
-                type="temperature",
-                lower_range=-20,
-                upper_range=10000,
-            ),
+            metadata=Metadata(packet_order=value, type=cluster_id),
         )
 
-    return _make_sensor
+    return make
 
 
-@pytest.fixture
-def make_buffer(make_sensor):
-    def _make_buffer(
-        values=None,
-        window_size=5,
-        flush_size=2,
-    ) -> Buffer:
-        values = [] if values is None else values
-
-        return Buffer(
-            id="buffer-1",
-            sensor_id="sensor-1",
-            readings=[make_sensor(v) for v in values],
-            last_update=datetime.now(UTC),
-            window_size=window_size,
-            flush_size=flush_size,
-        )
-
-    return _make_buffer
-
-
-def values_of(readings):
-    return [int(sensor.value) for sensor in readings]
-
-
-# --------------------------------------------------
-# 1. Initialization
-# --------------------------------------------------
-
-
-def test_buffer_initialization(make_buffer):
-    buffer = make_buffer([1, 2, 3])
-
-    assert buffer.id == "buffer-1"
-    assert buffer.sensor_id == "sensor-1"
-    assert buffer.length == 3
-    assert buffer.window_size == 5
-    assert buffer.flush_size == 2
-    assert values_of(buffer.readings) == [1, 2, 3]
-
-
-def test_buffer_default_configuration(make_sensor):
-    buffer = Buffer(
+def make_buffer(sensor_factory, numbers=(), high_watermark=5, flush_size=2):
+    return Buffer(
         id="buffer-1",
         sensor_id="sensor-1",
-        readings=[make_sensor(1)],
+        readings=[sensor_factory(i) for i in numbers],
         last_update=datetime.now(UTC),
+        high_watermark=high_watermark,
+        flush_size=flush_size,
     )
 
-    assert buffer.window_size == 200
+
+def values(readings):
+    return [int(r.value) for r in readings]
+
+
+def test_defaults(sensor_factory):
+    buffer = make_buffer(sensor_factory)
+    assert (buffer.high_watermark, buffer.flush_size) == (5, 2)
+    assert not buffer.is_full
+    assert buffer.readings == []
+
+
+def test_default_window_and_flush_size(sensor_factory):
+    buffer = Buffer("b", "sensor-1", [], datetime.now(UTC))
+    assert buffer.high_watermark == 200
     assert buffer.flush_size == 100
-    assert buffer.length == 1
 
 
-# --------------------------------------------------
-# 2. Adding readings
-# --------------------------------------------------
+def test_add_without_flush(sensor_factory):
+    buffer = make_buffer(sensor_factory, [1, 2])
+    assert buffer.add_reading(sensor_factory(3)) is None
+    assert values(buffer.readings) == [1, 2, 3]
 
 
-def test_add_reading_without_flush(make_buffer, make_sensor):
-    buffer = make_buffer([1, 2])
-
-    result = buffer.add_reading(make_sensor(3))
-
-    assert result is None
-    assert values_of(buffer.readings) == [1, 2, 3]
-    assert buffer.length == 3
-
-
-def test_no_flush_before_window_full(make_buffer, make_sensor):
-    buffer = make_buffer([1, 2, 3])
-
-    result = buffer.add_reading(make_sensor(4))
-
-    assert result is None
-    assert buffer.length == 4
-    assert values_of(buffer.readings) == [1, 2, 3, 4]
+def test_flush_trigger_oldest_order_and_new_reading(sensor_factory):
+    buffer = make_buffer(sensor_factory, [1, 2, 3, 4, 5])
+    batch = buffer.add_reading(sensor_factory(6))
+    assert isinstance(batch, FlushedBatch)
+    assert values(batch.readings) == [1, 2]
+    assert isinstance(batch.readings, tuple)
+    assert values(buffer.readings) == [3, 4, 5, 6]
+    assert batch.sensor_id == buffer.sensor_id
+    assert batch.id != buffer.id
 
 
-# --------------------------------------------------
-# 3. Sliding window flushing
-# --------------------------------------------------
-
-
-def test_flush_when_window_size_reached(make_buffer, make_sensor):
-    buffer = make_buffer([1, 2, 3, 4, 5])
-
-    flushed = buffer.add_reading(make_sensor(6))
-
-    assert flushed is not None
-    assert isinstance(flushed, Buffer)
-    assert flushed.length == 2
-    assert values_of(flushed.readings) == [1, 2]
-
-
-def test_new_reading_appended_after_flush(make_buffer, make_sensor):
-    buffer = make_buffer([1, 2, 3, 4, 5])
-
-    flushed = buffer.add_reading(make_sensor(6))
-
-    assert flushed is not None
-    assert values_of(buffer.readings) == [3, 4, 5, 6]
-    assert buffer.length == 4
-
-
-def test_flush_returns_oldest_readings_in_order(make_buffer, make_sensor):
-    buffer = make_buffer(
-        [10, 20, 30, 40, 50],
-        flush_size=3,
+def test_flush_at_default_threshold(sensor_factory):
+    buffer = Buffer(
+        "b", "sensor-1", [sensor_factory(i) for i in range(200)], datetime.now(UTC)
     )
-
-    flushed = buffer.add_reading(make_sensor(60))
-
-    assert flushed is not None
-    assert values_of(flushed.readings) == [10, 20, 30]
-
-
-def test_flushed_readings_removed_from_source(make_buffer, make_sensor):
-    buffer = make_buffer([1, 2, 3, 4, 5])
-
-    flushed = buffer.add_reading(make_sensor(6))
-
-    assert flushed is not None
-
-    flushed_values = values_of(flushed.readings)
-    remaining_values = values_of(buffer.readings)
-
-    assert flushed_values == [1, 2]
-    assert remaining_values == [3, 4, 5, 6]
-    assert set(flushed_values).isdisjoint(remaining_values)
+    batch = buffer.add_reading(sensor_factory(200))
+    assert batch is not None
+    assert values(batch.readings) == list(range(100))
+    assert values(buffer.readings) == list(range(100, 201))
 
 
-def test_multiple_flushes_preserve_all_readings(make_buffer, make_sensor):
-    buffer = make_buffer(
-        window_size=5,
-        flush_size=2,
-    )
-
-    all_flushed = []
-
-    for i in range(15):
-        flushed = buffer.add_reading(make_sensor(i))
-
-        if flushed is not None:
-            all_flushed.extend(flushed.readings)
-
-    all_readings = all_flushed + buffer.readings
-
-    assert values_of(all_readings) == list(range(15))
-    assert len(all_readings) == 15
-    assert buffer.length <= buffer.window_size
+def test_multiple_flushes_preserve_data(sensor_factory):
+    buffer = make_buffer(sensor_factory)
+    emitted = []
+    for i in range(31):
+        batch = buffer.add_reading(sensor_factory(i))
+        if batch:
+            emitted.extend(batch.readings)
+        assert len(buffer.readings) <= buffer.high_watermark
+    assert values([*emitted, *buffer.readings]) == list(range(31))
 
 
-def test_flushed_buffer_has_correct_metadata(make_buffer, make_sensor):
-    buffer = make_buffer([1, 2, 3, 4, 5])
-
-    flushed = buffer.add_reading(make_sensor(6))
-
-    assert flushed is not None
-    assert flushed.id != buffer.id
-    assert flushed.sensor_id == buffer.sensor_id
-    assert flushed.window_size == buffer.window_size
-    assert flushed.flush_size == buffer.flush_size
-    assert flushed.last_update == flushed.last_flush
-
-
-# --------------------------------------------------
-# 4. Timestamps
-# --------------------------------------------------
-
-
-def test_last_update_changes_on_add(make_buffer, make_sensor):
-    buffer = make_buffer([1])
-
+def test_timestamps_on_add_and_flush(sensor_factory):
+    buffer = make_buffer(sensor_factory, [1, 2, 3, 4, 5])
+    old = datetime(2020, 1, 1, tzinfo=UTC)
+    buffer.last_flush = old
+    buffer.last_update = old
     before = datetime.now(UTC)
-
-    buffer.add_reading(make_sensor(2))
-
+    batch = buffer.add_reading(sensor_factory(6))
     after = datetime.now(UTC)
-
-    assert before <= buffer.last_update <= after
-
-
-def test_last_flush_updates_when_flushing(make_buffer, make_sensor):
-    buffer = make_buffer([1, 2, 3, 4, 5])
-
-    before = datetime.now(UTC)
-
-    flushed = buffer.add_reading(make_sensor(6))
-
-    after = datetime.now(UTC)
-
-    assert flushed is not None
+    assert batch is not None
     assert before <= buffer.last_flush <= after
-    assert flushed.last_flush == buffer.last_flush
-
-
-def test_last_flush_unchanged_without_flush(make_buffer, make_sensor):
-    buffer = make_buffer([1])
-
-    old_last_flush = buffer.last_flush
-
-    result = buffer.add_reading(make_sensor(2))
-
-    assert result is None
-    assert buffer.last_flush == old_last_flush
-
-
-def test_last_update_changes_after_flush(make_buffer, make_sensor):
-    buffer = make_buffer([1, 2, 3, 4, 5])
-
-    before = datetime.now(UTC)
-
-    buffer.add_reading(make_sensor(6))
-
-    after = datetime.now(UTC)
-
     assert before <= buffer.last_update <= after
+    assert batch.flushed_at == buffer.last_flush
+    assert buffer.last_flush.utcoffset() == timedelta(0)
 
 
-# --------------------------------------------------
-# 5. Restore
-# --------------------------------------------------
+def test_last_flush_unchanged_without_flush(sensor_factory):
+    buffer = make_buffer(sensor_factory, [1])
+    old = datetime(2020, 1, 1, tzinfo=UTC)
+    buffer.last_flush = old
+    before = datetime.now(UTC)
+    assert buffer.add_reading(sensor_factory(2)) is None
+    assert buffer.last_flush == old
+    assert before <= buffer.last_update <= datetime.now(UTC)
 
 
-def test_restore_readings_at_front(make_buffer, make_sensor):
-    buffer = make_buffer([3, 4, 5])
-
-    buffer.restore(
-        [
-            make_sensor(1),
-            make_sensor(2),
-        ]
-    )
-
-    assert values_of(buffer.readings) == [1, 2, 3, 4, 5]
+def test_restore_preserves_order(sensor_factory):
+    buffer = make_buffer(sensor_factory, [3, 4])
+    buffer.restore(tuple(sensor_factory(i) for i in (1, 2)))
+    assert values(buffer.readings) == [1, 2, 3, 4]
 
 
-def test_restore_preserves_reading_order(make_buffer, make_sensor):
-    buffer = make_buffer([4, 5])
-
-    buffer.restore(
-        [
-            make_sensor(1),
-            make_sensor(2),
-            make_sensor(3),
-        ]
-    )
-
-    assert values_of(buffer.readings) == [1, 2, 3, 4, 5]
-
-
-def test_failed_flush_preserves_all_readings(make_buffer, make_sensor):
-    buffer = make_buffer([1, 2, 3, 4, 5])
-
-    # The original buffer already exists.
-    # Fail only construction of the flushed Buffer.
+def test_batch_build_failure_restores_all(sensor_factory):
+    buffer = make_buffer(sensor_factory, [1, 2, 3, 4, 5])
     with patch(
-        "guardian_layer.utils.schema.Buffer",
-        side_effect=RuntimeError("Flush construction failed"),
+        "guardian_layer.utils.schema.FlushedBatch",
+        side_effect=RuntimeError("batch failure"),
     ):
-        with pytest.raises(
-            RuntimeError,
-            match="Flush construction failed",
-        ):
-            buffer.add_reading(make_sensor(6))
-
-    # Both the original and new readings must survive.
-    assert values_of(buffer.readings) == [1, 2, 3, 4, 5, 6]
-    assert buffer.length == 6
-
-
-# --------------------------------------------------
-# 6. Lock behavior
-# --------------------------------------------------
-
-
-def test_lock_released_after_add(make_buffer, make_sensor):
-    buffer = make_buffer([1])
-
-    buffer.add_reading(make_sensor(2))
-
+        with pytest.raises(RuntimeError, match="batch failure"):
+            buffer.add_reading(sensor_factory(6))
+    assert values(buffer.readings) == [1, 2, 3, 4, 5, 6]
     assert not buffer._lock.locked()
 
 
-def test_lock_released_after_flush(make_buffer, make_sensor):
-    buffer = make_buffer([1, 2, 3, 4, 5])
+def test_batch_constructed_outside_lock(sensor_factory):
+    buffer = make_buffer(sensor_factory, [1, 2, 3, 4, 5])
+    original = FlushedBatch
+    states = []
 
-    buffer.add_reading(make_sensor(6))
+    def build(*args, **kwargs):
+        acquired = buffer._lock.acquire(blocking=False)
+        states.append(acquired)
+        if acquired:
+            buffer._lock.release()
+        return original(*args, **kwargs)
 
-    assert not buffer._lock.locked()
-
-
-def test_lock_released_after_failed_flush(make_buffer, make_sensor):
-    buffer = make_buffer([1, 2, 3, 4, 5])
-
-    with patch(
-        "guardian_layer.utils.schema.Buffer",
-        side_effect=RuntimeError("Failure"),
-    ):
-        with pytest.raises(RuntimeError):
-            buffer.add_reading(make_sensor(6))
-
-    assert not buffer._lock.locked()
+    with patch("guardian_layer.utils.schema.FlushedBatch", side_effect=build):
+        batch = buffer.add_reading(sensor_factory(6))
+    assert batch is not None
+    assert states == [True]
 
 
-def test_lock_not_held_while_building_flushed_buffer(make_buffer, make_sensor):
-    buffer = make_buffer([1, 2, 3, 4, 5])
-
-    original_buffer_class = Buffer
-    checked = []
-
-    def construct_flushed_buffer(*args, **kwargs):
-        # Construction must happen outside source lock.
-        checked.append(not buffer._lock.locked())
-        return original_buffer_class(*args, **kwargs)
-
-    with patch(
-        "guardian_layer.utils.schema.Buffer",
-        side_effect=construct_flushed_buffer,
-    ):
-        flushed = buffer.add_reading(make_sensor(6))
-
-    assert flushed is not None
-    assert checked == [True]
-
-
-# --------------------------------------------------
-# 7. Concurrency stress test
-# --------------------------------------------------
-
-
-def test_concurrent_writers_no_loss_or_duplicates(make_buffer, make_sensor):
-    buffer = make_buffer(
-        window_size=20,
-        flush_size=10,
-    )
-
-    thread_count = 8
-    readings_per_thread = 100
-    total = thread_count * readings_per_thread
-
-    flushed_batches = []
-    result_lock = threading.Lock()
-    start_barrier = threading.Barrier(thread_count)
-
-    def writer(thread_id):
-        local_flushed = []
-        start_barrier.wait()
-
-        for i in range(readings_per_thread):
-            value = thread_id * readings_per_thread + i
-            sensor = make_sensor(value)
-
-            flushed = buffer.add_reading(sensor)
-
-            if flushed is not None:
-                local_flushed.append(flushed)
-
-        with result_lock:
-            flushed_batches.extend(local_flushed)
-
-    with ThreadPoolExecutor(max_workers=thread_count) as executor:
-        futures = [
-            executor.submit(writer, thread_id) for thread_id in range(thread_count)
-        ]
-
-        for future in futures:
-            future.result(timeout=30)
-
-    all_readings = []
-
-    for flushed in flushed_batches:
-        all_readings.extend(flushed.readings)
-
-    all_readings.extend(buffer.readings)
-
-    values = values_of(all_readings)
-
-    assert len(values) == total
-    assert len(set(values)) == total
-    assert set(values) == set(range(total))
-    assert buffer.length <= buffer.window_size
-
-
-def test_concurrent_writers_respect_window_size(make_buffer, make_sensor):
-    buffer = make_buffer(
-        window_size=20,
-        flush_size=10,
-    )
-
-    thread_count = 8
-    readings_per_thread = 100
-
-    observed_lengths = []
+def test_stress_multiple_writers_no_loss_or_duplicate(sensor_factory):
+    buffer = make_buffer(sensor_factory, high_watermark=20, flush_size=10)
+    workers, per_worker = 8, 200
+    barrier = threading.Barrier(workers)
+    batches = []
+    lengths = []
     result_lock = threading.Lock()
 
-    def writer(thread_id):
-        local_lengths = []
-
-        for i in range(readings_per_thread):
-            value = thread_id * readings_per_thread + i
-
-            buffer.add_reading(make_sensor(value))
-
+    def write(tid):
+        local_batches, local_lengths = [], []
+        barrier.wait(timeout=10)
+        for index in range(per_worker):
+            value = tid * per_worker + index
+            batch = buffer.add_reading(sensor_factory(value))
+            if batch is not None:
+                local_batches.append(batch)
             with buffer._lock:
                 local_lengths.append(len(buffer.readings))
-
         with result_lock:
-            observed_lengths.extend(local_lengths)
+            batches.extend(local_batches)
+            lengths.extend(local_lengths)
 
-    with ThreadPoolExecutor(max_workers=thread_count) as executor:
-        futures = [
-            executor.submit(writer, thread_id) for thread_id in range(thread_count)
-        ]
-
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(write, i) for i in range(workers)]
         for future in futures:
             future.result(timeout=30)
 
-    assert observed_lengths
-    assert max(observed_lengths) <= buffer.window_size
+    received = [r for batch in batches for r in batch.readings] + list(buffer.readings)
+    actual = values(received)
+    expected = list(range(workers * per_worker))
+    assert sorted(actual) == expected
+    assert len(set(actual)) == len(expected)
+    assert max(lengths) <= buffer.high_watermark
 
 
-# --------------------------------------------------
-# 8. Lock hold-time measurements
-# --------------------------------------------------
-
-
-def test_lock_hold_time_measurement(make_buffer, make_sensor, capsys):
-    buffer = make_buffer(
-        window_size=20,
-        flush_size=10,
-    )
+def test_lock_hold_time_measured(sensor_factory, capsys):
+    buffer = make_buffer(sensor_factory, high_watermark=20, flush_size=10)
 
     class MeasuredLock:
         def __init__(self):
             self.lock = threading.Lock()
-            self.hold_times_ns = []
-            self.started = None
+            self.durations_ns = []
 
         def __enter__(self):
             self.lock.acquire()
-            self.started = time.perf_counter_ns()
+            self.start = time.perf_counter_ns()
             return self
 
-        def __exit__(self, exc_type, exc_value, traceback):
-            started = self.started
-            assert started is not None
-            duration = time.perf_counter_ns() - started
-            self.hold_times_ns.append(duration)
+        def __exit__(self, *_):
+            self.durations_ns.append(time.perf_counter_ns() - self.start)
             self.lock.release()
 
         def locked(self):
             return self.lock.locked()
 
-    measured_lock = MeasuredLock()
-    buffer._lock = measured_lock
-
-    for i in range(1000):
-        buffer.add_reading(make_sensor(i))
-
-    durations = measured_lock.hold_times_ns
-
-    assert len(durations) == 1000
-    assert all(duration >= 0 for duration in durations)
-    assert not measured_lock.locked()
-
-    average_us = sum(durations) / len(durations) / 1000
-    maximum_us = max(durations) / 1000
-
-    print(f"Average lock hold time: {average_us:.3f} us")
-    print(f"Maximum lock hold time: {maximum_us:.3f} us")
-
-    assert average_us >= 0
-    assert maximum_us >= average_us
+    instrumented = MeasuredLock()
+    buffer._lock = cast(LockType, instrumented)
+    for index in range(1000):
+        buffer.add_reading(sensor_factory(index))
+    assert len(instrumented.durations_ns) == 1000
+    average_us = sum(instrumented.durations_ns) / len(instrumented.durations_ns) / 1000
+    maximum_us = max(instrumented.durations_ns) / 1000
+    print(f"Lock hold: avg={average_us:.3f} µs, max={maximum_us:.3f} µs")
+    assert 0 <= average_us <= maximum_us
+    assert not instrumented.locked()

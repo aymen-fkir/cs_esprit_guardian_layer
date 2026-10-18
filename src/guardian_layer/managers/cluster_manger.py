@@ -1,21 +1,19 @@
-import queue
 import threading
 from uuid import uuid4
 
 from guardian_layer.managers.buffer_manger import BufferManager
 from guardian_layer.managers.interface.manager_interface import ManagerInterface
+from guardian_layer.utils.channels import FlushSink
 from guardian_layer.utils.schema import Ack, Buffer, Cluster, Component, Sensor, Status
 
 
 class ClusterManager(ManagerInterface):
     """Manage clusters and the buffers belonging to each sensor."""
 
-    def __init__(self, flush_queue: queue.Queue[Buffer] | None = None) -> None:
+    def __init__(self, sink: FlushSink) -> None:
         self.clusters: dict[str, Cluster] = {}
-        self.flush_queue: queue.Queue[Buffer] = (
-            flush_queue if flush_queue is not None else queue.Queue()
-        )
-        self._lock = threading.Lock()
+        self._sink = sink  # handed to every BufferManager; the manager does not own it
+        self._lock = threading.Lock()  # guards check-then-insert on clusters/buffers
 
     def validate(self, value: str) -> Ack:
         """Check whether a cluster exists."""
@@ -49,7 +47,7 @@ class ClusterManager(ManagerInterface):
                 else sensor.cluster_id
             )
             cluster = Cluster(id=sensor.cluster_id, sensor_type=sensor_type)
-            cluster.buffers[sensor.sensor_id] = BufferManager(self.flush_queue)
+            cluster.buffers[sensor.sensor_id] = BufferManager(self._sink)
             self.clusters[cluster.id] = cluster
             return cluster
 
@@ -70,8 +68,10 @@ class ClusterManager(ManagerInterface):
         if buffer_manager is None:
             with self._lock:  # two first readings must not make two managers
                 buffer_manager = cluster.buffers.setdefault(
-                    sensor.sensor_id, BufferManager(self.flush_queue)
+                    sensor.sensor_id, BufferManager(self._sink)
                 )
+        if sensor.sensor_id not in buffer_manager.buffers:
+            buffer_manager.create(sensor.sensor_id)
         buffer_ack = buffer_manager.add(sensor)
         if buffer_ack.ok:
             buffer = buffer_manager.get(sensor.sensor_id)

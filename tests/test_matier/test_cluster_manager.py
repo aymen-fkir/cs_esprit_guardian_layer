@@ -1,257 +1,179 @@
-import queue
-from datetime import UTC, datetime
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 import pytest
 
 from guardian_layer.managers.buffer_manger import BufferManager
 from guardian_layer.managers.cluster_manger import ClusterManager
-from guardian_layer.utils.schema import (
-    Ack,
-    Buffer,
-    Cluster,
-    Component,
-    Metadata,
-    Sensor,
-    Status,
-)
+from guardian_layer.utils.channels import FlushChannel
+from guardian_layer.utils.schema import Ack, Buffer, Cluster, Component, Status
 
 
 @pytest.fixture
-def manager():
-    return ClusterManager()
+def sensor_factory():
+    """Create an independent Sensor factory for this test module."""
+    from datetime import UTC, datetime
+
+    from guardian_layer.utils.schema import Metadata, Sensor
+
+    def make(value=1, sensor_id="sensor-1", cluster_id="temperature"):
+        return Sensor(
+            sensor_id=sensor_id,
+            cluster_id=cluster_id,
+            value=float(value),
+            unit="C",
+            timestamp=datetime.now(UTC),
+            metadata=Metadata(packet_order=value, type=cluster_id),
+        )
+
+    return make
 
 
 @pytest.fixture
-def sensor():
-    return Sensor(
-        sensor_id="sensor-1",
-        cluster_id="temperature",
-        value=25.0,
-        unit="C",
-        timestamp=datetime.now(UTC),
-        metadata=Metadata(
-            lat=36.8,
-            lon=10.18,
-            packet_order=1,
-            type="temperature",
-            lower_range=-20,
-            upper_range=60,
-        ),
-    )
+def channel():
+    return FlushChannel(maxsize=50)
 
 
-def test_initialization(manager):
+@pytest.fixture
+def manager(channel):
+    return ClusterManager(channel)
+
+
+def test_empty_and_sink(manager, channel):
+    assert len(manager) == 0
     assert manager.clusters == {}
-    assert len(manager) == 0
-    assert isinstance(manager.flush_queue, queue.Queue)
+    assert manager._sink is channel
 
 
-def test_custom_queue():
-    flush_queue = queue.Queue()
-    manager = ClusterManager(flush_queue)
-
-    assert manager.flush_queue is flush_queue
-
-
-def test_validate_missing_cluster(manager):
+def test_validate_missing(manager):
     ack = manager.validate("unknown")
-
-    assert isinstance(ack, Ack)
     assert not ack.ok
-    assert ack.status == Status.FAILED
-    assert ack.sender == Component.CLUSTER
-    assert ack.receiver == Component.CONSUMER
-    assert ack.detail == "Cluster unknown not found"
+    assert ack.status is Status.FAILED
+    assert ack.sender is Component.CLUSTER
+    assert ack.receiver is Component.CONSUMER
 
 
-def test_validate_existing_cluster(manager, sensor):
-    manager.create(sensor)
-
-    ack = manager.validate(sensor.cluster_id)
-
-    assert ack.ok
-    assert ack.status == Status.SUCCESS
-    assert ack.detail == "Cluster temperature exists"
-
-
-def test_create_cluster(manager, sensor):
+def test_create_and_duplicate(manager, sensor_factory):
+    sensor = sensor_factory()
     cluster = manager.create(sensor)
-
     assert isinstance(cluster, Cluster)
-    assert cluster.id == sensor.cluster_id
+    assert cluster.id == "temperature"
     assert cluster.sensor_type == "temperature"
-    assert sensor.sensor_id in cluster.buffers
-    assert isinstance(cluster.buffers[sensor.sensor_id], BufferManager)
+    assert isinstance(cluster.buffers["sensor-1"], BufferManager)
+    assert manager.create(sensor) is None
     assert len(manager) == 1
+    assert manager.validate("temperature").ok
 
 
-def test_create_duplicate_cluster(manager, sensor):
-    first = manager.create(sensor)
-    second = manager.create(sensor)
-
-    assert second is None
-    assert manager.clusters[sensor.cluster_id] is first
-    assert len(manager) == 1
-
-
-def test_create_uses_shared_queue(manager, sensor):
+def test_create_without_metadata(manager, sensor_factory):
+    sensor = sensor_factory().model_copy(update={"metadata": None})
     cluster = manager.create(sensor)
-
-    buffer_manager = cluster.buffers[sensor.sensor_id]
-
-    assert buffer_manager.flush_queue is manager.flush_queue
+    assert cluster.sensor_type == sensor.cluster_id
 
 
-def test_add_missing_cluster(manager, sensor):
-    ack = manager.add(sensor)
+def test_shared_sink(manager, channel, sensor_factory):
+    cluster = manager.create(sensor_factory())
+    assert cluster.buffers["sensor-1"]._sink is channel
 
+
+def test_add_to_missing_cluster(manager, sensor_factory):
+    ack = manager.add(sensor_factory())
     assert not ack.ok
-    assert ack.status == Status.FAILED
-    assert ack.sender == Component.CLUSTER
-    assert ack.receiver == Component.CONSUMER
-    assert len(manager) == 0
+    assert ack.sender is Component.CLUSTER
+    assert ack.receiver is Component.CONSUMER
 
 
-def test_add_sensor_to_cluster(manager, sensor):
+def test_add_first_reading(manager, sensor_factory):
+    sensor = sensor_factory(1)
     manager.create(sensor)
-
     ack = manager.add(sensor)
-
     assert ack.ok
-    assert ack.status == Status.SUCCESS
-    assert ack.sender == Component.CLUSTER
-    assert ack.receiver == Component.CONSUMER
-
-    cluster = manager.clusters[sensor.cluster_id]
-    buffer_manager = cluster.buffers[sensor.sensor_id]
-
-    buffer = buffer_manager.get(sensor.sensor_id)
-
+    assert ack.sender is Component.CLUSTER
+    assert ack.receiver is Component.CONSUMER
+    cluster = manager.get("temperature")
+    buffer = cluster.buffers["sensor-1"].get("sensor-1")
     assert isinstance(buffer, Buffer)
     assert buffer.readings == [sensor]
     assert cluster.last_update == buffer.last_update
 
 
-def test_add_creates_new_sensor_manager(manager, sensor):
-    manager.create(sensor)
-
-    second_sensor = sensor.model_copy(update={"sensor_id": "sensor-2"})
-
-    ack = manager.add(second_sensor)
-
-    cluster = manager.clusters[sensor.cluster_id]
-
-    assert ack.ok
+def test_add_second_sensor_creates_buffer_manager(manager, channel, sensor_factory):
+    manager.create(sensor_factory())
+    sensor2 = sensor_factory(2, sensor_id="sensor-2")
+    assert manager.add(sensor2).ok
+    cluster = manager.get("temperature")
     assert len(cluster.buffers) == 2
-    assert "sensor-1" in cluster.buffers
-    assert "sensor-2" in cluster.buffers
-    assert cluster.buffers["sensor-2"].flush_queue is manager.flush_queue
+    assert cluster.buffers["sensor-2"]._sink is channel
+    assert cluster.buffers["sensor-2"].get("sensor-2").readings == [sensor2]
 
 
-def test_add_existing_sensor(manager, sensor):
+def test_add_multiple_existing_readings(manager, sensor_factory):
+    manager.create(sensor_factory())
+    for i in (1, 2, 3):
+        assert manager.add(sensor_factory(i)).ok
+    cluster = manager.get("temperature")
+    buffer = cluster.buffers["sensor-1"].get("sensor-1")
+    assert [s.value for s in buffer.readings] == [1.0, 2.0, 3.0]
+
+
+def test_buffer_failure_status_is_propagated(manager, sensor_factory):
+    sensor = sensor_factory()
     manager.create(sensor)
-    manager.add(sensor)
+    with patch.object(BufferManager, "add", autospec=True) as mocked:
+        from guardian_layer.utils.schema import Ack
 
-    cluster = manager.clusters[sensor.cluster_id]
-    buffer_manager = cluster.buffers[sensor.sensor_id]
-
-    with patch.object(
-        buffer_manager,
-        "add",
-        return_value=Ack(
-            id="ack-1",
-            detail="Sensor added",
-            status=Status.SUCCESS,
-            sender=Component.BUFFER,
-            receiver=Component.CLUSTER,
-        ),
-    ) as mock_add:
+        mocked.return_value = Ack(
+            "x", "failure", Status.FAILED, Component.BUFFER, Component.CLUSTER
+        )
         ack = manager.add(sensor)
-
-    assert ack.ok
-    assert ack.detail == "Sensor added"
-    mock_add.assert_called_once_with(sensor)
-    assert len(cluster.buffers) == 1
-
-
-def test_add_propagates_buffer_failure(manager, sensor):
-    manager.create(sensor)
-
-    cluster = manager.clusters[sensor.cluster_id]
-    buffer_manager = cluster.buffers[sensor.sensor_id]
-
-    failed_ack = Ack(
-        id="failed-1",
-        detail="Buffer failure",
-        status=Status.FAILED,
-        sender=Component.BUFFER,
-        receiver=Component.CLUSTER,
-    )
-
-    with patch.object(
-        buffer_manager,
-        "add",
-        return_value=failed_ack,
-    ):
-        ack = manager.add(sensor)
-
     assert not ack.ok
-    assert ack.status == Status.FAILED
-    assert ack.detail == "Buffer failure"
-    assert ack.sender == Component.CLUSTER
-    assert ack.receiver == Component.CONSUMER
+    assert ack.detail == "failure"
+    assert ack.sender is Component.CLUSTER
+    assert ack.receiver is Component.CONSUMER
 
 
-def test_get_existing_cluster(manager, sensor):
-    created = manager.create(sensor)
-
-    result = manager.get(sensor.cluster_id)
-
-    assert result is created
-    assert isinstance(result, Cluster)
-
-
-def test_get_missing_cluster(manager):
-    result = manager.get("unknown")
-
-    assert isinstance(result, Ack)
-    assert result.status == Status.FAILED
-
-
-def test_delete_existing_cluster(manager, sensor):
-    manager.create(sensor)
-
-    ack = manager.delete(sensor.cluster_id)
-
-    assert ack.ok
-    assert ack.status == Status.SUCCESS
-    assert sensor.cluster_id not in manager.clusters
-    assert len(manager) == 0
-
-
-def test_delete_missing_cluster(manager):
-    ack = manager.delete("unknown")
-
-    assert not ack.ok
-    assert ack.status == Status.FAILED
-
-
-def test_len(manager, sensor):
-    assert len(manager) == 0
-
-    manager.create(sensor)
-    assert len(manager) == 1
-
-    second_sensor = sensor.model_copy(
-        update={
-            "sensor_id": "sensor-2",
-            "cluster_id": "humidity",
-        }
-    )
-
-    manager.create(second_sensor)
+def test_get_delete_len(manager, sensor_factory):
+    assert isinstance(manager.get("missing"), Ack)
+    assert not manager.delete("missing").ok
+    manager.create(sensor_factory())
+    manager.create(sensor_factory(cluster_id="humidity", sensor_id="sensor-2"))
     assert len(manager) == 2
-
-    manager.delete("temperature")
+    assert manager.delete("temperature").ok
     assert len(manager) == 1
+    assert isinstance(manager.get("humidity"), Cluster)
+
+
+def test_concurrent_create_single_cluster(manager, sensor_factory):
+    sensor = sensor_factory()
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        results = list(pool.map(manager.create, [sensor] * 48))
+    assert sum(result is not None for result in results) == 1
+    assert len(manager) == 1
+
+
+def test_concurrent_add_existing_sensor_no_loss(manager, sensor_factory):
+    manager.create(sensor_factory())
+
+    def add(value):
+        ack = manager.add(sensor_factory(value))
+        assert ack.ok
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        list(pool.map(add, range(100)))
+    cluster = manager.get("temperature")
+    buffer = cluster.buffers["sensor-1"].get("sensor-1")
+    assert sorted(s.value for s in buffer.readings) == list(map(float, range(100)))
+
+
+def test_concurrent_add_new_sensor_no_loss(manager, sensor_factory):
+    manager.create(sensor_factory())
+
+    def add(value):
+        ack = manager.add(sensor_factory(value, sensor_id="new-sensor"))
+        assert ack.ok
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        list(pool.map(add, range(100)))
+    cluster = manager.get("temperature")
+    buffer = cluster.buffers["new-sensor"].get("new-sensor")
+    assert sorted(s.value for s in buffer.readings) == list(map(float, range(100)))

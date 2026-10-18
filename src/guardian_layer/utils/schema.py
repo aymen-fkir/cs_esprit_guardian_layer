@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -11,6 +12,8 @@ from pydantic import BaseModel
 
 if TYPE_CHECKING:
     from guardian_layer.managers.buffer_manger import BufferManager
+
+FLUSH_QUEUE_MAXSIZE = 1000
 
 
 class Status(StrEnum):
@@ -75,6 +78,14 @@ class Ack:  # renamed from Message to avoid clashing with the telemetry dict typ
         return self.status is Status.SUCCESS
 
 
+@dataclass(frozen=True, slots=True)
+class FlushedBatch:  # plain data, no lock, safe to queue
+    id: str
+    sensor_id: str
+    readings: tuple[Sensor, ...]
+    flushed_at: datetime
+
+
 @dataclass(slots=True)
 class Buffer:  # what workers receive
     id: str
@@ -82,51 +93,50 @@ class Buffer:  # what workers receive
     readings: list[Sensor]
     last_update: datetime
     last_flush: datetime = field(default_factory=lambda: datetime.now(UTC))
-    window_size: int = field(
-        default=200
-    )  # how many readings to keep in memory (200 elements)
+    high_watermark: int = 200
     flush_size: int = field(default=100)  # how many oldest readings a flush takes
     _lock: threading.Lock = field(
         default_factory=threading.Lock, init=False, repr=False, compare=False
     )  # guards readings, last_flush and last_update
 
-    @property
-    def length(self) -> int:
+    def len(self) -> int:
         return len(self.readings)
 
-    def add_reading(self, reading: Sensor) -> Buffer | None:
+    @property
+    def is_full(self) -> bool:
+        """Check if readings have hit the high watermark."""
+        return self.len() >= self.high_watermark
+
+    def add_reading(self, reading: Sensor) -> FlushedBatch | None:
         """Append a reading, flushing the oldest ``flush_size`` first when full.
 
-        Returns the flushed Buffer, or None when no flush ran.
+        Returns the flushed batch, or None when no flush ran.
         """
-        flushed: list[Sensor] | None = None
+        flushed: list[Sensor] = []
         with self._lock:
-            if len(self.readings) >= self.window_size:
+            now = datetime.now(UTC)
+            if self.is_full:
                 flushed = self.readings[: self.flush_size]
                 del self.readings[: self.flush_size]
-                self.last_flush = datetime.now(UTC)
+                self.last_flush = now
             self.readings.append(reading)
-            self.last_update = datetime.now(UTC)
-            flushed_at = self.last_flush
+            self.last_update = now
 
-        if flushed is None:
+        if not flushed:
             return None
 
         try:
-            return Buffer(
+            return FlushedBatch(
                 id=str(uuid4()),
                 sensor_id=self.sensor_id,
-                readings=flushed,
-                last_update=flushed_at,
-                last_flush=flushed_at,
-                window_size=self.window_size,
-                flush_size=self.flush_size,
+                readings=tuple(flushed),
+                flushed_at=now,
             )
         except BaseException:
-            self.restore(flushed)  # the readings were already taken out: put them back
+            self.restore(flushed)
             raise
 
-    def restore(self, readings: list[Sensor]) -> None:
+    def restore(self, readings: Sequence[Sensor]) -> None:
         """Put the readings of a failed flush back at the front, oldest first."""
         with self._lock:
             self.readings[:0] = readings
