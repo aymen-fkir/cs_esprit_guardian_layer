@@ -23,6 +23,7 @@ def test_defaults_match_the_former_constants():
     assert settings.preprocess.default_method == "none"
     assert settings.preprocess.min_samples == 4
     assert settings.preprocess.neighbors == 5
+    assert settings.preprocess.spatial_chunk_rows == 256
     assert settings.preprocess.method_keys["fft"][0] == "fft_low"
     assert settings.inference.model_file == "model.json"
     assert settings.inference.default_threshold == 0.5
@@ -140,3 +141,10 @@ def test_classes_must_be_distinct_anomaly_labels(classes):
 
 def test_max_jump_default():
     assert Settings().preprocess.max_jump == 1000
+
+
+@pytest.mark.parametrize("field", ["neighbors", "spatial_chunk_rows"])
+def test_spatial_counts_must_be_positive(field):
+    # 0 neighbours would silently fall back to the whole cluster, 0 rows never ends
+    with pytest.raises(ValidationError, match=field):
+        PreprocessSettings(**{field: 0})

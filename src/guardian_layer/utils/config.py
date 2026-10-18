@@ -83,8 +83,11 @@ class PreprocessSettings(BaseModel):
 
     # spatial deltas
     spatial_keys: tuple[str, ...] = EXPECTED_KEYS["spatial_keys"]
-    neighbors: int = 5  # k nearest, from the report's k-NN (k = 5)
+    neighbors: int = Field(default=5, gt=0)  # k nearest, from the report's k-NN (k = 5)
     earth_radius_km: float = 6371.0
+    # rows of the distance matrix per numpy call; 256 x 10,000 floats is ~20 MB per
+    # array, ~100 MB peak with the temporaries of one block
+    spatial_chunk_rows: int = Field(default=256, gt=0)
 
     @model_validator(mode="after")
     def check_methods(self) -> Self:
