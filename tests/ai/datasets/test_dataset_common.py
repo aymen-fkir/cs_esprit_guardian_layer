@@ -1,4 +1,7 @@
+import csv
 import gzip
+import io
+import zipfile
 from datetime import UTC, datetime
 
 import pytest
@@ -8,9 +11,12 @@ from guardian_layer.ai.datasets.common import (
     dataset_path,
     open_text,
     parse_float,
+    to_readings,
     to_utc,
+    zip_names,
 )
 from guardian_layer.utils.config import DatasetSettings
+from guardian_layer.utils.schema import Anomalies, DatasetRow
 
 
 def test_relative_root_is_joined_to_the_project_root(tmp_path, monkeypatch):
@@ -70,3 +76,82 @@ def test_parse_float_rejects_a_listed_sentinel():
 
 def test_parse_float_reads_a_number():
     assert parse_float(" 19.9884 ") == 19.9884
+
+
+def write_zip(path, members):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+    path.write_bytes(buffer.getvalue())
+    return buffer.getvalue()
+
+
+def test_open_text_reads_a_zip_member(tmp_path):
+    path = tmp_path / "a.zip"
+    write_zip(path, {"x.csv": b"a\nb\n"})
+    with open_text(path, "x.csv") as file:
+        assert list(file) == ["a\n", "b\n"]
+
+
+def test_open_text_reads_a_member_of_a_nested_zip(tmp_path):
+    inner = write_zip(tmp_path / "inner.zip", {"d/x.csv": b"a\nb\n"})
+    path = tmp_path / "outer.zip"
+    write_zip(path, {"inner.zip": inner})
+    with open_text(path, "inner.zip", "d/x.csv") as file:
+        assert list(file) == ["a\n", "b\n"]
+
+
+def test_open_text_strips_a_bom(tmp_path):
+    path = tmp_path / "x.csv"
+    path.write_bytes(b"\xef\xbb\xbfid;v\n1;2\n")
+    with open_text(path) as file:
+        assert next(csv.DictReader(file, delimiter=";"))["id"] == "1"
+
+
+def test_open_text_missing_member_raises(tmp_path):
+    path = tmp_path / "a.zip"
+    write_zip(path, {"x.csv": b""})
+    with pytest.raises(KeyError):
+        open_text(path, "y.csv")
+
+
+def test_zip_names_skips_folders_and_macosx(tmp_path):
+    members = {"d/": b"", "d/x.csv": b"", "__MACOSX/._x.csv": b""}
+    inner = write_zip(tmp_path / "inner.zip", members)
+    write_zip(tmp_path / "outer.zip", {"inner.zip": inner})
+    assert zip_names(tmp_path / "inner.zip") == ["d/x.csv"]
+    assert zip_names(tmp_path / "outer.zip", "inner.zip") == ["d/x.csv"]
+
+
+def row(hour, station="s", kind="k", value=1.0, **extra):
+    time = datetime(2020, 1, 1, hour, tzinfo=UTC)
+    return DatasetRow(time, station, kind, "u", value, **extra)
+
+
+def test_to_readings_builds_ids_and_orders():
+    rows = [
+        row(1, lat=1.0, lon=2.0),
+        row(2, label=Anomalies.OUT_OF_RANGE),
+        row(1, station="t"),
+    ]
+    readings = list(to_readings("src", rows))
+    assert [r.sensor.sensor_id for r in readings] == ["src:s:k", "src:s:k", "src:t:k"]
+    assert {r.sensor.cluster_id for r in readings} == {"src:k"}
+    orders = [r.sensor.metadata.packet_order for r in readings if r.sensor.metadata]
+    assert orders == [1, 2, 1]
+    first = readings[0].sensor.metadata
+    assert first is not None
+    assert (first.lat, first.lon, first.type) == (1.0, 2.0, "k")
+    assert readings[0].sensor.unit == "u"
+    assert readings[1].label is Anomalies.OUT_OF_RANGE
+
+
+def test_to_readings_sorts_when_asked():
+    rows = [row(12, value=3.0), row(11, value=2.0), row(10, value=1.0)]
+    readings = list(to_readings("src", rows, sort=True))
+    assert [r.sensor.value for r in readings] == [1.0, 2.0, 3.0]
+    orders = [r.sensor.metadata.packet_order for r in readings if r.sensor.metadata]
+    assert orders == [1, 2, 3]
+    kept = list(to_readings("src", rows))
+    assert [r.sensor.value for r in kept] == [3.0, 2.0, 1.0]

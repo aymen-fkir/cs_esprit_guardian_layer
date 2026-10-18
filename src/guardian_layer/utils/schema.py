@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from pydantic import BaseModel
 
@@ -51,6 +51,17 @@ class Sensor(BaseModel):
     unit: str
     timestamp: datetime
     metadata: Metadata | None = None
+
+
+class DatasetRow(NamedTuple):  # one parsed dataset value, before it becomes a reading
+    timestamp: datetime
+    station: str
+    kind: str  # the measured quantity: metadata.type
+    unit: str
+    value: float
+    lat: float | None = None
+    lon: float | None = None
+    label: Anomalies | None = None
 
 
 @dataclass(frozen=True, slots=True)
