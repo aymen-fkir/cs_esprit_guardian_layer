@@ -1,4 +1,8 @@
-from datetime import datetime
+import queue
+from datetime import UTC, datetime
+from unittest.mock import patch
+
+import pytest
 
 from guardian_layer.managers.buffer_manger import BufferManager
 from guardian_layer.managers.cluster_manger import ClusterManager
@@ -13,164 +17,241 @@ from guardian_layer.utils.schema import (
 )
 
 
-def make_sensor(
-    sensor_id: str = "sensor-1",
-    cluster_id: str = "temperature",
-    sensor_type: str = "temperature",
-    value: float = 25.0,
-) -> Sensor:
+@pytest.fixture
+def manager():
+    return ClusterManager()
+
+
+@pytest.fixture
+def sensor():
     return Sensor(
-        sensor_id=sensor_id,
-        cluster_id=cluster_id,
-        value=value,
+        sensor_id="sensor-1",
+        cluster_id="temperature",
+        value=25.0,
         unit="C",
-        timestamp=datetime.now(),
+        timestamp=datetime.now(UTC),
         metadata=Metadata(
             lat=36.8,
             lon=10.18,
             packet_order=1,
-            type=sensor_type,
+            type="temperature",
             lower_range=-20,
             upper_range=60,
         ),
     )
 
 
-def test_instances_are_independent() -> None:
-    assert ClusterManager() is not ClusterManager()
+def test_initialization(manager):
+    assert manager.clusters == {}
+    assert len(manager) == 0
+    assert isinstance(manager.flush_queue, queue.Queue)
 
 
-def test_init_empty_clusters() -> None:
-    assert ClusterManager().clusters == {}
+def test_custom_queue():
+    flush_queue = queue.Queue()
+    manager = ClusterManager(flush_queue)
+
+    assert manager.flush_queue is flush_queue
 
 
-def test_validate_checks_cluster_existence() -> None:
-    manager = ClusterManager()
-    missing = manager.validate("temperature")
-    manager.clusters["temperature"] = Cluster(
-        id="temperature",
-        sensor_type="temperature",
-    )
+def test_validate_missing_cluster(manager):
+    ack = manager.validate("unknown")
 
-    existing = manager.validate("temperature")
-
-    assert missing.status is Status.FAILED
-    assert existing.status is Status.SUCCESS
-    assert existing.sender is Component.CLUSTER
-    assert existing.receiver is Component.CONSUMER
+    assert isinstance(ack, Ack)
+    assert not ack.ok
+    assert ack.status == Status.FAILED
+    assert ack.sender == Component.CLUSTER
+    assert ack.receiver == Component.CONSUMER
+    assert ack.detail == "Cluster unknown not found"
 
 
-def test_create_builds_cluster_and_initializes_buffer_manager() -> None:
-    manager = ClusterManager()
-    sensor = make_sensor(sensor_type="thermometer")
+def test_validate_existing_cluster(manager, sensor):
+    manager.create(sensor)
 
+    ack = manager.validate(sensor.cluster_id)
+
+    assert ack.ok
+    assert ack.status == Status.SUCCESS
+    assert ack.detail == "Cluster temperature exists"
+
+
+def test_create_cluster(manager, sensor):
     cluster = manager.create(sensor)
 
     assert isinstance(cluster, Cluster)
-    assert manager.clusters["temperature"] is cluster
-    assert cluster.sensor_type == "thermometer"
-    assert isinstance(cluster.buffers["sensor-1"], BufferManager)
-    assert cluster.buffers["sensor-1"].buffers == {}
-    assert cluster.last_update is None
+    assert cluster.id == sensor.cluster_id
+    assert cluster.sensor_type == "temperature"
+    assert sensor.sensor_id in cluster.buffers
+    assert isinstance(cluster.buffers[sensor.sensor_id], BufferManager)
+    assert len(manager) == 1
 
 
-def test_create_does_not_replace_existing_cluster() -> None:
-    manager = ClusterManager()
-    cluster = manager.create(make_sensor())
+def test_create_duplicate_cluster(manager, sensor):
+    first = manager.create(sensor)
+    second = manager.create(sensor)
 
-    duplicate = manager.create(make_sensor(value=35.0, sensor_id="sensor-2"))
+    assert second is None
+    assert manager.clusters[sensor.cluster_id] is first
+    assert len(manager) == 1
 
-    assert cluster is not None
-    assert duplicate is None
-    assert manager.clusters["temperature"] is cluster
+
+def test_create_uses_shared_queue(manager, sensor):
+    cluster = manager.create(sensor)
+
+    buffer_manager = cluster.buffers[sensor.sensor_id]
+
+    assert buffer_manager.flush_queue is manager.flush_queue
+
+
+def test_add_missing_cluster(manager, sensor):
+    ack = manager.add(sensor)
+
+    assert not ack.ok
+    assert ack.status == Status.FAILED
+    assert ack.sender == Component.CLUSTER
+    assert ack.receiver == Component.CONSUMER
+    assert len(manager) == 0
+
+
+def test_add_sensor_to_cluster(manager, sensor):
+    manager.create(sensor)
+
+    ack = manager.add(sensor)
+
+    assert ack.ok
+    assert ack.status == Status.SUCCESS
+    assert ack.sender == Component.CLUSTER
+    assert ack.receiver == Component.CONSUMER
+
+    cluster = manager.clusters[sensor.cluster_id]
+    buffer_manager = cluster.buffers[sensor.sensor_id]
+
+    buffer = buffer_manager.get(sensor.sensor_id)
+
+    assert isinstance(buffer, Buffer)
+    assert buffer.readings == [sensor]
+    assert cluster.last_update == buffer.last_update
+
+
+def test_add_creates_new_sensor_manager(manager, sensor):
+    manager.create(sensor)
+
+    second_sensor = sensor.model_copy(update={"sensor_id": "sensor-2"})
+
+    ack = manager.add(second_sensor)
+
+    cluster = manager.clusters[sensor.cluster_id]
+
+    assert ack.ok
+    assert len(cluster.buffers) == 2
+    assert "sensor-1" in cluster.buffers
+    assert "sensor-2" in cluster.buffers
+    assert cluster.buffers["sensor-2"].flush_queue is manager.flush_queue
+
+
+def test_add_existing_sensor(manager, sensor):
+    manager.create(sensor)
+    manager.add(sensor)
+
+    cluster = manager.clusters[sensor.cluster_id]
+    buffer_manager = cluster.buffers[sensor.sensor_id]
+
+    with patch.object(
+        buffer_manager,
+        "add",
+        return_value=Ack(
+            id="ack-1",
+            detail="Sensor added",
+            status=Status.SUCCESS,
+            sender=Component.BUFFER,
+            receiver=Component.CLUSTER,
+        ),
+    ) as mock_add:
+        ack = manager.add(sensor)
+
+    assert ack.ok
+    assert ack.detail == "Sensor added"
+    mock_add.assert_called_once_with(sensor)
     assert len(cluster.buffers) == 1
 
 
-def test_add_adds_reading_to_initialized_cluster_buffer() -> None:
-    manager = ClusterManager()
-    sensor = make_sensor()
+def test_add_propagates_buffer_failure(manager, sensor):
+    manager.create(sensor)
 
-    missing_cluster_ack = manager.add(sensor)
-    assert missing_cluster_ack.status is Status.FAILED
-    assert missing_cluster_ack.sender is Component.CLUSTER
-    assert missing_cluster_ack.receiver is Component.CONSUMER
-    assert missing_cluster_ack.detail == "Cluster temperature not found"
+    cluster = manager.clusters[sensor.cluster_id]
+    buffer_manager = cluster.buffers[sensor.sensor_id]
+
+    failed_ack = Ack(
+        id="failed-1",
+        detail="Buffer failure",
+        status=Status.FAILED,
+        sender=Component.BUFFER,
+        receiver=Component.CLUSTER,
+    )
+
+    with patch.object(
+        buffer_manager,
+        "add",
+        return_value=failed_ack,
+    ):
+        ack = manager.add(sensor)
+
+    assert not ack.ok
+    assert ack.status == Status.FAILED
+    assert ack.detail == "Buffer failure"
+    assert ack.sender == Component.CLUSTER
+    assert ack.receiver == Component.CONSUMER
+
+
+def test_get_existing_cluster(manager, sensor):
+    created = manager.create(sensor)
+
+    result = manager.get(sensor.cluster_id)
+
+    assert result is created
+    assert isinstance(result, Cluster)
+
+
+def test_get_missing_cluster(manager):
+    result = manager.get("unknown")
+
+    assert isinstance(result, Ack)
+    assert result.status == Status.FAILED
+
+
+def test_delete_existing_cluster(manager, sensor):
+    manager.create(sensor)
+
+    ack = manager.delete(sensor.cluster_id)
+
+    assert ack.ok
+    assert ack.status == Status.SUCCESS
+    assert sensor.cluster_id not in manager.clusters
+    assert len(manager) == 0
+
+
+def test_delete_missing_cluster(manager):
+    ack = manager.delete("unknown")
+
+    assert not ack.ok
+    assert ack.status == Status.FAILED
+
+
+def test_len(manager, sensor):
+    assert len(manager) == 0
 
     manager.create(sensor)
-    result = manager.add(sensor)
+    assert len(manager) == 1
 
-    assert result.ok
-    assert result.sender is Component.CLUSTER
-    assert result.receiver is Component.CONSUMER
-    cluster = manager.clusters["temperature"]
-    assert isinstance(cluster.buffers["sensor-1"], BufferManager)
-    assert cluster.buffers["sensor-1"].buffers["sensor-1"].readings == [sensor]
+    second_sensor = sensor.model_copy(
+        update={
+            "sensor_id": "sensor-2",
+            "cluster_id": "humidity",
+        }
+    )
 
-
-def test_add_appends_readings_to_sensor_buffer() -> None:
-    manager = ClusterManager()
-    first = make_sensor(value=20.0)
-    second = make_sensor(value=30.0)
-
-    manager.create(first)
-    first_ack = manager.add(first)
-    second_ack = manager.add(second)
-
-    buffer_manager = manager.clusters["temperature"].buffers["sensor-1"]
-    buffer = buffer_manager.get("sensor-1")
-    assert first_ack.ok
-    assert second_ack.ok
-    assert isinstance(buffer, Buffer)
-    assert buffer.readings == [first, second]
-
-
-def test_add_creates_independent_clusters() -> None:
-    manager = ClusterManager()
-
-    temperature_sensor = make_sensor(cluster_id="temperature")
-    humidity_sensor = make_sensor(sensor_id="sensor-2", cluster_id="humidity")
-    manager.create(temperature_sensor)
-    manager.create(humidity_sensor)
-    manager.add(temperature_sensor)
-    manager.add(humidity_sensor)
-
-    assert set(manager.clusters) == {"temperature", "humidity"}
-    assert manager.clusters["temperature"].buffers.keys() == {"sensor-1"}
-    assert manager.clusters["humidity"].buffers.keys() == {"sensor-2"}
-
-
-def test_get_returns_cluster_or_missing_ack() -> None:
-    manager = ClusterManager()
-    manager.create(make_sensor())
-    manager.add(make_sensor())
-
-    cluster = manager.get("temperature")
-    missing = manager.get("unknown")
-
-    assert isinstance(cluster, Cluster)
-    assert isinstance(missing, Ack)
-    assert missing.status is Status.FAILED
-
-
-def test_delete_removes_only_target_cluster() -> None:
-    manager = ClusterManager()
-    temperature_sensor = make_sensor(cluster_id="temperature")
-    humidity_sensor = make_sensor(sensor_id="sensor-2", cluster_id="humidity")
-    manager.create(temperature_sensor)
-    manager.create(humidity_sensor)
-    manager.add(temperature_sensor)
-    manager.add(humidity_sensor)
-
-    result = manager.delete("temperature")
-
-    assert result.ok
-    assert set(manager.clusters) == {"humidity"}
-    assert manager.delete("unknown").status is Status.FAILED
-
-
-def test_len_returns_number_of_clusters() -> None:
-    manager = ClusterManager()
-    manager.create(make_sensor(cluster_id="temperature"))
-    manager.create(make_sensor(sensor_id="sensor-2", cluster_id="humidity"))
-
+    manager.create(second_sensor)
     assert len(manager) == 2
+
+    manager.delete("temperature")
+    assert len(manager) == 1

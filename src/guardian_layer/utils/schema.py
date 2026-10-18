@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 from pydantic import BaseModel
 
@@ -72,15 +74,55 @@ class Buffer:  # what workers receive
     sensor_id: str
     readings: list[Sensor]
     last_update: datetime
-    last_flush: datetime = field(default_factory=datetime.now)
+    last_flush: datetime = field(default_factory=lambda: datetime.now(UTC))
     window_size: int = field(
-        default=10
-    )  # how many readings to keep in memory (10 sec of readings)
-    high_watermark: int = field(default=20)  # when to flush to disk (every 20 sec)
+        default=200
+    )  # how many readings to keep in memory (200 elements)
+    flush_size: int = field(default=100)  # how many oldest readings a flush takes
+    _lock: threading.Lock = field(
+        default_factory=threading.Lock, init=False, repr=False, compare=False
+    )  # guards readings, last_flush and last_update
 
     @property
     def length(self) -> int:
         return len(self.readings)
+
+    def add_reading(self, reading: Sensor) -> Buffer | None:
+        """Append a reading, flushing the oldest ``flush_size`` first when full.
+
+        Returns the flushed Buffer, or None when no flush ran.
+        """
+        flushed: list[Sensor] | None = None
+        with self._lock:
+            if len(self.readings) >= self.window_size:
+                flushed = self.readings[: self.flush_size]
+                del self.readings[: self.flush_size]
+                self.last_flush = datetime.now(UTC)
+            self.readings.append(reading)
+            self.last_update = datetime.now(UTC)
+            flushed_at = self.last_flush
+
+        if flushed is None:
+            return None
+
+        try:
+            return Buffer(
+                id=str(uuid4()),
+                sensor_id=self.sensor_id,
+                readings=flushed,
+                last_update=flushed_at,
+                last_flush=flushed_at,
+                window_size=self.window_size,
+                flush_size=self.flush_size,
+            )
+        except BaseException:
+            self.restore(flushed)  # the readings were already taken out: put them back
+            raise
+
+    def restore(self, readings: list[Sensor]) -> None:
+        """Put the readings of a failed flush back at the front, oldest first."""
+        with self._lock:
+            self.readings[:0] = readings
 
 
 @dataclass(slots=True)
