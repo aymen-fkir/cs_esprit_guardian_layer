@@ -322,3 +322,28 @@ datasets:
     # loads (high/middle/low useful and useless) and oil temperature: type = lower case
     columns: [HUFL, HULL, MUFL, MULL, LUFL, LULL, OT]
     unit: unknown  # the ETT release states no units
+  uci_air_quality:
+    folder: uci_air_quality
+    zip_file: data.zip
+    member: AirQualityUCI.csv
+    time_format: "%d/%m/%Y %H.%M.%S"
+    station: multisensor  # one device in an Italian city
+    missing: ["-200"]
+    # column -> [type, unit], from the UCI page; GT = reference analyser, PT08 = the
+    # device's metal-oxide sensor responses (no unit stated)
+    columns:
+      CO(GT): [co_gt, "mg/m³"]
+      PT08.S1(CO): [pt08_s1_co, unknown]
+      NMHC(GT): [nmhc_gt, "µg/m³"]
+      C6H6(GT): [c6h6_gt, "µg/m³"]
+      PT08.S2(NMHC): [pt08_s2_nmhc, unknown]
+      NOx(GT): [nox_gt, ppb]
+      PT08.S3(NOx): [pt08_s3_nox, unknown]
+      NO2(GT): [no2_gt, "µg/m³"]
+      PT08.S4(NO2): [pt08_s4_no2, unknown]
+      PT08.S5(O3): [pt08_s5_o3, unknown]
+      T: [temperature, "°C"]
+      RH: [humidity, "%"]
+    skipped:
+      AH: absolute humidity, derived from T and RH
+      trailing columns: two empty columns after AH

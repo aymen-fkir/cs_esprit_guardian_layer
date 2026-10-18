@@ -478,6 +478,37 @@ class EttSettings(BaseModel):
     unit: str = "unknown"  # the ETT release states no units
 
 
+class UciAirQualitySettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folder: str = "uci_air_quality"
+    zip_file: str = "data.zip"
+    member: str = "AirQualityUCI.csv"
+    time_format: str = "%d/%m/%Y %H.%M.%S"
+    station: str = "multisensor"  # one device in an Italian city
+    missing: tuple[str, ...] = ("-200",)
+    # column -> (type, unit), from the UCI page; GT = reference analyser, PT08 = the
+    # device's metal-oxide sensor responses (no unit stated)
+    columns: dict[str, tuple[str, str]] = {
+        "CO(GT)": ("co_gt", "mg/m³"),
+        "PT08.S1(CO)": ("pt08_s1_co", "unknown"),
+        "NMHC(GT)": ("nmhc_gt", "µg/m³"),
+        "C6H6(GT)": ("c6h6_gt", "µg/m³"),
+        "PT08.S2(NMHC)": ("pt08_s2_nmhc", "unknown"),
+        "NOx(GT)": ("nox_gt", "ppb"),
+        "PT08.S3(NOx)": ("pt08_s3_nox", "unknown"),
+        "NO2(GT)": ("no2_gt", "µg/m³"),
+        "PT08.S4(NO2)": ("pt08_s4_no2", "unknown"),
+        "PT08.S5(O3)": ("pt08_s5_o3", "unknown"),
+        "T": ("temperature", "°C"),
+        "RH": ("humidity", "%"),
+    }
+    skipped: dict[str, str] = {
+        "AH": "absolute humidity, derived from T and RH",
+        "trailing columns": "two empty columns after AH",
+    }
+
+
 class DatasetSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -496,6 +527,7 @@ class DatasetSettings(BaseModel):
     chicago_beach: ChicagoBeachSettings = ChicagoBeachSettings()
     grid_frequency: GridFrequencySettings = GridFrequencySettings()
     ett: EttSettings = EttSettings()
+    uci_air_quality: UciAirQualitySettings = UciAirQualitySettings()
 
 
 class Settings(BaseSettings):
