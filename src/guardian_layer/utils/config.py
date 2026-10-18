@@ -264,6 +264,50 @@ class UkFloodSettings(BaseModel):
     }
 
 
+class UsgsSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folder: str = "usgs_water"
+    pattern: str = "*.rdb"
+    # parameter code -> (type, unit); the units are in each file's header
+    parameters: dict[str, tuple[str, str]] = {
+        "00010": ("water_temperature", "°C"),
+        "00065": ("gage_height", "ft"),
+        "00095": ("specific_conductance", "µS/cm"),
+        "00300": ("dissolved_oxygen", "mg/L"),
+        "00400": ("ph", "pH"),
+        "63680": ("turbidity", "FNU"),
+        "99133": ("nitrate_nitrite", "mg/L"),
+        "99137": ("nitrate", "mg/L"),
+        "32295": ("fdom", "µg/L"),
+        "32315": ("chlorophyll_fluorescence", "RFU"),
+        "32321": ("phycocyanin_fluorescence", "RFU"),
+    }
+    # tz_cd -> UTC offset
+    time_zones: dict[str, str] = {
+        "EST": "-05:00",
+        "EDT": "-04:00",
+        "CST": "-06:00",
+        "CDT": "-05:00",
+        "MST": "-07:00",
+        "MDT": "-06:00",
+        "PST": "-08:00",
+        "PDT": "-07:00",
+    }
+    skipped: dict[str, str] = {
+        "00060": "discharge, computed from gage height",
+        "72137": "tidally filtered discharge, computed",
+        "63160": "water level elevation, gage height plus a datum",
+        "72147": "depth of the sensor below the surface (housekeeping)",
+        "72255": "mean velocity computed for discharge",
+        "80297": "sediment load computed by regression",
+        "99246": "prediction limit of a regression",
+        "99247": "prediction limit of a regression",
+        "99409": "sediment concentration estimated by regression",
+        "_cd": "qualifier columns (only P, provisional)",
+    }
+
+
 class DatasetSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -276,6 +320,7 @@ class DatasetSettings(BaseModel):
     traffic_speeds: TrafficSpeedsSettings = TrafficSpeedsSettings()
     uk_traffic: UkTrafficSettings = UkTrafficSettings()
     uk_flood: UkFloodSettings = UkFloodSettings()
+    usgs: UsgsSettings = UsgsSettings()
 
 
 class Settings(BaseSettings):
@@ -306,7 +351,12 @@ class Settings(BaseSettings):
             if root is None:  # no repository around (installed package): use defaults
                 return ()
             path = root / "config" / "settings.yaml"
-        return (YamlConfigSettingsSource(settings_cls, yaml_file=path),)
+        # explicit: Windows would read the file in its own code page ("°" -> "Â°")
+        return (
+            YamlConfigSettingsSource(
+                settings_cls, yaml_file=path, yaml_file_encoding="utf-8"
+            ),
+        )
 
 
 @cache

@@ -148,3 +148,13 @@ def test_spatial_counts_must_be_positive(field):
     # 0 neighbours would silently fall back to the whole cluster, 0 rows never ends
     with pytest.raises(ValidationError, match=field):
         PreprocessSettings(**{field: 0})
+
+
+def test_yaml_is_read_as_utf8(tmp_path, monkeypatch):
+    # Windows reads files in its own code page by default: "°" would become "Â°"
+    path = tmp_path / "settings.yaml"
+    path.write_bytes(
+        'datasets:\n  usgs:\n    parameters:\n      "1": [t, "°C"]\n'.encode()
+    )
+    monkeypatch.setenv("GUARDIAN_CONFIG", str(path))
+    assert Settings().datasets.usgs.parameters["1"] == ("t", "°C")

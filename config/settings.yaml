@@ -164,3 +164,40 @@ datasets:
       period: part of the measure id
       datumType: part of the measure id
       location: lat/lon need the stations API
+  usgs:
+    folder: usgs_water
+    pattern: "*.rdb"
+    # parameter code -> [type, unit]; the units are in each file's header
+    parameters:
+      "00010": [water_temperature, "°C"]
+      "00065": [gage_height, ft]
+      "00095": [specific_conductance, "µS/cm"]
+      "00300": [dissolved_oxygen, mg/L]
+      "00400": [ph, pH]
+      "63680": [turbidity, FNU]
+      "99133": [nitrate_nitrite, mg/L]
+      "99137": [nitrate, mg/L]
+      "32295": [fdom, "µg/L"]
+      "32315": [chlorophyll_fluorescence, RFU]
+      "32321": [phycocyanin_fluorescence, RFU]
+    # tz_cd -> UTC offset
+    time_zones:
+      EST: "-05:00"
+      EDT: "-04:00"
+      CST: "-06:00"
+      CDT: "-05:00"
+      MST: "-07:00"
+      MDT: "-06:00"
+      PST: "-08:00"
+      PDT: "-07:00"
+    skipped:
+      "00060": discharge, computed from gage height
+      "72137": tidally filtered discharge, computed
+      "63160": water level elevation, gage height plus a datum
+      "72147": depth of the sensor below the surface (housekeeping)
+      "72255": mean velocity computed for discharge
+      "80297": sediment load computed by regression
+      "99246": prediction limit of a regression
+      "99247": prediction limit of a regression
+      "99409": sediment concentration estimated by regression
+      _cd: qualifier columns (only P, provisional)
