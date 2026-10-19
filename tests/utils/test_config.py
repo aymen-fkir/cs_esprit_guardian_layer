@@ -3,7 +3,6 @@ from pydantic import ValidationError
 
 from guardian_layer.utils.config import (
     EXPECTED_KEYS,
-    DatasetSettings,
     ElasticsearchSettings,
     InferenceSettings,
     PreprocessSettings,
@@ -27,7 +26,6 @@ def test_defaults_match_the_former_constants():
     assert settings.preprocess.method_keys["fft"][0] == "fft_low"
     assert settings.inference.model_file == "model.json"
     assert settings.inference.default_threshold == 0.5
-    assert settings.datasets.root == "../datasets"
 
 
 def test_the_shipped_yaml_equals_the_class_defaults():
@@ -36,7 +34,6 @@ def test_the_shipped_yaml_equals_the_class_defaults():
     assert Settings().inference == InferenceSettings()
     assert Settings().static_check == StaticCheckSettings()
     assert Settings().elasticsearch == ElasticsearchSettings()
-    assert Settings().datasets == DatasetSettings()
 
 
 def test_yaml_overrides_a_value(tmp_path, monkeypatch):
@@ -148,3 +145,11 @@ def test_spatial_counts_must_be_positive(field):
     # 0 neighbours would silently fall back to the whole cluster, 0 rows never ends
     with pytest.raises(ValidationError, match=field):
         PreprocessSettings(**{field: 0})
+
+
+def test_yaml_is_read_as_utf8(tmp_path, monkeypatch):
+    # Windows reads files in its own code page by default: "é" would become "Ã©"
+    path = tmp_path / "settings.yaml"
+    path.write_bytes('elasticsearch:\n  username: "é"\n'.encode())
+    monkeypatch.setenv("GUARDIAN_CONFIG", str(path))
+    assert Settings().elasticsearch.username == "é"
