@@ -132,10 +132,13 @@ def test_batch_build_failure_propagates(sensor_factory):
     buffer = make_buffer(sensor_factory, [1, 2, 3, 4, 5])
     with patch(
         "guardian_layer.utils.schema.FlushedBatch",
-        side_effect=RuntimeError("batch failure"),
+        side_effect=ValueError("batch failure"),
     ):
-        with pytest.raises(RuntimeError, match="batch failure"):
+        with pytest.raises(
+            RuntimeError, match="Flush failed for sensor sensor-1"
+        ) as exc_info:
             buffer.add_reading(sensor_factory(6))
+    assert isinstance(exc_info.value.__cause__, ValueError)
     assert values(buffer.readings) == [3, 4, 5, 6]
     assert not buffer._lock.locked()
 
