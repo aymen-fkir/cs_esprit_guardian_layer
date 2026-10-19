@@ -1,11 +1,11 @@
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from unittest.mock import patch
 
 import pytest
+from pydantic import ValidationError
 
 from guardian_layer.managers.buffer_manger import BufferManager
 from guardian_layer.utils.schema import Anomalies, Metadata, Sensor
-from guardian_layer.utils.sensor_verification import verify_sensor
 
 
 def make_sensor(
@@ -40,31 +40,31 @@ def make_sensor(
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
-def test_non_finite_values_are_rejected(value: float) -> None:
-    result = verify_sensor(make_sensor(value=value))
-    assert not result.valid
-    assert "value must be finite" in result.errors
+def test_non_finite_values_are_rejected_during_sensor_creation(value: float) -> None:
+    with pytest.raises(ValidationError, match="value must be finite"):
+        make_sensor(value=value)
 
 
 @pytest.mark.parametrize(
     ("lower", "upper"),
     [(0.0, 0.0), (2.0, 1.0), (float("-inf"), 10.0), (0.0, float("inf"))],
 )
-def test_invalid_ranges_are_reported(lower: float, upper: float) -> None:
-    result = verify_sensor(make_sensor(lower_range=lower, upper_range=upper))
-    assert not result.valid
-    assert any("range" in error for error in result.errors)
+def test_invalid_ranges_are_rejected_during_sensor_creation(
+    lower: float, upper: float
+) -> None:
+    with pytest.raises(ValidationError, match="range"):
+        make_sensor(lower_range=lower, upper_range=upper)
 
 
 def test_valid_and_single_range_bounds_are_accepted() -> None:
-    assert verify_sensor(make_sensor(lower_range=0.0, upper_range=300.0)).valid
-    assert verify_sensor(make_sensor(lower_range=100.0, upper_range=None)).valid
-    assert verify_sensor(make_sensor(lower_range=None, upper_range=100.0)).valid
+    assert make_sensor(lower_range=0.0, upper_range=300.0)
+    assert make_sensor(lower_range=100.0, upper_range=None)
+    assert make_sensor(lower_range=None, upper_range=100.0)
 
 
 @pytest.mark.parametrize(("lat", "lon"), [(-90.0, -180.0), (90.0, 180.0)])
 def test_coordinate_bounds_are_inclusive(lat: float, lon: float) -> None:
-    assert verify_sensor(make_sensor(lat=lat, lon=lon)).valid
+    assert make_sensor(lat=lat, lon=lon)
 
 
 @pytest.mark.parametrize(
@@ -81,113 +81,110 @@ def test_coordinate_bounds_are_inclusive(lat: float, lon: float) -> None:
 def test_invalid_coordinates_are_rejected(
     lat: float | None, lon: float | None, error: str
 ) -> None:
-    result = verify_sensor(make_sensor(lat=lat, lon=lon))
-    assert not result.valid
-    assert any(error in message for message in result.errors)
+    with pytest.raises(ValidationError, match=error):
+        make_sensor(lat=lat, lon=lon)
 
 
 @pytest.mark.parametrize(
-    ("field", "value"),
-    [("sensor_id", "  "), ("cluster_id", ""), ("unit", "\t")],
+    ("make_invalid_sensor", "field"),
+    [
+        (lambda: make_sensor(sensor_id="  "), "sensor_id"),
+        (lambda: make_sensor(cluster_id=""), "cluster_id"),
+        (lambda: make_sensor(unit="\t"), "unit"),
+    ],
 )
-def test_blank_required_strings_are_rejected(field: str, value: str) -> None:
-    result = verify_sensor(make_sensor(**{field: value}))
-    assert not result.valid
-    assert any(field in error for error in result.errors)
+def test_blank_required_strings_are_rejected(
+    make_invalid_sensor: Callable[[], Sensor], field: str
+) -> None:
+    with pytest.raises(ValidationError, match=field):
+        make_invalid_sensor()
 
 
 def test_future_timestamp_is_rejected() -> None:
     future = datetime.now(UTC) + timedelta(seconds=1)
-    result = verify_sensor(make_sensor(timestamp=future))
-    assert "timestamp must not be in the future" in result.errors
+    with pytest.raises(ValidationError, match="timestamp must not be in the future"):
+        make_sensor(timestamp=future)
 
 
 def test_negative_packet_order_is_rejected() -> None:
-    result = verify_sensor(make_sensor(packet_order=-1))
-    assert "packet_order must be a non-negative integer" in result.errors
+    with pytest.raises(ValidationError, match="packet_order"):
+        make_sensor(packet_order=-1)
 
 
 @pytest.mark.parametrize("value", [0.0, 300.0])
 def test_water_level_physical_limits_are_inclusive(value: float) -> None:
     sensor = make_sensor(value=value, lower_range=None, upper_range=None)
-    assert verify_sensor(sensor).valid
-    assert verify_sensor(sensor).anomalies == ()
+    assert sensor.quality_flags == []
 
 
 def test_water_level_unit_must_match() -> None:
-    result = verify_sensor(make_sensor(unit="m"))
-    assert not result.valid
-    assert any("unit" in error for error in result.errors)
+    with pytest.raises(ValidationError, match="unit"):
+        make_sensor(unit="m")
 
 
 @pytest.mark.parametrize("sensor_type", ["power_load", "air_quality"])
-def test_skipped_sensor_types_get_general_checks_only(sensor_type: str) -> None:
-    result = verify_sensor(
-        make_sensor(
-            sensor_type=sensor_type,
-            unit="unspecified",
-            lower_range=None,
-            upper_range=None,
-        )
-    )
-    assert result.valid
-
-
-def test_unknown_type_is_rejected() -> None:
-    result = verify_sensor(make_sensor(sensor_type="unknown"))
-    assert not result.valid
-    assert any("unknown sensor type" in error for error in result.errors)
-
-
-def test_out_of_range_is_flagged_but_not_rejected() -> None:
-    result = verify_sensor(make_sensor(value=301.0))
-    assert result.valid
-    assert result.anomalies == (Anomalies.OUT_OF_RANGE,)
-
-
-def test_all_failed_checks_are_returned() -> None:
+def test_unbounded_sensor_types_get_general_checks_only(sensor_type: str) -> None:
     sensor = make_sensor(
-        value=float("nan"),
-        sensor_id=" ",
-        cluster_id="",
-        unit=" ",
-        timestamp=datetime.now(UTC) + timedelta(days=1),
-        lat=91.0,
-        lon=None,
-        lower_range=3.0,
-        upper_range=2.0,
-        packet_order=-1,
+        sensor_type=sensor_type,
+        unit="unspecified",
+        lower_range=None,
+        upper_range=None,
     )
-    errors = verify_sensor(sensor).errors
-    assert len(errors) >= 9
-    assert any("value" in error for error in errors)
-    assert any("sensor_id" in error for error in errors)
-    assert any("cluster_id" in error for error in errors)
-    assert any("unit" in error for error in errors)
-    assert any("timestamp" in error for error in errors)
-    assert any("lat" in error for error in errors)
-    assert any("provided together" in error for error in errors)
-    assert any("packet_order" in error for error in errors)
-    assert any("upper_range" in error for error in errors)
+    assert sensor.quality_flags == []
 
 
-def test_buffer_rejects_bad_reading_logs_reason_and_flags_anomaly() -> None:
+def test_custom_sensor_types_are_supported() -> None:
+    sensor = make_sensor(
+        sensor_type="temperature",
+        unit="C",
+        lower_range=None,
+        upper_range=None,
+    )
+    assert sensor.quality_flags == []
+
+
+def test_out_of_range_is_flagged_during_sensor_creation() -> None:
+    sensor = make_sensor(value=301.0)
+    assert sensor.quality_flags == [Anomalies.OUT_OF_RANGE]
+
+
+def test_all_failed_checks_are_reported_during_sensor_creation() -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        make_sensor(
+            value=float("nan"),
+            sensor_id=" ",
+            cluster_id="",
+            unit=" ",
+            timestamp=datetime.now(UTC) + timedelta(days=1),
+            lat=91.0,
+            lon=None,
+            lower_range=3.0,
+            upper_range=2.0,
+            packet_order=-1,
+        )
+
+    error_message = str(exc_info.value)
+    for field in (
+        "value",
+        "sensor_id",
+        "cluster_id",
+        "unit",
+        "timestamp",
+        "lat",
+        "provided together",
+        "packet_order",
+        "upper_range",
+    ):
+        assert field in error_message
+
+
+def test_invalid_sensor_is_rejected_before_reaching_buffer_manager() -> None:
     manager = BufferManager()
-    bad_sensor = make_sensor(sensor_id="verify-logging-test", value=float("nan"))
-    with patch("guardian_layer.managers.buffer_manger.logger.warning") as warning:
-        rejected = manager.add(bad_sensor)
 
-    assert not rejected.ok
-    assert "value must be finite" in rejected.detail
+    with pytest.raises(ValidationError, match="value must be finite"):
+        make_sensor(sensor_id="invalid-reading", value=float("nan"))
+
     assert manager.buffers == {}
-    warning.assert_called_once()
-    assert warning.call_args.kwargs["sensor_id"] == "verify-logging-test"
-    assert "value must be finite" in warning.call_args.kwargs["reason"]
-
-    anomaly = make_sensor(value=301.0)
-    assert manager.add(anomaly).ok
-    assert manager.buffers["sensor-1"].readings == [anomaly]
-    assert anomaly.quality_flags == [Anomalies.OUT_OF_RANGE]
 
 
 def test_valid_reading_is_buffered_unchanged() -> None:

@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from message_factory import make_reading
+from message_factory import make_reading, make_unvalidated_reading
 
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.config import get_settings
@@ -149,7 +149,7 @@ def test_find_range_prefers_own_then_first_cluster_range():
     own = [make_reading("a", lower_range=None, upper_range=None)]
     cluster = [
         *own,
-        make_reading("b", lower_range=5.0, upper_range=1.0),  # inverted: skipped
+        make_unvalidated_reading("b", lower_range=5.0, upper_range=1.0),
         make_reading("c", lower_range=0.0, upper_range=50.0),
         make_reading("d", lower_range=0.0, upper_range=80.0),
     ]
@@ -168,7 +168,7 @@ def test_a_non_finite_cluster_range_is_skipped_like_the_reference():
     own = [make_reading("a", lower_range=None, upper_range=None)]
     cluster = [
         *own,
-        make_reading("b", lower_range=0.0, upper_range=math.inf),
+        make_unvalidated_reading("b", lower_range=0.0, upper_range=math.inf),
         make_reading("c", lower_range=0.0, upper_range=50.0),
     ]
     assert PreProcess().find_range(own, cluster) == reference_range(own, cluster)

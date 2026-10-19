@@ -3,32 +3,15 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
 from datetime import datetime
 
-from guardian_layer.utils.schema import Anomalies, Sensor, SensorType
-
-
-@dataclass(frozen=True, slots=True)
-class SensorRule:
-    unit: str
-    lower: float
-    upper: float
-
-
-@dataclass(frozen=True, slots=True)
-class VerificationResult:
-    errors: tuple[str, ...] = ()
-    anomalies: tuple[Anomalies, ...] = ()
-
-    @property
-    def valid(self) -> bool:
-        return not self.errors
-
-    @property
-    def flagged(self) -> bool:
-        return bool(self.anomalies)
-
+from guardian_layer.utils.schema import (
+    Anomalies,
+    Sensor,
+    SensorRule,
+    SensorType,
+    VerificationResult,
+)
 
 SENSOR_RULES: dict[SensorType, SensorRule | None] = {
     SensorType.WATER_LEVEL: SensorRule("cm", 0.0, 300.0),
@@ -37,35 +20,58 @@ SENSOR_RULES: dict[SensorType, SensorRule | None] = {
 }
 
 
-def verify_sensor(sensor: Sensor) -> VerificationResult:
-    """Return every quality error and flag out-of-range readings."""
-    errors: list[str] = []
-    anomalies: list[Anomalies] = []
-    metadata = sensor.metadata
+class SensorValidator:
+    """Validate a Sensor and report errors and quality anomalies."""
 
-    for field_name in ("sensor_id", "cluster_id", "unit"):
-        field_value = getattr(sensor, field_name)
-        if not isinstance(field_value, str) or not field_value.strip():
-            errors.append(f"{field_name} must not be empty or whitespace")
+    def __init__(self, sensor: Sensor) -> None:
+        self.sensor = sensor
 
-    finite_value = _is_finite(sensor.value)
-    if not finite_value:
-        errors.append("value must be finite")
+    def execute(self) -> VerificationResult:
+        errors: list[str] = []
+        anomalies: list[Anomalies] = []
+        self._validate_required_fields(errors)
+        finite_value = self._validate_value(errors)
+        self._validate_timestamp(errors)
+        sensor_rule = self._validate_metadata(errors)
+        self._validate_unit(errors, sensor_rule)
 
-    if not isinstance(sensor.timestamp, datetime):
-        errors.append("timestamp must be a valid datetime")
-    elif sensor.timestamp > datetime.now(sensor.timestamp.tzinfo):
-        errors.append("timestamp must not be in the future")
+        if finite_value:
+            self._flag_out_of_range(anomalies, sensor_rule)
 
-    sensor_rule: SensorRule | None = None
-    if metadata is None:
-        errors.append("metadata.type is required for sensor verification")
-    else:
+        return VerificationResult(
+            errors=tuple(errors),
+            anomalies=tuple(dict.fromkeys(anomalies)),
+        )
+
+    def _validate_required_fields(self, errors: list[str]) -> None:
+        for field_name in ("sensor_id", "cluster_id", "unit"):
+            field_value = getattr(self.sensor, field_name)
+            if not isinstance(field_value, str) or not field_value.strip():
+                errors.append(f"{field_name} must not be empty or whitespace")
+
+    def _validate_value(self, errors: list[str]) -> bool:
+        finite_value = _is_finite(self.sensor.value)
+        if not finite_value:
+            errors.append("value must be finite")
+        return finite_value
+
+    def _validate_timestamp(self, errors: list[str]) -> None:
+        timestamp = self.sensor.timestamp
+        if not isinstance(timestamp, datetime):
+            errors.append("timestamp must be a valid datetime")
+        elif timestamp > datetime.now(timestamp.tzinfo):
+            errors.append("timestamp must not be in the future")
+
+    def _validate_metadata(self, errors: list[str]) -> SensorRule | None:
+        metadata = self.sensor.metadata
+        if metadata is None:
+            return None
+
         try:
             sensor_type = SensorType(metadata.type)
             sensor_rule = SENSOR_RULES[sensor_type]
-        except (TypeError, ValueError):
-            errors.append(f"unknown sensor type: {metadata.type!r}")
+        except ValueError:
+            sensor_rule = None
 
         if (
             not isinstance(metadata.packet_order, int)
@@ -88,30 +94,45 @@ def verify_sensor(sensor: Sensor) -> VerificationResult:
         if (metadata.lat is None) != (metadata.lon is None):
             errors.append("lat and lon must be provided together")
 
+        self._validate_range_bounds(errors, metadata.lower_range, metadata.upper_range)
+        return sensor_rule
+
+    def _validate_range_bounds(
+        self,
+        errors: list[str],
+        lower_range: float | None,
+        upper_range: float | None,
+    ) -> None:
         for name, bound in (
-            ("lower_range", metadata.lower_range),
-            ("upper_range", metadata.upper_range),
+            ("lower_range", lower_range),
+            ("upper_range", upper_range),
         ):
             if bound is not None and not _is_finite(bound):
                 errors.append(f"{name} must be finite")
 
         if (
-            metadata.lower_range is not None
-            and metadata.upper_range is not None
-            and _is_finite(metadata.lower_range)
-            and _is_finite(metadata.upper_range)
-            and metadata.upper_range <= metadata.lower_range
+            lower_range is not None
+            and upper_range is not None
+            and _is_finite(lower_range)
+            and _is_finite(upper_range)
+            and upper_range <= lower_range
         ):
             errors.append("upper_range must be greater than lower_range")
 
-    if (
-        metadata is not None
-        and sensor_rule is not None
-        and sensor.unit != sensor_rule.unit
-    ):
-        errors.append(f"{metadata.type} unit must be {sensor_rule.unit!r}")
+    def _validate_unit(self, errors: list[str], sensor_rule: SensorRule | None) -> None:
+        metadata = self.sensor.metadata
+        if (
+            metadata is not None
+            and sensor_rule is not None
+            and self.sensor.unit != sensor_rule.unit
+        ):
+            errors.append(f"{metadata.type} unit must be {sensor_rule.unit!r}")
 
-    if finite_value:
+    def _flag_out_of_range(
+        self, anomalies: list[Anomalies], sensor_rule: SensorRule | None
+    ) -> None:
+        sensor = self.sensor
+        metadata = sensor.metadata
         if (
             sensor_rule is not None
             and not sensor_rule.lower <= sensor.value <= sensor_rule.upper
@@ -130,11 +151,6 @@ def verify_sensor(sensor: Sensor) -> VerificationResult:
                 and sensor.value > metadata.upper_range
             ):
                 anomalies.append(Anomalies.OUT_OF_RANGE)
-
-    return VerificationResult(
-        errors=tuple(errors),
-        anomalies=tuple(dict.fromkeys(anomalies)),
-    )
 
 
 def _is_finite(value: float) -> bool:

@@ -1,0 +1,347 @@
+[
+    {
+        "url": "https://api.github.com/repos/aymen-fkir/cs_esprit_guardian_layer/pulls/comments/4311821974",
+        "pull_request_review_id": 5568912111,
+        "id": 4311821974,
+        "node_id": "PRRC_kwDOUwKZ1c8AAAABAQEulg",
+        "diff_hunk": "@@ -0,0 +1,145 @@\n+\"\"\"Quality checks for sensor readings before they enter a buffer.\"\"\"\n+\n+from __future__ import annotations\n+\n+import math\n+from dataclasses import dataclass\n+from datetime import datetime\n+\n+from guardian_layer.utils.schema import Anomalies, Sensor, SensorType\n+\n+\n+@dataclass(frozen=True, slots=True)\n+class SensorRule:\n+    unit: str\n+    lower: float\n+    upper: float\n+\n+\n+@dataclass(frozen=True, slots=True)",
+        "path": "src/guardian_layer/utils/sensor_verification.py",
+        "commit_id": "9216fadea3864654ba2d3bb738edf22eeebf8272",
+        "original_commit_id": "9216fadea3864654ba2d3bb738edf22eeebf8272",
+        "user": {
+            "login": "aymen-fkir",
+            "id": 75182776,
+            "node_id": "MDQ6VXNlcjc1MTgyNzc2",
+            "avatar_url": "https://avatars.githubusercontent.com/u/75182776?v=4",
+            "gravatar_id": "",
+            "url": "https://api.github.com/users/aymen-fkir",
+            "html_url": "https://github.com/aymen-fkir",
+            "followers_url": "https://api.github.com/users/aymen-fkir/followers",
+            "following_url": "https://api.github.com/users/aymen-fkir/following{/other_user}",
+            "gists_url": "https://api.github.com/users/aymen-fkir/gists{/gist_id}",
+            "starred_url": "https://api.github.com/users/aymen-fkir/starred{/owner}{/repo}",
+            "subscriptions_url": "https://api.github.com/users/aymen-fkir/subscriptions",
+            "organizations_url": "https://api.github.com/users/aymen-fkir/orgs",
+            "repos_url": "https://api.github.com/users/aymen-fkir/repos",
+            "events_url": "https://api.github.com/users/aymen-fkir/events{/privacy}",
+            "received_events_url": "https://api.github.com/users/aymen-fkir/received_events",
+            "type": "User",
+            "user_view_type": "public",
+            "site_admin": false
+        },
+        "body": "move to schema.py ",
+        "created_at": "2026-10-19T08:39:12Z",
+        "updated_at": "2026-10-19T08:49:19Z",
+        "html_url": "https://github.com/aymen-fkir/cs_esprit_guardian_layer/pull/86#discussion_r4311821974",
+        "pull_request_url": "https://api.github.com/repos/aymen-fkir/cs_esprit_guardian_layer/pulls/86",
+        "_links": {
+            "self": {
+                "href": "https://api.github.com/repos/aymen-fkir/cs_esprit_guardian_layer/pulls/comments/4311821974"
+            },
+            "html": {
+                "href": "https://github.com/aymen-fkir/cs_esprit_guardian_layer/pull/86#discussion_r4311821974"
+            },
+            "pull_request": {
+                "href": "https://api.github.com/repos/aymen-fkir/cs_esprit_guardian_layer/pulls/86"
+            }
+        },
+        "reactions": {
+            "url": "https://api.github.com/repos/aymen-fkir/cs_esprit_guardian_layer/pulls/comments/4311821974/reactions",
+            "total_count": 0,
+            "+1": 0,
+            "-1": 0,
+            "laugh": 0,
+            "hooray": 0,
+            "confused": 0,
+            "heart": 0,
+            "rocket": 0,
+            "eyes": 0
+        },
+        "start_line": null,
+        "original_start_line": null,
+        "start_side": null,
+        "line": 19,
+        "original_line": 19,
+        "side": "RIGHT",
+        "author_association": "OWNER",
+        "original_position": 19,
+        "position": 19,
+        "subject_type": "line"
+    },
+    {
+        "url": "https://api.github.com/repos/aymen-fkir/cs_esprit_guardian_layer/pulls/comments/4311825469",
+        "pull_request_review_id": 5568912111,
+        "id": 4311825469,
+        "node_id": "PRRC_kwDOUwKZ1c8AAAABAQE8PQ",
+        "diff_hunk": "@@ -0,0 +1,145 @@\n+\"\"\"Quality checks for sensor readings before they enter a buffer.\"\"\"\n+\n+from __future__ import annotations\n+\n+import math\n+from dataclasses import dataclass\n+from datetime import datetime\n+\n+from guardian_layer.utils.schema import Anomalies, Sensor, SensorType\n+\n+\n+@dataclass(frozen=True, slots=True)\n+class SensorRule:\n+    unit: str\n+    lower: float\n+    upper: float\n+\n+\n+@dataclass(frozen=True, slots=True)\n+class VerificationResult:\n+    errors: tuple[str, ...] = ()\n+    anomalies: tuple[Anomalies, ...] = ()\n+\n+    @property\n+    def valid(self) -> bool:\n+        return not self.errors\n+\n+    @property\n+    def flagged(self) -> bool:\n+        return bool(self.anomalies)\n+\n+\n+SENSOR_RULES: dict[SensorType, SensorRule | None] = {",
+        "path": "src/guardian_layer/utils/sensor_verification.py",
+        "commit_id": "9216fadea3864654ba2d3bb738edf22eeebf8272",
+        "original_commit_id": "9216fadea3864654ba2d3bb738edf22eeebf8272",
+        "user": {
+            "login": "aymen-fkir",
+            "id": 75182776,
+            "node_id": "MDQ6VXNlcjc1MTgyNzc2",
+            "avatar_url": "https://avatars.githubusercontent.com/u/75182776?v=4",
+            "gravatar_id": "",
+            "url": "https://api.github.com/users/aymen-fkir",
+            "html_url": "https://github.com/aymen-fkir",
+            "followers_url": "https://api.github.com/users/aymen-fkir/followers",
+            "following_url": "https://api.github.com/users/aymen-fkir/following{/other_user}",
+            "gists_url": "https://api.github.com/users/aymen-fkir/gists{/gist_id}",
+            "starred_url": "https://api.github.com/users/aymen-fkir/starred{/owner}{/repo}",
+            "subscriptions_url": "https://api.github.com/users/aymen-fkir/subscriptions",
+            "organizations_url": "https://api.github.com/users/aymen-fkir/orgs",
+            "repos_url": "https://api.github.com/users/aymen-fkir/repos",
+            "events_url": "https://api.github.com/users/aymen-fkir/events{/privacy}",
+            "received_events_url": "https://api.github.com/users/aymen-fkir/received_events",
+            "type": "User",
+            "user_view_type": "public",
+            "site_admin": false
+        },
+        "body": "move to schema.py",
+        "created_at": "2026-10-19T08:39:33Z",
+        "updated_at": "2026-10-19T08:49:19Z",
+        "html_url": "https://github.com/aymen-fkir/cs_esprit_guardian_layer/pull/86#discussion_r4311825469",
+        "pull_request_url": "https://api.github.com/repos/aymen-fkir/cs_esprit_guardian_layer/pulls/86",
+        "_links": {
+            "self": {
+                "href": "https://api.github.com/repos/aymen-fkir/cs_esprit_guardian_layer/pulls/comments/4311825469"
+            },
+            "html": {
+                "href": "https://github.com/aymen-fkir/cs_esprit_guardian_layer/pull/86#discussion_r4311825469"
+            },
+            "pull_request": {
+                "href": "https://api.github.com/repos/aymen-fkir/cs_esprit_guardian_layer/pulls/86"
+            }
+        },
+        "reactions": {
+            "url": "https://api.github.com/repos/aymen-fkir/cs_esprit_guardian_layer/pulls/comments/4311825469/reactions",
+            "total_count": 0,
+            "+1": 0,
+            "-1": 0,
+            "laugh": 0,
+            "hooray": 0,
+            "confused": 0,
+            "heart": 0,
+            "rocket": 0,
+            "eyes": 0
+        },
+        "start_line": null,
+        "original_start_line": null,
+        "start_side": null,
+        "line": 33,
+        "original_line": 33,
+        "side": "RIGHT",
+        "author_association": "OWNER",
+        "original_position": 33,
+        "position": 33,
+        "subject_type": "line"
+    },
+    {
+        "url": "https://api.github.com/repos/aymen-fkir/cs_esprit_guardian_layer/pulls/comments/4311832962",
+        "pull_request_review_id": 5568912111,
+        "id": 4311832962,
+        "node_id": "PRRC_kwDOUwKZ1c8AAAABAQFZgg",
+        "diff_hunk": "@@ -0,0 +1,145 @@\n+\"\"\"Quality checks for sensor readings before they enter a buffer.\"\"\"\n+\n+from __future__ import annotations\n+\n+import math\n+from dataclasses import dataclass\n+from datetime import datetime\n+\n+from guardian_layer.utils.schema import Anomalies, Sensor, SensorType\n+\n+\n+@dataclass(frozen=True, slots=True)\n+class SensorRule:\n+    unit: str\n+    lower: float\n+    upper: float\n+\n+\n+@dataclass(frozen=True, slots=True)\n+class VerificationResult:\n+    errors: tuple[str, ...] = ()\n+    anomalies: tuple[Anomalies, ...] = ()\n+\n+    @property\n+    def valid(self) -> bool:\n+        return not self.errors\n+\n+    @property\n+    def flagged(self) -> bool:\n+        return bool(self.anomalies)\n+\n+\n+SENSOR_RULES: dict[SensorType, SensorRule | None] = {\n+    SensorType.WATER_LEVEL: SensorRule(\"cm\", 0.0, 300.0),\n+    SensorType.POWER_LOAD: None,\n+    SensorType.AIR_QUALITY: None,\n+}\n+\n+\n+def verify_sensor(sensor: Sensor) -> VerificationResult:",
+        "path": "src/guardian_layer/utils/sensor_verification.py",
+        "commit_id": "9216fadea3864654ba2d3bb738edf22eeebf8272",
+        "original_commit_id": "9216fadea3864654ba2d3bb738edf22eeebf8272",
+        "user": {
+            "login": "aymen-fkir",
+            "id": 75182776,
+            "node_id": "MDQ6VXNlcjc1MTgyNzc2",
+            "avatar_url": "https://avatars.githubusercontent.com/u/75182776?v=4",
+            "gravatar_id": "",
+            "url": "https://api.github.com/users/aymen-fkir",
+            "html_url": "https://github.com/aymen-fkir",
+            "followers_url": "https://api.github.com/users/aymen-fkir/followers",
+            "following_url": "https://api.github.com/users/aymen-fkir/following{/other_user}",
+            "gists_url": "https://api.github.com/users/aymen-fkir/gists{/gist_id}",
+            "starred_url": "https://api.github.com/users/aymen-fkir/starred{/owner}{/repo}",
+            "subscriptions_url": "https://api.github.com/users/aymen-fkir/subscriptions",
+            "organizations_url": "https://api.github.com/users/aymen-fkir/orgs",
+            "repos_url": "https://api.github.com/users/aymen-fkir/repos",
+            "events_url": "https://api.github.com/users/aymen-fkir/events{/privacy}",
+            "received_events_url": "https://api.github.com/users/aymen-fkir/received_events",
+            "type": "User",
+            "user_view_type": "public",
+            "site_admin": false
+        },
+        "body": "one function should not have all the logic split it or make a class ",
+        "created_at": "2026-10-19T08:40:22Z",
+        "updated_at": "2026-10-19T08:49:19Z",
+        "html_url": "https://github.com/aymen-fkir/cs_esprit_guardian_layer/pull/86#discussion_r4311832962",
+        "pull_request_url": "https://api.github.com/repos/aymen-fkir/cs_esprit_guardian_layer/pulls/86",
+        "_links": {
+            "self": {
+                "href": "https://api.github.com/repos/aymen-fkir/cs_esprit_guardian_layer/pulls/comments/4311832962"
+            },
+            "html": {
+                "href": "https://github.com/aymen-fkir/cs_esprit_guardian_layer/pull/86#discussion_r4311832962"
+            },
+            "pull_request": {
+                "href": "https://api.github.com/repos/aymen-fkir/cs_esprit_guardian_layer/pulls/86"
+            }
+        },
+        "reactions": {
+            "url": "https://api.github.com/repos/aymen-fkir/cs_esprit_guardian_layer/pulls/comments/4311832962/reactions",
+            "total_count": 0,
+            "+1": 0,
+            "-1": 0,
+            "laugh": 0,
+            "hooray": 0,
+            "confused": 0,
+            "heart": 0,
+            "rocket": 0,
+            "eyes": 0
+        },
+        "start_line": null,
+        "original_start_line": null,
+        "start_side": null,
+        "line": 40,
+        "original_line": 40,
+        "side": "RIGHT",
+        "author_association": "OWNER",
+        "original_position": 40,
+        "position": 40,
+        "subject_type": "line"
+    },
+    {
+        "url": "https://api.github.com/repos/aymen-fkir/cs_esprit_guardian_layer/pulls/comments/4311865945",
+        "pull_request_review_id": 5568912111,
+        "id": 4311865945,
+        "node_id": "PRRC_kwDOUwKZ1c8AAAABAQHaWQ",
+        "diff_hunk": "@@ -96,3 +129,35 @@ def get(self, value: str) -> Buffer | Ack:\n         if not validation.ok:\n             return validation\n         return self.buffers[value]\n+\n+",
+        "path": "src/guardian_layer/managers/buffer_manger.py",
+        "commit_id": "9216fadea3864654ba2d3bb738edf22eeebf8272",
+        "original_commit_id": "9216fadea3864654ba2d3bb738edf22eeebf8272",
+        "user": {
+            "login": "aymen-fkir",
+            "id": 75182776,
+            "node_id": "MDQ6VXNlcjc1MTgyNzc2",
+            "avatar_url": "https://avatars.githubusercontent.com/u/75182776?v=4",
+            "gravatar_id": "",
+            "url": "https://api.github.com/users/aymen-fkir",
+            "html_url": "https://github.com/aymen-fkir",
+            "followers_url": "https://api.github.com/users/aymen-fkir/followers",
+            "following_url": "https://api.github.com/users/aymen-fkir/following{/other_user}",
+            "gists_url": "https://api.github.com/users/aymen-fkir/gists{/gist_id}",
+            "starred_url": "https://api.github.com/users/aymen-fkir/starred{/owner}{/repo}",
+            "subscriptions_url": "https://api.github.com/users/aymen-fkir/subscriptions",
+            "organizations_url": "https://api.github.com/users/aymen-fkir/orgs",
+            "repos_url": "https://api.github.com/users/aymen-fkir/repos",
+            "events_url": "https://api.github.com/users/aymen-fkir/events{/privacy}",
+            "received_events_url": "https://api.github.com/users/aymen-fkir/received_events",
+            "type": "User",
+            "user_view_type": "public",
+            "site_admin": false
+        },
+        "body": "remove the function below ",
+        "created_at": "2026-10-19T08:44:20Z",
+        "updated_at": "2026-10-19T08:49:19Z",
+        "html_url": "https://github.com/aymen-fkir/cs_esprit_guardian_layer/pull/86#discussion_r4311865945",
+        "pull_request_url": "https://api.github.com/repos/aymen-fkir/cs_esprit_guardian_layer/pulls/86",
+        "_links": {
+            "self": {
+                "href": "https://api.github.com/repos/aymen-fkir/cs_esprit_guardian_layer/pulls/comments/4311865945"
+            },
+            "html": {
+                "href": "https://github.com/aymen-fkir/cs_esprit_guardian_layer/pull/86#discussion_r4311865945"
+            },
+            "pull_request": {
+                "href": "https://api.github.com/repos/aymen-fkir/cs_esprit_guardian_layer/pulls/86"
+            }
+        },
+        "reactions": {
+            "url": "https://api.github.com/repos/aymen-fkir/cs_esprit_guardian_layer/pulls/comments/4311865945/reactions",
+            "total_count": 0,
+            "+1": 0,
+            "-1": 0,
+            "laugh": 0,
+            "hooray": 0,
+            "confused": 0,
+            "heart": 0,
+            "rocket": 0,
+            "eyes": 0
+        },
+        "start_line": null,
+        "original_start_line": null,
+        "start_side": null,
+        "line": 133,
+        "original_line": 133,
+        "side": "RIGHT",
+        "author_association": "OWNER",
+        "original_position": 83,
+        "position": 83,
+        "subject_type": "line"
+    },
+    {
+        "url": "https://api.github.com/repos/aymen-fkir/cs_esprit_guardian_layer/pulls/comments/4311868970",
+        "pull_request_review_id": 5568912111,
+        "id": 4311868970,
+        "node_id": "PRRC_kwDOUwKZ1c8AAAABAQHmKg",
+        "diff_hunk": "",
+        "path": "src/guardian_layer/managers/buffer_manger.py",
+        "commit_id": "9216fadea3864654ba2d3bb738edf22eeebf8272",
+        "original_commit_id": "9216fadea3864654ba2d3bb738edf22eeebf8272",
+        "user": {
+            "login": "aymen-fkir",
+            "id": 75182776,
+            "node_id": "MDQ6VXNlcjc1MTgyNzc2",
+            "avatar_url": "https://avatars.githubusercontent.com/u/75182776?v=4",
+            "gravatar_id": "",
+            "url": "https://api.github.com/users/aymen-fkir",
+            "html_url": "https://github.com/aymen-fkir",
+            "followers_url": "https://api.github.com/users/aymen-fkir/followers",
+            "following_url": "https://api.github.com/users/aymen-fkir/following{/other_user}",
+            "gists_url": "https://api.github.com/users/aymen-fkir/gists{/gist_id}",
+            "starred_url": "https://api.github.com/users/aymen-fkir/starred{/owner}{/repo}",
+            "subscriptions_url": "https://api.github.com/users/aymen-fkir/subscriptions",
+            "organizations_url": "https://api.github.com/users/aymen-fkir/orgs",
+            "repos_url": "https://api.github.com/users/aymen-fkir/repos",
+            "events_url": "https://api.github.com/users/aymen-fkir/events{/privacy}",
+            "received_events_url": "https://api.github.com/users/aymen-fkir/received_events",
+            "type": "User",
+            "user_view_type": "public",
+            "site_admin": false
+        },
+        "body": "unvalidated data should not even reach the buffer manager so remove the validation from here \n\nreturn the buffer manager like it was ",
+        "created_at": "2026-10-19T08:44:40Z",
+        "updated_at": "2026-10-19T08:49:19Z",
+        "html_url": "https://github.com/aymen-fkir/cs_esprit_guardian_layer/pull/86#discussion_r4311868970",
+        "pull_request_url": "https://api.github.com/repos/aymen-fkir/cs_esprit_guardian_layer/pulls/86",
+        "_links": {
+            "self": {
+                "href": "https://api.github.com/repos/aymen-fkir/cs_esprit_guardian_layer/pulls/comments/4311868970"
+            },
+            "html": {
+                "href": "https://github.com/aymen-fkir/cs_esprit_guardian_layer/pull/86#discussion_r4311868970"
+            },
+            "pull_request": {
+                "href": "https://api.github.com/repos/aymen-fkir/cs_esprit_guardian_layer/pulls/86"
+            }
+        },
+        "reactions": {
+            "url": "https://api.github.com/repos/aymen-fkir/cs_esprit_guardian_layer/pulls/comments/4311868970/reactions",
+            "total_count": 0,
+            "+1": 0,
+            "-1": 0,
+            "laugh": 0,
+            "hooray": 0,
+            "confused": 0,
+            "heart": 0,
+            "rocket": 0,
+            "eyes": 0
+        },
+        "start_line": null,
+        "original_start_line": null,
+        "start_side": null,
+        "line": 1,
+        "original_line": 1,
+        "side": "RIGHT",
+        "author_association": "OWNER",
+        "original_position": 1,
+        "position": 1,
+        "subject_type": "file"
+    }
+]

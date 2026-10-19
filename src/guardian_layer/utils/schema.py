@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 
@@ -58,6 +58,37 @@ class Sensor(BaseModel):
     timestamp: datetime
     metadata: Metadata | None = None
     quality_flags: list[Anomalies] = Field(default_factory=list)
+
+    def model_post_init(self, context: Any) -> None:
+        from guardian_layer.utils.sensor_verification import SensorValidator
+
+        result = SensorValidator(self).execute()
+        if not result.valid:
+            raise ValueError("; ".join(result.errors))
+        self.quality_flags = list(
+            dict.fromkeys((*self.quality_flags, *result.anomalies))
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class SensorRule:
+    unit: str
+    lower: float
+    upper: float
+
+
+@dataclass(frozen=True, slots=True)
+class VerificationResult:
+    errors: tuple[str, ...] = ()
+    anomalies: tuple[Anomalies, ...] = ()
+
+    @property
+    def valid(self) -> bool:
+        return not self.errors
+
+    @property
+    def flagged(self) -> bool:
+        return bool(self.anomalies)
 
 
 @dataclass(frozen=True, slots=True)

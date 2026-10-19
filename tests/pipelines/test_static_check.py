@@ -2,7 +2,7 @@ import logging
 from datetime import UTC, datetime
 
 import pytest
-from message_factory import make_reading
+from message_factory import make_reading, make_unvalidated_reading
 
 from guardian_layer.pipelines.static_check import StaticCheck
 from guardian_layer.utils.config import StaticCheckSettings
@@ -47,13 +47,16 @@ def test_out_of_range_is_skipped_without_a_range(check):
     assert result is CheckResult.NOT_CHECKED
 
 
-@pytest.mark.parametrize("readings", [[], [make_reading(value=NAN)]])
+@pytest.mark.parametrize("readings", [[], [make_unvalidated_reading(value=NAN)]])
 def test_out_of_range_is_not_checked_with_nothing_to_judge(check, readings):
     assert check.out_of_range(readings, RANGE) is CheckResult.NOT_CHECKED
 
 
 def test_out_of_range_ignores_non_finite_values(check):
-    readings = [make_reading(value=INF), make_reading(value=50.0, second=1)]
+    readings = [
+        make_unvalidated_reading(value=INF),
+        make_reading(value=50.0, second=1),
+    ]
     assert check.out_of_range(readings, RANGE) is CheckResult.PASS
 
 
@@ -68,7 +71,11 @@ def test_out_of_range_is_not_checked_with_a_non_finite_bound(check, value_range)
 
 @pytest.mark.parametrize(
     "readings",
-    [[], [make_reading(value=NAN, second=19)], [make_reading(value=INF, second=19)]],
+    [
+        [],
+        [make_unvalidated_reading(value=NAN, second=19)],
+        [make_unvalidated_reading(value=INF, second=19)],
+    ],
 )
 def test_sensor_is_down_without_a_finite_reading(check, readings):
     assert check.sensor_is_down(readings, WINDOW_END) is Anomalies.SENSOR_IS_DOWN
@@ -91,7 +98,7 @@ def test_sensor_is_up_with_a_recent_reading(check):
 
 
 def test_sensor_is_down_when_only_a_nan_is_recent(check):
-    readings = [make_reading(second=3), make_reading(value=NAN, second=19)]
+    readings = [make_reading(second=3), make_unvalidated_reading(value=NAN, second=19)]
     assert check.sensor_is_down(readings, WINDOW_END) is Anomalies.SENSOR_IS_DOWN
 
 

@@ -1,6 +1,5 @@
 ## Description
 
-<!-- Describe briefly what this PR does -->
 
 ## Related Issue
 
