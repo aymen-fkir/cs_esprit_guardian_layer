@@ -78,4 +78,3 @@ elasticsearch:
   queue_size: 1000
   shutdown_timeout_seconds: 5.0
   error_log_interval_seconds: 30.0
-

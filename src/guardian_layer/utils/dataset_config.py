@@ -1,19 +1,17 @@
 """Settings of the dataset loaders (#69), read from config/datasets.yaml.
 
-The defaults below equal the shipped file, so tests need no file. Init arguments win
-over the file: loaders' tests build their own settings. Kept apart from
+The defaults below equal the shipped file. ``DatasetSettings(...)`` reads no file, so
+tests build their own settings; ``get_dataset_settings()`` reads the file. Set
+GUARDIAN_DATASETS_CONFIG to read another file (it must exist). Kept apart from
 utils/config.py (lead's review on #87): the datasets are a large, separate group.
 """
 
+import os
 from functools import cache
+from pathlib import Path
 
+import yaml
 from pydantic import BaseModel, ConfigDict
-from pydantic_settings import (
-    BaseSettings,
-    PydanticBaseSettingsSource,
-    SettingsConfigDict,
-    YamlConfigSettingsSource,
-)
 
 from guardian_layer.utils.helpers import find_project_root
 from guardian_layer.utils.schema import Anomalies
@@ -553,8 +551,8 @@ class MelbourneSettings(BaseModel):
     }
 
 
-class DatasetSettings(BaseSettings):
-    model_config = SettingsConfigDict(extra="forbid")
+class DatasetSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
     # the shared datasets folder next to the repository; relative to the project root,
     # or absolute
@@ -579,26 +577,26 @@ class DatasetSettings(BaseSettings):
     sensor_community: SensorCommunitySettings = SensorCommunitySettings()
     melbourne: MelbourneSettings = MelbourneSettings()
 
-    @classmethod
-    def settings_customise_sources(
-        cls,
-        settings_cls: type[BaseSettings],
-        init_settings: PydanticBaseSettingsSource,
-        *args: PydanticBaseSettingsSource,
-        **kwargs: PydanticBaseSettingsSource,
-    ) -> tuple[PydanticBaseSettingsSource, ...]:
-        # init arguments, then the YAML; env vars and dotenv are left out on purpose
+
+def read_dataset_settings() -> DatasetSettings:
+    """config/datasets.yaml, or the file GUARDIAN_DATASETS_CONFIG names, as settings."""
+    override = os.environ.get("GUARDIAN_DATASETS_CONFIG")
+    if override:
+        path = Path(override)
+        if not path.is_file():
+            raise FileNotFoundError(f"GUARDIAN_DATASETS_CONFIG file not found: {path}")
+    else:
         root = find_project_root()
         if root is None:  # no repository around (installed package): use defaults
-            return (init_settings,)
+            return DatasetSettings()
         path = root / "config" / "datasets.yaml"
-        # explicit: Windows would read the file in its own code page ("°" -> "Â°")
-        yaml = YamlConfigSettingsSource(
-            settings_cls, yaml_file=path, yaml_file_encoding="utf-8"
-        )
-        return (init_settings, yaml)
+        if not path.is_file():
+            return DatasetSettings()
+    # explicit: Windows would read the file in its own code page ("°" -> "Â°")
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return DatasetSettings.model_validate(data or {})
 
 
 @cache
 def get_dataset_settings() -> DatasetSettings:
-    return DatasetSettings()
+    return read_dataset_settings()

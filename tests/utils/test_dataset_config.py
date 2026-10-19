@@ -2,19 +2,30 @@ import pytest
 from pydantic import ValidationError
 
 from guardian_layer.utils import dataset_config
-from guardian_layer.utils.dataset_config import DatasetSettings, get_dataset_settings
+from guardian_layer.utils.dataset_config import (
+    DatasetSettings,
+    get_dataset_settings,
+    read_dataset_settings,
+)
+
+
+@pytest.fixture(autouse=True)
+def no_override(monkeypatch):
+    monkeypatch.delenv("GUARDIAN_DATASETS_CONFIG", raising=False)
 
 
 def test_the_shipped_yaml_equals_the_class_defaults():
-    # DatasetSettings() reads config/datasets.yaml; the field defaults are the classes
-    loaded = DatasetSettings()
+    # this reads config/datasets.yaml; the field defaults are the classes
+    loaded = read_dataset_settings()
     for name, field in DatasetSettings.model_fields.items():
         assert getattr(loaded, name) == field.default, name
 
 
-def test_init_arguments_beat_the_yaml():
-    # loaders' tests build their own settings: those must win over the file
-    assert DatasetSettings(root="/x").root == "/x"
+def test_building_settings_reads_no_file(tmp_path, monkeypatch):
+    # loaders' tests build their own settings: sections they don't pass are defaults
+    project(tmp_path, monkeypatch, "nab:\n  folder: elsewhere\n")
+    assert read_dataset_settings().nab.folder == "elsewhere"
+    assert DatasetSettings(root="/x").nab.folder == "nab"
 
 
 def project(tmp_path, monkeypatch, text):
@@ -26,13 +37,33 @@ def project(tmp_path, monkeypatch, text):
 def test_unknown_key_is_rejected(tmp_path, monkeypatch):
     project(tmp_path, monkeypatch, "nab:\n  foldr: x\n")
     with pytest.raises(ValidationError):
-        DatasetSettings()
+        read_dataset_settings()
 
 
 def test_yaml_is_read_as_utf8(tmp_path, monkeypatch):
     # Windows reads files in its own code page by default: "°" would become "Â°"
     project(tmp_path, monkeypatch, 'usgs:\n  parameters:\n    "1": [t, "°C"]\n')
-    assert DatasetSettings().usgs.parameters["1"] == ("t", "°C")
+    assert read_dataset_settings().usgs.parameters["1"] == ("t", "°C")
+
+
+def test_an_empty_or_missing_file_gives_the_defaults(tmp_path, monkeypatch):
+    project(tmp_path, monkeypatch, "")
+    assert read_dataset_settings() == DatasetSettings()
+    (tmp_path / "config" / "datasets.yaml").unlink()
+    assert read_dataset_settings() == DatasetSettings()
+
+
+def test_env_var_names_another_file(tmp_path, monkeypatch):
+    path = tmp_path / "mine.yaml"
+    path.write_text("root: /other/datasets\n", encoding="utf-8")
+    monkeypatch.setenv("GUARDIAN_DATASETS_CONFIG", str(path))
+    assert read_dataset_settings().root == "/other/datasets"
+
+
+def test_env_var_naming_a_missing_file_raises(tmp_path, monkeypatch):
+    monkeypatch.setenv("GUARDIAN_DATASETS_CONFIG", str(tmp_path / "nope.yaml"))
+    with pytest.raises(FileNotFoundError, match="GUARDIAN_DATASETS_CONFIG"):
+        read_dataset_settings()
 
 
 def test_get_dataset_settings_is_cached():

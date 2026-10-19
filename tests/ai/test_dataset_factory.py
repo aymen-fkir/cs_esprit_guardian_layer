@@ -1,3 +1,4 @@
+import importlib
 import subprocess
 import sys
 
@@ -5,8 +6,9 @@ import pytest
 
 import guardian_layer.ai.datasets as datasets
 from guardian_layer.ai.dataset_factory import DatasetFactory
+from guardian_layer.ai.datasets import nab
 from guardian_layer.ai.interface.dataset_interface import DatasetInterface
-from guardian_layer.utils.dataset_config import DatasetSettings
+from guardian_layer.utils.dataset_config import DatasetSettings, get_dataset_settings
 
 LOADERS = {
     "array_of_things": datasets.ArrayOfThings,
@@ -76,6 +78,18 @@ def test_duplicate_name_is_rejected(monkeypatch):
 
     with pytest.raises(ValueError, match="already registered: nab"):
         DatasetFactory.register("nab")(Other)
+
+
+def test_reloading_a_loader_module_replaces_its_class(monkeypatch):
+    # Jupyter autoreload re-runs the module: the new class takes the old one's name
+    monkeypatch.setattr(DatasetFactory, "registry", dict(DatasetFactory.registry))
+    monkeypatch.setattr(nab, "Nab", nab.Nab)  # restored after the test
+    importlib.reload(nab)
+    assert DatasetFactory.registry["nab"] is nab.Nab is not datasets.Nab
+
+
+def test_no_settings_gives_the_loader_the_shared_settings():
+    assert DatasetFactory().create("nab").settings is get_dataset_settings()
 
 
 @pytest.mark.parametrize(

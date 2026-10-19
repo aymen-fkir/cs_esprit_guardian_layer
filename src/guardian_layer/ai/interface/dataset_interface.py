@@ -9,7 +9,7 @@ from guardian_layer.utils.schema import LabeledReading
 
 class DatasetInterface(ABC):
     def __init__(self, settings: DatasetSettings | None = None) -> None:
-        # reads no file: building a loader is free, load() does the reading
+        # reads no dataset file, load() does; the first call reads config/datasets.yaml
         self.settings = settings or get_dataset_settings()
 
     @abstractmethod

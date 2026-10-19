@@ -1,5 +1,6 @@
-# Read by guardian_layer.utils.dataset_config.DatasetSettings (the dataset
-# loaders of #69). The defaults in that module equal these values.
+# Read by guardian_layer.utils.dataset_config (the dataset loaders of #69);
+# GUARDIAN_DATASETS_CONFIG names another file. The defaults in that module equal
+# these values.
 
 # the shared datasets folder next to the repository; relative to the project root,
 # or absolute
