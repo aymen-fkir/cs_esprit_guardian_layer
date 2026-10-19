@@ -8,3 +8,7 @@ __pycache__/
 /models/
 .env
 /secrets/
+vault/secrets/
+vault/data/
+vault/tls/*.pem
+vault/init-output.json

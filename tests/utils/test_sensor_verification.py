@@ -5,6 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from guardian_layer.managers.buffer_manger import BufferManager
+from guardian_layer.utils.channels import FlushChannel
 from guardian_layer.utils.schema import Anomalies, Metadata, Sensor
 
 
@@ -179,7 +180,7 @@ def test_all_failed_checks_are_reported_during_sensor_creation() -> None:
 
 
 def test_invalid_sensor_is_rejected_before_reaching_buffer_manager() -> None:
-    manager = BufferManager()
+    manager = BufferManager(FlushChannel())
 
     with pytest.raises(ValidationError, match="value must be finite"):
         make_sensor(sensor_id="invalid-reading", value=float("nan"))
@@ -188,8 +189,9 @@ def test_invalid_sensor_is_rejected_before_reaching_buffer_manager() -> None:
 
 
 def test_valid_reading_is_buffered_unchanged() -> None:
-    manager = BufferManager()
+    manager = BufferManager(FlushChannel())
     sensor = make_sensor(value=150.0)
+    manager.create(sensor.sensor_id)
     assert manager.add(sensor).ok
     assert manager.buffers["sensor-1"].readings[0] is sensor
     assert sensor.quality_flags == []

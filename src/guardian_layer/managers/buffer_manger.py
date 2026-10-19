@@ -1,15 +1,24 @@
+import queue
+import threading
+import time
 from datetime import UTC, datetime
 from uuid import uuid4
 
 from guardian_layer.managers.interface.manager_interface import ManagerInterface
+from guardian_layer.utils.channels import FlushSink
+from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import Ack, Buffer, Component, Sensor, Status
+
+logger = get_logger(__name__)
 
 
 class BufferManager(ManagerInterface):
     """Manage sensor reading buffers."""
 
-    def __init__(self) -> None:
+    def __init__(self, sink: FlushSink) -> None:
         self.buffers: dict[str, Buffer] = {}
+        self._sink = sink
+        self._create_lock = threading.Lock()
 
     def validate(self, value: str) -> Ack:
         """Check whether a sensor buffer exists."""
@@ -31,36 +40,79 @@ class BufferManager(ManagerInterface):
             receiver=Component.CLUSTER,
         )
 
-    def create(self, sensor: Sensor) -> Buffer | None:
-        """Create a buffer for a sensor if it does not already exist."""
-
-        if self.validate(sensor.sensor_id).ok:
-            return None
-
-        return self._create(sensor)
-
-    def _create(self, sensor: Sensor) -> Buffer:
-        now = datetime.now(UTC)
-        buffer = Buffer(
-            id=sensor.sensor_id,
-            sensor_id=sensor.sensor_id,
-            readings=[sensor],
-            last_update=now,
+    def create(self, value: str) -> Ack:
+        """Create an empty buffer for a sensor if it does not already exist."""
+        with self._create_lock:
+            if value in self.buffers:
+                return Ack(
+                    id=str(uuid4()),
+                    detail=f"Buffer {value} already exists",
+                    status=Status.FAILED,
+                    sender=Component.BUFFER,
+                    receiver=Component.CLUSTER,
+                )
+            self.buffers[value] = Buffer(
+                id=value,
+                sensor_id=value,
+                readings=[],
+                last_update=datetime.now(UTC),
+            )
+        return Ack(
+            id=str(uuid4()),
+            detail=f"Buffer {value} created",
+            status=Status.SUCCESS,
+            sender=Component.BUFFER,
+            receiver=Component.CLUSTER,
         )
-        self.buffers[sensor.sensor_id] = buffer
-        return buffer
 
     def add(self, sensor: Sensor) -> Ack:
-        """Add a sensor reading to its buffer."""
+        """Add a sensor reading to its buffer, publishing any flushed batch."""
 
-        validation = self.validate(sensor.sensor_id)
-        if not validation.ok:
-            self._create(sensor)
-        else:
-            buffer = self.buffers[sensor.sensor_id]
-            buffer.readings.append(sensor)
-            buffer.last_update = datetime.now(UTC)
+        buffer = self.buffers.get(sensor.sensor_id)
+        if buffer is None:
+            return Ack(
+                id=str(uuid4()),
+                detail=f"Buffer {sensor.sensor_id} not found",
+                status=Status.FAILED,
+                sender=Component.BUFFER,
+                receiver=Component.CLUSTER,
+            )
+        started = time.perf_counter_ns()
+        try:
+            batch = buffer.add_reading(sensor)
+        except Exception:
+            logger.exception(
+                "Buffer flush failed, flushed readings dropped",
+                buffer_id=buffer.id,
+                sensor_id=buffer.sensor_id,
+            )
+            return self._added(sensor)
 
+        if batch is not None:
+            try:
+                self._sink.publish(batch)
+            except queue.Full:
+                buffer.restore(batch.readings)
+                logger.error(
+                    "Flush channel full, readings restored",
+                    buffer_id=buffer.id,
+                    sensor_id=batch.sensor_id,
+                    restored=len(batch.readings),
+                )
+                return self._added(sensor)
+            logger.info(
+                "Buffer flushed",
+                buffer_id=buffer.id,
+                batch_id=batch.id,
+                sensor_id=batch.sensor_id,
+                flushed=len(batch.readings),
+                flushed_at=batch.flushed_at.isoformat(),
+                duration_us=(time.perf_counter_ns() - started) / 1000,
+            )
+
+        return self._added(sensor)
+
+    def _added(self, sensor: Sensor) -> Ack:
         return Ack(
             id=str(uuid4()),
             detail=f"Sensor {sensor.sensor_id} added successfully",
