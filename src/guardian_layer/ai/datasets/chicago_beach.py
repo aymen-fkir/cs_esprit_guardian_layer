@@ -39,7 +39,11 @@ class ChicagoBeach:
                     except ValueError:
                         timestamp = None
                     for column, (kind, unit) in columns.items():
-                        value = parse_float(row.get(column) or "")
+                        sentinels = (
+                            *config.missing,
+                            *config.column_missing.get(column, ()),
+                        )
+                        value = parse_float(row.get(column) or "", sentinels)
                         if not station or timestamp is None or value is None:
                             skipped += 1
                             continue

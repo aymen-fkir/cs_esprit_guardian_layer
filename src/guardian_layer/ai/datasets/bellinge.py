@@ -25,8 +25,6 @@ from guardian_layer.utils.schema import Anomalies, DatasetRow, LabeledReading
 
 logger = get_logger(__name__)
 
-PERIOD = re.compile(r"^(\d{8} \d{2}:\d{2})\s+(\d{8} \d{2}:\d{2})")  # start, stop
-
 
 class Bellinge:
     def __init__(self, settings: DatasetSettings | None = None) -> None:
@@ -99,13 +97,14 @@ class Bellinge:
     ) -> list[tuple[datetime, datetime]]:
         """The gauge's no-data periods, merged and sorted."""
         config = self.settings.bellinge
+        period = re.compile(config.period_line)
         spans = []
         for suffix in config.period_files:
             if gauge + suffix not in names:
                 continue
             with open_text(path, gauge + suffix) as file:
                 for line in file:
-                    match = PERIOD.match(line)
+                    match = period.match(line)
                     if match:
                         start, stop = (
                             to_utc(text, config.period_time_format)

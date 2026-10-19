@@ -153,5 +153,27 @@ def test_to_readings_sorts_when_asked():
     assert [r.sensor.value for r in readings] == [1.0, 2.0, 3.0]
     orders = [r.sensor.metadata.packet_order for r in readings if r.sensor.metadata]
     assert orders == [1, 2, 3]
+    # unsorted, a newest-first source keeps only what never steps back in time
     kept = list(to_readings("src", rows))
-    assert [r.sensor.value for r in kept] == [3.0, 2.0, 1.0]
+    assert [r.sensor.value for r in kept] == [3.0]
+
+
+@pytest.mark.parametrize(
+    ("text", "missing"),
+    [("-200.0", ("-200",)), ("-100000.00", ("-100000",)), ("?", ("?",))],
+)
+def test_parse_float_matches_a_sentinel_by_value(text, missing):
+    # UCI writes its -200 sentinel as -200,0 too; Chicago writes -100000.00
+    assert parse_float(text, missing=missing) is None
+
+
+def test_to_readings_drops_repeated_and_earlier_times():
+    # a source that repeats a block of rows must not step back in time
+    rows = [
+        row(10, value=1.0),
+        row(11, value=2.0),
+        row(11, value=9.0),
+        row(10, value=9.0),
+    ]
+    readings = list(to_readings("src", rows))
+    assert [r.sensor.value for r in readings] == [1.0, 2.0]

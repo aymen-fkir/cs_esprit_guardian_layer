@@ -223,7 +223,7 @@ class TrafficSpeedsSettings(BaseModel):
     nyc_file: str = "nyc_links.csv"
     unit: str = "unknown"  # neither dataset page states the speed unit
     skipped: dict[str, str] = {
-        "bus_count": "metadata of the Chicago estimate",
+        "bus_count": "Chicago metadata; 0 marks a row with no measurement",
         "num_reads": "metadata of the Chicago estimate",
         "travel_time": "derived from speed; 0 marks a NYC row with no measurement",
         "status": "not a measurement",
@@ -388,6 +388,7 @@ class BellingeSettings(BaseModel):
         "_missing_data.txt",
         "_planned_closing_and_not_accepted_data.txt",
     )
+    period_line: str = r"^(\d{8} \d{2}:\d{2})\s+(\d{8} \d{2}:\d{2})"  # start, stop
     period_time_format: str = "%Y%m%d %H:%M"
     skipped: dict[str, str] = {
         "position": "throttle position: a gate actuator, not a sensor",
@@ -406,6 +407,13 @@ class ChicagoBeachSettings(BaseModel):
     folder: str = "chicago_beach"
     time_column: str = "Measurement Timestamp"
     time_format: str = "%m/%d/%Y %I:%M:%S %p"
+    # no-data sentinels, matched by value: -100000 in any column; 999.9 only in the
+    # wind columns (999.9 hPa is a real pressure there, about as common as 999.8)
+    missing: tuple[str, ...] = ("-100000",)
+    column_missing: dict[str, tuple[str, ...]] = {
+        "Wind Speed": ("999.9",),
+        "Maximum Wind Speed": ("999.9",),
+    }
     # file -> (station column, column -> (type, unit)); units from the Chicago Data
     # Portal column descriptions
     files: dict[str, tuple[str, dict[str, tuple[str, str]]]] = {
@@ -668,7 +676,7 @@ class MelbourneSettings(BaseModel):
     skipped: dict[str, str] = {
         "sensorlocation": "location text",
         "direction_1, direction_2": "a split of pedestriancount",
-        "id, location_id": "record and location ids; sensor_name is the station",
+        "id, sensor_name": "record id; one name can cover two counters",
     }
 
 

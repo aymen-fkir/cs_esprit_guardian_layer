@@ -12,6 +12,7 @@ CHICAGO = """\
 "2026-04-30T01:30:00.000","29","24","4","21"
 "2026-04-30T01:20:00.000","29","22","4","20"
 "2026-04-30T01:10:00.000","29","20","2","39"
+"2026-04-30T01:00:00.000","29","0","0","0"
 """
 NYC = """\
 "id","link_id","speed","travel_time","status","data_as_of"
@@ -64,3 +65,9 @@ def test_nyc_zero_travel_time_is_skipped(tmp_path, speeds_log):
     assert [r.sensor.value for r in nyc] == [28.0, 31.6]
     warnings = [r for r in speeds_log.records if r.levelno == logging.WARNING]
     assert {r.skipped for r in warnings} == {1}
+
+
+def test_chicago_row_without_buses_is_skipped(tmp_path):
+    # no bus seen in the region: speed 0 there is no measurement
+    chicago = [r for r in load(tmp_path) if "chicago" in r.sensor.sensor_id]
+    assert 0.0 not in {r.sensor.value for r in chicago}

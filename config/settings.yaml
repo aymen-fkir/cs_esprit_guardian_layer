@@ -137,7 +137,7 @@ datasets:
     nyc_file: nyc_links.csv
     unit: unknown  # neither dataset page states the speed unit
     skipped:
-      bus_count: metadata of the Chicago estimate
+      bus_count: Chicago metadata; 0 marks a row with no measurement
       num_reads: metadata of the Chicago estimate
       travel_time: derived from speed; 0 marks a NYC row with no measurement
       status: not a measurement
@@ -258,6 +258,7 @@ datasets:
     gauge_unit: "µm/s"  # the _ts.txt header: mu-m/sec
     # a gauge's periods with no or unaccepted data (UTC): readings inside are skipped
     period_files: [_missing_data.txt, _planned_closing_and_not_accepted_data.txt]
+    period_line: '^(\d{8} \d{2}:\d{2})\s+(\d{8} \d{2}:\d{2})'  # start, stop
     period_time_format: "%Y%m%d %H:%M"
     skipped:
       position: "throttle position: a gate actuator, not a sensor"
@@ -271,6 +272,12 @@ datasets:
     folder: chicago_beach
     time_column: Measurement Timestamp
     time_format: "%m/%d/%Y %I:%M:%S %p"
+    # no-data sentinels, matched by value: -100000 in any column; 999.9 only in the
+    # wind columns (999.9 hPa is a real pressure there, about as common as 999.8)
+    missing: ["-100000"]
+    column_missing:
+      Wind Speed: ["999.9"]
+      Maximum Wind Speed: ["999.9"]
     # file -> [station column, column -> [type, unit]]; units from the Chicago Data
     # Portal column descriptions
     files:
@@ -474,4 +481,4 @@ datasets:
     skipped:
       sensorlocation: location text
       direction_1, direction_2: a split of pedestriancount
-      id, location_id: record and location ids; sensor_name is the station
+      id, sensor_name: record id; one name can cover two counters

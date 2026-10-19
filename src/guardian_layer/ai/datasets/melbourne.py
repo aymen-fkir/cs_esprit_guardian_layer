@@ -1,6 +1,6 @@
 """City of Melbourne: microclimate sensors and hourly pedestrian counters.
 
-Both files start with a BOM, use semicolons and are unsorted: sorted in memory.
+Both files start with a BOM, use semicolons and are unsorted: each is sorted in memory.
 """
 
 import csv
@@ -35,7 +35,11 @@ class Melbourne:
     def microclimate_rows(self) -> Iterator[DatasetRow]:
         config = self.settings.melbourne
         path = dataset_path(self.settings, config.folder, config.microclimate_file)
+        columns = config.microclimate_columns
         skipped = 0
+        # parsed rows are sorted before they become 12 values each: sorting the
+        # ~13M values themselves took 3.5 GB
+        parsed = []
         with open_text(path) as file:
             for row in csv.DictReader(file, delimiter=";"):
                 station = row.get("device_id") or ""
@@ -43,21 +47,28 @@ class Melbourne:
                     timestamp = to_utc(row.get("received_at") or "")
                 except ValueError:
                     timestamp = None
-                lat, lon = self.place(row.get("latlong") or "")
-                for column, kind in config.microclimate_columns.items():
-                    value = parse_float(row.get(column) or "")
-                    if not station or timestamp is None or value is None:
-                        skipped += 1
-                        continue
-                    yield DatasetRow(
-                        timestamp,
-                        station,
-                        kind,
-                        config.microclimate_unit,
-                        value,
-                        lat,
-                        lon,
-                    )
+                if not station or timestamp is None:
+                    skipped += len(columns)
+                    continue
+                values = tuple(parse_float(row.get(column) or "") for column in columns)
+                parsed.append(
+                    (timestamp, station, self.place(row.get("latlong") or ""), values)
+                )
+        parsed.sort(key=lambda entry: (entry[0], entry[1]))
+        for timestamp, station, (lat, lon), values in parsed:
+            for kind, value in zip(columns.values(), values, strict=True):
+                if value is None:
+                    skipped += 1
+                    continue
+                yield DatasetRow(
+                    timestamp,
+                    station,
+                    kind,
+                    config.microclimate_unit,
+                    value,
+                    lat,
+                    lon,
+                )
         if skipped:
             logger.warning("Skipped Melbourne values", path=str(path), skipped=skipped)
 
@@ -65,9 +76,12 @@ class Melbourne:
         config = self.settings.melbourne
         path = dataset_path(self.settings, config.folder, config.pedestrian_file)
         skipped = 0
+        parsed = []
         with open_text(path) as file:
             for row in csv.DictReader(file, delimiter=";"):
-                station = row.get("sensor_name") or ""
+                # location_id, not sensor_name: one name covers two counters, and
+                # some counters have no name
+                station = row.get("location_id") or ""
                 value = parse_float(row.get("pedestriancount") or "")
                 try:  # the count of the hour that starts at hourday
                     hour = int(row.get("hourday") or "")
@@ -78,17 +92,21 @@ class Melbourne:
                     skipped += 1
                     continue
                 lat, lon = self.place(row.get("location") or "")
-                yield DatasetRow(
-                    timestamp,
-                    station,
-                    config.pedestrian_kind,
-                    config.pedestrian_unit,
-                    value,
-                    lat,
-                    lon,
+                parsed.append(
+                    DatasetRow(
+                        timestamp,
+                        station,
+                        config.pedestrian_kind,
+                        config.pedestrian_unit,
+                        value,
+                        lat,
+                        lon,
+                    )
                 )
         if skipped:
             logger.warning("Skipped Melbourne values", path=str(path), skipped=skipped)
+        parsed.sort(key=lambda row: (row.timestamp, row.station))
+        yield from parsed
 
     def rows(self) -> Iterator[DatasetRow]:
         yield from self.microclimate_rows()
@@ -96,4 +114,4 @@ class Melbourne:
 
     def load(self) -> Iterator[LabeledReading]:
         """Microclimate and pedestrian series, each sensor oldest-first."""
-        return to_readings("melbourne", self.rows(), sort=True)
+        return to_readings("melbourne", self.rows())  # each file is sorted above

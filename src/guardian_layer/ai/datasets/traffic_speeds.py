@@ -41,11 +41,13 @@ class TrafficSpeeds:
                         timestamp = to_utc(row.get(time) or "")
                     except ValueError:
                         timestamp = None
-                    # NYC: travel time 0 is a row with no measurement (speed 0 too)
+                    # rows with no measurement, speed 0 in both: NYC travel time 0,
+                    # Chicago no bus seen in the region
                     if (
                         value is None
                         or timestamp is None
                         or row.get("travel_time") == "0"
+                        or row.get("bus_count") == "0"
                     ):
                         skipped += 1
                         continue

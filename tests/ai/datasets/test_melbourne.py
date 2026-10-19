@@ -21,6 +21,10 @@ PEDESTRIAN = (
     "pedestriancount;sensor_name;location\n"
     "2120261012;2;2026-10-12;13;12;21;33;Bou283_T;-37.81380668, 144.96516718\n"
     "2120261011;2;2026-10-12;1;2;8;10;Bou283_T;-37.81380668, 144.96516718\n"
+    # one name over two counters, and a counter with no name (both in the real file)
+    "1;164;2026-10-12;1;1;1;5;Lat526_T;-37.80, 144.90\n"
+    "2;167;2026-10-12;1;1;1;7;Lat526_T;-37.81, 144.91\n"
+    "3;5;2026-10-12;1;1;1;9;;-37.82, 144.92\n"
 )
 
 
@@ -60,11 +64,25 @@ def test_latlong_is_split(tmp_path):
 
 
 def test_pedestrian_hour_becomes_time(tmp_path):
-    walkers = by_type(load(tmp_path), "pedestrian_count")
+    walkers = [
+        r
+        for r in by_type(load(tmp_path), "pedestrian_count")
+        if r.sensor.sensor_id == "melbourne:2:pedestrian_count"
+    ]
     assert [r.sensor.value for r in walkers] == [10.0, 33.0]
     assert walkers[0].sensor.timestamp == datetime(2026, 10, 12, 1, tzinfo=UTC)
-    assert walkers[0].sensor.sensor_id == "melbourne:Bou283_T:pedestrian_count"
     assert walkers[0].sensor.unit == "people/h"
+
+
+def test_station_is_the_counter_location(tmp_path):
+    # sensor_name can cover two counters, or be empty: location_id is unique
+    ids = {r.sensor.sensor_id for r in by_type(load(tmp_path), "pedestrian_count")}
+    assert ids == {
+        "melbourne:2:pedestrian_count",
+        "melbourne:164:pedestrian_count",
+        "melbourne:167:pedestrian_count",
+        "melbourne:5:pedestrian_count",
+    }
 
 
 def test_empty_value_is_skipped(tmp_path, melbourne_log):

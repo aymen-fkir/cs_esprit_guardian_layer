@@ -11,6 +11,7 @@ WATER = (
     "Wave Height,Wave Period,Battery Life,Measurement Timestamp Label,Measurement ID\n"
     "Calumet Beach,06/14/2019 07:00:00 PM,16.0,2.18,,0.1,3.0,11.8,x,a\n"
     "Calumet Beach,06/14/2019 06:00:00 PM,15.5,2.10,,0.2,3.0,11.8,x,b\n"
+    "Calumet Beach,06/14/2019 08:00:00 PM,-100000.00,2.2,,0.1,3.0,11.8,x,d\n"
 )
 WEATHER = (
     "Station Name,Measurement Timestamp,Air Temperature,Wet Bulb Temperature,Humidity,"
@@ -19,6 +20,8 @@ WEATHER = (
     "Battery Life,Measurement Timestamp Label,Measurement ID\n"
     "63rd Street Weather Station,09/27/2018 10:00:00 AM,16.40,12.2,61,0.0,0.00,260.3,0,"
     "231,2.5,4.7,996.3,484,356,11.9,x,c\n"
+    "63rd Street Weather Station,09/27/2018 11:00:00 AM,16.40,12.2,61,0.0,0.00,260.3,0,"
+    "231,999.9,999.9,999.9,484,356,11.9,x,e\n"
 )
 
 
@@ -65,4 +68,15 @@ def test_skipped_columns_are_absent(tmp_path):
 def test_empty_cell_is_skipped(tmp_path, beach_log):
     assert not by_type(load(tmp_path), "transducer_depth")
     warnings = [r for r in beach_log.records if r.levelno == logging.WARNING]
-    assert {r.skipped for r in warnings} == {2}  # both empty transducer depths
+    # water: three empty depths and the -100000; weather: the two 999.9 wind speeds
+    assert {r.skipped for r in warnings} == {4, 2}
+
+
+def test_sentinels_are_skipped(tmp_path):
+    readings = load(tmp_path)
+    temperatures = {r.sensor.value for r in by_type(readings, "water_temperature")}
+    assert -100000.0 not in temperatures
+    assert [r.sensor.value for r in by_type(readings, "wind_speed")] == [2.5]
+    # 999.9 hPa is a real pressure: only the wind columns use it as a sentinel
+    pressures = [r.sensor.value for r in by_type(readings, "barometric_pressure")]
+    assert pressures == [996.3, 999.9]

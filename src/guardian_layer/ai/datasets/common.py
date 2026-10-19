@@ -13,7 +13,10 @@ from typing import TextIO
 
 from guardian_layer.utils.config import DatasetSettings
 from guardian_layer.utils.helpers import find_project_root
+from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import DatasetRow, LabeledReading, Metadata, Sensor
+
+logger = get_logger(__name__)
 
 
 def dataset_path(settings: DatasetSettings, *parts: str) -> Path:
@@ -76,8 +79,15 @@ def to_readings(
     if sort:
         rows = sorted(rows, key=lambda row: (row.timestamp, row.station, row.kind))
     orders: defaultdict[str, count[int]] = defaultdict(lambda: count(1))
+    last: dict[str, datetime] = {}
+    dropped = 0
     for row in rows:
         sensor_id = f"{source}:{row.station}:{row.kind}"
+        # a repeated row or block (Jena, Sensor.Community) would step back in time
+        if sensor_id in last and row.timestamp <= last[sensor_id]:
+            dropped += 1
+            continue
+        last[sensor_id] = row.timestamp
         sensor = Sensor(
             sensor_id=sensor_id,
             cluster_id=f"{source}:{row.kind}",
@@ -92,6 +102,12 @@ def to_readings(
             ),
         )
         yield LabeledReading(sensor=sensor, label=row.label)
+    if dropped:
+        logger.warning(
+            "Dropped readings not later than the sensor's last",
+            source=source,
+            dropped=dropped,
+        )
 
 
 def to_utc(text: str, fmt: str | None = None) -> datetime:
@@ -105,7 +121,10 @@ def to_utc(text: str, fmt: str | None = None) -> datetime:
 
 
 def parse_float(text: str, missing: Collection[str] = ()) -> float | None:
-    """The number, or None for empty, non-numeric, NaN/inf or a listed sentinel."""
+    """The number, or None for empty, non-numeric, NaN/inf or a listed sentinel.
+
+    A numeric sentinel matches by value: ``-200`` also catches ``-200.0``.
+    """
     text = text.strip()
     if text in missing:
         return None
@@ -113,4 +132,12 @@ def parse_float(text: str, missing: Collection[str] = ()) -> float | None:
         value = float(text)
     except ValueError:
         return None
-    return value if math.isfinite(value) else None
+    if not math.isfinite(value):
+        return None
+    for sentinel in missing:
+        try:
+            if float(sentinel) == value:
+                return None
+        except ValueError:  # a text sentinel such as "?" was compared above
+            pass
+    return value

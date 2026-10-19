@@ -12,7 +12,7 @@ CSV = (
     "Date;Time;CO(GT);PT08.S1(CO);NMHC(GT);C6H6(GT);PT08.S2(NMHC);NOx(GT);PT08.S3(NOx);"
     "NO2(GT);PT08.S4(NO2);PT08.S5(O3);T;RH;AH;;\n"
     "10/03/2004;18.00.00;2,6;1360;150;11,9;1046;166;1056;113;1692;1268;13,6;48,9;0,7578;;\n"
-    "10/03/2004;19.00.00;-200;1292;112;9,4;955;103;1174;92;1559;972;13,3;47,7;0,7255;;\n"
+    "10/03/2004;19.00.00;-200;1292;112;-200,0;955;103;1174;92;1559;972;13,3;47,7;0,7255;;\n"
     ";;;;;;;;;;;;;;;;\n"
 )
 
@@ -52,7 +52,9 @@ def test_decimal_comma_parses(tmp_path):
 
 
 def test_minus_200_is_skipped(tmp_path):
-    assert len(by_type(load(tmp_path), "co_gt")) == 1
+    readings = load(tmp_path)
+    assert len(by_type(readings, "co_gt")) == 1
+    assert len(by_type(readings, "c6h6_gt")) == 1  # written -200,0 in the file
 
 
 def test_absolute_humidity_is_skipped(tmp_path):
@@ -61,6 +63,6 @@ def test_absolute_humidity_is_skipped(tmp_path):
 
 def test_empty_row_is_skipped(tmp_path, aq_log):
     readings = load(tmp_path)
-    assert len(readings) == 2 * 12 - 1  # 12 kept columns, one -200
+    assert len(readings) == 2 * 12 - 2  # 12 kept columns, two -200
     warnings = [r for r in aq_log.records if r.levelno == logging.WARNING]
-    assert {r.skipped for r in warnings} == {13}  # the -200; 12 values of the empty row
+    assert {r.skipped for r in warnings} == {14}  # two -200; 12 values of the empty row
