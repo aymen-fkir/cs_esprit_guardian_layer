@@ -10,8 +10,13 @@ import os
 from functools import cache
 from pathlib import Path
 
-import yaml
 from pydantic import BaseModel, ConfigDict
+from pydantic_settings import (
+    BaseSettings,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+    YamlConfigSettingsSource,
+)
 
 from guardian_layer.utils.helpers import find_project_root
 from guardian_layer.utils.schema import Anomalies
@@ -551,8 +556,8 @@ class MelbourneSettings(BaseModel):
     }
 
 
-class DatasetSettings(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class DatasetSettings(BaseSettings):
+    model_config = SettingsConfigDict(extra="forbid")
 
     # the shared datasets folder next to the repository; relative to the project root,
     # or absolute
@@ -577,6 +582,18 @@ class DatasetSettings(BaseModel):
     sensor_community: SensorCommunitySettings = SensorCommunitySettings()
     melbourne: MelbourneSettings = MelbourneSettings()
 
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        *args: PydanticBaseSettingsSource,
+        **kwargs: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        # init arguments only: read_dataset_settings() passes the YAML's values in, so
+        # settings a test builds hold the defaults; env vars and dotenv are left out
+        return (init_settings,)
+
 
 def read_dataset_settings() -> DatasetSettings:
     """config/datasets.yaml, or the file GUARDIAN_DATASETS_CONFIG names, as settings."""
@@ -590,11 +607,12 @@ def read_dataset_settings() -> DatasetSettings:
         if root is None:  # no repository around (installed package): use defaults
             return DatasetSettings()
         path = root / "config" / "datasets.yaml"
-        if not path.is_file():
-            return DatasetSettings()
-    # explicit: Windows would read the file in its own code page ("°" -> "Â°")
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    return DatasetSettings.model_validate(data or {})
+    # explicit: Windows would read the file in its own code page ("°" -> "Â°");
+    # a missing or empty file gives {}
+    yaml = YamlConfigSettingsSource(
+        DatasetSettings, yaml_file=path, yaml_file_encoding="utf-8"
+    )
+    return DatasetSettings(**yaml())
 
 
 @cache
