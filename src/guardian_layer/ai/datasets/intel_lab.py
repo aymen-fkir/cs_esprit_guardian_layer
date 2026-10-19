@@ -8,19 +8,21 @@ import math
 from collections.abc import Iterator
 from datetime import datetime
 
+from guardian_layer.ai.dataset_factory import DatasetFactory
 from guardian_layer.ai.datasets.common import (
     dataset_path,
     open_text,
     parse_float,
     to_utc,
 )
-from guardian_layer.ai.datasets.interface.dataset_interface import DatasetInterface
+from guardian_layer.ai.interface.dataset_interface import DatasetInterface
 from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import Anomalies, LabeledReading, Metadata, Sensor
 
 logger = get_logger(__name__)
 
 
+@DatasetFactory.register("intel_lab")
 class IntelLab(DatasetInterface):
     def locations(self) -> dict[int, tuple[float, float]]:
         """mote -> (lat, lon) from 'mote x y' lines (metres in the lab)."""

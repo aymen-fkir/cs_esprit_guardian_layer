@@ -1,7 +1,7 @@
 import pytest
 
 import guardian_layer.ai.datasets as datasets
-from guardian_layer.ai.datasets.interface.dataset_interface import DatasetInterface
+from guardian_layer.ai.interface.dataset_interface import DatasetInterface
 
 LOADERS = [
     datasets.ArrayOfThings,

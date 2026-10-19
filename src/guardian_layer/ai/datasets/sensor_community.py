@@ -7,6 +7,7 @@ same quantity never share a cluster. The files are small: sorted in memory.
 import csv
 from collections.abc import Iterator
 
+from guardian_layer.ai.dataset_factory import DatasetFactory
 from guardian_layer.ai.datasets.common import (
     dataset_path,
     open_text,
@@ -14,13 +15,14 @@ from guardian_layer.ai.datasets.common import (
     to_readings,
     to_utc,
 )
-from guardian_layer.ai.datasets.interface.dataset_interface import DatasetInterface
+from guardian_layer.ai.interface.dataset_interface import DatasetInterface
 from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import DatasetRow, LabeledReading
 
 logger = get_logger(__name__)
 
 
+@DatasetFactory.register("sensor_community")
 class SensorCommunity(DatasetInterface):
     def rows(self) -> Iterator[DatasetRow]:
         config = self.settings.sensor_community

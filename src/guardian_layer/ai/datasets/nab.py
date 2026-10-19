@@ -13,19 +13,21 @@ from collections.abc import Iterator
 from datetime import datetime
 from itertools import count
 
+from guardian_layer.ai.dataset_factory import DatasetFactory
 from guardian_layer.ai.datasets.common import (
     dataset_path,
     open_text,
     parse_float,
     to_utc,
 )
-from guardian_layer.ai.datasets.interface.dataset_interface import DatasetInterface
+from guardian_layer.ai.interface.dataset_interface import DatasetInterface
 from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import LabeledReading, Metadata, Sensor
 
 logger = get_logger(__name__)
 
 
+@DatasetFactory.register("nab")
 class Nab(DatasetInterface):
     def windows(self) -> dict[str, list[tuple[datetime, datetime]]]:
         """NAB name -> its (start, end) event windows."""

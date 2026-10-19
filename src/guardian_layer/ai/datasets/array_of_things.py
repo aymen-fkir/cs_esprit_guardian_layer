@@ -8,19 +8,21 @@ from collections import defaultdict
 from collections.abc import Iterator
 from itertools import count
 
+from guardian_layer.ai.dataset_factory import DatasetFactory
 from guardian_layer.ai.datasets.common import (
     dataset_path,
     open_text,
     parse_float,
     to_utc,
 )
-from guardian_layer.ai.datasets.interface.dataset_interface import DatasetInterface
+from guardian_layer.ai.interface.dataset_interface import DatasetInterface
 from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import LabeledReading, Metadata, Sensor
 
 logger = get_logger(__name__)
 
 
+@DatasetFactory.register("array_of_things")
 class ArrayOfThings(DatasetInterface):
     def load(self) -> Iterator[LabeledReading]:
         """One reading per row; type is ``<subsystem>_<sensor>_<parameter>``."""

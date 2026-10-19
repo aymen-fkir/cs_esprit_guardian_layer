@@ -9,6 +9,7 @@ import csv
 from collections.abc import Iterator
 from pathlib import Path
 
+from guardian_layer.ai.dataset_factory import DatasetFactory
 from guardian_layer.ai.datasets.common import (
     dataset_path,
     open_text,
@@ -17,13 +18,14 @@ from guardian_layer.ai.datasets.common import (
     to_utc,
     zip_names,
 )
-from guardian_layer.ai.datasets.interface.dataset_interface import DatasetInterface
+from guardian_layer.ai.interface.dataset_interface import DatasetInterface
 from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import DatasetRow, LabeledReading
 
 logger = get_logger(__name__)
 
 
+@DatasetFactory.register("grid_frequency")
 class GridFrequency(DatasetInterface):
     def files(self) -> list[tuple[str, Path]]:
         """(station, file) for every recording, the skipped keys left out."""

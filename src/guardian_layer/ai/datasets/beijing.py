@@ -8,6 +8,7 @@ import csv
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
+from guardian_layer.ai.dataset_factory import DatasetFactory
 from guardian_layer.ai.datasets.common import (
     dataset_path,
     open_text,
@@ -15,13 +16,14 @@ from guardian_layer.ai.datasets.common import (
     to_readings,
     zip_names,
 )
-from guardian_layer.ai.datasets.interface.dataset_interface import DatasetInterface
+from guardian_layer.ai.interface.dataset_interface import DatasetInterface
 from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import DatasetRow, LabeledReading
 
 logger = get_logger(__name__)
 
 
+@DatasetFactory.register("beijing")
 class Beijing(DatasetInterface):
     def rows(self) -> Iterator[DatasetRow]:
         config = self.settings.beijing

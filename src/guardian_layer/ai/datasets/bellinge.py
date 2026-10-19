@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
+from guardian_layer.ai.dataset_factory import DatasetFactory
 from guardian_layer.ai.datasets.common import (
     dataset_path,
     open_text,
@@ -19,13 +20,14 @@ from guardian_layer.ai.datasets.common import (
     to_utc,
     zip_names,
 )
-from guardian_layer.ai.datasets.interface.dataset_interface import DatasetInterface
+from guardian_layer.ai.interface.dataset_interface import DatasetInterface
 from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import Anomalies, DatasetRow, LabeledReading
 
 logger = get_logger(__name__)
 
 
+@DatasetFactory.register("bellinge")
 class Bellinge(DatasetInterface):
     def first_time(self, path: Path, name: str) -> datetime:
         """The time of a cleaned file's first row; the far future when it has none."""

@@ -6,6 +6,7 @@ Each file is one product of one station; the source's quality flags become label
 import csv
 from collections.abc import Iterator
 
+from guardian_layer.ai.dataset_factory import DatasetFactory
 from guardian_layer.ai.datasets.common import (
     dataset_path,
     open_text,
@@ -13,13 +14,14 @@ from guardian_layer.ai.datasets.common import (
     to_readings,
     to_utc,
 )
-from guardian_layer.ai.datasets.interface.dataset_interface import DatasetInterface
+from guardian_layer.ai.interface.dataset_interface import DatasetInterface
 from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import Anomalies, DatasetRow, LabeledReading
 
 logger = get_logger(__name__)
 
 
+@DatasetFactory.register("noaa_tides")
 class NoaaTides(DatasetInterface):
     def label(self, row: dict[str, str]) -> Anomalies | None:
         """The first flag set to 1, in the configured order; None when none is."""
