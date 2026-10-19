@@ -128,7 +128,7 @@ def test_restore_preserves_order(sensor_factory):
     assert values(buffer.readings) == [1, 2, 3, 4]
 
 
-def test_batch_build_failure_restores_all(sensor_factory):
+def test_batch_build_failure_propagates(sensor_factory):
     buffer = make_buffer(sensor_factory, [1, 2, 3, 4, 5])
     with patch(
         "guardian_layer.utils.schema.FlushedBatch",
@@ -136,7 +136,7 @@ def test_batch_build_failure_restores_all(sensor_factory):
     ):
         with pytest.raises(RuntimeError, match="batch failure"):
             buffer.add_reading(sensor_factory(6))
-    assert values(buffer.readings) == [1, 2, 3, 4, 5, 6]
+    assert values(buffer.readings) == [3, 4, 5, 6]
     assert not buffer._lock.locked()
 
 

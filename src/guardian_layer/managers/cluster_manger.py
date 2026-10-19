@@ -35,19 +35,17 @@ class ClusterManager(ManagerInterface):
             receiver=Component.CONSUMER,
         )
 
-    def create(self, sensor: Sensor) -> Cluster | None:
+    def create(self, value: Sensor) -> Cluster | None:
         """Create a cluster and initialize its first sensor buffer manager."""
         with self._lock:
-            if self.validate(sensor.cluster_id).ok:
+            if self.validate(value.cluster_id).ok:
                 return None
 
             sensor_type = (
-                sensor.metadata.type
-                if sensor.metadata is not None
-                else sensor.cluster_id
+                value.metadata.type if value.metadata is not None else value.cluster_id
             )
-            cluster = Cluster(id=sensor.cluster_id, sensor_type=sensor_type)
-            cluster.buffers[sensor.sensor_id] = BufferManager(self._sink)
+            cluster = Cluster(id=value.cluster_id, sensor_type=sensor_type)
+            cluster.buffers[value.sensor_id] = BufferManager(self._sink)
             self.clusters[cluster.id] = cluster
             return cluster
 

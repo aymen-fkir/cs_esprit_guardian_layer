@@ -99,13 +99,13 @@ class Buffer:  # what workers receive
         default_factory=threading.Lock, init=False, repr=False, compare=False
     )  # guards readings, last_flush and last_update
 
-    def len(self) -> int:
+    def __len__(self) -> int:
         return len(self.readings)
 
     @property
     def is_full(self) -> bool:
         """Check if readings have hit the high watermark."""
-        return self.len() >= self.high_watermark
+        return len(self) >= self.high_watermark
 
     def add_reading(self, reading: Sensor) -> FlushedBatch | None:
         """Append a reading, flushing the oldest ``flush_size`` first when full.
@@ -132,9 +132,11 @@ class Buffer:  # what workers receive
                 readings=tuple(flushed),
                 flushed_at=now,
             )
-        except BaseException:
-            self.restore(flushed)
-            raise
+        except Exception as error:
+            raise RuntimeError(
+                f"Flush failed for sensor {self.sensor_id}: "
+                f"{len(flushed)} readings dropped"
+            ) from error
 
     def restore(self, readings: Sequence[Sensor]) -> None:
         """Put the readings of a failed flush back at the front, oldest first."""

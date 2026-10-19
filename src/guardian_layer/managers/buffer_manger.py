@@ -40,32 +40,49 @@ class BufferManager(ManagerInterface):
             receiver=Component.CLUSTER,
         )
 
-    def create(self, sensor_id: str) -> Ack:
+    def create(self, value: str) -> Ack:
         """Create an empty buffer for a sensor if it does not already exist."""
         with self._create_lock:  # two first readings must not make two buffers
-            if sensor_id in self.buffers:
-                return self._ack(f"Buffer {sensor_id} already exists", Status.FAILED)
-            self.buffers[sensor_id] = Buffer(
-                id=sensor_id,
-                sensor_id=sensor_id,
+            if value in self.buffers:
+                return Ack(
+                    id=str(uuid4()),
+                    detail=f"Buffer {value} already exists",
+                    status=Status.FAILED,
+                    sender=Component.BUFFER,
+                    receiver=Component.CLUSTER,
+                )
+            self.buffers[value] = Buffer(
+                id=value,
+                sensor_id=value,
                 readings=[],
                 last_update=datetime.now(UTC),
             )
-        return self._ack(f"Buffer {sensor_id} created", Status.SUCCESS)
+        return Ack(
+            id=str(uuid4()),
+            detail=f"Buffer {value} created",
+            status=Status.SUCCESS,
+            sender=Component.BUFFER,
+            receiver=Component.CLUSTER,
+        )
 
     def add(self, sensor: Sensor) -> Ack:
         """Add a sensor reading to its buffer, publishing any flushed batch."""
 
         buffer = self.buffers.get(sensor.sensor_id)
         if buffer is None:
-            return self._ack(f"Buffer {sensor.sensor_id} not found", Status.FAILED)
-
+            return Ack(
+                id=str(uuid4()),
+                detail=f"Buffer {sensor.sensor_id} not found",
+                status=Status.FAILED,
+                sender=Component.BUFFER,
+                receiver=Component.CLUSTER,
+            )
         started = time.perf_counter_ns()
         try:
             batch = buffer.add_reading(sensor)
         except Exception:
             logger.exception(
-                "Buffer flush failed, readings kept",
+                "Buffer flush failed, flushed readings dropped",
                 buffer_id=buffer.id,
                 sensor_id=buffer.sensor_id,
             )
@@ -96,15 +113,10 @@ class BufferManager(ManagerInterface):
         return self._added(sensor)
 
     def _added(self, sensor: Sensor) -> Ack:
-        return self._ack(
-            f"Sensor {sensor.sensor_id} added successfully", Status.SUCCESS
-        )
-
-    def _ack(self, detail: str, status: Status) -> Ack:
         return Ack(
             id=str(uuid4()),
-            detail=detail,
-            status=status,
+            detail=f"Sensor {sensor.sensor_id} added successfully",
+            status=Status.SUCCESS,
             sender=Component.BUFFER,
             receiver=Component.CLUSTER,
         )
