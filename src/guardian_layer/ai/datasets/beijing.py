@@ -15,20 +15,14 @@ from guardian_layer.ai.datasets.common import (
     to_readings,
     zip_names,
 )
-from guardian_layer.utils.dataset_config import (
-    DatasetSettings,
-    get_dataset_settings,
-)
+from guardian_layer.ai.datasets.interface.dataset_interface import DatasetInterface
 from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import DatasetRow, LabeledReading
 
 logger = get_logger(__name__)
 
 
-class Beijing:
-    def __init__(self, settings: DatasetSettings | None = None) -> None:
-        self.settings = settings or get_dataset_settings()
-
+class Beijing(DatasetInterface):
     def rows(self) -> Iterator[DatasetRow]:
         config = self.settings.beijing
         path = dataset_path(self.settings, config.folder, config.zip_file)

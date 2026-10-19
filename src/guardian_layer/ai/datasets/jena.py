@@ -14,20 +14,14 @@ from guardian_layer.ai.datasets.common import (
     to_readings,
     to_utc,
 )
-from guardian_layer.utils.dataset_config import (
-    DatasetSettings,
-    get_dataset_settings,
-)
+from guardian_layer.ai.datasets.interface.dataset_interface import DatasetInterface
 from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import DatasetRow, LabeledReading
 
 logger = get_logger(__name__)
 
 
-class Jena:
-    def __init__(self, settings: DatasetSettings | None = None) -> None:
-        self.settings = settings or get_dataset_settings()
-
+class Jena(DatasetInterface):
     def rows(self) -> Iterator[DatasetRow]:
         config = self.settings.jena
         folder = dataset_path(self.settings, config.folder)

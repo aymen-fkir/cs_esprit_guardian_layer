@@ -15,20 +15,14 @@ from guardian_layer.ai.datasets.common import (
     to_readings,
     to_utc,
 )
-from guardian_layer.utils.dataset_config import (
-    DatasetSettings,
-    get_dataset_settings,
-)
+from guardian_layer.ai.datasets.interface.dataset_interface import DatasetInterface
 from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import DatasetRow, LabeledReading
 
 logger = get_logger(__name__)
 
 
-class Melbourne:
-    def __init__(self, settings: DatasetSettings | None = None) -> None:
-        self.settings = settings or get_dataset_settings()
-
+class Melbourne(DatasetInterface):
     def place(self, text: str) -> tuple[float | None, float | None]:
         """``"-37.81, 144.96"`` -> (lat, lon); (None, None) when it is not a pair."""
         parts = text.split(",")

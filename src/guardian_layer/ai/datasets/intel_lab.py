@@ -14,20 +14,14 @@ from guardian_layer.ai.datasets.common import (
     parse_float,
     to_utc,
 )
-from guardian_layer.utils.dataset_config import (
-    DatasetSettings,
-    get_dataset_settings,
-)
+from guardian_layer.ai.datasets.interface.dataset_interface import DatasetInterface
 from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import Anomalies, LabeledReading, Metadata, Sensor
 
 logger = get_logger(__name__)
 
 
-class IntelLab:
-    def __init__(self, settings: DatasetSettings | None = None) -> None:
-        self.settings = settings or get_dataset_settings()
-
+class IntelLab(DatasetInterface):
     def locations(self) -> dict[int, tuple[float, float]]:
         """mote -> (lat, lon) from 'mote x y' lines (metres in the lab)."""
         config = self.settings.intel_lab

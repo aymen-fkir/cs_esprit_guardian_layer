@@ -14,20 +14,14 @@ from guardian_layer.ai.datasets.common import (
     parse_float,
     to_utc,
 )
-from guardian_layer.utils.dataset_config import (
-    DatasetSettings,
-    get_dataset_settings,
-)
+from guardian_layer.ai.datasets.interface.dataset_interface import DatasetInterface
 from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import LabeledReading, Metadata, Sensor
 
 logger = get_logger(__name__)
 
 
-class ArrayOfThings:
-    def __init__(self, settings: DatasetSettings | None = None) -> None:
-        self.settings = settings or get_dataset_settings()
-
+class ArrayOfThings(DatasetInterface):
     def load(self) -> Iterator[LabeledReading]:
         """One reading per row; type is ``<subsystem>_<sensor>_<parameter>``."""
         config = self.settings.array_of_things

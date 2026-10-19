@@ -19,20 +19,14 @@ from guardian_layer.ai.datasets.common import (
     parse_float,
     to_utc,
 )
-from guardian_layer.utils.dataset_config import (
-    DatasetSettings,
-    get_dataset_settings,
-)
+from guardian_layer.ai.datasets.interface.dataset_interface import DatasetInterface
 from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import LabeledReading, Metadata, Sensor
 
 logger = get_logger(__name__)
 
 
-class Nab:
-    def __init__(self, settings: DatasetSettings | None = None) -> None:
-        self.settings = settings or get_dataset_settings()
-
+class Nab(DatasetInterface):
     def windows(self) -> dict[str, list[tuple[datetime, datetime]]]:
         """NAB name -> its (start, end) event windows."""
         config = self.settings.nab
