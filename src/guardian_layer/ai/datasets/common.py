@@ -60,8 +60,10 @@ def open_text(path: Path, *members: str, encoding: str = "utf-8-sig") -> TextIO:
     """
     if members:
         archive = open_archive(path, *members[:-1])
-        stream = archive.open(members[-1])
-        archive.close()  # the open member keeps the file until it is closed itself
+        try:
+            stream = archive.open(members[-1])
+        finally:  # also on a missing member; an open member keeps the file itself
+            archive.close()
         return io.TextIOWrapper(stream, encoding=encoding, errors="replace", newline="")
     if path.suffix == ".gz":
         return gzip.open(path, "rt", encoding=encoding, errors="replace", newline="")

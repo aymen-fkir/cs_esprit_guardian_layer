@@ -114,6 +114,7 @@ def test_open_text_missing_member_raises(tmp_path):
     write_zip(path, {"x.csv": b""})
     with pytest.raises(KeyError):
         open_text(path, "y.csv")
+    path.unlink()  # the zip was closed: Windows refuses to delete an open file
 
 
 def test_zip_names_skips_folders_and_macosx(tmp_path):

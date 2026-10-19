@@ -1,6 +1,8 @@
 """City of Melbourne: microclimate sensors and hourly pedestrian counters.
 
 Both files start with a BOM, use semicolons and are unsorted: each is sorted in memory.
+A microclimate device sometimes sends two packets in the same second with different
+values (2,786 rows): the first one after sorting is kept, the other is dropped.
 """
 
 import csv

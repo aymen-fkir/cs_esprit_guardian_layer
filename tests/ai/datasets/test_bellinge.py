@@ -43,6 +43,12 @@ CLEANED = {
     "2_cleaned_data/G72F040_Danovap1_proc_v6.csv": HEADER
     + level_row(0, "2020-01-08 05:16:00", "0.09"),
     "2_cleaned_data/readme.txt": "Cleaned according to the scripts\n",
+    # two period-1 files of one sensor from the two SCADA systems: the older first,
+    # whatever the names sort to ("System2000" sorts before "iFix")
+    "2_cleaned_data/G80F13P_LevelPS_System2000p1_proc_v6.csv": HEADER
+    + level_row(0, "2020-03-01 00:00:00", "0.70"),
+    "2_cleaned_data/G80F13P_LevelPS_iFixp1_proc_v6.csv": HEADER
+    + level_row(0, "2019-03-01 00:00:00", "0.60"),
 }
 GAUGES = {
     "#3a_Raingauges/5425_ts.txt": "Rainfall Intensity[mu-m/sec]:Mean_Step_Accumulated\n"
@@ -135,5 +141,14 @@ def test_skips_are_counted(tmp_path, caplog):
         list(Bellinge(fixture(tmp_path)).load())
     finally:
         module_logger.removeHandler(caplog.handler)
-    counts = {r.path: r.skipped for r in caplog.records if r.levelno == logging.WARNING}
+    counts = {
+        r.path: r.skipped
+        for r in caplog.records
+        if r.levelno == logging.WARNING and hasattr(r, "skipped")  # per-file counts
+    }
     assert sorted(counts.values()) == [1, 2]  # stamp + ffill; the missing period
+
+
+def test_files_of_one_sensor_are_read_oldest_first(readings):
+    level = sensor(readings, "bellinge:G80F13P_LevelPS:water_depth")
+    assert [r.sensor.value for r in level] == [0.60, 0.70]

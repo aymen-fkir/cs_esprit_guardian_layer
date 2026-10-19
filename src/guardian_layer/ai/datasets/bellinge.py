@@ -8,7 +8,7 @@ import re
 from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from guardian_layer.ai.datasets.common import (
@@ -30,11 +30,25 @@ class Bellinge:
     def __init__(self, settings: DatasetSettings | None = None) -> None:
         self.settings = settings or get_settings().datasets
 
+    def first_time(self, path: Path, name: str) -> datetime:
+        """The time of a cleaned file's first row; the far future when it has none."""
+        with open_text(path, name) as file:
+            for row in csv.DictReader(file):
+                try:
+                    return to_utc(row.get("time") or "")
+                except ValueError:
+                    continue
+        return datetime.max.replace(tzinfo=UTC)
+
     def level_files(self, path: Path) -> dict[str, list[str]]:
-        """Station -> its cleaned files in period order; other files are left out."""
+        """Station -> its cleaned files, oldest first; other files are left out.
+
+        The period number restarts per SCADA system (System2000 p1 and iFix p1 of
+        one sensor), so the files are ordered by their first time, then by period.
+        """
         config = self.settings.bellinge
         pattern = re.compile(config.file_pattern)
-        found: dict[str, list[tuple[int, str]]] = defaultdict(list)
+        found: dict[str, list[tuple[datetime, int, str]]] = defaultdict(list)
         for name in zip_names(path):
             match = pattern.fullmatch(name.rsplit("/", 1)[-1])
             if match is None:
@@ -45,9 +59,11 @@ class Bellinge:
             elif measurement not in config.measurements:
                 continue  # position (an actuator), pumps
             station = f"{match['location']}_{measurement}"
-            found[station].append((int(match["period"]), name))
+            first = self.first_time(path, name)
+            found[station].append((first, int(match["period"]), name))
         return {
-            station: [n for _, n in sorted(files)] for station, files in found.items()
+            station: [n for _, _, n in sorted(files)]
+            for station, files in found.items()
         }
 
     def skip(self, row: dict[str, str]) -> bool:
