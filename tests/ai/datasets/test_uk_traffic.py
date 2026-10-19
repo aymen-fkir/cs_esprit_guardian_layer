@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 import pytest
 
 from guardian_layer.ai.datasets.uk_traffic import UkTraffic
-from guardian_layer.utils.config import DatasetSettings
+from guardian_layer.utils.dataset_config import DatasetSettings
 
 
 def row(date, end, mph, volume):

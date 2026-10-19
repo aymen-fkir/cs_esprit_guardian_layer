@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 import pytest
 
 from guardian_layer.ai.datasets.nab import Nab
-from guardian_layer.utils.config import DatasetSettings, NabSettings
+from guardian_layer.utils.dataset_config import DatasetSettings, NabSettings
 
 SPEED = "realTraffic/speed_6005.csv"
 AMBIENT = "realKnownCause/ambient_temperature_system_failure.csv"

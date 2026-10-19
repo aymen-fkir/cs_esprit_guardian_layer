@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 import pytest
 
 from guardian_layer.ai.datasets.sensor_community import SensorCommunity
-from guardian_layer.utils.config import DatasetSettings
+from guardian_layer.utils.dataset_config import DatasetSettings
 
 FILES = {
     "2026-10-09_bme280_sensor_100017.csv": (

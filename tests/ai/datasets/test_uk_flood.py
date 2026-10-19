@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 import pytest
 
 from guardian_layer.ai.datasets.uk_flood import UkFlood
-from guardian_layer.utils.config import DatasetSettings
+from guardian_layer.utils.dataset_config import DatasetSettings
 
 URL = "http://environment.data.gov.uk/flood-monitoring/id"
 HEADER = (

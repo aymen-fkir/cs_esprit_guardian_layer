@@ -15,7 +15,7 @@ from guardian_layer.ai.datasets.common import (
     to_utc,
     zip_names,
 )
-from guardian_layer.utils.config import DatasetSettings
+from guardian_layer.utils.dataset_config import DatasetSettings
 from guardian_layer.utils.schema import Anomalies, DatasetRow
 
 

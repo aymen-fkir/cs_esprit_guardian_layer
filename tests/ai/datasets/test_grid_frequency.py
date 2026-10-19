@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 import pytest
 
 from guardian_layer.ai.datasets.grid_frequency import GridFrequency
-from guardian_layer.utils.config import DatasetSettings
+from guardian_layer.utils.dataset_config import DatasetSettings
 
 EE = (
     "Time;f50_EE;QI_EE;f50_DE_KA;QI_DE_KA\n"

@@ -17,7 +17,10 @@ from guardian_layer.ai.datasets.common import (
     to_utc,
     zip_names,
 )
-from guardian_layer.utils.config import DatasetSettings, get_settings
+from guardian_layer.utils.dataset_config import (
+    DatasetSettings,
+    get_dataset_settings,
+)
 from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import DatasetRow, LabeledReading
 
@@ -26,7 +29,7 @@ logger = get_logger(__name__)
 
 class GridFrequency:
     def __init__(self, settings: DatasetSettings | None = None) -> None:
-        self.settings = settings or get_settings().datasets
+        self.settings = settings or get_dataset_settings()
 
     def files(self) -> list[tuple[str, Path]]:
         """(station, file) for every recording, the skipped keys left out."""

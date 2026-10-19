@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 import pytest
 
 from guardian_layer.ai.datasets.uci_household import UciHousehold
-from guardian_layer.utils.config import DatasetSettings
+from guardian_layer.utils.dataset_config import DatasetSettings
 
 TXT = (
     "Date;Time;Global_active_power;Global_reactive_power;Voltage;Global_intensity;"

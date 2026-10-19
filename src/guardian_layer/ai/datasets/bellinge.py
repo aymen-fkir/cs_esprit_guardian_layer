@@ -19,7 +19,10 @@ from guardian_layer.ai.datasets.common import (
     to_utc,
     zip_names,
 )
-from guardian_layer.utils.config import DatasetSettings, get_settings
+from guardian_layer.utils.dataset_config import (
+    DatasetSettings,
+    get_dataset_settings,
+)
 from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import Anomalies, DatasetRow, LabeledReading
 
@@ -28,7 +31,7 @@ logger = get_logger(__name__)
 
 class Bellinge:
     def __init__(self, settings: DatasetSettings | None = None) -> None:
-        self.settings = settings or get_settings().datasets
+        self.settings = settings or get_dataset_settings()
 
     def first_time(self, path: Path, name: str) -> datetime:
         """The time of a cleaned file's first row; the far future when it has none."""

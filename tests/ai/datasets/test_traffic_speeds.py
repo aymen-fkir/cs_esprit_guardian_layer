@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 import pytest
 
 from guardian_layer.ai.datasets.traffic_speeds import TrafficSpeeds
-from guardian_layer.utils.config import DatasetSettings
+from guardian_layer.utils.dataset_config import DatasetSettings
 
 # both files come newest-first, as the real downloads do
 CHICAGO = """\

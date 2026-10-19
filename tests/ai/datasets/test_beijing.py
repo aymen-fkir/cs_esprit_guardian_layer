@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 import pytest
 
 from guardian_layer.ai.datasets.beijing import Beijing
-from guardian_layer.utils.config import DatasetSettings
+from guardian_layer.utils.dataset_config import DatasetSettings
 
 HEADER = (
     '"No","year","month","day","hour","PM2.5","PM10","SO2","NO2","CO","O3","TEMP",'

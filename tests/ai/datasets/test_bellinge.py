@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 import pytest
 
 from guardian_layer.ai.datasets.bellinge import Bellinge
-from guardian_layer.utils.config import BellingeSettings, DatasetSettings
+from guardian_layer.utils.dataset_config import BellingeSettings, DatasetSettings
 from guardian_layer.utils.schema import Anomalies
 
 FLAGS = "man_remove,ffill,stamp,outbound,frozen,outlier"

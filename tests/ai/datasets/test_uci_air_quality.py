@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 import pytest
 
 from guardian_layer.ai.datasets.uci_air_quality import UciAirQuality
-from guardian_layer.utils.config import DatasetSettings
+from guardian_layer.utils.dataset_config import DatasetSettings
 
 CSV = (
     "Date;Time;CO(GT);PT08.S1(CO);NMHC(GT);C6H6(GT);PT08.S2(NMHC);NOx(GT);PT08.S3(NOx);"

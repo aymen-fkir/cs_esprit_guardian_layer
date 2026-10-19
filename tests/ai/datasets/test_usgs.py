@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 import pytest
 
 from guardian_layer.ai.datasets.usgs import Usgs
-from guardian_layer.utils.config import DatasetSettings
+from guardian_layer.utils.dataset_config import DatasetSettings
 
 RDB = (
     "# ---- WARNING ----\n"

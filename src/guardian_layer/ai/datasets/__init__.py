@@ -25,7 +25,10 @@ from guardian_layer.ai.datasets.uci_load import UciLoad
 from guardian_layer.ai.datasets.uk_flood import UkFlood
 from guardian_layer.ai.datasets.uk_traffic import UkTraffic
 from guardian_layer.ai.datasets.usgs import Usgs
-from guardian_layer.utils.config import DatasetSettings, get_settings
+from guardian_layer.utils.dataset_config import (
+    DatasetSettings,
+    get_dataset_settings,
+)
 from guardian_layer.utils.schema import LabeledReading
 
 __all__ = [
@@ -54,7 +57,7 @@ __all__ = [
 
 class DatasetLoader:
     def __init__(self, settings: DatasetSettings | None = None) -> None:
-        self.settings = settings or get_settings().datasets
+        self.settings = settings or get_dataset_settings()
 
     def caller(self, source: str) -> Iterator[LabeledReading]:
         """The named source's readings; a plain method, so a bad name fails at once."""

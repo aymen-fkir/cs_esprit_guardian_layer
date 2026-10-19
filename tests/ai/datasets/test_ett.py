@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 import pytest
 
 from guardian_layer.ai.datasets.ett import Ett
-from guardian_layer.utils.config import DatasetSettings
+from guardian_layer.utils.dataset_config import DatasetSettings
 
 HEADER = "date,HUFL,HULL,MUFL,MULL,LUFL,LULL,OT\n"
 

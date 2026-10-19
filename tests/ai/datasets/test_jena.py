@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 import pytest
 
 from guardian_layer.ai.datasets.jena import Jena
-from guardian_layer.utils.config import DatasetSettings
+from guardian_layer.utils.dataset_config import DatasetSettings
 
 HEADER = (
     '"Date Time","p (mbar)","T (degC)","Tpot (K)","rh (%)","wv (m/s)","wd (deg)",'

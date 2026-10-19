@@ -13,7 +13,10 @@ from guardian_layer.ai.datasets.common import (
     to_readings,
     to_utc,
 )
-from guardian_layer.utils.config import DatasetSettings, get_settings
+from guardian_layer.utils.dataset_config import (
+    DatasetSettings,
+    get_dataset_settings,
+)
 from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import Anomalies, DatasetRow, LabeledReading
 
@@ -22,7 +25,7 @@ logger = get_logger(__name__)
 
 class NoaaTides:
     def __init__(self, settings: DatasetSettings | None = None) -> None:
-        self.settings = settings or get_settings().datasets
+        self.settings = settings or get_dataset_settings()
 
     def label(self, row: dict[str, str]) -> Anomalies | None:
         """The first flag set to 1, in the configured order; None when none is."""
