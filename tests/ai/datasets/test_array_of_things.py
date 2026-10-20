@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 import pytest
 
 from guardian_layer.ai.datasets.array_of_things import ArrayOfThings
-from guardian_layer.utils.config import ArrayOfThingsSettings, DatasetSettings
+from guardian_layer.utils.dataset_config import ArrayOfThingsSettings, DatasetSettings
 
 ROWS = """\
 timestamp,node_id,subsystem,sensor,parameter,value_raw,value_hrf

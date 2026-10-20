@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 from uuid import uuid4
 
 from pydantic import BaseModel, Field
@@ -87,6 +87,17 @@ class Sensor(BaseModel):
         self.quality_flags = list(
             dict.fromkeys((*self.quality_flags, *result.anomalies))
         )
+
+
+class DatasetRow(NamedTuple):  # one parsed dataset value, before it becomes a reading
+    timestamp: datetime
+    station: str
+    kind: str  # the measured quantity: metadata.type
+    unit: str
+    value: float
+    lat: float | None = None
+    lon: float | None = None
+    label: Anomalies | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -6,7 +6,7 @@ from math import cos, radians
 import pytest
 
 from guardian_layer.ai.datasets.intel_lab import IntelLab
-from guardian_layer.utils.config import DatasetSettings
+from guardian_layer.utils.dataset_config import DatasetSettings
 from guardian_layer.utils.schema import Anomalies
 
 # date time epoch mote temperature humidity light voltage, as in data.txt
