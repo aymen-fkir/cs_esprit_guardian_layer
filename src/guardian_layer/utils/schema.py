@@ -41,6 +41,13 @@ class SensorType(StrEnum):
     AIR_QUALITY = "air_quality"
 
 
+@dataclass(frozen=True, slots=True)
+class SensorRule:
+    unit: str
+    lower: float
+    upper: float
+
+
 class CheckResult(StrEnum):  # a static check that names no anomaly, instead of None
     PASS = "pass"  # checked, nothing wrong
     NOT_CHECKED = "not_checked"  # could not check (no range, bad input): not "clean"
@@ -53,6 +60,13 @@ class Metadata(BaseModel):
     type: str
     upper_range: float | None = None
     lower_range: float | None = None
+
+
+SENSOR_RULES: dict[SensorType, SensorRule | None] = {
+    SensorType.WATER_LEVEL: SensorRule("cm", 0.0, 300.0),
+    SensorType.POWER_LOAD: None,
+    SensorType.AIR_QUALITY: None,
+}
 
 
 class Sensor(BaseModel):
@@ -73,13 +87,6 @@ class Sensor(BaseModel):
         self.quality_flags = list(
             dict.fromkeys((*self.quality_flags, *result.anomalies))
         )
-
-
-@dataclass(frozen=True, slots=True)
-class SensorRule:
-    unit: str
-    lower: float
-    upper: float
 
 
 @dataclass(frozen=True, slots=True)

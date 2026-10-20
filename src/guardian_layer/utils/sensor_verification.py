@@ -6,18 +6,13 @@ import math
 from datetime import datetime
 
 from guardian_layer.utils.schema import (
+    SENSOR_RULES,
     Anomalies,
     Sensor,
     SensorRule,
     SensorType,
     VerificationResult,
 )
-
-SENSOR_RULES: dict[SensorType, SensorRule | None] = {
-    SensorType.WATER_LEVEL: SensorRule("cm", 0.0, 300.0),
-    SensorType.POWER_LOAD: None,
-    SensorType.AIR_QUALITY: None,
-}
 
 
 class SensorValidator:
@@ -154,6 +149,7 @@ class SensorValidator:
 
 
 def _is_finite(value: float) -> bool:
+    # bool is an int subclass, so exclude it; math.isfinite rejects NaN and infinity.
     return (
         isinstance(value, (int, float))
         and not isinstance(value, bool)
