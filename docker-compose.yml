@@ -1,3 +1,6 @@
+include:
+  - vault/docker-compose.yml
+
 x-wait-for-postgres: &wait-for-postgres
   depends_on:
     postgres:
@@ -145,33 +148,12 @@ services:
       timeout: 5s
       retries: 20
       start_period: 20s
-  vault:
-    image: hashicorp/vault:1.17
-    container_name: vault
-    command: server
-    ports:
-      - "127.0.0.1:8200:8200"
-    cap_add:
-      - IPC_LOCK
-    environment:
-      VAULT_ADDR: http://127.0.0.1:8200
-      VAULT_LOCAL_CONFIG: '{"ui": true, "storage": {"file": {"path": "/vault/file"}}, "listener": {"tcp": {"address": "0.0.0.0:8200", "tls_disable": 1}}}'
-    volumes:
-      - vault_data:/vault/file
-    healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null 'http://127.0.0.1:8200/v1/sys/health?sealedcode=200&uninitcode=200' || exit 1"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-    restart: unless-stopped
-
 volumes:
   postgres_data:
   kafka1_data:
   kafka2_data:
   kafka3_data:
   elasticsearch_data:
-  vault_data:
 secrets:
   kafka_broker_password:
     file: ./secrets/kafka_broker_password.txt
