@@ -98,6 +98,7 @@ class DatasetRow(NamedTuple):  # one parsed dataset value, before it becomes a r
     lat: float | None = None
     lon: float | None = None
     label: Anomalies | None = None
+    event: bool = False  # inside a real-world event window; not a fault
 
 
 @dataclass(frozen=True, slots=True)

@@ -49,13 +49,16 @@ def by_type(readings, kind):
 
 def test_latin1_header_matches(tmp_path):
     readings = load(tmp_path)
-    par = by_type(readings, "par")
-    assert [r.sensor.value for r in par] == [1.5, 2.5]  # 2023a before 2024
-    assert par[0].sensor.unit == "µmol/m²/s"
-    assert by_type(readings, "shortwave_radiation")[0].sensor.unit == "W/m²"
-    first = by_type(readings, "temperature")[0].sensor
+    temperature = by_type(readings, "temperature")
+    assert [r.sensor.value for r in temperature] == [16.64, 7.63]  # 2023a, 2024
+    first = temperature[0].sensor
     assert first.sensor_id == "jena:mpi_roof:temperature"
     assert first.timestamp == datetime(2023, 1, 1, 0, 10, tzinfo=UTC)
+
+
+def test_solar_par_and_co2_are_dropped(tmp_path):
+    kinds = {r.sensor.metadata.type for r in load(tmp_path) if r.sensor.metadata}
+    assert not kinds & {"shortwave_radiation", "par", "max_par", "co2"}
 
 
 def test_derived_columns_are_skipped(tmp_path):

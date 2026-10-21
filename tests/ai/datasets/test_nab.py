@@ -8,7 +8,7 @@ from guardian_layer.ai.datasets.nab import Nab
 from guardian_layer.utils.dataset_config import DatasetSettings, NabSettings
 
 SPEED = "realTraffic/speed_6005.csv"
-AMBIENT = "realKnownCause/ambient_temperature_system_failure.csv"
+OCCUPANCY = "realTraffic/occupancy_6005.csv"
 SPEED_ROWS = """\
 timestamp,value
 2015-09-16 18:30:00,80
@@ -18,14 +18,14 @@ timestamp,value
 2015-09-16 19:00:00,82
 2015-09-16 19:10:00,
 """
-AMBIENT_ROWS = """\
+OCCUPANCY_ROWS = """\
 timestamp,value
 2013-07-04 00:00:00,69.88
 2013-07-04 01:00:00,71.22
 """
 WINDOWS = {
     SPEED: [["2015-09-16 18:40:00.000000", "2015-09-16 18:50:00.000000"]],
-    AMBIENT: [],
+    OCCUPANCY: [],
 }
 
 
@@ -43,11 +43,11 @@ def nab_settings(tmp_path):
     folder = tmp_path / "nab"
     folder.mkdir()
     (folder / "data__realTraffic__speed_6005.csv").write_bytes(SPEED_ROWS.encode())
-    (
-        folder / "data__realKnownCause__ambient_temperature_system_failure.csv"
-    ).write_bytes(AMBIENT_ROWS.encode())
+    (folder / "data__realTraffic__occupancy_6005.csv").write_bytes(
+        OCCUPANCY_ROWS.encode()
+    )
     (folder / "labels__combined_windows.json").write_text(json.dumps(WINDOWS))
-    series = {name: NabSettings().series[name] for name in (SPEED, AMBIENT)}
+    series = {name: NabSettings().series[name] for name in (SPEED, OCCUPANCY)}
     return DatasetSettings(root=str(tmp_path), nab=NabSettings(series=series))
 
 
@@ -71,8 +71,8 @@ def test_ids_and_units(readings):
     assert first.sensor.timestamp == datetime(2015, 9, 16, 18, 30, tzinfo=UTC)
     assert first.sensor.metadata is not None
     assert first.sensor.metadata.lat is None
-    ambient = [r for r in readings if r.sensor.sensor_id == "nab:office:temperature"]
-    assert len(ambient) == 2
+    occupancy = [r for r in readings if r.sensor.sensor_id == "nab:6005:occupancy"]
+    assert len(occupancy) == 2
 
 
 def test_window_readings_are_normal_events(readings):
@@ -97,7 +97,8 @@ def test_skipped_files_are_not_loaded():
     names = " ".join(NabSettings().series)
     assert "machine_temperature" not in names
     assert "nyc_taxi" not in names
-    assert len(NabSettings().series) == 8
+    assert "ambient_temperature" not in names  # indoor office, not in the scenario
+    assert len(NabSettings().series) == 7
 
 
 def test_malformed_timestamp_is_skipped_not_fatal(tmp_path):

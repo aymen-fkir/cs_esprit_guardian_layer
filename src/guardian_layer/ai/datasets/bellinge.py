@@ -39,31 +39,35 @@ class Bellinge(DatasetInterface):
                     continue
         return datetime.max.replace(tzinfo=UTC)
 
-    def level_files(self, path: Path) -> dict[str, list[str]]:
-        """Station -> its cleaned files, oldest first; other files are left out.
+    def level_files(self, path: Path) -> dict[tuple[str, str], list[str]]:
+        """(Station, type) -> its cleaned files, oldest first; other files are left out.
 
         The period number restarts per SCADA system (System2000 p1 and iFix p1 of
         one sensor), so the files are ordered by their first time, then by period.
         """
         config = self.settings.bellinge
         pattern = re.compile(config.file_pattern)
-        found: dict[str, list[tuple[datetime, int, str]]] = defaultdict(list)
+        found: dict[tuple[str, str], list[tuple[datetime, int, str]]] = defaultdict(
+            list
+        )
         for name in zip_names(path):
             match = pattern.fullmatch(name.rsplit("/", 1)[-1])
             if match is None:
                 continue
             measurement = match["measurement"]
-            if measurement is None and match["system"] == "Danova":
-                measurement = config.danova_measurement
-            elif measurement not in config.measurements:
-                continue  # position (an actuator), pumps
-            station = f"{match['location']}_{measurement}"
+            if match["pump"]:
+                station = f"{match['location']}_{match['pump']}"
+                kind = config.pump_kind
+            else:
+                if measurement is None and match["system"] == "Danova":
+                    measurement = config.danova_measurement
+                elif measurement not in config.measurements:
+                    continue  # position (an actuator)
+                station = f"{match['location']}_{measurement}"
+                kind = config.level_kind
             first = self.first_time(path, name)
-            found[station].append((first, int(match["period"]), name))
-        return {
-            station: [n for _, _, n in sorted(files)]
-            for station, files in found.items()
-        }
+            found[station, kind].append((first, int(match["period"]), name))
+        return {key: [n for _, _, n in sorted(files)] for key, files in found.items()}
 
     def skip(self, row: dict[str, str]) -> bool:
         """Filled-in, poor-quality or manually removed: not a reading to keep."""
@@ -81,7 +85,8 @@ class Bellinge(DatasetInterface):
     def level_rows(self) -> Iterator[DatasetRow]:
         config = self.settings.bellinge
         path = dataset_path(self.settings, config.folder, config.cleaned_zip)
-        for station, names in self.level_files(path).items():
+        for (station, kind), names in self.level_files(path).items():
+            unit = config.level_unit if kind == config.level_kind else config.pump_unit
             for name in names:
                 skipped = 0
                 with open_text(path, name) as file:
@@ -97,10 +102,12 @@ class Bellinge(DatasetInterface):
                         yield DatasetRow(
                             timestamp,
                             station,
-                            config.level_kind,
-                            config.level_unit,
+                            kind,
+                            unit,
                             value,
-                            label=self.label(row),
+                            label=self.label(row)
+                            if kind == config.level_kind
+                            else None,
                         )
                 if skipped:
                     logger.warning(
@@ -172,5 +179,5 @@ class Bellinge(DatasetInterface):
         yield from self.gauge_rows()
 
     def load(self) -> Iterator[LabeledReading]:
-        """Water depth per level sensor, then rain intensity per gauge."""
+        """Water depth per level sensor and the pump, then rain intensity per gauge."""
         return to_readings("bellinge", self.rows())

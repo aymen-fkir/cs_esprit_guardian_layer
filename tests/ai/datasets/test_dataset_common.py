@@ -178,3 +178,10 @@ def test_to_readings_drops_repeated_and_earlier_times():
     ]
     readings = list(to_readings("src", rows))
     assert [r.sensor.value for r in readings] == [1.0, 2.0]
+
+
+def test_to_readings_carries_the_event_marker():
+    rows = [row(1, event=True), row(2)]
+    readings = list(to_readings("src", rows))
+    assert [r.event for r in readings] == [True, False]
+    assert all(r.label is None for r in readings)  # a marker, not a label

@@ -31,18 +31,20 @@ def load(tmp_path):
 
 def test_columns_become_types(tmp_path):
     readings = load(tmp_path)
-    kinds = [r.sensor.metadata.type for r in readings[:7] if r.sensor.metadata]
-    assert kinds == ["hufl", "hull", "mufl", "mull", "lufl", "lull", "ot"]
-    assert readings[6].sensor.value == 30.5
+    kinds = [r.sensor.metadata.type for r in readings[:6] if r.sensor.metadata]
+    assert kinds == ["hufl", "hull", "mufl", "mull", "lufl", "lull"]
+    assert not [r for r in readings if r.sensor.sensor_id.endswith(":ot")]  # OT dropped
     assert readings[0].sensor.unit == "unknown"
     assert readings[0].sensor.timestamp == datetime(2016, 7, 1, tzinfo=UTC)
 
 
 def test_station_per_file(tmp_path):
     ids = {
-        r.sensor.sensor_id for r in load(tmp_path) if r.sensor.sensor_id.endswith(":ot")
+        r.sensor.sensor_id
+        for r in load(tmp_path)
+        if r.sensor.sensor_id.endswith(":hufl")
     }
-    assert ids == {"ett:transformer1:ot", "ett:transformer2:ot"}
+    assert ids == {"ett:transformer1:hufl", "ett:transformer2:hufl"}
 
 
 def test_bad_value_is_skipped(tmp_path, ett_log):
@@ -53,6 +55,6 @@ def test_bad_value_is_skipped(tmp_path, ett_log):
     )
     (folder / "ETTm2.csv").write_bytes(HEADER.encode())
     readings = list(Ett(DatasetSettings(root=str(tmp_path))).load())
-    assert len(readings) == 6
+    assert len(readings) == 5
     warnings = [r for r in ett_log.records if r.levelno == logging.WARNING]
     assert {r.skipped for r in warnings} == {1}

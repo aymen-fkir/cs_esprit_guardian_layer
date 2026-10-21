@@ -43,6 +43,8 @@ class UkFlood(DatasetInterface):
                     # one station can carry two measures of a kind (mASD and mAOD):
                     # the measure id is the station
                     measure = (row.get("measure") or "").rsplit("/", 1)[-1]
+                    if row["parameter"] in config.skipped_parameters:
+                        continue
                     value = parse_float(row.get("value") or "")  # "a|b" gives None
                     try:
                         timestamp = to_utc(row.get("dateTime") or "")

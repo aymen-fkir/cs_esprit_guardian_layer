@@ -52,8 +52,8 @@ class NabSettings(BaseModel):
     windows_file: str = "labels__combined_windows.json"
     # local file = local_prefix + NAB name with "/" as "__"
     local_prefix: str = "data__"
-    # NAB name -> (station, type, unit). NAB states no units: likely mph, %, s (MnDOT
-    # detectors) and degrees F (values 57-86 indoors), but none is documented
+    # NAB name -> (station, type, unit). NAB states no units: likely mph, % and s
+    # (MnDOT detectors), but none is documented
     series: dict[str, tuple[str, str, str]] = {
         "realTraffic/speed_6005.csv": ("6005", "speed", "unknown"),
         "realTraffic/speed_7578.csv": ("7578", "speed", "unknown"),
@@ -62,13 +62,11 @@ class NabSettings(BaseModel):
         "realTraffic/occupancy_t4013.csv": ("t4013", "occupancy", "unknown"),
         "realTraffic/TravelTime_387.csv": ("387", "travel_time", "unknown"),
         "realTraffic/TravelTime_451.csv": ("451", "travel_time", "unknown"),
-        "realKnownCause/ambient_temperature_system_failure.csv": (
-            "office",
-            "temperature",
-            "unknown",
-        ),
     }
     skipped: dict[str, str] = {
+        "realKnownCause/ambient_temperature_system_failure.csv": (
+            "indoor office temperature, not in the Twin scenario"
+        ),
         "realKnownCause/machine_temperature_system_failure.csv": (
             "inside an industrial machine"
         ),
@@ -86,6 +84,10 @@ class ArrayOfThingsSettings(BaseModel):
     # it is added
     unit: str = "unknown"
     skipped_parameters: dict[str, str] = {"id": "a chip id, not a measurement"}
+    # sensor name -> why it is left out
+    skipped_sensors: dict[str, str] = {
+        "spv1840lr5h_b": "microphone: noise is not related to flooding",
+    }
     skipped: dict[str, str] = {
         "value_raw": "uncalibrated; value_hrf is the calibrated value",
     }
@@ -129,6 +131,10 @@ class UkFloodSettings(BaseModel):
 
     folder: str = "uk_flood"
     pattern: str = "readings-full-*.csv"
+    # parameter value -> why it is left out
+    skipped_parameters: dict[str, str] = {
+        "flow": "computed from level, adds nothing",
+    }
     skipped: dict[str, str] = {
         "date": "part of dateTime",
         "label": "station name text",
@@ -147,17 +153,7 @@ class UsgsSettings(BaseModel):
     pattern: str = "*.rdb"
     # parameter code -> (type, unit); the units are in each file's header
     parameters: dict[str, tuple[str, str]] = {
-        "00010": ("water_temperature", "°C"),
         "00065": ("gage_height", "ft"),
-        "00095": ("specific_conductance", "µS/cm"),
-        "00300": ("dissolved_oxygen", "mg/L"),
-        "00400": ("ph", "pH"),
-        "63680": ("turbidity", "FNU"),
-        "99133": ("nitrate_nitrite", "mg/L"),
-        "99137": ("nitrate", "mg/L"),
-        "32295": ("fdom", "µg/L"),
-        "32315": ("chlorophyll_fluorescence", "RFU"),
-        "32321": ("phycocyanin_fluorescence", "RFU"),
     }
     # tz_cd -> UTC offset
     time_zones: dict[str, str] = {
@@ -171,6 +167,16 @@ class UsgsSettings(BaseModel):
         "PDT": "-07:00",
     }
     skipped: dict[str, str] = {
+        "00010": "water quality, not a flood reading",
+        "00095": "water quality, not a flood reading",
+        "00300": "water quality, not a flood reading",
+        "00400": "water quality, not a flood reading",
+        "63680": "water quality, not a flood reading",
+        "99133": "water quality, not a flood reading",
+        "99137": "water quality, not a flood reading",
+        "32295": "water quality, not a flood reading",
+        "32315": "water quality, not a flood reading",
+        "32321": "water quality, not a flood reading",
         "00060": "discharge, computed from gage height",
         "72137": "tidally filtered discharge, computed",
         "63160": "water level elevation, gage height plus a datum",
@@ -223,10 +229,10 @@ class BellingeSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     folder: str = "bellinge"
-    # cleaned SCADA series: <location>_<measurement>_<system>p<period>_proc_v6.csv
+    # cleaned SCADA series: <location>[p<n>]_<measurement>_<system>p<period>_proc_v6.csv
     cleaned_zip: str = "2_cleaned_data.zip"
     file_pattern: str = (
-        r"(?P<location>[A-Z0-9]+)_(?:(?P<measurement>[A-Za-z0-9]+)_)?"
+        r"(?P<location>[A-Z0-9]+)(?P<pump>p\d+)?_(?:(?P<measurement>[A-Za-z0-9]+)_)?"
         r"(?P<system>iFix|System2000|Danova)p(?P<period>\d+)_proc_v6\.csv"
     )
     measurements: tuple[str, ...] = (
@@ -239,6 +245,14 @@ class BellingeSettings(BaseModel):
     danova_measurement: str = "Level"  # Danova files name no measurement
     level_kind: str = "water_depth"
     level_unit: str = "m"  # 2_Sensordata_v2.pdf; both systems give 0-2 m after cleaning
+    # G71F68Yp1 is the flow meter in the pressure pipe of the G71F68Y pumps (ESSD
+    # 13, 4779, Table 1; design capacity 80 L/s). Sensordata_v2.pdf gives m3/h for the
+    # raw series but the cleaned values run 0.06-0.075 while pumping: 60-75 L/s, so
+    # m3/s (inferred, the cleaning scripts are not in the local folder). It runs about
+    # 3% of the time, so its frozen flags (a pump at constant speed) are not faults:
+    # it gets no label
+    pump_kind: str = "pump_flow"
+    pump_unit: str = "m3/s"
     skip_flags: tuple[str, ...] = ("ffill", "stamp", "man_remove")
     # flag -> label, checked in this order after the skip flags
     flag_labels: dict[str, Anomalies] = {
@@ -268,7 +282,6 @@ class BellingeSettings(BaseModel):
     period_time_format: str = "%Y%m%d %H:%M"
     skipped: dict[str, str] = {
         "position": "throttle position: a gate actuator, not a sensor",
-        "G71F68Yp1": "pump (power and flow), not a level sensor",
         "value_no_errors": "derived from raw_value and the flags",
         "depth_s": "derived from raw_value",
         "level": "depth plus the 0-point",
@@ -293,16 +306,6 @@ class ChicagoBeachSettings(BaseModel):
     # file -> (station column, column -> (type, unit)); units from the Chicago Data
     # Portal column descriptions
     files: dict[str, tuple[str, dict[str, tuple[str, str]]]] = {
-        "water_sensors.csv": (
-            "Beach Name",
-            {
-                "Water Temperature": ("water_temperature", "°C"),
-                "Turbidity": ("turbidity", "NTU"),
-                "Transducer Depth": ("transducer_depth", "m"),
-                "Wave Height": ("wave_height", "m"),
-                "Wave Period": ("wave_period", "s"),
-            },
-        ),
         "weather_stations.csv": (
             "Station Name",
             {
@@ -315,11 +318,12 @@ class ChicagoBeachSettings(BaseModel):
                 "Wind Speed": ("wind_speed", "m/s"),
                 "Maximum Wind Speed": ("max_wind_speed", "m/s"),
                 "Barometric Pressure": ("barometric_pressure", "hPa"),
-                "Solar Radiation": ("solar_radiation", "W/m²"),
             },
         ),
     }
     skipped: dict[str, str] = {
+        "water_sensors.csv": "lake conditions (waves, turbidity, depth), not a flood",
+        "Solar Radiation": "not related to flooding",
         "Battery Life": "housekeeping",
         "Heading": "housekeeping: the wind unit's heading",
         "Precipitation Type": "categorical",
@@ -357,9 +361,12 @@ class EttSettings(BaseModel):
 
     folder: str = "ett_transformer"
     files: dict[str, str] = {"ETTm1.csv": "transformer1", "ETTm2.csv": "transformer2"}
-    # loads (high/middle/low useful and useless) and oil temperature: type = lower case
-    columns: tuple[str, ...] = ("HUFL", "HULL", "MUFL", "MULL", "LUFL", "LULL", "OT")
+    # loads (high/middle/low useful and useless): type = lower case
+    columns: tuple[str, ...] = ("HUFL", "HULL", "MUFL", "MULL", "LUFL", "LULL")
     unit: str = "unknown"  # the ETT release states no units
+    skipped: dict[str, str] = {
+        "OT": "oil temperature inside a transformer, not an environment reading",
+    }
 
 
 class UciAirQualitySettings(BaseModel):
@@ -477,12 +484,11 @@ class JenaSettings(BaseModel):
         "wd (deg)": ("wind_direction", "°"),
         "rain (mm)": ("rain", "mm"),
         "raining (s)": ("raining_time", "s"),
-        "SWDR (W/m²)": ("shortwave_radiation", "W/m²"),
-        "PAR (µmol/m²/s)": ("par", "µmol/m²/s"),
-        "max. PAR (µmol/m²/s)": ("max_par", "µmol/m²/s"),
-        "CO2 (ppm)": ("co2", "ppm"),
     }
     skipped: dict[str, str] = {
+        "SWDR (W/m²), PAR (µmol/m²/s), max. PAR (µmol/m²/s), CO2 (ppm)": (
+            "solar radiation, PAR and CO2: not related to flooding"
+        ),
         "Tpot, Tdew, VPmax, VPact, VPdef, sh, H2OC, rho": "derived from p, T and rh",
         "Tlog": "the logger's own temperature (housekeeping)",
     }
@@ -508,14 +514,12 @@ class SensorCommunitySettings(BaseModel):
         "N25": "number_pm25",
         "N4": "number_pm4",
         "N10": "number_pm10",
-        "noise_LAeq": "noise_laeq",
-        "noise_LA_min": "noise_min",
-        "noise_LA_max": "noise_max",
-        "counts_per_minute": "counts_per_minute",
-        "co2_ppm": "co2",
     }
     unit: str = "unknown"
     skipped: dict[str, str] = {
+        "noise_LAeq, noise_LA_min, noise_LA_max": "noise: not related to flooding",
+        "counts_per_minute": "radiation counter: not related to flooding",
+        "co2_ppm": "CO2: not related to flooding",
         "altitude, pressure_sealevel": "empty or derived from pressure",
         "durP1, ratioP1, durP2, ratioP2": "raw pulse timing of the PM sensor",
         "TS": "typical particle size, derived",
@@ -543,16 +547,60 @@ class MelbourneSettings(BaseModel):
         "atmosphericpressure": "pressure",
         "pm25": "pm25",
         "pm10": "pm10",
-        "noise": "noise",
     }
     microclimate_unit: str = "unknown"
-    pedestrian_file: str = "pedestrian_counts.csv"
-    pedestrian_kind: str = "pedestrian_count"
-    pedestrian_unit: str = "people/h"  # the dataset: monthly counts per hour
     skipped: dict[str, str] = {
-        "sensorlocation": "location text",
-        "direction_1, direction_2": "a split of pedestriancount",
-        "id, sensor_name": "record id; one name can cover two counters",
+        "noise": "not related to flooding",
+        "pedestrian_counts.csv": "pedestrian counts are not a Twin sensor type",
+    }
+
+
+class CallSourceSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    file: str
+    source: str  # the loader's cluster prefix: one per city
+    time_column: str
+    zone_column: str
+    # the real flood, read as UTC like every source time: start included, end not
+    event_start: str
+    event_end: str
+    # column -> value of the rows left out
+    exclude: dict[str, str] = {}
+
+
+class EmergencyCallsSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folder: str = "emergency_calls"
+    kind: str = "call_count"
+    unit: str = "calls/min"
+    # NYC EMS (Ida flash flood, 1 Sept 2021; borough as the zone) and New Orleans calls
+    # for service (Hurricane Ida, 29 Aug 2021; police district as the zone; CC BY, no
+    # commercial use). Both files are API extracts of the weeks around the flood
+    sources: tuple[CallSourceSettings, ...] = (
+        CallSourceSettings(
+            file="nyc_ems.csv",
+            source="nyc_ems",
+            time_column="incident_datetime",
+            zone_column="borough",
+            event_start="2021-09-01T00:00:00",
+            event_end="2021-09-02T00:00:00",
+        ),
+        CallSourceSettings(
+            file="nola_calls.csv",
+            source="nola_calls",
+            time_column="timecreate",
+            zone_column="policedistrict",
+            event_start="2021-08-29T00:00:00",
+            event_end="2021-08-30T00:00:00",
+            exclude={"selfinitiated": "Y"},
+        ),
+    )
+    skipped: dict[str, str] = {
+        "incident_dispatch_area": "NYC: a finer zone than the borough, not used",
+        "location, mapx, mapy": "NOLA: the call's point; the district is the zone",
+        "selfinitiated": "NOLA: Y marks an officer's own stop, not a public call",
     }
 
 
@@ -581,6 +629,7 @@ class DatasetSettings(BaseSettings):
     jena: JenaSettings = JenaSettings()
     sensor_community: SensorCommunitySettings = SensorCommunitySettings()
     melbourne: MelbourneSettings = MelbourneSettings()
+    emergency_calls: EmergencyCallsSettings = EmergencyCallsSettings()
 
     @classmethod
     def settings_customise_sources(

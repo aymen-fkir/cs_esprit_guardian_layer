@@ -13,6 +13,7 @@ timestamp,node_id,subsystem,sensor,parameter,value_raw,value_hrf
 2018/01/01 00:00:06,001e0610e532,chemsense,o3,concentration,20,0.7
 2018/01/01 00:00:06,001e0610e532,chemsense,chemsense,id,5,000017e2bb
 2018/01/01 00:00:06,001e0610e532,metsense,tmp112,temperature,-1106,-11.06
+2018/01/01 00:00:06,001e0610e532,metsense,spv1840lr5h_b,intensity,512,0.3
 2018/01/01 00:00:30,001e0610e532,chemsense,co,concentration,11,NA
 2018/01/01 00:00:31,001e0610e532,chemsense,co,concentration,12,0.6
 2018/01/01 00:00:31,001e0610e540,chemsense,co,concentration,12,0.4
@@ -65,8 +66,9 @@ def test_id_and_na_rows_are_skipped(tmp_path, aot_log):
     assert len(readings) == 5
     types = {r.sensor.metadata.type for r in readings if r.sensor.metadata}
     assert not any(kind.endswith("_id") for kind in types)
+    assert not any("spv1840lr5h_b" in kind for kind in types)  # the microphone
     warnings = [r for r in aot_log.records if r.levelno == logging.WARNING]
-    assert {r.skipped for r in warnings} == {2}
+    assert {r.skipped for r in warnings} == {3}
 
 
 def test_packet_order_counts_per_sensor(tmp_path):
