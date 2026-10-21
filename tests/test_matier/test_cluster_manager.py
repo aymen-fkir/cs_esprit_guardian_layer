@@ -104,7 +104,9 @@ def test_add_second_sensor_creates_buffer_manager(manager, channel, sensor_facto
     cluster = manager.get("temperature")
     assert len(cluster.buffers) == 2
     assert cluster.buffers["sensor-2"]._sink is channel
-    assert cluster.buffers["sensor-2"].get("sensor-2").readings == [sensor2]
+    buffer = cluster.buffers["sensor-2"].get("sensor-2")
+    assert isinstance(buffer, Buffer)
+    assert buffer.readings == [sensor2]
 
 
 def test_add_multiple_existing_readings(manager, sensor_factory):
@@ -113,15 +115,14 @@ def test_add_multiple_existing_readings(manager, sensor_factory):
         assert manager.add(sensor_factory(i)).ok
     cluster = manager.get("temperature")
     buffer = cluster.buffers["sensor-1"].get("sensor-1")
-    assert [s.value for s in buffer.readings] == [1.0, 2.0, 3.0]
+    assert isinstance(buffer, Buffer)
+    assert [sensor.value for sensor in buffer.readings] == [1.0, 2.0, 3.0]
 
 
 def test_buffer_failure_status_is_propagated(manager, sensor_factory):
     sensor = sensor_factory()
     manager.create(sensor)
     with patch.object(BufferManager, "add", autospec=True) as mocked:
-        from guardian_layer.utils.schema import Ack
-
         mocked.return_value = Ack(
             "x", "failure", Status.FAILED, Component.BUFFER, Component.CLUSTER
         )
@@ -162,7 +163,10 @@ def test_concurrent_add_existing_sensor_no_loss(manager, sensor_factory):
         list(pool.map(add, range(100)))
     cluster = manager.get("temperature")
     buffer = cluster.buffers["sensor-1"].get("sensor-1")
-    assert sorted(s.value for s in buffer.readings) == list(map(float, range(100)))
+    assert isinstance(buffer, Buffer)
+    assert sorted(sensor.value for sensor in buffer.readings) == list(
+        map(float, range(100))
+    )
 
 
 def test_concurrent_add_new_sensor_no_loss(manager, sensor_factory):
@@ -176,4 +180,7 @@ def test_concurrent_add_new_sensor_no_loss(manager, sensor_factory):
         list(pool.map(add, range(100)))
     cluster = manager.get("temperature")
     buffer = cluster.buffers["new-sensor"].get("new-sensor")
-    assert sorted(s.value for s in buffer.readings) == list(map(float, range(100)))
+    assert isinstance(buffer, Buffer)
+    assert sorted(sensor.value for sensor in buffer.readings) == list(
+        map(float, range(100))
+    )

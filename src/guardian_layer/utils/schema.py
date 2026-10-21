@@ -5,10 +5,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 from uuid import uuid4
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 if TYPE_CHECKING:
     from guardian_layer.managers.buffer_manger import BufferManager
@@ -35,6 +35,19 @@ class Anomalies(StrEnum):
     SENSOR_IS_DOWN = "sensor_is_down"
 
 
+class SensorType(StrEnum):
+    WATER_LEVEL = "water_level"
+    POWER_LOAD = "power_load"
+    AIR_QUALITY = "air_quality"
+
+
+@dataclass(frozen=True, slots=True)
+class SensorRule:
+    unit: str
+    lower: float
+    upper: float
+
+
 class CheckResult(StrEnum):  # a static check that names no anomaly, instead of None
     PASS = "pass"  # checked, nothing wrong
     NOT_CHECKED = "not_checked"  # could not check (no range, bad input): not "clean"
@@ -49,6 +62,13 @@ class Metadata(BaseModel):
     lower_range: float | None = None
 
 
+SENSOR_RULES: dict[SensorType, SensorRule | None] = {
+    SensorType.WATER_LEVEL: SensorRule("m", 0.0, 3.000),
+    SensorType.POWER_LOAD: None,
+    SensorType.AIR_QUALITY: None,
+}
+
+
 class Sensor(BaseModel):
     sensor_id: str
     cluster_id: str
@@ -56,6 +76,17 @@ class Sensor(BaseModel):
     unit: str
     timestamp: datetime
     metadata: Metadata | None = None
+    quality_flags: list[Anomalies] = Field(default_factory=list)
+
+    def model_post_init(self, context: Any) -> None:
+        from guardian_layer.utils.sensor_verification import SensorValidator
+
+        result = SensorValidator(self).execute()
+        if not result.valid:
+            raise ValueError("; ".join(result.errors))
+        self.quality_flags = list(
+            dict.fromkeys((*self.quality_flags, *result.anomalies))
+        )
 
 
 class DatasetRow(NamedTuple):  # one parsed dataset value, before it becomes a reading
@@ -67,6 +98,20 @@ class DatasetRow(NamedTuple):  # one parsed dataset value, before it becomes a r
     lat: float | None = None
     lon: float | None = None
     label: Anomalies | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class VerificationResult:
+    errors: tuple[str, ...] = ()
+    anomalies: tuple[Anomalies, ...] = ()
+
+    @property
+    def valid(self) -> bool:
+        return not self.errors
+
+    @property
+    def flagged(self) -> bool:
+        return bool(self.anomalies)
 
 
 @dataclass(frozen=True, slots=True)

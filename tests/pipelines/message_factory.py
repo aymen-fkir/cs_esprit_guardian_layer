@@ -5,6 +5,11 @@ from typing import Any
 from guardian_layer.utils.schema import Sensor
 
 
+class _UncheckedSensor(Sensor):
+    def model_post_init(self, context: Any) -> None:
+        pass
+
+
 def make_message_dict(
     sensor_id: str = "water_level-01",
     value: float = 10.0,
@@ -23,7 +28,7 @@ def make_message_dict(
         "sensor_id": sensor_id,
         "cluster_id": cluster_id,
         "value": value,
-        "unit": "cm",
+        "unit": "m",
         "timestamp": f"2026-10-02T00:00:{second:02d}Z",
         "metadata": None,
     }
@@ -42,3 +47,8 @@ def make_message_dict(
 def make_reading(*args: Any, **kwargs: Any) -> Sensor:
     """``make_message_dict`` validated as a Sensor, as Buffer.readings holds it."""
     return Sensor.model_validate(make_message_dict(*args, **kwargs))
+
+
+def make_unvalidated_reading(*args: Any, **kwargs: Any) -> Sensor:
+    """Build a malformed reading to test downstream defenses against bypasses."""
+    return _UncheckedSensor.model_validate(make_message_dict(*args, **kwargs))
