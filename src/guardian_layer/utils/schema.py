@@ -63,7 +63,7 @@ class Metadata(BaseModel):
 
 
 SENSOR_RULES: dict[SensorType, SensorRule | None] = {
-    SensorType.WATER_LEVEL: SensorRule("cm", 0.0, 300.0),
+    SensorType.WATER_LEVEL: SensorRule("m", 0.0, 3.000),
     SensorType.POWER_LOAD: None,
     SensorType.AIR_QUALITY: None,
 }

@@ -28,7 +28,7 @@ def make_message_dict(
         "sensor_id": sensor_id,
         "cluster_id": cluster_id,
         "value": value,
-        "unit": "cm",
+        "unit": "m",
         "timestamp": f"2026-10-02T00:00:{second:02d}Z",
         "metadata": None,
     }

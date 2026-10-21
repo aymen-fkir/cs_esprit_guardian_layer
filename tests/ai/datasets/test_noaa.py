@@ -64,8 +64,8 @@ def test_f_flag_is_malfunction(tmp_path):
     level = by_type(load(tmp_path), "water_level")
     # O is a count of samples, not a flag: 3 there leaves the reading unlabelled
     assert [r.label for r in level] == [None, Anomalies.SENSOR_MALFUNCTION]
-    assert [r.sensor.value for r in level] == pytest.approx([164.7, 164.7])
-    assert all(r.sensor.unit == "cm" for r in level)
+    assert [r.sensor.value for r in level] == pytest.approx([1.647, 1.647])
+    assert all(r.sensor.unit == "m" for r in level)
 
 
 def test_wind_reads_the_numeric_direction(tmp_path):

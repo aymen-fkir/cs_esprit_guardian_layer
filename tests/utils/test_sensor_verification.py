@@ -11,16 +11,16 @@ from guardian_layer.utils.schema import Anomalies, Metadata, Sensor
 
 def make_sensor(
     *,
-    value: float = 100.0,
+    value: float = 1.0,
     sensor_type: str = "water_level",
-    unit: str = "cm",
+    unit: str = "m",
     sensor_id: str = "sensor-1",
     cluster_id: str = "water_level",
     timestamp: datetime | None = None,
     lat: float | None = 36.8,
     lon: float | None = 10.18,
     lower_range: float | None = 0.0,
-    upper_range: float | None = 300.0,
+    upper_range: float | None = 3.0,
     packet_order: int = 1,
 ) -> Sensor:
     return Sensor(
@@ -58,9 +58,9 @@ def test_invalid_ranges_are_rejected_during_sensor_creation(
 
 
 def test_valid_and_single_range_bounds_are_accepted() -> None:
-    assert make_sensor(lower_range=0.0, upper_range=300.0)
-    assert make_sensor(lower_range=100.0, upper_range=None)
-    assert make_sensor(lower_range=None, upper_range=100.0)
+    assert make_sensor(lower_range=0.0, upper_range=3.0)
+    assert make_sensor(lower_range=1.0, upper_range=None)
+    assert make_sensor(lower_range=None, upper_range=1.0)
 
 
 @pytest.mark.parametrize(("lat", "lon"), [(-90.0, -180.0), (90.0, 180.0)])
@@ -112,7 +112,7 @@ def test_negative_packet_order_is_rejected() -> None:
         make_sensor(packet_order=-1)
 
 
-@pytest.mark.parametrize("value", [0.0, 300.0])
+@pytest.mark.parametrize("value", [0.0, 3.0])
 def test_water_level_physical_limits_are_inclusive(value: float) -> None:
     sensor = make_sensor(value=value, lower_range=None, upper_range=None)
     assert sensor.quality_flags == []
@@ -120,7 +120,7 @@ def test_water_level_physical_limits_are_inclusive(value: float) -> None:
 
 def test_water_level_unit_must_match() -> None:
     with pytest.raises(ValidationError, match="unit"):
-        make_sensor(unit="m")
+        make_sensor(unit="cm")
 
 
 @pytest.mark.parametrize("sensor_type", ["power_load", "air_quality"])
@@ -145,7 +145,7 @@ def test_custom_sensor_types_are_supported() -> None:
 
 
 def test_out_of_range_is_flagged_during_sensor_creation() -> None:
-    sensor = make_sensor(value=301.0)
+    sensor = make_sensor(value=3.01)
     assert sensor.quality_flags == [Anomalies.OUT_OF_RANGE]
 
 
@@ -190,7 +190,7 @@ def test_invalid_sensor_is_rejected_before_reaching_buffer_manager() -> None:
 
 def test_valid_reading_is_buffered_unchanged() -> None:
     manager = BufferManager(FlushChannel())
-    sensor = make_sensor(value=150.0)
+    sensor = make_sensor(value=1.5)
     manager.create(sensor.sensor_id)
     assert manager.add(sensor).ok
     assert manager.buffers["sensor-1"].readings[0] is sensor

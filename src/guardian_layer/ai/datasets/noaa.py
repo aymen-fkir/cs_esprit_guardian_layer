@@ -60,9 +60,6 @@ class NoaaTides(DatasetInterface):
                         if value is None:
                             skipped += 1
                             continue
-                        if kind == "water_level":
-                            value *= 100
-                            unit = "cm"
                         yield DatasetRow(
                             timestamp, station, kind, unit, value, label=label
                         )
