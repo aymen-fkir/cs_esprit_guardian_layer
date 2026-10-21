@@ -1,0 +1,29 @@
+services:
+  vault:
+    image: hashicorp/vault:1.17
+    container_name: vault
+    restart: unless-stopped
+    cap_add:
+      - IPC_LOCK
+    ports:
+      - "127.0.0.1:8200:8200"
+    volumes:
+      - ./config:/vault/config
+      - ./data:/vault/data
+      - ./tls:/vault/tls:ro
+    environment:
+      VAULT_ADDR: "https://127.0.0.1:8200"
+      VAULT_SKIP_VERIFY: "1"
+    entrypoint: ["vault"]
+    command: ["server", "-config=/vault/config/vault-config.hcl"]
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "sh", "-c", "wget -qO- --no-check-certificate 'https://127.0.0.1:8200/v1/sys/health?standbyok=true&sealedcode=200&uninitcode=200' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+networks:
+  backend:
+    driver: bridge

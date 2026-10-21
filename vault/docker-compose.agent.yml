@@ -1,0 +1,29 @@
+# Override file: adds the Vault Agent that injects secrets for the Guardian app.
+# Run with:
+#   docker compose -f docker-compose.yml -f docker-compose.agent.yml up -d vault-agent
+#
+# The Guardian application container should mount the shared volume "app_secrets"
+# read-only and load the rendered file before starting, for example:
+#   command: ["sh", "-c", ". /run/app-secrets/app.env && exec <your start command>"]
+
+services:
+  vault-agent:
+    image: hashicorp/vault:1.17
+    container_name: vault-agent
+    restart: unless-stopped
+    command: ["vault", "agent", "-config=/etc/vault-agent/agent.hcl"]
+    depends_on:
+      vault:
+        condition: service_healthy
+    volumes:
+      - ./agent:/etc/vault-agent:ro
+      - ./secrets/vault-owner:/run/agent-secrets:ro
+      - ./tls/vault-cert.pem:/run/vault-tls/vault-cert.pem:ro
+      - agent_token:/run/agent-token
+      - app_secrets:/run/app-secrets
+    networks:
+      - backend
+
+volumes:
+  agent_token:
+  app_secrets:

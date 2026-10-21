@@ -1,0 +1,6 @@
+init-output.json
+secrets/
+data/
+tls/*.pem
+tls/*.key
+*.pem
