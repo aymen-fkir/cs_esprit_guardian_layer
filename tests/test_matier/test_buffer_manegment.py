@@ -73,7 +73,9 @@ def test_add_without_flush(manager, channel, sensor_factory):
     sensor = sensor_factory()
     manager.create(sensor.sensor_id)
     assert manager.add(sensor).ok
-    assert manager.get(sensor.sensor_id).readings == [sensor]
+    buffer = manager.get(sensor.sensor_id)
+    assert isinstance(buffer, Buffer)
+    assert buffer.readings == [sensor]
     assert channel.qsize() == 0
 
 
@@ -126,6 +128,7 @@ def test_exception_from_buffer_is_logged(manager, sensor_factory):
 def test_flush_logs_once_per_publication(manager, sensor_factory):
     manager.create("sensor-1")
     buffer = manager.get("sensor-1")
+    assert isinstance(buffer, Buffer)
     buffer.high_watermark = 2
     buffer.flush_size = 1
     with patch("guardian_layer.managers.buffer_manger.logger") as logger:

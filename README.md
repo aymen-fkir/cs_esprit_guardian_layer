@@ -276,6 +276,25 @@ uv run pytest tests/infra/test_compose.py -q
 uv run pytest tests -v
 ```
 
+### Incoming sensor verification
+
+`BufferManager.add` and `BufferManager.create` verify readings before they enter a
+buffer. Rejected readings return all validation failures and are logged with the
+sensor ID, type, and reason; repeated log messages for the same sensor are rate-limited.
+Readings outside their physical or declared sensor range are buffered with an
+`out_of_range` quality flag for downstream anomaly handling.
+
+General checks require finite values and supplied ranges, increasing bounds when both
+are present, non-blank sensor/cluster/unit fields, a non-future timestamp, a
+non-negative packet order, and valid paired coordinates. A single declared range
+bound is allowed. Incoming types are `water_level`, `power_load`, and `air_quality`;
+unknown types are rejected. `water_level` uses unit `cm` and physical bounds 0–300.
+Type-specific rules for `power_load` and `air_quality` are not configured yet.
+
+To add or update a rule, add the type to `SensorType` in
+`src/guardian_layer/utils/schema.py` and add its unit and physical bounds to
+`SENSOR_RULES` in `src/guardian_layer/utils/sensor_verification.py`.
+
 ### Validate the Docker Compose configuration
 
 ```bash

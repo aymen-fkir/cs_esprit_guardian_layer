@@ -17,7 +17,7 @@ class BufferManager(ManagerInterface):
 
     def __init__(self, sink: FlushSink) -> None:
         self.buffers: dict[str, Buffer] = {}
-        self._sink = sink  # where flushed batches go; the manager does not own it
+        self._sink = sink
         self._create_lock = threading.Lock()
 
     def validate(self, value: str) -> Ack:
@@ -42,7 +42,7 @@ class BufferManager(ManagerInterface):
 
     def create(self, value: str) -> Ack:
         """Create an empty buffer for a sensor if it does not already exist."""
-        with self._create_lock:  # two first readings must not make two buffers
+        with self._create_lock:
             if value in self.buffers:
                 return Ack(
                     id=str(uuid4()),
@@ -92,7 +92,7 @@ class BufferManager(ManagerInterface):
             try:
                 self._sink.publish(batch)
             except queue.Full:
-                buffer.restore(batch.readings)  # retried on the next add
+                buffer.restore(batch.readings)
                 logger.error(
                     "Flush channel full, readings restored",
                     buffer_id=buffer.id,

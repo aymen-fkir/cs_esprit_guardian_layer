@@ -17,7 +17,7 @@ from typing import Any
 
 # type -> (unit, lower_range, upper_range); picked for the Bab Alioua flooding scenario
 SENSOR_TYPES: dict[str, tuple[str, float, float]] = {
-    "water_level": ("cm", 0.0, 300.0),
+    "water_level": ("m", 0.0, 3.0),
     "rainfall": ("mm/h", 0.0, 100.0),
     "temperature": ("C", -5.0, 50.0),
     "traffic_flow": ("vehicles/min", 0.0, 120.0),

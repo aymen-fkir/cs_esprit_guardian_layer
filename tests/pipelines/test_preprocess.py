@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from message_factory import make_message_dict, make_reading
+from message_factory import make_message_dict, make_reading, make_unvalidated_reading
 
 from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.preprocess import PreProcess
@@ -372,8 +372,10 @@ def test_empty_window_gives_no_features():
 
 def test_nan_reading_is_dropped_before_the_means():
     readings = [make_reading(second=s, value=10.0 + s) for s in range(3)]
-    # pydantic accepts NaN and inf as floats, so they reach PreProcess
-    bad = [make_reading(second=3, value=float("nan")), make_reading(second=4)]
+    bad = [
+        make_unvalidated_reading(second=3, value=float("nan")),
+        make_reading(second=4),
+    ]
     bad[1].value = float("inf")
     assert PreProcess().finite([*readings, *bad]) == readings
     features, _ = window_features([*readings, *bad])
@@ -432,19 +434,21 @@ def preprocess_log(caplog):
     [(0.0, math.inf), (-math.inf, 100.0), (math.nan, 100.0), (0.0, math.nan)],
 )
 def test_non_finite_own_range_falls_back_to_the_cluster(preprocess_log, low, high):
-    own = [make_reading(lower_range=low, upper_range=high)]
+    own = [make_unvalidated_reading(lower_range=low, upper_range=high)]
     peer = [make_reading("water_level-02", lower_range=0.0, upper_range=50.0)]
     assert PreProcess().find_range(own, peer) == (0.0, 50.0)
     assert "non-finite range" in preprocess_log.text
 
 
 def test_only_non_finite_ranges_give_none():
-    bad = [make_reading(lower_range=0.0, upper_range=math.inf)]
+    bad = [make_unvalidated_reading(lower_range=0.0, upper_range=math.inf)]
     assert PreProcess().find_range(bad, bad) is None
 
 
 def test_dropped_non_finite_readings_are_logged(preprocess_log):
-    PreProcess().finite([make_reading(value=math.nan), make_reading(second=1)])
+    PreProcess().finite(
+        [make_unvalidated_reading(value=math.nan), make_reading(second=1)]
+    )
     assert "non-finite" in preprocess_log.text
 
 
@@ -463,8 +467,8 @@ def test_spatial_features_log_the_whole_cluster_fallback(preprocess_log):
 def dead_reading() -> Sensor:
     # pydantic rejects value=None, so build it the way a bypassing caller would
     alive = make_reading()
-    fields = {**alive.model_dump(), "value": None, "metadata": alive.metadata}
-    return Sensor.model_construct(**fields)
+    object.__setattr__(alive, "value", None)
+    return alive
 
 
 @pytest.mark.parametrize("step", ["finite", "deduplicate"])
@@ -519,7 +523,7 @@ def test_a_repeated_corrupt_packet_cannot_outvote_the_good_ones():
     [(math.nan, 10.0), (36.0, math.inf), (90.5, 10.0), (-91.0, 10.0), (36.0, 180.5)],
 )
 def test_invalid_coordinates_are_skipped_and_logged(preprocess_log, lat, lon):
-    bad = make_reading(lat=lat, lon=lon)
+    bad = make_unvalidated_reading(lat=lat, lon=lon)
     good = make_reading(second=1, lat=1.0, lon=2.0)
     assert PreProcess().location([bad, good]) == (1.0, 2.0)
     assert PreProcess().location([bad]) == (None, None)
@@ -527,7 +531,10 @@ def test_invalid_coordinates_are_skipped_and_logged(preprocess_log, lat, lon):
 
 
 def test_dropped_non_finite_readings_name_their_sensors(preprocess_log):
-    window = [make_reading("a", value=math.nan), make_reading("b", value=math.inf)]
+    window = [
+        make_unvalidated_reading("a", value=math.nan),
+        make_unvalidated_reading("b", value=math.inf),
+    ]
     PreProcess().finite([*window, make_reading("c")])
     records = {id(r): r for r in preprocess_log.records}.values()
     (record,) = [r for r in records if r.getMessage() == "Dropped non-finite readings"]
