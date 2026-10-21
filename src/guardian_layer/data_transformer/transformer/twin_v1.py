@@ -17,20 +17,21 @@ logger = get_logger(__name__)
 class TwinToGuardian(TransformerInterface):
     def transform(self, payload: Mapping[str, Any]) -> Sensor | None:
 
-        status = payload.get("status")
-        if status != TwinStatus.OK:
-            if status in TwinStatus.__members__.values():
-                logger.info(
-                    "twin reading dropped: device=%s status=%s",
-                    payload.get("device_id"),
-                    status,
-                )
-            else:
-                logger.warning(
-                    "twin reading dropped: device=%s unknown status=%r",
-                    payload.get("device_id"),
-                    status,
-                )
+        try:
+            status = TwinStatus(payload.get("status"))
+        except ValueError:
+            logger.warning(
+                "twin reading dropped: device=%s unknown status=%r",
+                payload.get("device_id"),
+                payload.get("status"),
+            )
+            return None
+        if status is not TwinStatus.OK:
+            logger.info(
+                "twin reading dropped: device=%s status=%s",
+                payload.get("device_id"),
+                status,
+            )
             return None
 
         try:
