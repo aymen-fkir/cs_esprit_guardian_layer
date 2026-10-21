@@ -18,9 +18,9 @@ WEATHER = (
     "Rain Intensity,Interval Rain,Total Rain,Precipitation Type,Wind Direction,"
     "Wind Speed,Maximum Wind Speed,Barometric Pressure,Solar Radiation,Heading,"
     "Battery Life,Measurement Timestamp Label,Measurement ID\n"
-    "63rd Street Weather Station,09/27/2018 10:00:00 AM,16.40,12.2,61,0.0,0.00,260.3,0,"
+    "63rd Street Weather Station,09/27/2018 01:00:00 PM,16.40,12.2,61,0.0,0.00,260.3,0,"
     "231,2.5,4.7,996.3,484,356,11.9,x,c\n"
-    "63rd Street Weather Station,09/27/2018 11:00:00 AM,16.40,12.2,61,0.0,0.00,260.3,0,"
+    "63rd Street Weather Station,09/27/2018 11:00:00 AM,15.50,12.2,61,0.0,0.00,260.3,0,"
     "231,999.9,999.9,999.9,484,356,11.9,x,e\n"
 )
 
@@ -48,35 +48,37 @@ def by_type(readings, kind):
 
 
 def test_pm_time_is_parsed(tmp_path):
-    water = by_type(load(tmp_path), "water_temperature")
-    assert water[-1].sensor.timestamp == datetime(2019, 6, 14, 19, tzinfo=UTC)
-    assert water[0].sensor.sensor_id == "chicago_beach:Calumet Beach:water_temperature"
-    assert water[0].sensor.unit == "°C"
+    air = by_type(load(tmp_path), "air_temperature")
+    assert air[-1].sensor.timestamp == datetime(2018, 9, 27, 13, tzinfo=UTC)
+    assert air[0].sensor.sensor_id == (
+        "chicago_beach:63rd Street Weather Station:air_temperature"
+    )
+    assert air[0].sensor.unit == "°C"
 
 
 def test_unsorted_rows_come_out_in_time_order(tmp_path):
-    water = by_type(load(tmp_path), "water_temperature")
-    assert [r.sensor.value for r in water] == [15.5, 16.0]
+    air = by_type(load(tmp_path), "air_temperature")
+    assert [r.sensor.value for r in air] == [15.5, 16.4]
 
 
 def test_skipped_columns_are_absent(tmp_path):
     kinds = {r.sensor.metadata.type for r in load(tmp_path) if r.sensor.metadata}
     assert "air_temperature" in kinds
     assert not kinds & {"total_rain", "battery_life", "heading", "precipitation_type"}
+    # the lake file and solar radiation are not flood readings
+    assert not kinds & {"water_temperature", "turbidity", "wave_height"}
+    assert "solar_radiation" not in kinds
 
 
 def test_empty_cell_is_skipped(tmp_path, beach_log):
-    assert not by_type(load(tmp_path), "transducer_depth")
+    load(tmp_path)
     warnings = [r for r in beach_log.records if r.levelno == logging.WARNING]
-    # water: three empty depths and the -100000; weather: the two 999.9 wind speeds
-    assert {r.skipped for r in warnings} == {4, 2}
+    assert {r.skipped for r in warnings} == {2}  # the two 999.9 wind speeds
 
 
 def test_sentinels_are_skipped(tmp_path):
     readings = load(tmp_path)
-    temperatures = {r.sensor.value for r in by_type(readings, "water_temperature")}
-    assert -100000.0 not in temperatures
     assert [r.sensor.value for r in by_type(readings, "wind_speed")] == [2.5]
     # 999.9 hPa is a real pressure: only the wind columns use it as a sentinel
     pressures = [r.sensor.value for r in by_type(readings, "barometric_pressure")]
-    assert pressures == [996.3, 999.9]
+    assert pressures == [999.9, 996.3]

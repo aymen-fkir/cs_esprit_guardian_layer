@@ -54,14 +54,10 @@ def test_type_carries_the_model(tmp_path):
         "sensor_community:bme280_temperature",
         "sensor_community:dht22_temperature",
     }
-    radiation = [
-        r
-        for r in readings
-        if r.sensor.metadata and "radiation" in r.sensor.metadata.type
+    # the radiation counter is not a flood reading
+    assert not [
+        r for r in readings if r.sensor.sensor_id.startswith("sensor_community:100418")
     ]
-    assert radiation[0].sensor.sensor_id == (
-        "sensor_community:100418:radiation_si22g_counts_per_minute"
-    )
 
 
 def test_unlisted_columns_are_skipped(tmp_path):

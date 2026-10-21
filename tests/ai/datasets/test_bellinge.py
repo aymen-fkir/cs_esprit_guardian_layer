@@ -39,7 +39,11 @@ CLEANED = {
     "2_cleaned_data/G71F05R_position_iFixp1_proc_v6.csv": HEADER
     + level_row(0, "2020-10-13 00:00:00", "0.6"),
     "2_cleaned_data/G71F68Yp1_iFixp1_proc_v6.csv": HEADER
-    + level_row(0, "2020-10-13 00:00:00", "0.07"),
+    + level_row(0, "2020-10-13 00:00:00", "0.07")
+    + level_row(1, "2020-10-13 00:01:00", "0.07", {"frozen"})
+    + level_row(2, "2020-10-13 00:02:00", "0.00"),
+    "2_cleaned_data/G71F68Y_LevelPS_iFixp1_proc_v6.csv": HEADER
+    + level_row(0, "2020-10-13 00:00:00", "0.50"),
     "2_cleaned_data/G72F040_Danovap1_proc_v6.csv": HEADER
     + level_row(0, "2020-01-08 05:16:00", "0.09"),
     "2_cleaned_data/readme.txt": "Cleaned according to the scripts\n",
@@ -114,9 +118,20 @@ def test_danova_file_is_a_level_series(readings):
     ] == [0.09]
 
 
-def test_position_and_pump_files_are_skipped(readings):
+def test_position_file_is_skipped(readings):
     ids = {r.sensor.sensor_id for r in readings}
-    assert not [i for i in ids if "G71F05R" in i or "G71F68Y" in i]
+    assert not [i for i in ids if "G71F05R" in i]
+
+
+def test_pump_is_loaded_without_labels(readings):
+    pump = sensor(readings, "bellinge:G71F68Y_p1:pump_flow")
+    assert [r.sensor.value for r in pump] == [0.07, 0.07, 0.0]
+    assert pump[0].sensor.cluster_id == "bellinge:pump_flow"
+    assert pump[0].sensor.unit == "m3/s"
+    # a constant-speed pump is flagged frozen: not a fault
+    assert all(r.label is None for r in pump)
+    # the sump level of the same pumping station is a separate sensor
+    assert sensor(readings, "bellinge:G71F68Y_LevelPS:water_depth")
 
 
 def test_gauge_reading_in_a_missing_period_is_skipped(readings):

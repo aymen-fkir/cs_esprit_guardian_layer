@@ -35,6 +35,7 @@ class ArrayOfThings(DatasetInterface):
                 if (
                     None in row.values()
                     or row["parameter"] in config.skipped_parameters
+                    or row["sensor"] in config.skipped_sensors
                 ):
                     skipped += 1  # a short row leaves None in its missing fields
                     continue

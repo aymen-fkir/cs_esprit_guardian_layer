@@ -41,6 +41,14 @@ def load(tmp_path):
         + line("2026-10-09T00:00:00Z", asd, "level", "Stage", "mASD", "1.1")
         + line("2026-10-09T00:00:00Z", aod, "level", "Stage", "mAOD", "20.1")
         + line("2026-10-09T00:30:00Z", asd, "level", "Stage", "mASD", "0.5|0.6")
+        + line(
+            "2026-10-09T00:00:00Z",
+            "4387TH-flow--i-15_min-m3_s",
+            "flow",
+            "",
+            "m3/s",
+            "9",
+        )
     )
     day2 = HEADER + line("2026-10-10T00:00:00Z", asd, "level", "Stage", "mASD", "1.3")
     (folder / "readings-full-2026-10-09.csv").write_bytes(day1.encode())
@@ -59,6 +67,11 @@ def test_two_measures_of_one_station_stay_apart(tmp_path):
     # a datum is part of the type: heights above sea level and local depths differ
     clusters = {r.sensor.cluster_id for r in readings}
     assert clusters == {"uk_flood:level_stage_masd", "uk_flood:level_stage_maod"}
+
+
+def test_flow_is_not_loaded(tmp_path):
+    kinds = {r.sensor.metadata.type for r in load(tmp_path) if r.sensor.metadata}
+    assert not [kind for kind in kinds if kind.startswith("flow")]
 
 
 def test_rows_are_sorted_per_measure(tmp_path):

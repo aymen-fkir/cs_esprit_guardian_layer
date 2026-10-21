@@ -16,16 +16,6 @@ MICRO = (
     "ICTMicroclimate-03;2023-05-18T05:39:49+00:00;CH1 rooftop;-37.8140348, 144.96728;"
     "124.0;172.0;179.0;0.9;1.4;3.9;12.6;66.5;1016.6;;3.0;76.7\n"
 )
-PEDESTRIAN = (
-    BOM + "id;location_id;sensing_date;hourday;direction_1;direction_2;"
-    "pedestriancount;sensor_name;location\n"
-    "2120261012;2;2026-10-12;13;12;21;33;Bou283_T;-37.81380668, 144.96516718\n"
-    "2120261011;2;2026-10-12;1;2;8;10;Bou283_T;-37.81380668, 144.96516718\n"
-    # one name over two counters, and a counter with no name (both in the real file)
-    "1;164;2026-10-12;1;1;1;5;Lat526_T;-37.80, 144.90\n"
-    "2;167;2026-10-12;1;1;1;7;Lat526_T;-37.81, 144.91\n"
-    "3;5;2026-10-12;1;1;1;9;;-37.82, 144.92\n"
-)
 
 
 @pytest.fixture
@@ -42,7 +32,6 @@ def load(tmp_path):
     folder = tmp_path / "melbourne"
     folder.mkdir()
     (folder / "microclimate.csv").write_bytes(MICRO.encode())
-    (folder / "pedestrian_counts.csv").write_bytes(PEDESTRIAN.encode())
     return list(Melbourne(DatasetSettings(root=str(tmp_path))).load())
 
 
@@ -63,26 +52,10 @@ def test_latlong_is_split(tmp_path):
     assert (metadata.lat, metadata.lon) == (-37.8140348, 144.96728)
 
 
-def test_pedestrian_hour_becomes_time(tmp_path):
-    walkers = [
-        r
-        for r in by_type(load(tmp_path), "pedestrian_count")
-        if r.sensor.sensor_id == "melbourne:2:pedestrian_count"
-    ]
-    assert [r.sensor.value for r in walkers] == [10.0, 33.0]
-    assert walkers[0].sensor.timestamp == datetime(2026, 10, 12, 1, tzinfo=UTC)
-    assert walkers[0].sensor.unit == "people/h"
-
-
-def test_station_is_the_counter_location(tmp_path):
-    # sensor_name can cover two counters, or be empty: location_id is unique
-    ids = {r.sensor.sensor_id for r in by_type(load(tmp_path), "pedestrian_count")}
-    assert ids == {
-        "melbourne:2:pedestrian_count",
-        "melbourne:164:pedestrian_count",
-        "melbourne:167:pedestrian_count",
-        "melbourne:5:pedestrian_count",
-    }
+def test_noise_is_not_loaded(tmp_path):
+    types = {r.sensor.metadata.type for r in load(tmp_path) if r.sensor.metadata}
+    assert "noise" not in types
+    assert "air_temperature" in types
 
 
 def test_empty_value_is_skipped(tmp_path, melbourne_log):
