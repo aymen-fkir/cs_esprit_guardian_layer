@@ -401,3 +401,30 @@ melbourne:
   skipped:
     noise: not related to flooding
     pedestrian_counts.csv: pedestrian counts are not a Twin sensor type
+emergency_calls:
+  folder: emergency_calls
+  kind: call_count
+  unit: calls/min
+  # NYC EMS (Ida flash flood, 1 Sept 2021; borough as the zone) and New Orleans calls
+  # for service (Hurricane Ida, 29 Aug 2021; police district as the zone; CC BY, no
+  # commercial use). Both files are API extracts of the weeks around the flood
+  sources:
+    - file: nyc_ems.csv
+      source: nyc_ems
+      time_column: incident_datetime
+      zone_column: borough
+      # the real flood, read as UTC like every source time: start included, end not
+      event_start: "2021-09-01T00:00:00"
+      event_end: "2021-09-02T00:00:00"
+    - file: nola_calls.csv
+      source: nola_calls
+      time_column: timecreate
+      zone_column: policedistrict
+      event_start: "2021-08-29T00:00:00"
+      event_end: "2021-08-30T00:00:00"
+      exclude:  # column -> value of the rows left out
+        selfinitiated: "Y"
+  skipped:
+    incident_dispatch_area: "NYC: a finer zone than the borough, not used"
+    location, mapx, mapy: "NOLA: the call's point; the district is the zone"
+    selfinitiated: "NOLA: Y marks an officer's own stop, not a public call"

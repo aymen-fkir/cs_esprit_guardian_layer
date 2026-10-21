@@ -20,6 +20,7 @@ LOADERS = {
     "intel_lab": datasets.IntelLab,
     "jena": datasets.Jena,
     "melbourne": datasets.Melbourne,
+    "emergency_calls": datasets.EmergencyCalls,
     "nab": datasets.Nab,
     "noaa_tides": datasets.NoaaTides,
     "sensor_community": datasets.SensorCommunity,
@@ -102,5 +103,5 @@ def test_no_settings_gives_the_loader_the_shared_settings():
 )
 def test_imports_in_a_fresh_interpreter(code):
     # in-process the import order of other tests can mask a circular import
-    check = code + "assert len(DatasetFactory.names()) == 19\n"
+    check = code + "assert len(DatasetFactory.names()) == 20\n"
     subprocess.run([sys.executable, "-I", "-c", check], check=True)

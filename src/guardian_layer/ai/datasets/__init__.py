@@ -8,6 +8,7 @@ from guardian_layer.ai.datasets.array_of_things import ArrayOfThings
 from guardian_layer.ai.datasets.beijing import Beijing
 from guardian_layer.ai.datasets.bellinge import Bellinge
 from guardian_layer.ai.datasets.chicago_beach import ChicagoBeach
+from guardian_layer.ai.datasets.emergency_calls import EmergencyCalls
 from guardian_layer.ai.datasets.ett import Ett
 from guardian_layer.ai.datasets.grid_frequency import GridFrequency
 from guardian_layer.ai.datasets.intel_lab import IntelLab
@@ -29,6 +30,7 @@ __all__ = [
     "Beijing",
     "Bellinge",
     "ChicagoBeach",
+    "EmergencyCalls",
     "Ett",
     "GridFrequency",
     "IntelLab",

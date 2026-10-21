@@ -103,7 +103,7 @@ def to_readings(
                 type=row.kind,
             ),
         )
-        yield LabeledReading(sensor=sensor, label=row.label)
+        yield LabeledReading(sensor=sensor, label=row.label, event=row.event)
     if dropped:
         logger.warning(
             "Dropped readings not later than the sensor's last",

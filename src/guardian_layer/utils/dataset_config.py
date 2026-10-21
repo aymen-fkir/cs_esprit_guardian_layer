@@ -555,6 +555,55 @@ class MelbourneSettings(BaseModel):
     }
 
 
+class CallSourceSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    file: str
+    source: str  # the loader's cluster prefix: one per city
+    time_column: str
+    zone_column: str
+    # the real flood, read as UTC like every source time: start included, end not
+    event_start: str
+    event_end: str
+    # column -> value of the rows left out
+    exclude: dict[str, str] = {}
+
+
+class EmergencyCallsSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folder: str = "emergency_calls"
+    kind: str = "call_count"
+    unit: str = "calls/min"
+    # NYC EMS (Ida flash flood, 1 Sept 2021; borough as the zone) and New Orleans calls
+    # for service (Hurricane Ida, 29 Aug 2021; police district as the zone; CC BY, no
+    # commercial use). Both files are API extracts of the weeks around the flood
+    sources: tuple[CallSourceSettings, ...] = (
+        CallSourceSettings(
+            file="nyc_ems.csv",
+            source="nyc_ems",
+            time_column="incident_datetime",
+            zone_column="borough",
+            event_start="2021-09-01T00:00:00",
+            event_end="2021-09-02T00:00:00",
+        ),
+        CallSourceSettings(
+            file="nola_calls.csv",
+            source="nola_calls",
+            time_column="timecreate",
+            zone_column="policedistrict",
+            event_start="2021-08-29T00:00:00",
+            event_end="2021-08-30T00:00:00",
+            exclude={"selfinitiated": "Y"},
+        ),
+    )
+    skipped: dict[str, str] = {
+        "incident_dispatch_area": "NYC: a finer zone than the borough, not used",
+        "location, mapx, mapy": "NOLA: the call's point; the district is the zone",
+        "selfinitiated": "NOLA: Y marks an officer's own stop, not a public call",
+    }
+
+
 class DatasetSettings(BaseSettings):
     model_config = SettingsConfigDict(extra="forbid")
 
@@ -580,6 +629,7 @@ class DatasetSettings(BaseSettings):
     jena: JenaSettings = JenaSettings()
     sensor_community: SensorCommunitySettings = SensorCommunitySettings()
     melbourne: MelbourneSettings = MelbourneSettings()
+    emergency_calls: EmergencyCallsSettings = EmergencyCallsSettings()
 
     @classmethod
     def settings_customise_sources(
