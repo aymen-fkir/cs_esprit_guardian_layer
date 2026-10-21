@@ -8,7 +8,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Any, NamedTuple
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 
 if TYPE_CHECKING:
     from guardian_layer.managers.buffer_manger import BufferManager
@@ -235,3 +235,22 @@ class SensorSummary:
     lon: float | None
     mean: float
     last: float
+
+
+class TwinStatus(StrEnum):
+    OK = "ok"
+    ISOLATED = "isolated"
+    QUARANTINED = "quarantined"
+    ROLLED_BACK = "rolled_back"
+    MODELLED = "modelled"
+
+
+class TwinSensorReading(BaseModel):
+    device_id: str
+    device_type: str
+    value: float
+    unit: str
+    ts: AwareDatetime  # RFC 3339: the offset is required
+    seq: int
+    status: TwinStatus
+    location: dict[str, Any] | str | None = None
