@@ -14,6 +14,7 @@ from guardian_layer.ai.datasets.common import (
     dataset_path,
     open_text,
     parse_float,
+    sampled_lines,
     to_readings,
     to_utc,
     zip_names,
@@ -41,12 +42,18 @@ class GridFrequency(DatasetInterface):
 
     def rows(self) -> Iterator[DatasetRow]:
         config = self.settings.grid_frequency
+        injection = self.settings.injection
+        # `read` applies the same rule to the readings: this is only a speed-up
+        every_hours = injection.sample_every_hours.get("grid_frequency", 1)
         for station, path in self.files():
             members = zip_names(path)[:1] if path.suffix == ".zip" else []
             skipped = 0
             with open_text(path, *members) as file:
-                reader = csv.reader(file, delimiter=";")
-                next(reader, None)  # header; column 0 is the time whatever its name
+                next(file, None)  # header; column 0 is the time whatever its name
+                lines = sampled_lines(
+                    file, every_hours, injection.block_hours, "%Y-%m-%d %H"
+                )
+                reader = csv.reader(lines, delimiter=";")
                 for cells in reader:
                     if len(cells) < 3 or cells[2] in config.bad_qi:
                         skipped += 1

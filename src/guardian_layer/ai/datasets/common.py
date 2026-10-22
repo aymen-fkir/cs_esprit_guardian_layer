@@ -122,6 +122,32 @@ def to_utc(text: str, fmt: str | None = None) -> datetime:
     return moment.astimezone(UTC)
 
 
+def in_sampled_block(epoch_seconds: float, every_hours: int, block_hours: int) -> bool:
+    """True in the first ``block_hours`` hours of each ``every_hours`` cycle (UTC)."""
+    return epoch_seconds // 3600 % every_hours < block_hours
+
+
+def sampled_lines(
+    lines: Iterable[str], every_hours: int, block_hours: int, hour_format: str
+) -> Iterator[str]:
+    """The lines whose first 13 characters (an hour) fall in a sampled block.
+
+    Filtering the raw text skips the CSV parsing of the readings that are dropped.
+    A prefix that does not parse is kept: the loader's own parsing counts and logs it.
+    """
+    keep: dict[str, bool] = {}  # one parse per hour, not per line
+    for line in lines:
+        prefix = line[:13]
+        if prefix not in keep:
+            try:
+                epoch = to_utc(prefix, hour_format).timestamp()
+                keep[prefix] = in_sampled_block(epoch, every_hours, block_hours)
+            except ValueError:
+                keep[prefix] = True
+        if keep[prefix]:
+            yield line
+
+
 def parse_float(text: str, missing: Collection[str] = ()) -> float | None:
     """The number, or None for empty, non-numeric, NaN/inf or a listed sentinel.
 

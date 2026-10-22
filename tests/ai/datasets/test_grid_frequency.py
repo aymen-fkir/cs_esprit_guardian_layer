@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 import pytest
 
 from guardian_layer.ai.datasets.grid_frequency import GridFrequency
-from guardian_layer.utils.dataset_config import DatasetSettings
+from guardian_layer.utils.dataset_config import DatasetSettings, InjectionSettings
 
 EE = (
     "Time;f50_EE;QI_EE;f50_DE_KA;QI_DE_KA\n"
@@ -31,7 +31,7 @@ def grid_log(caplog):
     module_logger.removeHandler(caplog.handler)
 
 
-def load(tmp_path):
+def load(tmp_path, extra=None, injection=None):
     folder = tmp_path / "grid_frequency"
     folder.mkdir()
     files = {
@@ -42,6 +42,7 @@ def load(tmp_path):
         "FrequencyData__ES_PM_solar_eclipse_2026__"
         "ES_PM_solar_eclipse_2026.csv": ECLIPSE,
     }
+    files.update(extra or {})
     for name, text in files.items():
         (folder / name).write_bytes(text.encode())
     buffer = io.BytesIO()
@@ -53,7 +54,10 @@ def load(tmp_path):
     (folder / "FrequencyData__DE_KA01__DE_KA01_100ms.zip").write_bytes(
         buffer.getvalue()
     )
-    return list(GridFrequency(DatasetSettings(root=str(tmp_path))).load())
+    # no sampling by default: these tests are about parsing
+    injection = injection or InjectionSettings(sample_every_hours={})
+    settings = DatasetSettings(root=str(tmp_path), injection=injection)
+    return list(GridFrequency(settings).load())
 
 
 def station(readings, name):
@@ -89,3 +93,17 @@ def test_headerless_time_column_and_skipped_files(tmp_path):
     assert [r.sensor.value for r in station(readings, "ZA02")] == [158.77]
     stations = {r.sensor.sensor_id.split(":")[1] for r in readings}
     assert stations == {"EE01", "ZA02", "DE_KA01"}  # no sync01, no eclipse
+
+
+def test_rows_outside_sampled_hours_are_not_read(tmp_path):
+    long = (
+        "Time;f50_LONG;QI_LONG\n"
+        "2019-03-25 00:00:01;1.0;0\n"
+        "2019-03-25 01:00:01;2.0;0\n"
+        "2019-03-25 02:00:01;3.0;0\n"
+    )
+    injection = InjectionSettings(
+        block_hours=1, sample_every_hours={"grid_frequency": 3}
+    )
+    readings = load(tmp_path, {"FrequencyData__LONG01__LONG01.csv": long}, injection)
+    assert [r.sensor.value for r in station(readings, "LONG01")] == [1.0]
