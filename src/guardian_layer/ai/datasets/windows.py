@@ -114,6 +114,14 @@ class LabelledWindows:
             )
         period = s.sample_seconds[source]
         every_hours = s.sample_every_hours.get(source, 1)
+        if every_hours > 1 and s.block_hours * 3600 < s.window_slots * period:
+            logger.warning(
+                "Sampled blocks are shorter than a window: the block edges cut "
+                "every window",
+                source=source,
+                block_hours=s.block_hours,
+                window_seconds=s.window_slots * period,
+            )
         label_names = [label.value for label in Anomalies]
         label_index = {name: index for index, name in enumerate(label_names)}
 
@@ -127,10 +135,10 @@ class LabelledWindows:
         kept = 0
         for reading in readings:
             moment = reading.sensor.timestamp.timestamp()
-            # decision 8, the rule the biggest loaders already apply to raw lines
+            # the rule the biggest loaders already apply to raw lines
             if not in_sampled_block(moment, every_hours, s.block_hours):
                 continue
-            if kept == s.max_readings:  # decision 9: the safety net
+            if kept == s.max_readings:  # the safety net, counted after sampling
                 logger.warning(
                     "Stopped reading at max_readings",
                     source=source,
@@ -164,7 +172,7 @@ class LabelledWindows:
             event.append(reading.event)
         if not time:
             raise ValueError(
-                f"{source}: no reading to read (none in the sampled hours)"
+                f"{source}: no reading (empty source, or none in the sampled hours)"
             )
 
         times, sensors = np.asarray(time), np.asarray(sensor)
@@ -180,8 +188,8 @@ class LabelledWindows:
         if not keep.any():
             raise ValueError(f"{source}: no reading left after dropping fast sensors")
 
-        # decisions 3 and 4: renumber the sensors by (station in natural order, type
-        # first-seen), so the sensor index is the notebook's (mote, type) target rank
+        # renumber the sensors by (station in natural order, type first-seen), so the
+        # sensor index is the notebook's (mote, type) target rank
         stations = [
             sensor_id.partition(":")[2].removesuffix(":" + info[index][2])
             for index, sensor_id in enumerate(names)
@@ -250,8 +258,8 @@ class LabelledWindows:
     def fast_sensors(
         self, times: FloatArray, sensors: IntArray, min_gap: float
     ) -> list[int]:
-        """Sensors whose median gap between readings is under ``min_gap`` (decision
-        11): at one slot per period, several of their readings would share a time."""
+        """Sensors whose median gap between readings is under ``min_gap``: at one slot
+        per period, several of their readings would share a time."""
         order = np.lexsort((times, sensors))
         bounds = np.flatnonzero(np.diff(sensors[order])) + 1
         return [
@@ -271,12 +279,14 @@ class LabelledWindows:
         """One feature row per sensor-window, after injecting faults with this seed."""
         s = self.settings.injection
         min_samples = get_settings().preprocess.min_samples
-        kinds = kinds or (*s.fault_kinds, *s.fabricated_kinds)
+        if kinds is None:
+            kinds = (*s.fault_kinds, *s.fabricated_kinds)
         source = str(data.source)
         preprocessor, decompose = PreProcess(self.method), Decompose()
-        feature_keys = feature_keys or preprocessor.feature_keys(self.method)
+        if feature_keys is None:
+            feature_keys = preprocessor.feature_keys(self.method)
 
-        # decision 2: a sensor-window is the rows of one (window, sensor), in time
+        # a sensor-window is the rows of one (window, sensor), in time
         # order; the sensor index is its target rank, so groups come in target order
         window = data.slot // s.window_slots
         keys = window * len(data.sensor_id) + data.sensor
@@ -287,16 +297,18 @@ class LabelledWindows:
         group_sensor = data.sensor[order[starts]]
         group_type = data.sensor_type[group_sensor]
         real = np.logical_or.reduceat(data.label[order] >= 0, starts)
-        event = np.logical_or.reduceat(data.event[order], starts) & ~real  # decision 5
+        event = (
+            np.logical_or.reduceat(data.event[order], starts) & ~real
+        )  # real beats event
         clean = ~real & ~event
         sizes = np.diff(np.concatenate((starts, [len(order)])))
         eligible = clean & (sizes >= min_samples)
-        if not eligible.any():  # decision 6: np.quantile of nothing fails unclearly
+        if not eligible.any():  # np.quantile of nothing fails unclearly
             raise ValueError(
                 f"{source}: no clean sensor-window with {min_samples}+ readings"
             )
 
-        # decision 3: split at a quantile of the start slots of the eligible
+        # split at a quantile of the start slots of the eligible
         # (window, station) pairs, each counted once, as the notebook counts a mote
         _, station = np.unique(data.station, return_inverse=True)
         pair_count = int(station.max()) + 1
@@ -316,7 +328,7 @@ class LabelledWindows:
             for name, arrays in training.items()
         }
 
-        # decision 10: a type with no clean training window has no spread or range;
+        # a type with no clean training window has no spread or range;
         # dropped before any random draw so the draws of the others stay the same
         missing = sorted(set(group_type[eligible].tolist()) - training.keys())
         if missing:
@@ -392,8 +404,8 @@ class LabelledWindows:
     def value_range(
         self, data: SourceReadings, name: str, training: list[FloatArray]
     ) -> tuple[float, float]:
-        """The type's metadata range, else the min/max of its clean training values
-        (decision 1): ``uniform`` and the fabricated clip need one."""
+        """The type's metadata range, else the min/max of its clean training values:
+        ``uniform`` and the fabricated clip need one."""
         known = (
             (data.sensor_type == name)
             & np.isfinite(data.lower_range)

@@ -1,7 +1,7 @@
 """Inject labelled sensor faults into clean real readings.
 
-Sizes are multiples of each type's normal spread (std of its normal training
-values), so a fault means the same thing for temperature, humidity and light.
+Sizes are multiples of each type's normal spread (the median within-window std of
+its clean training sensor-windows), so a fault means the same thing for any type.
 The random draws keep the research notebook's order: a seeded run gives the same
 injected values as the notebook.
 """
@@ -99,6 +99,8 @@ class FaultInjector:
         """
         faulty = values.copy()
         applied = [""] * len(targets)
+        if not kinds:  # nothing to inject: draw nothing
+            return faulty, applied
         chosen = rng.choice(
             len(targets),
             size=round(self.settings.inject_share * len(targets)),

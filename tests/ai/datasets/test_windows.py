@@ -527,5 +527,58 @@ def test_missing_sample_period_raises():
 
 
 def test_empty_input_raises():
-    with pytest.raises(ValueError, match="src"):
+    with pytest.raises(ValueError, match=r"src: no reading \(empty source"):
         LabelledWindows(settings()).read("src", [])
+
+
+def test_empty_kinds_inject_nothing():
+    data = run(stream(), config=settings(inject_share=1.0), kinds=())
+    assert not data.label.any()
+    assert set(data.kind) <= {"", "real_fault", "event"}
+
+
+def sampled_stream():
+    # 12 hours at 31 s: hours 0, 3, 6 and 9 are sampled (block_hours=1, every 3)
+    return stream(stations=("1",), types=("temperature",), slots=12 * 3600 // 31)
+
+
+def test_max_readings_counts_kept_readings_after_sampling(windows_log):
+    readings = sampled_stream()
+    config = settings(sample_every_hours={"src": 3}, block_hours=1, max_readings=500)
+    data = LabelledWindows(config).read("src", readings)
+    in_block = [
+        r for r in readings if in_sampled_block(r.sensor.timestamp.timestamp(), 3, 1)
+    ]
+    assert 0 < len(in_block) < 500 < len(readings)  # the cap needs skipped ones
+    assert len(data.slot) == len(in_block)
+    assert not [r for r in windows_log.records if r.levelno == logging.WARNING]
+
+
+def test_max_readings_warns_when_the_kept_readings_exceed_it(windows_log):
+    config = settings(sample_every_hours={"src": 3}, block_hours=1, max_readings=300)
+    data = LabelledWindows(config).read("src", sampled_stream())
+    assert len(data.slot) == 300
+    assert any(
+        r.getMessage() == "Stopped reading at max_readings" for r in windows_log.records
+    )
+
+
+def test_blocks_shorter_than_a_window_warn(windows_log):
+    config = settings(sample_every_hours={"src": 3}, block_hours=1, window_slots=200)
+    LabelledWindows(config).read("src", sampled_stream())
+    warnings = [
+        r
+        for r in windows_log.records
+        if r.levelno == logging.WARNING and r.getMessage().startswith("Sampled blocks")
+    ]
+    assert warnings  # caplog may hold the record twice (module and root handler)
+    assert warnings[0].source == "src"
+    assert warnings[0].block_hours == 1
+    assert warnings[0].window_seconds == 200 * 31.0
+
+
+def test_blocks_longer_than_a_window_do_not_warn(windows_log):
+    # 20 slots of 31 s are 620 s: a 1 h block holds many windows
+    config = settings(sample_every_hours={"src": 3}, block_hours=1)
+    LabelledWindows(config).read("src", sampled_stream())
+    assert not [r for r in windows_log.records if r.levelno == logging.WARNING]

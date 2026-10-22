@@ -148,3 +148,172 @@ def test_spreads_skip_short_and_flat_windows(injector):
     )
     flat = {"t": [np.array([5.0, 5.0, 5.0, 5.0])]}
     assert injector.within_window_spreads(flat) == {"t": 0.0}
+
+
+# These pin the notebook's draw order (what is drawn, in which order), which the Intel
+# Lab parity relies on: a refactor that reorders a draw changes these values.
+GOLDEN = {
+    "stuck": [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 7.0, 7.0, 7.0, 7.0],
+    "spike": [
+        0.0,
+        1.0,
+        2.0,
+        8.0826381776,
+        4.0,
+        10.0826381776,
+        6.0,
+        7.0,
+        8.0,
+        9.0,
+        10.0,
+        11.0,
+    ],  # fmt: skip
+    "drift": [
+        0.0,
+        1.3463054674,
+        2.6926109348,
+        4.0389164022,
+        5.3852218696,
+        6.731527337,
+        8.0778328043,
+        9.4241382717,
+        10.7704437391,
+        12.1167492065,
+        13.4630546739,
+        14.8093601413,
+    ],  # fmt: skip
+    "noise": [
+        0.985977695,
+        1.1615014329,
+        1.1752976671,
+        3.5567021381,
+        6.007603819,
+        6.4581006846,
+        4.9165479309,
+        5.0517907286,
+        7.0404231994,
+        9.0636243797,
+        6.4204444012,
+        10.663154168,
+    ],  # fmt: skip
+    "oscillation": [
+        0.517635913,
+        3.0271407243,
+        2.8104654621,
+        1.5038437712,
+        2.2093129277,
+        5.3229698118,
+        8.0022839516,
+        7.9888464019,
+        6.6455685879,
+        7.1237844089,
+        10.1252101367,
+        12.9582482555,
+    ],  # fmt: skip
+    "spoof": [
+        3.8093601413,
+        4.8093601413,
+        5.8093601413,
+        6.8093601413,
+        7.8093601413,
+        8.8093601413,
+        9.8093601413,
+        10.8093601413,
+        11.8093601413,
+        12.8093601413,
+        13.8093601413,
+        14.8093601413,
+    ],  # fmt: skip
+    "sine": [
+        6.017635913,
+        7.5271407243,
+        6.3104654621,
+        4.0038437712,
+        3.7093129277,
+        5.8229698118,
+        7.5022839516,
+        6.4888464019,
+        4.1455685879,
+        3.6237844089,
+        5.6252101367,
+        7.4582482555,
+    ],  # fmt: skip
+    "ramp": [
+        3.5953199294,
+        3.9416253967,
+        4.2879308641,
+        4.6342363315,
+        4.9805417989,
+        5.3268472663,
+        5.6731527337,
+        6.0194582011,
+        6.3657636685,
+        6.7120691359,
+        7.0583746033,
+        7.4046800706,
+    ],  # fmt: skip
+    "pattern": [
+        4.1187202826,
+        2.7458411436,
+        2.5991658132,
+        4.1187202826,
+        2.7458411436,
+        2.5991658132,
+        4.1187202826,
+        2.7458411436,
+        2.5991658132,
+        4.1187202826,
+        2.7458411436,
+        2.5991658132,
+    ],  # fmt: skip
+    "uniform": [
+        -46.0426572472,
+        -91.8052952128,
+        -96.6944728943,
+        62.6540478401,
+        82.5511154555,
+        21.3271551534,
+        45.8993121968,
+        8.7249982931,
+        87.0144847576,
+        63.1707108243,
+        -99.452299966,
+        71.4808553175,
+    ],  # fmt: skip
+}
+
+
+@pytest.mark.parametrize("kind", GOLDEN)
+def test_each_fault_gives_the_golden_values(injector, kind):
+    out = injector.apply_fault(
+        np.arange(12.0), kind, 1.0, np.random.default_rng(0), RANGE
+    )
+    np.testing.assert_allclose(out, GOLDEN[kind], rtol=0, atol=1e-9)
+
+
+def test_inject_gives_the_golden_kinds():
+    injector = FaultInjector(InjectionSettings(inject_share=0.25))
+    kinds = (*injector.settings.fault_kinds, *injector.settings.fabricated_kinds)
+    assert len(kinds) == 10
+    targets = [np.arange(i * 4, i * 4 + 4) for i in range(20)]
+    _, applied = injector.inject(
+        np.arange(80.0),
+        targets,
+        ["t"] * 20,
+        {"t": 1.0},
+        {"t": RANGE},
+        np.random.default_rng(0),
+        kinds,
+    )
+    assert applied == [
+        *[""] * 5, "noise", "stuck", "", "", "drift", "pattern", "", "",
+        "oscillation", *[""] * 6,
+    ]  # fmt: skip
+
+
+def test_inject_without_kinds_leaves_everything():
+    injector = FaultInjector(InjectionSettings(inject_share=1.0))
+    values = np.arange(20.0)
+    faulty, applied = run_inject(injector, values, [np.arange(10)], ())
+    assert applied == [""]
+    assert np.array_equal(faulty, values)
