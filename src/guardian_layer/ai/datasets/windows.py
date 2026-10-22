@@ -201,12 +201,21 @@ class LabelledWindows:
         rank = np.full(len(names), -1, dtype=np.int64)
         rank[ranked] = np.arange(len(ranked))
 
+        # stations numbered in the same natural order, for the row sort below
+        station_rank = {
+            name: number
+            for number, name in enumerate(dict.fromkeys(stations[i] for i in ranked))
+        }
+        row_station = np.array([station_rank[stations[i]] for i in ranked])
+
         times, sensors = times[keep], rank[sensors[keep]]
         start = float(times.min())
         slot = np.round((times - start) / period).astype(np.int64)
-        # by (slot, sensor rank); stable, so a sensor's two readings in one slot keep
-        # the loader's order
-        rows = np.argsort(slot * len(ranked) + sensors, kind="stable")
+        # rows by (slot, station, time, loader order): the notebook's (slot, mote)
+        # order, so a station reporting twice in one slot gives all the types of its
+        # first row, then of its second, as to_messages did. The target and group
+        # order come from the sensor index in build, not from this sort.
+        rows = np.lexsort((np.arange(len(times)), times, row_station[sensors], slot))
 
         def per_reading(column: "array[float] | array[int]") -> np.ndarray:
             return np.asarray(column)[keep][rows]

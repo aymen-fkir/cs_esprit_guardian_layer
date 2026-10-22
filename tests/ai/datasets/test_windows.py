@@ -316,6 +316,44 @@ def test_double_reading_in_one_slot_stays_finite():
     assert np.isfinite(data.features).all()
 
 
+def test_a_double_report_keeps_each_rows_types_together():
+    readings = stream(slots=60, jitter=0.0)  # a row's types share its time
+    first = readings[6 * 30 : 6 * 30 + 2]  # station 1 at slot 30
+    second = [
+        dataclasses.replace(
+            r,
+            sensor=r.sensor.model_copy(
+                update={
+                    "timestamp": r.sensor.timestamp + timedelta(seconds=5),
+                    "metadata": r.sensor.metadata.model_copy(
+                        update={"packet_order": 61}
+                    ),
+                }
+            ),
+        )
+        for r in first
+        if r.sensor.metadata
+    ]
+    windows, process = recorder()
+    run([*readings, *second], process=process)
+    base = min(r.sensor.timestamp for r in readings)
+    got = [
+        (s.metadata.type, s.metadata.packet_order)
+        for window in windows
+        for s in window
+        if s.sensor_id.startswith("src:1:")
+        and s.metadata
+        and s.timestamp == base + timedelta(seconds=30)
+    ]
+    # the first row's two types, then the second row's, as the notebook's messages
+    assert got == [
+        ("temperature", 31),
+        ("humidity", 31),
+        ("temperature", 61),
+        ("humidity", 61),
+    ]
+
+
 def test_a_type_seen_only_in_test_windows_gets_no_fault(windows_log):
     readings = [
         *stream(slots=200),
@@ -328,7 +366,11 @@ def test_a_type_seen_only_in_test_windows_gets_no_fault(windows_log):
     assert (data.kind[late] == "").all()
     assert data.label[~late].any()
     warnings = [r for r in windows_log.records if r.levelno == logging.WARNING]
-    assert any("late" in str(r.__dict__.values()) for r in warnings)
+    assert any(
+        r.getMessage() == "Not injecting types with no clean training window"
+        and r.types == ["late"]
+        for r in warnings
+    )
 
 
 def test_uniform_without_a_range_uses_the_training_range():
@@ -443,7 +485,12 @@ def test_fast_sensors_are_dropped(windows_log):
     assert "src:fast:temperature" not in with_fast.sensor_id
     assert_same(with_fast, builder.read("src", readings))
     warnings = [r for r in windows_log.records if r.levelno == logging.WARNING]
-    assert any("src:fast:temperature" in str(r.__dict__.values()) for r in warnings)
+    assert any(
+        r.getMessage() == "Dropped sensors faster than their source's sample period"
+        and r.source == "src"
+        and r.sensors == ["src:fast:temperature"]
+        for r in warnings
+    )
 
 
 def test_max_readings_stops_reading(windows_log):
@@ -459,7 +506,12 @@ def test_max_readings_stops_reading(windows_log):
     assert len(data.slot) == 100
     assert calls <= 101
     warnings = [r for r in windows_log.records if r.levelno == logging.WARNING]
-    assert any("src" in str(r.__dict__.values()) for r in warnings)
+    assert any(
+        r.getMessage() == "Stopped reading at max_readings"
+        and r.source == "src"
+        and r.max_readings == 100
+        for r in warnings
+    )
 
 
 def test_missing_sample_period_raises():

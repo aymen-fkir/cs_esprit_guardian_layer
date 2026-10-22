@@ -272,7 +272,7 @@ class SourceReadings:
     ``SourceReadings(**np.load(path))`` reads it back: read once, build per seed.
     """
 
-    # per reading, sorted by (slot, station in natural order, type in loader order)
+    # per reading, sorted by (slot, station in natural order, time, loader order)
     slot: IntArray  # rescaled time: n-th sample period since the first reading
     value: FloatArray
     packet_order: IntArray
