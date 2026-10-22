@@ -262,3 +262,56 @@ class TwinSensorReading(BaseModel):
     seq: int
     status: TwinStatus
     location: dict[str, Any] | str | None = None
+
+
+@dataclass(frozen=True)
+class SourceReadings:
+    """One source's readings as numpy columns, ready to cut into windows.
+
+    Only numpy arrays (scalars as 0-d arrays), so ``np.savez`` caches it and
+    ``SourceReadings(**np.load(path))`` reads it back: read once, build per seed.
+    """
+
+    # per reading, sorted by (slot, station in natural order, type in loader order)
+    slot: IntArray  # rescaled time: n-th sample period since the first reading
+    value: FloatArray
+    packet_order: IntArray
+    lat: FloatArray  # NaN = none
+    lon: FloatArray
+    label: npt.NDArray[np.int8]  # index into label_names, -1 = no source label
+    event: BoolArray
+    sensor: IntArray  # index into the per-sensor arrays below
+    # per sensor, in (station, type) order: the sensor index is its target rank
+    sensor_id: StrArray
+    cluster_id: StrArray
+    unit: StrArray
+    sensor_type: StrArray
+    station: StrArray
+    lower_range: FloatArray  # NaN = none
+    upper_range: FloatArray
+    label_names: StrArray
+    # 0-d: what the readings were read with, for a cache to compare with settings
+    source: StrArray
+    start: FloatArray  # epoch seconds of the first kept reading
+    sample_seconds: FloatArray
+    every_hours: IntArray
+    block_hours: IntArray
+
+
+@dataclass(frozen=True)
+class WindowDataset:
+    """One row per sensor-window (one sensor in one window)."""
+
+    features: FloatArray  # columns: feature_keys(method), or the keys asked for
+    label: BoolArray  # injected with one of the asked kinds
+    kind: StrArray  # "", an injected kind, "real_fault" or "event"
+    sensor_type: StrArray
+    real_fault: BoolArray  # the source labels a reading of it (kept apart)
+    event: BoolArray  # inside a real-world event window, not a fault (kept apart)
+    source_label: StrArray  # the source's Anomalies value, or ""
+    train: BoolArray
+    out_of_range: BoolArray  # injected, with a value outside its type's range
+    sensor_id: StrArray
+    window: IntArray  # window number: consecutive windows differ by 1
+    dataset: StrArray  # the source name
+    spreads: dict[str, float]  # per type, the spread faults were sized with

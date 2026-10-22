@@ -1,0 +1,472 @@
+import dataclasses
+import gzip
+import logging
+from collections import defaultdict
+from datetime import UTC, datetime, timedelta
+
+import numpy as np
+import pytest
+
+from guardian_layer.ai.datasets.array_of_things import ArrayOfThings
+from guardian_layer.ai.datasets.common import in_sampled_block
+from guardian_layer.ai.datasets.windows import (
+    LabelledWindows,
+    natural_key,
+    process_window,
+)
+from guardian_layer.utils.dataset_config import (
+    ArrayOfThingsSettings,
+    DatasetSettings,
+    InjectionSettings,
+)
+from guardian_layer.utils.schema import (
+    Anomalies,
+    LabeledReading,
+    Metadata,
+    Sensor,
+    SourceReadings,
+)
+
+START = datetime(2004, 1, 1, tzinfo=UTC)
+STATIONS = ("1", "2", "10")
+TYPES = ("temperature", "humidity")
+ALL_KINDS = (
+    "stuck",
+    "spike",
+    "drift",
+    "noise",
+    "oscillation",
+    "spoof",
+    "sine",
+    "ramp",
+    "pattern",
+    "uniform",
+)
+
+
+@pytest.fixture
+def windows_log(caplog):
+    # the guardian_layer logger does not propagate: caplog's root handler sees nothing
+    name = "guardian_layer.ai.datasets.windows"
+    module_logger = logging.getLogger(name)
+    module_logger.addHandler(caplog.handler)
+    caplog.set_level(logging.DEBUG, logger=name)
+    yield caplog
+    module_logger.removeHandler(caplog.handler)
+
+
+def stream(
+    stations=STATIONS,
+    types=TYPES,
+    slots=200,
+    period=31.0,
+    jitter=3.0,
+    labels=None,
+    events=None,
+    ranges=None,
+    first_slot=0,
+    seed=0,
+):
+    """Readings shaped as to_readings yields them; labels/events keyed by
+    (station, type, slot), ranges by type."""
+    labels, events, ranges = labels or {}, events or set(), ranges or {}
+    rng = np.random.default_rng(seed)
+    orders: defaultdict[str, int] = defaultdict(int)
+    readings = []
+    for slot in range(first_slot, first_slot + slots):
+        for s, station in enumerate(stations):
+            for k, kind in enumerate(types):
+                sensor_id = f"src:{station}:{kind}"
+                orders[sensor_id] += 1
+                low, high = ranges.get(kind, (None, None))
+                sensor = Sensor(
+                    sensor_id=sensor_id,
+                    cluster_id=f"src:{kind}",
+                    value=float(10 * k + s + rng.normal(0.0, 1.0)),
+                    unit="u",
+                    timestamp=START
+                    + timedelta(seconds=slot * period + rng.uniform(0, jitter)),
+                    metadata=Metadata(
+                        lat=40.0 + s,
+                        lon=-3.0,
+                        packet_order=orders[sensor_id],
+                        type=kind,
+                        lower_range=low,
+                        upper_range=high,
+                    ),
+                )
+                key = (station, kind, slot)
+                readings.append(
+                    LabeledReading(
+                        sensor=sensor, label=labels.get(key), event=key in events
+                    )
+                )
+    return readings
+
+
+def settings(**injection):
+    injection = {"sample_seconds": {"src": 31.0}, "inject_share": 0.5, **injection}
+    return DatasetSettings(injection=InjectionSettings(**injection))
+
+
+def recorder():
+    windows = []
+
+    def process(preprocessor, decompose, method, window):
+        windows.append(window)
+        return process_window(preprocessor, decompose, method, window)
+
+    return windows, process
+
+
+def run(readings, seed=0, config=None, **build):
+    builder = LabelledWindows(config or settings())
+    return builder.build(builder.read("src", readings), seed, **build)
+
+
+def assert_same(a, b):
+    for field in dataclasses.fields(a):
+        x, y = getattr(a, field.name), getattr(b, field.name)
+        if isinstance(x, np.ndarray):
+            np.testing.assert_array_equal(x, y, err_msg=field.name)
+        else:
+            assert x == y, field.name
+
+
+def window_of(sensor: Sensor, base: datetime) -> int:
+    return int((sensor.timestamp - base).total_seconds()) // 20
+
+
+def test_time_is_rescaled_to_one_slot_per_second():
+    readings = stream()
+    start = min(r.sensor.timestamp for r in readings)
+    expected = {
+        (r.sensor.sensor_id, r.sensor.metadata.packet_order): (
+            start
+            + timedelta(
+                seconds=float(
+                    np.round((r.sensor.timestamp - start).total_seconds() / 31)
+                )
+            ),
+            r.sensor.value,
+        )
+        for r in readings
+        if r.sensor.metadata
+    }
+    windows, process = recorder()
+    run(readings, config=settings(inject_share=0.0), process=process)
+    seen = [s for window in windows for s in window]
+    assert len(seen) == len(readings)
+    for s in seen:
+        assert s.metadata is not None
+        assert (s.timestamp, s.value) == expected[
+            (s.sensor_id, s.metadata.packet_order)
+        ]
+
+
+def test_a_window_holds_every_sensor_of_its_20_slots():
+    readings = stream()
+    expected: defaultdict[int, set] = defaultdict(set)
+    for r in readings:
+        slot = round((r.sensor.timestamp - START).total_seconds() / 31)
+        expected[slot // 20].add((r.sensor.sensor_id, r.sensor.metadata.packet_order))
+    windows, process = recorder()
+    run(readings, process=process)
+    assert len(windows) == len(expected)
+    base = min(r.sensor.timestamp for r in readings)
+    for window in windows:
+        numbers = {window_of(s, base) for s in window}
+        assert len(numbers) == 1
+        got = {(s.sensor_id, s.metadata.packet_order) for s in window if s.metadata}
+        assert got == expected[numbers.pop()]
+
+
+def test_unsorted_input_gives_the_same_windows():
+    readings = stream()
+    config = settings(inject_share=0.0)
+    a, b = run(readings, config=config), run(readings[::-1], config=config)
+    order_a = np.lexsort((a.sensor_id, a.window))
+    order_b = np.lexsort((b.sensor_id, b.window))
+    for field in ("sensor_id", "window", "kind", "train", "features"):
+        np.testing.assert_array_equal(
+            getattr(a, field)[order_a], getattr(b, field)[order_b], err_msg=field
+        )
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_a_source_fault_window_is_never_injected(seed):
+    labels = {("1", "temperature", 25): Anomalies.SENSOR_MALFUNCTION}
+    data = run(stream(labels=labels), seed)
+    row = (data.sensor_id == "src:1:temperature") & (data.window == 1)
+    assert row.sum() == 1
+    assert data.kind[row][0] == "real_fault"
+    assert data.real_fault[row][0]
+    assert data.source_label[row][0] == "sensor_malfunction"
+    assert not data.label[row][0]
+    assert data.real_fault.sum() == 1
+
+
+def test_event_windows_are_kept_apart():
+    events = {("2", "humidity", slot) for slot in range(40, 46)}
+    for seed in range(5):
+        data = run(stream(events=events), seed, config=settings(inject_share=1.0))
+        row = (data.sensor_id == "src:2:humidity") & (data.window == 2)
+        assert data.kind[row][0] == "event"
+        assert data.event[row][0]
+        assert not data.label[row][0]
+        assert data.event.sum() == 1
+
+
+def test_a_window_with_a_fault_and_an_event_is_a_real_fault():
+    labels = {("2", "humidity", 41): Anomalies.SENSOR_MALFUNCTION}
+    events = {("2", "humidity", slot) for slot in range(40, 46)}
+    data = run(stream(labels=labels, events=events))
+    row = (data.sensor_id == "src:2:humidity") & (data.window == 2)
+    assert data.kind[row][0] == "real_fault"
+    assert data.real_fault[row][0]
+    assert not data.event[row][0]
+
+
+def test_every_asked_kind_is_injected():
+    readings = stream(stations=tuple(str(i) for i in range(6)), slots=400)
+    data = run(readings, config=settings(inject_share=1.0))
+    assert set(ALL_KINDS) <= set(data.kind)
+
+
+def test_same_seed_same_dataset():
+    readings = stream()
+    assert_same(run(readings, 1), run(readings, 1))
+    assert not np.array_equal(run(readings, 1).kind, run(readings, 2).kind)
+
+
+def test_read_once_build_twice():
+    readings = stream()
+    builder = LabelledWindows(settings())
+    data = builder.read("src", readings)
+    assert_same(builder.build(data, 1), run(readings, 1))
+    assert_same(builder.build(data, 2), run(readings, 2))
+
+
+def test_source_readings_round_trip_through_npz(tmp_path):
+    builder = LabelledWindows(settings())
+    data = builder.read("src", stream())
+    path = tmp_path / "src.npz"
+    np.savez(path, **dataclasses.asdict(data))
+    with np.load(path) as loaded:
+        back = SourceReadings(**loaded)
+    assert_same(builder.build(back, 3), builder.build(data, 3))
+
+
+def test_split_is_by_time():
+    data = run(stream(slots=400))
+    assert data.window[data.train].max() < data.window[~data.train].min()
+    eligible = data.kind != "real_fault"
+    stations = np.array([s.split(":")[1] for s in data.sensor_id])
+    pairs = set(zip(data.window[eligible], stations[eligible], strict=True))
+    trained = {pair for pair in pairs if pair[0] <= data.window[data.train].max()}
+    assert abs(len(trained) / len(pairs) - 0.7) <= 0.05
+
+
+def test_spreads_use_training_windows_only():
+    readings = stream(slots=400)
+    first = run(readings)
+    cut = START + timedelta(seconds=int(first.window[~first.train].min()) * 20 * 31)
+    scaled = [
+        dataclasses.replace(
+            r, sensor=r.sensor.model_copy(update={"value": r.sensor.value * 1000})
+        )
+        if r.sensor.timestamp >= cut
+        else r
+        for r in readings
+    ]
+    second = run(scaled)
+    assert second.spreads == first.spreads
+    assert not np.array_equal(second.features, first.features)
+
+
+def test_double_reading_in_one_slot_stays_finite():
+    readings = stream(slots=60)
+    twin = readings[6 * 30]  # station 1's temperature at slot 30
+    assert twin.sensor.metadata is not None
+    # a new packet_order (orders run 1-60), 5 s later: the same rescaled slot
+    extra = dataclasses.replace(
+        twin,
+        sensor=twin.sensor.model_copy(
+            update={
+                "value": twin.sensor.value + 0.5,
+                "timestamp": twin.sensor.timestamp + timedelta(seconds=5),
+                "metadata": twin.sensor.metadata.model_copy(
+                    update={"packet_order": 61}
+                ),
+            }
+        ),
+    )
+    windows, process = recorder()
+    data = run([*readings, extra], process=process)
+    got = [
+        s
+        for window in windows
+        for s in window
+        if s.sensor_id == twin.sensor.sensor_id
+        and s.metadata
+        and s.metadata.packet_order in (twin.sensor.metadata.packet_order, 61)
+    ]
+    assert len(got) == 2
+    assert got[0].timestamp == got[1].timestamp
+    assert np.isfinite(data.features).all()
+
+
+def test_a_type_seen_only_in_test_windows_gets_no_fault(windows_log):
+    readings = [
+        *stream(slots=200),
+        *stream(types=("late",), slots=40, first_slot=160, seed=1),
+    ]
+    data = run(readings, config=settings(inject_share=1.0))  # all 10 kinds
+    late = data.sensor_type == "late"
+    assert late.any()
+    assert not data.train[late].any()
+    assert (data.kind[late] == "").all()
+    assert data.label[~late].any()
+    warnings = [r for r in windows_log.records if r.levelno == logging.WARNING]
+    assert any("late" in str(r.__dict__.values()) for r in warnings)
+
+
+def test_uniform_without_a_range_uses_the_training_range():
+    readings = stream(slots=200)
+    windows, process = recorder()
+    data = run(
+        readings,
+        config=settings(inject_share=1.0),
+        kinds=("uniform",),
+        process=process,
+    )
+    assert (data.kind == "uniform").any()
+    train_windows = set(data.window[data.train].tolist())
+    base = min(r.sensor.timestamp for r in readings)
+    for kind in TYPES:
+        values = [
+            r.sensor.value
+            for r in readings
+            if r.sensor.metadata
+            and r.sensor.metadata.type == kind
+            and window_of_slot(r, base) in train_windows
+        ]
+        low, high = min(values), max(values)
+        injected = {
+            (str(sid), int(w))
+            for sid, w, k, t in zip(
+                data.sensor_id, data.window, data.kind, data.sensor_type, strict=True
+            )
+            if k == "uniform" and t == kind
+        }
+        faulted = [
+            s.value
+            for window in windows
+            for s in window
+            if (s.sensor_id, window_of(s, base)) in injected
+        ]
+        assert faulted
+        assert low <= min(faulted) and max(faulted) <= high
+    assert not data.out_of_range.any()
+
+
+def window_of_slot(reading: LabeledReading, base: datetime) -> int:
+    slot = round((reading.sensor.timestamp - base).total_seconds() / 31)
+    return slot // 20
+
+
+def test_natural_key_orders_numbers_by_value():
+    assert sorted(["10", "2", "1"], key=natural_key) == ["1", "2", "10"]
+    assert natural_key("a10") > natural_key("a9")
+
+
+def test_read_keeps_only_sampled_hours():
+    readings = stream(stations=("1",), types=("temperature",), slots=3 * 86400 // 31)
+    config = settings(sample_every_hours={"src": 29}, block_hours=2)
+    data = LabelledWindows(config).read("src", readings)
+    kept = [
+        r.sensor.timestamp.timestamp()
+        for r in readings
+        if in_sampled_block(r.sensor.timestamp.timestamp(), 29, 2)
+    ]
+    assert 0 < len(kept) < len(readings)
+    start = min(kept)
+    expected = np.round((np.array(kept) - start) / 31).astype(np.int64)
+    np.testing.assert_array_equal(data.slot, np.sort(expected))
+    assert float(data.start) == start
+    assert int(data.every_hours) == 29
+    assert int(data.block_hours) == 2
+
+
+def test_loader_and_read_filters_agree(tmp_path):
+    lines = ["timestamp,node_id,subsystem,sensor,parameter,value_raw,value_hrf"]
+    for i in range(2 * 144):  # every 10 minutes over two days
+        moment = datetime(2018, 1, 1, tzinfo=UTC) + timedelta(minutes=10 * i)
+        lines.append(
+            f"{moment:%Y/%m/%d %H:%M:%S},001e0610e532,chemsense,co,concentration,"
+            f"10,{i % 7}.5"
+        )
+    folder = tmp_path / "array_of_things"
+    folder.mkdir()
+    (folder / ArrayOfThingsSettings().data_file).write_bytes(
+        gzip.compress(("\n".join(lines) + "\n").encode())
+    )
+    injection = InjectionSettings(
+        sample_seconds={"array_of_things": 600.0},
+        sample_every_hours={"array_of_things": 5},
+        block_hours=2,
+    )
+    config = DatasetSettings(root=str(tmp_path), injection=injection)
+    readings = list(ArrayOfThings(config).load())
+    assert 0 < len(readings) < 2 * 144
+    data = LabelledWindows(config).read("array_of_things", readings)
+    assert len(data.slot) == len(readings)
+
+
+def test_fast_sensors_are_dropped(windows_log):
+    readings = stream()
+    fast = [
+        LabeledReading(
+            sensor=Sensor(
+                sensor_id="src:fast:temperature",
+                cluster_id="src:temperature",
+                value=1.0,
+                unit="u",
+                timestamp=START + timedelta(seconds=10 + 3 * i),
+                metadata=Metadata(packet_order=i + 1, type="temperature"),
+            )
+        )
+        for i in range(500)
+    ]
+    builder = LabelledWindows(settings())
+    with_fast = builder.read("src", [*readings, *fast])
+    assert "src:fast:temperature" not in with_fast.sensor_id
+    assert_same(with_fast, builder.read("src", readings))
+    warnings = [r for r in windows_log.records if r.levelno == logging.WARNING]
+    assert any("src:fast:temperature" in str(r.__dict__.values()) for r in warnings)
+
+
+def test_max_readings_stops_reading(windows_log):
+    calls = 0
+
+    def counted():
+        nonlocal calls
+        for reading in stream(slots=100):  # 600 readings
+            calls += 1
+            yield reading
+
+    data = LabelledWindows(settings(max_readings=100)).read("src", counted())
+    assert len(data.slot) == 100
+    assert calls <= 101
+    warnings = [r for r in windows_log.records if r.levelno == logging.WARNING]
+    assert any("src" in str(r.__dict__.values()) for r in warnings)
+
+
+def test_missing_sample_period_raises():
+    with pytest.raises(ValueError, match="other"):
+        LabelledWindows(settings()).read("other", stream(slots=5))
+
+
+def test_empty_input_raises():
+    with pytest.raises(ValueError, match="src"):
+        LabelledWindows(settings()).read("src", [])
