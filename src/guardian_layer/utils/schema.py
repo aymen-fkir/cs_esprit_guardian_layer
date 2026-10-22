@@ -8,12 +8,19 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Any, NamedTuple
 from uuid import uuid4
 
+import numpy as np
+import numpy.typing as npt
 from pydantic import AwareDatetime, BaseModel, Field
 
 if TYPE_CHECKING:
     from guardian_layer.managers.buffer_manger import BufferManager
 
 FLUSH_QUEUE_MAXSIZE = 1000
+
+FloatArray = npt.NDArray[np.float64]
+IntArray = npt.NDArray[np.int64]
+BoolArray = npt.NDArray[np.bool_]
+StrArray = npt.NDArray[np.str_]
 
 
 class Status(StrEnum):
