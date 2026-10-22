@@ -429,8 +429,11 @@ emergency_calls:
     location, mapx, mapy: "NOLA: the call's point; the district is the zone"
     selfinitiated: "NOLA: Y marks an officer's own stop, not a public call"
 injection:
-  window_slots: 20  # readings per sensor window
-  train_share: 0.7  # share of each sensor's windows (by time) used to train
+  # time slots per window (a sensor can have fewer readings in a window)
+  window_slots: 20
+  # share of the eligible (window, station) pairs, earliest first, that train (one
+  # time cut for the whole source, not per sensor)
+  train_share: 0.7
   inject_share: 0.1  # share of windows that get a fault
   # the fault kinds drawn from, in this order (the order fixes the random draws)
   fault_kinds: [stuck, spike, drift, noise, oscillation, spoof]
@@ -448,7 +451,8 @@ injection:
     pattern: not_sensor_data
     uniform: not_sensor_data
   spike_count_max: 3  # most spikes in one window
-  # (low, high) ranges drawn per fault; "spreads" are multiples of the sensor's spread
+  # (low, high) ranges drawn per fault; "spreads" are multiples of the type's normal
+  # within-window spread (median std of clean training sensor-windows of that type)
   spike_spreads: [5.0, 10.0]  # size of a spike
   drift_spreads: [3.0, 6.0]  # size of a drift
   noise_spreads: [1.0, 3.0]  # size of the added noise
@@ -459,15 +463,42 @@ injection:
   ramp_spreads: [3.0, 6.0]  # size of a ramp
   pattern_values: [2, 4]  # motif length, both ends included
   pattern_spreads: 3.0  # motif values lie within this many spreads
-  # source name -> measured seconds between one sensor's readings; sources not listed
-  # are not measured yet
+  # source name -> measured seconds between one sensor's readings (median gap over the
+  # first 500,000 readings, whole seconds; Intel Lab keeps the notebook's 31.0)
   sample_seconds:
-    intel_lab: 31.0
-  max_readings: 10000000  # most readings kept from one source (decision 8)
-  block_hours: 2  # hours per block that sampling keeps or drops (decision 8)
-  # source name -> keep one block in this many hours; only sources over max_readings
-  # (none measured yet)
-  sample_every_hours: {}
+    array_of_things: 24.0  # ~3,103,232,571 readings (estimate)
+    beijing: 3600.0  # 4,556,243 readings
+    bellinge: 60.0  # 43,684,104 readings
+    chicago_beach: 3600.0  # 1,724,650 readings
+    emergency_calls: 60.0  # 563,882 readings
+    ett: 900.0  # 836,160 readings
+    grid_frequency: 1.0  # 216,976,068 readings
+    intel_lab: 31.0  # 6,630,162 readings
+    jena: 600.0  # 842,088 readings
+    melbourne: 901.0  # 10,317,038 readings
+    nab: 300.0  # 15,664 readings
+    noaa_tides: 360.0  # 74,400 readings
+    sensor_community: 146.0  # 840,504 readings
+    traffic_speeds: 615.0  # 1,620,335 readings
+    uci_air_quality: 3600.0  # 95,949 readings
+    uci_household: 60.0  # 12,295,680 readings
+    uci_load: 900.0  # 41,936,458 readings
+    uk_flood: 900.0  # 1,394,777 readings
+    uk_traffic: 900.0  # 59,698 readings
+    usgs: 300.0  # 25,746 readings
+  # a memory cap (about 3-6 GB at the cap); only sources above it are sampled in hour
+  # blocks
+  max_readings: 50000000  # most readings kept from one source
+  block_hours: 2  # hours kept in each sampling block
+  # source name -> keep one block in this many hours; only sources over max_readings.
+  # For such a source, the smallest every_hours >= 1.2 * total * block_hours /
+  # 10,000,000 that shares no factor with 24, so block starts move through every hour
+  # of the day and every weekday.
+  sample_every_hours:
+    array_of_things: 745  # about 8.3M readings kept
+    # about 8.2M readings kept, before its two 100 ms stations are dropped as fast
+    # sensors
+    grid_frequency: 53
   # a sensor reporting faster than this fraction of its source's sample period
   # is dropped
   fast_sensor_share: 0.5

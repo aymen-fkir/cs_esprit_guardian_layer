@@ -4,6 +4,7 @@ from pydantic import ValidationError
 from guardian_layer.utils import dataset_config
 from guardian_layer.utils.dataset_config import (
     DatasetSettings,
+    InjectionSettings,
     get_dataset_settings,
     read_dataset_settings,
 )
@@ -19,6 +20,12 @@ def test_the_shipped_yaml_equals_the_class_defaults():
     loaded = read_dataset_settings()
     for name, field in DatasetSettings.model_fields.items():
         assert getattr(loaded, name) == field.default, name
+
+
+def test_a_sampling_period_of_zero_is_rejected():
+    # 0 would divide by zero in common.in_sampled_block
+    with pytest.raises(ValidationError):
+        InjectionSettings(sample_every_hours={"x": 0})
 
 
 def test_building_settings_reads_no_file(tmp_path, monkeypatch):
