@@ -181,6 +181,13 @@ def test_a_window_holds_every_sensor_of_its_20_slots():
         assert got == expected[numbers.pop()]
 
 
+def test_every_row_keeps_the_full_dataset_name():
+    # a <U1 array would cut "src" to "s"
+    dataset = run(stream()).dataset
+    assert dataset[0] == "src"
+    assert set(dataset) == {"src"}
+
+
 def test_unsorted_input_gives_the_same_windows():
     readings = stream()
     config = settings(inject_share=0.0)

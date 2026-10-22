@@ -385,7 +385,7 @@ class LabelledWindows:
             out_of_range=out_of_range[out],
             sensor_id=data.sensor_id[group_sensor[out]],
             window=group_window[out],
-            dataset=np.full(len(out), source, dtype=np.str_),
+            dataset=np.full(len(out), source),
             spreads=spreads,
         )
 
