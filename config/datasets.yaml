@@ -428,3 +428,44 @@ emergency_calls:
     incident_dispatch_area: "NYC: a finer zone than the borough, not used"
     location, mapx, mapy: "NOLA: the call's point; the district is the zone"
     selfinitiated: "NOLA: Y marks an officer's own stop, not a public call"
+injection:
+  window_slots: 20  # readings per sensor window
+  train_share: 0.7  # share of each sensor's windows (by time) used to train
+  inject_share: 0.1  # share of windows that get a fault
+  # the fault kinds drawn from, in this order (the order fixes the random draws)
+  fault_kinds: [stuck, spike, drift, noise, oscillation, spoof]
+  # fabricated signals that replace a whole window; they are not sensor data
+  fabricated_kinds: [sine, ramp, pattern, uniform]
+  # kind -> label; spoof is absent on purpose (the static check owns spoofed_data)
+  labels:
+    stuck: sensor_malfunction
+    spike: sensor_malfunction
+    drift: sensor_malfunction
+    noise: sensor_malfunction
+    oscillation: sensor_malfunction
+    sine: not_sensor_data
+    ramp: not_sensor_data
+    pattern: not_sensor_data
+    uniform: not_sensor_data
+  spike_count_max: 3  # most spikes in one window
+  # (low, high) ranges drawn per fault; "spreads" are multiples of the sensor's spread
+  spike_spreads: [5.0, 10.0]  # size of a spike
+  drift_spreads: [3.0, 6.0]  # size of a drift
+  noise_spreads: [1.0, 3.0]  # size of the added noise
+  oscillation_spreads: [2.0, 4.0]  # size of an oscillation
+  period_readings: [4.0, 8.0]  # oscillation and sine period
+  spoof_spreads: [3.0, 6.0]  # size of the spoof offset
+  sine_spreads: [2.0, 4.0]  # size of a sine
+  ramp_spreads: [3.0, 6.0]  # size of a ramp
+  pattern_values: [2, 4]  # motif length, both ends included
+  pattern_spreads: 3.0  # motif values lie within this many spreads
+  # source name -> measured seconds between one sensor's readings; sources not listed
+  # are not measured yet
+  sample_seconds:
+    intel_lab: 31.0
+  max_readings: 10000000  # most readings kept from one source (decision 8)
+  block_hours: 2  # hours per block that sampling keeps or drops (decision 8)
+  # source name -> keep one block in this many hours; only sources over max_readings
+  # (none measured yet)
+  sample_every_hours: {}
+  fast_sensor_share: 0.5  # share of fast sensors (decision 11)

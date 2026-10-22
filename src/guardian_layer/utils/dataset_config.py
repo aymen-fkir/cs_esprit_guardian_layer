@@ -604,6 +604,58 @@ class EmergencyCallsSettings(BaseModel):
     }
 
 
+class InjectionSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    window_slots: int = 20  # readings per sensor window
+    train_share: float = 0.7  # share of each sensor's windows (by time) used to train
+    inject_share: float = 0.10  # share of windows that get a fault
+    # the fault kinds drawn from, in this order (the order fixes the random draws)
+    fault_kinds: tuple[str, ...] = (
+        "stuck",
+        "spike",
+        "drift",
+        "noise",
+        "oscillation",
+        "spoof",
+    )
+    # fabricated signals that replace a whole window; they are not sensor data
+    fabricated_kinds: tuple[str, ...] = ("sine", "ramp", "pattern", "uniform")
+    # kind -> label; spoof is absent on purpose (the static check owns spoofed_data)
+    labels: dict[str, Anomalies] = {
+        "stuck": Anomalies.SENSOR_MALFUNCTION,
+        "spike": Anomalies.SENSOR_MALFUNCTION,
+        "drift": Anomalies.SENSOR_MALFUNCTION,
+        "noise": Anomalies.SENSOR_MALFUNCTION,
+        "oscillation": Anomalies.SENSOR_MALFUNCTION,
+        "sine": Anomalies.NOT_SENSOR_DATA,
+        "ramp": Anomalies.NOT_SENSOR_DATA,
+        "pattern": Anomalies.NOT_SENSOR_DATA,
+        "uniform": Anomalies.NOT_SENSOR_DATA,
+    }
+    spike_count_max: int = 3  # most spikes in one window
+    # (low, high) ranges drawn per fault; "spreads" are multiples of the sensor's spread
+    spike_spreads: tuple[float, float] = (5.0, 10.0)  # size of a spike
+    drift_spreads: tuple[float, float] = (3.0, 6.0)  # size of a drift
+    noise_spreads: tuple[float, float] = (1.0, 3.0)  # size of the added noise
+    oscillation_spreads: tuple[float, float] = (2.0, 4.0)  # size of an oscillation
+    period_readings: tuple[float, float] = (4.0, 8.0)  # oscillation and sine period
+    spoof_spreads: tuple[float, float] = (3.0, 6.0)  # size of the spoof offset
+    sine_spreads: tuple[float, float] = (2.0, 4.0)  # size of a sine
+    ramp_spreads: tuple[float, float] = (3.0, 6.0)  # size of a ramp
+    pattern_values: tuple[int, int] = (2, 4)  # motif length, both ends included
+    pattern_spreads: float = 3.0  # motif values lie within this many spreads
+    # source name -> measured seconds between one sensor's readings; sources not listed
+    # are not measured yet
+    sample_seconds: dict[str, float] = {"intel_lab": 31.0}
+    max_readings: int = 10_000_000  # most readings kept from one source (decision 8)
+    block_hours: int = 2  # hours per block that sampling keeps or drops (decision 8)
+    # source name -> keep one block in this many hours; only sources over max_readings
+    # (none measured yet)
+    sample_every_hours: dict[str, int] = {}
+    fast_sensor_share: float = 0.5  # share of fast sensors (decision 11)
+
+
 class DatasetSettings(BaseSettings):
     model_config = SettingsConfigDict(extra="forbid")
 
@@ -630,6 +682,7 @@ class DatasetSettings(BaseSettings):
     sensor_community: SensorCommunitySettings = SensorCommunitySettings()
     melbourne: MelbourneSettings = MelbourneSettings()
     emergency_calls: EmergencyCallsSettings = EmergencyCallsSettings()
+    injection: InjectionSettings = InjectionSettings()
 
     @classmethod
     def settings_customise_sources(
