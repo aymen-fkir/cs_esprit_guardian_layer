@@ -468,4 +468,6 @@ injection:
   # source name -> keep one block in this many hours; only sources over max_readings
   # (none measured yet)
   sample_every_hours: {}
-  fast_sensor_share: 0.5  # share of fast sensors (decision 11)
+  # a sensor reporting faster than this fraction of its source's sample period
+  # is dropped
+  fast_sensor_share: 0.5
