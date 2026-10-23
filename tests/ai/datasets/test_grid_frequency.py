@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from guardian_layer.ai.datasets.grid_frequency import GridFrequency
+from guardian_layer.ai.datasets.grid_frequency import GridFrequency, GridFrequency100ms
 from guardian_layer.utils.dataset_config import DatasetSettings, InjectionSettings
 
 EE = (
@@ -31,7 +31,7 @@ def grid_log(caplog):
     module_logger.removeHandler(caplog.handler)
 
 
-def load(tmp_path, extra=None, injection=None):
+def load(tmp_path, extra=None, injection=None, loader=GridFrequency):
     folder = tmp_path / "grid_frequency"
     folder.mkdir()
     files = {
@@ -57,14 +57,14 @@ def load(tmp_path, extra=None, injection=None):
     # no sampling by default: these tests are about parsing
     injection = injection or InjectionSettings(sample_every_hours={})
     settings = DatasetSettings(root=str(tmp_path), injection=injection)
-    return list(GridFrequency(settings).load())
+    return list(loader(settings).load())
 
 
-def station(readings, name):
+def station(readings, name, source="grid_frequency"):
     return [
         r
         for r in readings
-        if r.sensor.sensor_id == f"grid_frequency:{name}:frequency_deviation"
+        if r.sensor.sensor_id == f"{source}:{name}:frequency_deviation"
     ]
 
 
@@ -81,8 +81,10 @@ def test_qi_1_and_2_are_skipped(tmp_path, grid_log):
     assert {r.skipped for r in warnings} == {3}  # QI 2, QI 1, NaN
 
 
-def test_100ms_zip_member_is_read(tmp_path):
-    fast = station(load(tmp_path), "DE_KA01")
+def test_100ms_recordings_are_their_own_dataset(tmp_path):
+    readings = load(tmp_path, loader=GridFrequency100ms)
+    fast = station(readings, "DE_KA01", "grid_frequency_100ms")
+    assert len(fast) == len(readings)  # only the 100 ms zip, none of the 1 s files
     assert fast[0].sensor.timestamp == datetime(
         2019, 7, 8, 23, 59, 59, 100000, tzinfo=UTC
     )
@@ -92,7 +94,8 @@ def test_headerless_time_column_and_skipped_files(tmp_path):
     readings = load(tmp_path)
     assert [r.sensor.value for r in station(readings, "ZA02")] == [158.77]
     stations = {r.sensor.sensor_id.split(":")[1] for r in readings}
-    assert stations == {"EE01", "ZA02", "DE_KA01"}  # no sync01, no eclipse
+    # no sync01, no eclipse, no 100 ms recording (grid_frequency_100ms reads those)
+    assert stations == {"EE01", "ZA02"}
 
 
 def test_rows_outside_sampled_hours_are_not_read(tmp_path):

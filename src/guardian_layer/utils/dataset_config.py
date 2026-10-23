@@ -337,11 +337,9 @@ class GridFrequencySettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     folder: str = "grid_frequency"
-    # FrequencyData__<station>__<file>; the Numbers.txt summaries are not data
-    patterns: tuple[str, ...] = (
-        "FrequencyData__*__*.csv",
-        "FrequencyData__*__*_100ms.zip",
-    )
+    # FrequencyData__<station>__<file>; the Numbers.txt summaries are not data. The
+    # 100 ms zips are grid_frequency_100ms
+    patterns: tuple[str, ...] = ("FrequencyData__*__*.csv",)
     # station keys left out (matched case-insensitively inside the key)
     skipped_keys: dict[str, str] = {
         "sync01": "a 1 s copy of the 100 ms DE_KA, DE_OL, PT_LI, TUR_IS recordings",
@@ -658,7 +656,9 @@ class InjectionSettings(BaseModel):
         "chicago_beach": 3600.0,  # 1,724,650 readings
         "emergency_calls": 60.0,  # 563,882 readings
         "ett": 900.0,  # 836,160 readings
-        "grid_frequency": 1.0,  # 216,976,068 readings
+        # 216,976,068 readings, the 100 ms recordings included
+        "grid_frequency": 1.0,
+        "grid_frequency_100ms": 0.1,  # 126,210,910 lines (raw count)
         "intel_lab": 31.0,  # 6,630,162 readings
         "jena": 600.0,  # 842,088 readings
         "melbourne": 901.0,  # 10,317,038 readings
@@ -683,9 +683,9 @@ class InjectionSettings(BaseModel):
     # of the day and every weekday.
     sample_every_hours: dict[str, PositiveInt] = {
         "array_of_things": 745,  # about 8.3M readings kept
-        # about 8.2M readings kept, before its two 100 ms stations are dropped as fast
-        # sensors
+        # from a total that counted the 100 ms recordings: about 3.6M readings kept
         "grid_frequency": 53,
+        "grid_frequency_100ms": 31,  # about 8.1M readings kept
     }
     # a sensor reporting faster than this fraction of its source's sample period
     # is dropped
@@ -709,6 +709,10 @@ class DatasetSettings(BaseSettings):
     bellinge: BellingeSettings = BellingeSettings()
     chicago_beach: ChicagoBeachSettings = ChicagoBeachSettings()
     grid_frequency: GridFrequencySettings = GridFrequencySettings()
+    # DE_KA01, DE_OL01, PT_LI01 and TUR_IS01 at 10 readings a second, 2019-07/08
+    grid_frequency_100ms: GridFrequencySettings = GridFrequencySettings(
+        patterns=("FrequencyData__*__*_100ms.zip",)
+    )
     ett: EttSettings = EttSettings()
     uci_air_quality: UciAirQualitySettings = UciAirQualitySettings()
     uci_load: UciLoadSettings = UciLoadSettings()

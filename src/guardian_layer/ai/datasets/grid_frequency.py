@@ -3,6 +3,8 @@ Measurements): deviation from the nominal 50/60 Hz, one file per campaign.
 
 Each file holds the station's own series in columns 1-2; columns after that repeat
 the Karlsruhe reference and are ignored. Files go up to 1.3 GB: they are streamed.
+The four 100 ms recordings are their own dataset, ``grid_frequency_100ms``, so they
+keep their own 0.1 s sample period next to the other stations' 1 s.
 """
 
 import csv
@@ -20,6 +22,7 @@ from guardian_layer.ai.datasets.common import (
     zip_names,
 )
 from guardian_layer.ai.interface.dataset_interface import DatasetInterface
+from guardian_layer.utils.dataset_config import GridFrequencySettings
 from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import DatasetRow, LabeledReading
 
@@ -28,9 +31,14 @@ logger = get_logger(__name__)
 
 @DatasetFactory.register("grid_frequency")
 class GridFrequency(DatasetInterface):
+    name = "grid_frequency"
+
+    def config(self) -> GridFrequencySettings:
+        return self.settings.grid_frequency
+
     def files(self) -> list[tuple[str, Path]]:
         """(station, file) for every recording, the skipped keys left out."""
-        config = self.settings.grid_frequency
+        config = self.config()
         folder = dataset_path(self.settings, config.folder)
         found = []
         for pattern in config.patterns:
@@ -41,10 +49,10 @@ class GridFrequency(DatasetInterface):
         return found
 
     def rows(self) -> Iterator[DatasetRow]:
-        config = self.settings.grid_frequency
+        config = self.config()
         injection = self.settings.injection
         # `read` applies the same rule to the readings: this is only a speed-up
-        every_hours = injection.sample_every_hours.get("grid_frequency", 1)
+        every_hours = injection.sample_every_hours.get(self.name, 1)
         for station, path in self.files():
             members = zip_names(path)[:1] if path.suffix == ".zip" else []
             skipped = 0
@@ -76,4 +84,12 @@ class GridFrequency(DatasetInterface):
 
     def load(self) -> Iterator[LabeledReading]:
         """One frequency series per station; the files are in time order."""
-        return to_readings("grid_frequency", self.rows())
+        return to_readings(self.name, self.rows())
+
+
+@DatasetFactory.register("grid_frequency_100ms")
+class GridFrequency100ms(GridFrequency):
+    name = "grid_frequency_100ms"
+
+    def config(self) -> GridFrequencySettings:
+        return self.settings.grid_frequency_100ms
