@@ -10,6 +10,7 @@ keep their own 0.1 s sample period next to the other stations' 1 s.
 import csv
 from collections.abc import Iterator
 from pathlib import Path
+from typing import ClassVar
 
 from guardian_layer.ai.dataset_factory import DatasetFactory
 from guardian_layer.ai.datasets.common import (
@@ -31,7 +32,7 @@ logger = get_logger(__name__)
 
 @DatasetFactory.register("grid_frequency")
 class GridFrequency(DatasetInterface):
-    name = "grid_frequency"
+    name: ClassVar[str] = "grid_frequency"
 
     def config(self) -> GridFrequencySettings:
         return self.settings.grid_frequency
@@ -89,7 +90,7 @@ class GridFrequency(DatasetInterface):
 
 @DatasetFactory.register("grid_frequency_100ms")
 class GridFrequency100ms(GridFrequency):
-    name = "grid_frequency_100ms"
+    name: ClassVar[str] = "grid_frequency_100ms"
 
     def config(self) -> GridFrequencySettings:
         return self.settings.grid_frequency_100ms

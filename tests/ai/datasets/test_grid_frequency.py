@@ -110,3 +110,24 @@ def test_rows_outside_sampled_hours_are_not_read(tmp_path):
     )
     readings = load(tmp_path, {"FrequencyData__LONG01__LONG01.csv": long}, injection)
     assert [r.sensor.value for r in station(readings, "LONG01")] == [1.0]
+
+
+def test_100ms_recordings_are_sampled_by_their_own_key(tmp_path):
+    # the fixture's one 100 ms reading is at 23:59: an every_hours that keeps that hour,
+    # then one that skips it; grid_frequency's own key keeps everything
+    def kept(every_hours):
+        injection = InjectionSettings(
+            block_hours=1,
+            sample_every_hours={
+                "grid_frequency": 1,
+                "grid_frequency_100ms": every_hours,
+            },
+        )
+        folder = tmp_path / str(every_hours)
+        folder.mkdir()
+        return len(load(folder, injection=injection, loader=GridFrequency100ms))
+
+    hours = int(datetime(2019, 7, 8, 23, tzinfo=UTC).timestamp() // 3600)
+    keep = next(e for e in range(2, 50) if hours % e < 1)
+    drop = next(e for e in range(2, 50) if hours % e >= 1)
+    assert (kept(keep), kept(drop)) == (1, 0)
