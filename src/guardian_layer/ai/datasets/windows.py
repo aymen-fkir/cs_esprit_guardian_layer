@@ -383,21 +383,11 @@ class LabelledWindows:
         rows, out = self.window_features(data, groups, values, process, feature_keys)
 
         kind_column = np.array([kind[g] for g in out], dtype=np.str_)
-        label = np.isin(kind_column, kinds)
-        logger.info(
-            "Built windows",
-            source=str(data.info.source),
-            seed=seed,
-            windows=len(out),
-            injected=int(label.sum()),
-            real_faults=int(groups.real[out].sum()),
-            events=int(groups.event[out].sum()),
-        )
-        return WindowDataset(
+        dataset = WindowDataset(
             features=np.array(rows, dtype=np.float64).reshape(
                 len(out), len(feature_keys)
             ),
-            label=label,
+            label=np.isin(kind_column, kinds),
             kind=kind_column,
             sensor_type=groups.group_type[out],
             real_fault=groups.real[out],
@@ -413,6 +403,16 @@ class LabelledWindows:
             dataset=np.full(len(out), str(data.info.source)),
             spreads=spreads,
         )
+        logger.info(
+            "Built windows",
+            source=str(data.info.source),
+            seed=seed,
+            windows=len(out),
+            injected=int(dataset.label.sum()),
+            real_faults=int(dataset.real_fault.sum()),
+            events=int(dataset.event.sum()),
+        )
+        return dataset
 
     def window_groups(self, data: SourceReadings, min_samples: int) -> WindowGroups:
         """The sensor-windows: the rows of each (window, sensor), in time order, and
@@ -481,7 +481,7 @@ class LabelledWindows:
                 data.readings.value[groups.groups[g]]
             )
         spreads = self.injector.within_window_spreads(training, min_samples)
-        logger.debug("Training statistics", types=sorted(spreads), spreads=spreads)
+        logger.debug("Training statistics", spreads=spreads)
         ranges = {
             name: self.value_range(data, name, arrays)
             for name, arrays in training.items()
@@ -510,13 +510,18 @@ class LabelledWindows:
                 source=str(data.info.source),
                 types=missing,
             )
-        targets = [
-            int(g) for g in np.flatnonzero(groups.eligible) if types[g] in ranges
-        ]
+        targets: list[int] = []
+        target_rows: list[IntArray] = []
+        target_types: list[str] = []
+        for g in np.flatnonzero(groups.eligible):
+            if types[g] in ranges:
+                targets.append(int(g))
+                target_rows.append(groups.groups[g])
+                target_types.append(str(types[g]))
         values, applied = self.injector.inject(
             data.readings.value,
-            [groups.groups[g] for g in targets],
-            [str(types[g]) for g in targets],
+            target_rows,
+            target_types,
             spreads,
             ranges,
             np.random.default_rng(seed),

@@ -468,15 +468,12 @@ def test_sensors_rank_by_natural_station_then_first_seen_type():
 
 def test_read_keeps_each_sensors_cluster_unit_type_and_range():
     units = {"temperature": "C", "humidity": "%"}
-    readings = [
-        dataclasses.replace(
-            r,
-            sensor=r.sensor.model_copy(
-                update={"unit": units[r.sensor.metadata.type]}  # type: ignore[union-attr]
-            ),
-        )
-        for r in stream(stations=("1",), slots=5, ranges={"temperature": (-10.0, 50.0)})
-    ]
+    readings = []
+    for r in stream(stations=("1",), slots=5, ranges={"temperature": (-10.0, 50.0)}):
+        metadata = r.sensor.metadata
+        assert metadata
+        sensor = r.sensor.model_copy(update={"unit": units[metadata.type]})
+        readings.append(dataclasses.replace(r, sensor=sensor))
     sensors = LabelledWindows(settings()).read("src", readings).sensors
     rows = {
         sensor_id: (cluster, unit, kind, low, high)
@@ -606,8 +603,18 @@ def test_read_logs_what_it_kept(windows_log):
 
 
 def test_build_logs_the_window_counts(windows_log):
-    builder = LabelledWindows(settings())
-    dataset = builder.build(builder.read("src", stream()), 7)
+    # 3 stations x 2 types x 10 windows = 60 sensor-windows; 2 hold a source label
+    # and 3 an event, so 55 are eligible and 40% of them (22) are chosen
+    labels = {
+        ("1", "temperature", 25): Anomalies.SENSOR_MALFUNCTION,
+        ("2", "humidity", 65): Anomalies.SENSOR_IS_DOWN,
+    }
+    events = {("2", "temperature", slot) for slot in range(40, 46)}
+    events |= {("10", "humidity", 100), ("1", "humidity", 140)}
+    builder = LabelledWindows(settings(inject_share=0.4))
+    dataset = builder.build(
+        builder.read("src", stream(labels=labels, events=events)), 7
+    )
     record = next(
         r
         for r in windows_log.records
@@ -615,10 +622,16 @@ def test_build_logs_the_window_counts(windows_log):
     )
     assert record.source == "src"
     assert record.seed == 7
+    assert (record.windows, record.injected, record.real_faults, record.events) == (
+        60,
+        22,
+        2,
+        3,
+    )
     assert record.windows == len(dataset.label)
     assert record.injected == int(dataset.label.sum())
-    assert record.real_faults == int(dataset.real_fault.sum())
-    assert record.events == int(dataset.event.sum())
+    for count in (record.windows, record.injected, record.real_faults, record.events):
+        assert type(count) is int
 
 
 def test_build_logs_the_training_spreads_at_debug(windows_log):
@@ -628,7 +641,6 @@ def test_build_logs_the_training_spreads_at_debug(windows_log):
         for r in windows_log.records
         if r.levelno == logging.DEBUG and r.getMessage() == "Training statistics"
     )
-    assert record.types == sorted(dataset.spreads)
     assert record.spreads == dataset.spreads
 
 
