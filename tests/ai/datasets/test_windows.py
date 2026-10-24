@@ -285,8 +285,11 @@ def test_source_readings_round_trip_through_npz(tmp_path):
 def test_the_info_loads_without_the_readings(tmp_path):
     data = LabelledWindows(settings()).read("src", stream())
     np.savez(tmp_path / "src.npz", **data.to_arrays())
+    # only ReadInfo's keys: a stray access to a readings or sensors key raises KeyError
+    columns = {*data.readings.to_arrays(), *data.sensors.to_arrays()}
     with np.load(tmp_path / "src.npz") as loaded:
-        info = ReadInfo.from_arrays(loaded)
+        only_info = {k: loaded[k] for k in loaded.files if k not in columns}
+    info = ReadInfo.from_arrays(only_info)
     assert str(info.source) == "src" and float(info.sample_seconds) == 31.0
 
 
@@ -646,3 +649,19 @@ def test_method_alone_still_picks_the_features():
     builder = LabelledWindows(settings(), method="fft")
     data = builder.build(builder.read("src", stream()), 0)
     assert data.features.shape[1] == len(PreProcess("fft").feature_keys())
+
+
+def test_an_injected_preprocessor_wins_over_method():
+    builder = LabelledWindows(settings(), method="haar", preprocessor=PreProcess("fft"))
+    data = builder.build(builder.read("src", stream()), 0)
+    assert builder.method == "fft"
+    assert data.features.shape[1] == len(PreProcess("fft").feature_keys())
+
+
+def test_min_samples_can_be_set_on_the_builder():
+    readings = stream(slots=3)  # 3 readings per sensor-window
+    default = LabelledWindows(settings())
+    with pytest.raises(ValueError, match=r"no clean sensor-window with 4\+ readings"):
+        default.build(default.read("src", readings), 0)
+    builder = LabelledWindows(settings(), min_samples=3)
+    assert len(builder.build(builder.read("src", readings), 0).features) > 0
