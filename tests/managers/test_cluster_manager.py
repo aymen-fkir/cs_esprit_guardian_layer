@@ -16,6 +16,7 @@ def run_threads(targets):
 
 # ---------- validate / create / get / delete / len ----------
 
+
 def test_validate_unknown(cluster_manager):
     assert cluster_manager.validate("nope").status is Status.FAILED
 
@@ -70,6 +71,7 @@ def test_len_empty(cluster_manager):
 
 # ---------- add ----------
 
+
 def test_add_unknown_cluster(cluster_manager, make_sensor):
     assert cluster_manager.add(make_sensor()).status is Status.FAILED
 
@@ -87,7 +89,9 @@ def test_add_new_sensor_to_existing_cluster(cluster_manager, make_sensor):
     assert set(cluster.buffers) == {"s1", "s2"}
 
 
-def test_add_failure_does_not_touch_last_update(cluster_manager, make_sensor, full_sink):
+def test_add_failure_does_not_touch_last_update(
+    cluster_manager, make_sensor, full_sink
+):
     # hint: which Ack status does the cluster pass through when the buffer fails?
     cluster = cluster_manager.create(make_sensor())
     assert cluster.last_update is None
@@ -102,6 +106,7 @@ def test_delete_cluster_with_readings(cluster_manager, make_sensor, fake_sink):
 
 
 # ---------- multithreading ----------
+
 
 @pytest.mark.timeout(10)
 def test_create_concurrent_same_cluster(cluster_manager, make_sensor):
@@ -142,6 +147,7 @@ def test_delete_concurrent_same_cluster(cluster_manager, make_sensor):
 
 
 # ---------- benchmarks (one per function) ----------
+
 
 def test_bench_validate(benchmark, cluster_manager, make_sensor):
     cluster_manager.create(make_sensor())

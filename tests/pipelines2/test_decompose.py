@@ -30,7 +30,9 @@ def test_constant_signal_has_no_component_energy(method, value):
 def test_keys_are_fixed_per_method_even_with_too_few_samples(method):
     short = Decompose().caller(method, np.array([0.1, 0.9]))
     assert tuple(short) == CONFIG.method_keys[method]
-    assert tuple(Decompose().caller(method, np.sin(np.arange(16, dtype=float)))) == tuple(CONFIG.method_keys[method])
+    assert tuple(
+        Decompose().caller(method, np.sin(np.arange(16, dtype=float)))
+    ) == tuple(CONFIG.method_keys[method])
 
 
 @pytest.mark.parametrize("method", list(CONFIG.method_keys))

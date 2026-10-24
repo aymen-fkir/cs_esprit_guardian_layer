@@ -15,6 +15,7 @@ def prefill(manager, make_sensor, sensor_id="s1", n=FILL):
 
 # ---------- validate / create / get / delete ----------
 
+
 def test_validate_unknown(manager):
     assert manager.validate("nope").status is Status.FAILED
 
@@ -56,6 +57,7 @@ def test_delete_unknown(manager):
 
 
 # ---------- add: the five paths ----------
+
 
 def test_add_unknown_sensor(manager, make_sensor):
     assert manager.add(make_sensor("ghost")).status is Status.FAILED
@@ -99,6 +101,7 @@ def test_add_reading_raises(manager, make_sensor, monkeypatch):
 
 # ---------- risky condition ----------
 
+
 def test_add_unexpected_sink_error(make_sensor, broken_sink):
     mgr = BufferManager(broken_sink)
     prefill(mgr, make_sensor)
@@ -108,6 +111,7 @@ def test_add_unexpected_sink_error(make_sensor, broken_sink):
 
 
 # ---------- multithreading ----------
+
 
 @pytest.mark.timeout(10)
 def test_create_concurrent_same_id(manager):
@@ -138,6 +142,7 @@ def test_add_concurrent_same_buffer(manager, make_sensor):
 
 
 # ---------- benchmarks (one per function) ----------
+
 
 def test_bench_validate(benchmark, manager):
     manager.create("s1")
@@ -186,7 +191,8 @@ def test_bench_add_with_flush(benchmark, fake_sink, make_sensor):
         return (m,), {}
 
     benchmark.pedantic(lambda m: m.add(sensor), setup=setup, rounds=300)
-    
+
+
 @pytest.mark.timeout(20)
 def test_add_concurrent_across_flush(manager, make_sensor, fake_sink):
     manager.create("s1")
@@ -210,7 +216,8 @@ def test_add_concurrent_across_flush(manager, make_sensor, fake_sink):
     assert len(all_ids) == 400  # nothing lost
     assert len(set(all_ids)) == 400  # nothing duplicated
     assert set(all_ids) == {id(s) for s in sensors}
-    
+
+
 @pytest.mark.xfail(reason="QUESTION-01: create('') accepted, no id validation")
 def test_create_empty_id_rejected(manager):
     assert manager.create("").status is Status.FAILED

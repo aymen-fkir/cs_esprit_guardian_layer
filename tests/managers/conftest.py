@@ -4,8 +4,9 @@ from datetime import UTC, datetime
 import pytest
 
 from guardian_layer.managers.buffer_manger import BufferManager
-from guardian_layer.utils.schema import Metadata, Sensor
 from guardian_layer.managers.cluster_manger import ClusterManager
+from guardian_layer.utils.schema import Metadata, Sensor
+
 
 class FullSink:
     def publish(self, batch):
@@ -15,6 +16,7 @@ class FullSink:
 class BrokenSink:
     def publish(self, batch):
         raise RuntimeError("boom")
+
 
 class FakeSink:
     def __init__(self):

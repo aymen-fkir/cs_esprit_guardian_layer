@@ -6,11 +6,11 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
+from message_factory import make_reading, make_unvalidated_reading
 
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.schema import SensorSummary
-from message_factory import make_reading, make_unvalidated_reading
 
 CONFIG = get_settings().preprocess
 
@@ -25,7 +25,10 @@ def median_time(fn, *args, repeats=80):
 
 
 def orders(*packet_orders):
-    return [make_reading(second=i, packet_order=order) for i, order in enumerate(packet_orders)]
+    return [
+        make_reading(second=i, packet_order=order)
+        for i, order in enumerate(packet_orders)
+    ]
 
 
 def build_window(size: int):
@@ -44,7 +47,9 @@ def build_window(size: int):
 
 def test_duplicate_is_dropped_and_counted():
     first = make_reading(second=0)
-    unique, counters = PreProcess().deduplicate([first, make_reading(second=1), first.model_copy()])
+    unique, counters = PreProcess().deduplicate(
+        [first, make_reading(second=1), first.model_copy()]
+    )
     assert len(unique) == 2
     assert unique[0] is first
     assert counters["water_level-01"]["duplicate_count"] == 1
@@ -126,11 +131,16 @@ def test_without_range_values_are_z_scored():
 
 def test_resample_fills_gaps_on_a_one_second_grid():
     pre = PreProcess()
-    assert np.allclose(pre.resample(np.array([0.0, 3.0]), np.array([0.0, 3.0])), np.array([0.0, 1.0, 2.0, 3.0]))
+    assert np.allclose(
+        pre.resample(np.array([0.0, 3.0]), np.array([0.0, 3.0])),
+        np.array([0.0, 1.0, 2.0, 3.0]),
+    )
 
 
 def test_resample_grid_is_bounded_by_an_old_timestamp():
-    resampled = PreProcess().resample(np.array([0.0, 31_536_000.0]), np.array([0.0, 1.0]))
+    resampled = PreProcess().resample(
+        np.array([0.0, 31_536_000.0]), np.array([0.0, 1.0])
+    )
     assert len(resampled) <= 21
 
 
@@ -152,7 +162,9 @@ def test_jump_gives_a_high_rate_of_change():
 
 def test_features_always_have_the_same_keys():
     empty = PreProcess().value_features(np.array([]), np.array([]), has_range=False)
-    single = PreProcess().value_features(np.array([0.0]), np.array([0.5]), has_range=False)
+    single = PreProcess().value_features(
+        np.array([0.0]), np.array([0.5]), has_range=False
+    )
     assert tuple(empty) == tuple(single) == CONFIG.value_keys
     assert single["sample_count"] == 1.0
     assert single["rate_of_change_mean_abs"] == 0.0
@@ -166,7 +178,9 @@ def test_constant_values_without_range_normalize_to_zero_despite_rounding():
 
 
 def test_value_features_empty_window_branch():
-    features = PreProcess().value_features(np.array([], dtype=float), np.array([], dtype=float), has_range=False)
+    features = PreProcess().value_features(
+        np.array([], dtype=float), np.array([], dtype=float), has_range=False
+    )
     assert features["sample_count"] == 0.0
     assert all(value == 0.0 for key, value in features.items() if key != "sample_count")
 
@@ -180,9 +194,16 @@ def test_preprocess_value_features_non_moving_branch_is_zeroed():
 
 
 def test_naive_timestamp_is_read_as_utc():
-    expected = np.datetime64("2026-10-02T00:00:00Z", "ns").astype("datetime64[us]").astype("int64") / 1e6
+    expected = (
+        np.datetime64("2026-10-02T00:00:00Z", "ns")
+        .astype("datetime64[us]")
+        .astype("int64")
+        / 1e6
+    )
     reading = make_reading()
-    naive = reading.model_copy(update={"timestamp": reading.timestamp.replace(tzinfo=None)})
+    naive = reading.model_copy(
+        update={"timestamp": reading.timestamp.replace(tzinfo=None)}
+    )
     assert PreProcess().timestamp_seconds(naive) == pytest.approx(expected)
 
 
@@ -206,20 +227,34 @@ def test_location_skips_invalid_coordinates_until_valid_pair():
 def test_neighbors_are_the_five_nearest_in_the_cluster():
     pre = PreProcess()
     center = SensorSummary("center", "water", 36.79, 10.18, 0.5, 0.5)
-    peers = [SensorSummary(f"p{i}", "water", 36.79 + i * 0.001, 10.18, 0.5, 0.5) for i in range(1, 8)]
-    assert [sensor.sensor_id for sensor in pre.neighbors(center, [center, *peers])] == ["p1", "p2", "p3", "p4", "p5"]
+    peers = [
+        SensorSummary(f"p{i}", "water", 36.79 + i * 0.001, 10.18, 0.5, 0.5)
+        for i in range(1, 8)
+    ]
+    assert [sensor.sensor_id for sensor in pre.neighbors(center, [center, *peers])] == [
+        "p1",
+        "p2",
+        "p3",
+        "p4",
+        "p5",
+    ]
 
 
 def test_without_coordinates_the_whole_cluster_is_used():
     pre = PreProcess()
     lost = SensorSummary("lost", "water", None, None, 0.5, 0.5)
-    peers = [SensorSummary(f"p{i}", "water", 36.79 + i, 10.18, 0.5, 0.5) for i in range(1, 8)]
+    peers = [
+        SensorSummary(f"p{i}", "water", 36.79 + i, 10.18, 0.5, 0.5) for i in range(1, 8)
+    ]
     assert len(pre.neighbors(lost, [lost, *peers])) == len(peers)
 
 
 def test_spoofed_sensor_stands_out_from_its_neighbours():
     pre = PreProcess()
-    normal = [SensorSummary(f"p{i}", "water", 36.79 + i * 0.001, 10.18, 0.5, 0.5) for i in range(3)]
+    normal = [
+        SensorSummary(f"p{i}", "water", 36.79 + i * 0.001, 10.18, 0.5, 0.5)
+        for i in range(3)
+    ]
     spoofed = SensorSummary("spoofed", "water", 36.79, 10.18, 0.8, 0.9)
     features = pre.spatial_features([spoofed, *normal])
     assert features["spoofed"]["spatial_delta_mean"] == pytest.approx(0.3)
@@ -228,7 +263,9 @@ def test_spoofed_sensor_stands_out_from_its_neighbours():
 
 
 def test_lonely_sensor_gets_zeros():
-    features = PreProcess().spatial_features([SensorSummary("alone", "water", None, None, 0.5, 0.5)])
+    features = PreProcess().spatial_features(
+        [SensorSummary("alone", "water", None, None, 0.5, 0.5)]
+    )
     assert features["alone"] == dict.fromkeys(CONFIG.spatial_keys, 0.0)
 
 
@@ -265,14 +302,24 @@ def test_bench_preprocess_methods(size):
         "haversine_km": median_time(pre.haversine_km, 36.79, 10.18, 36.80, 10.19),
     }
 
-    assert set(timings) >= {"deduplicate", "find_range", "normalize", "resample", "value_features", "location", "haversine_km"}
+    assert set(timings) >= {
+        "deduplicate",
+        "find_range",
+        "normalize",
+        "resample",
+        "value_features",
+        "location",
+        "haversine_km",
+    }
     assert all(value >= 0.0 for value in timings.values())
 
 
 def test_shared_preprocess_instance_is_safe_under_parallel_calls():
     pre = PreProcess()
     window = [
-        make_reading(sensor_id="s1", second=i, value=float(i), lower_range=0.0, upper_range=100.0)
+        make_reading(
+            sensor_id="s1", second=i, value=float(i), lower_range=0.0, upper_range=100.0
+        )
         for i in range(12)
     ]
 
