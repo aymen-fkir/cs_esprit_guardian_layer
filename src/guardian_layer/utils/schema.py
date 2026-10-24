@@ -355,6 +355,28 @@ class RawReadings:
 
 
 @dataclass(frozen=True, slots=True)
+class WindowGroups:
+    """The sensor-windows of one source: the rows of each (window, sensor), in time
+    order, and what each one is.
+
+    ``window``, ``order`` and ``starts`` are per reading and per group start; the rest
+    is per sensor-window, in target order (the sensor index is the target rank).
+    """
+
+    window: IntArray  # the window of each reading
+    order: IntArray  # the rows sorted by (window, sensor), stable
+    starts: IntArray  # where each sensor-window starts in ``order``
+    groups: list[IntArray]  # the rows of each sensor-window
+    group_window: IntArray
+    group_sensor: IntArray
+    group_type: StrArray
+    real: BoolArray  # the source labels a reading of it
+    event: BoolArray  # inside an event window, and not real
+    clean: BoolArray  # neither real nor event
+    eligible: BoolArray  # clean, with enough readings to take features from
+
+
+@dataclass(frozen=True, slots=True)
 class SourceReadings:
     """One source's readings as numpy columns, ready to cut into windows.
 

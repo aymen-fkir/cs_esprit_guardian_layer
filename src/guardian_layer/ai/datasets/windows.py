@@ -36,6 +36,7 @@ from guardian_layer.utils.schema import (
     SensorTable,
     SourceReadings,
     WindowDataset,
+    WindowGroups,
 )
 
 logger = get_logger(__name__)
@@ -343,21 +344,49 @@ class LabelledWindows:
         min_samples = get_settings().preprocess.min_samples
         if kinds is None:
             kinds = (*s.fault_kinds, *s.fabricated_kinds)
-        source = str(data.info.source)
-        preprocessor, decompose = PreProcess(self.method), Decompose()
         if feature_keys is None:
-            feature_keys = preprocessor.feature_keys(self.method)
+            feature_keys = PreProcess(self.method).feature_keys(self.method)
 
-        # a sensor-window is the rows of one (window, sensor), in time
-        # order; the sensor index is its target rank, so groups come in target order
-        window = data.readings.slot // s.window_slots
+        groups = self.window_groups(data, min_samples)
+        train = self.split_by_time(data, groups)
+        spreads, ranges = self.training_stats(data, groups, train)
+        values, kind, out_of_range = self.inject_groups(
+            data, groups, spreads, ranges, seed, kinds
+        )
+        rows, out = self.window_features(data, groups, values, process, feature_keys)
+
+        kind_column = np.array([kind[g] for g in out], dtype=np.str_)
+        return WindowDataset(
+            features=np.array(rows, dtype=np.float64).reshape(
+                len(out), len(feature_keys)
+            ),
+            label=np.isin(kind_column, kinds),
+            kind=kind_column,
+            sensor_type=groups.group_type[out],
+            real_fault=groups.real[out],
+            event=groups.event[out],
+            source_label=np.array(
+                [self.source_label(data, groups.groups[g]) for g in out],
+                dtype=np.str_,
+            ),
+            train=train[out],
+            out_of_range=out_of_range[out],
+            sensor_id=data.sensors.sensor_id[groups.group_sensor[out]],
+            window=groups.group_window[out],
+            dataset=np.full(len(out), str(data.info.source)),
+            spreads=spreads,
+        )
+
+    def window_groups(self, data: SourceReadings, min_samples: int) -> WindowGroups:
+        """The sensor-windows: the rows of each (window, sensor), in time order, and
+        which are real faults, events, clean, or clean with min_samples+ readings."""
+        # the sensor index is its target rank, so groups come in target order
+        window = data.readings.slot // self.settings.injection.window_slots
         keys = window * len(data.sensors.sensor_id) + data.readings.sensor
         order = np.argsort(keys, kind="stable")
         starts = np.concatenate(([0], np.flatnonzero(np.diff(keys[order])) + 1))
-        groups = np.split(order, starts[1:])
         group_window = window[order[starts]]
         group_sensor = data.readings.sensor[order[starts]]
-        group_type = data.sensors.sensor_type[group_sensor]
         real = np.logical_or.reduceat(data.readings.label[order] >= 0, starts)
         event = (
             np.logical_or.reduceat(data.readings.event[order], starts) & ~real
@@ -367,45 +396,83 @@ class LabelledWindows:
         eligible = clean & (sizes >= min_samples)
         if not eligible.any():  # np.quantile of nothing fails unclearly
             raise ValueError(
-                f"{source}: no clean sensor-window with {min_samples}+ readings"
+                f"{data.info.source}: no clean sensor-window with "
+                f"{min_samples}+ readings"
             )
+        return WindowGroups(
+            window=window,
+            order=order,
+            starts=starts,
+            groups=np.split(order, starts[1:]),
+            group_window=group_window,
+            group_sensor=group_sensor,
+            group_type=data.sensors.sensor_type[group_sensor],
+            real=real,
+            event=event,
+            clean=clean,
+            eligible=eligible,
+        )
 
-        # split at a quantile of the start slots of the eligible
-        # (window, station) pairs, each counted once, as the notebook counts a mote
+    def split_by_time(self, data: SourceReadings, groups: WindowGroups) -> BoolArray:
+        """Which sensor-windows train: those before a quantile of the start slots of
+        the eligible (window, station) pairs, each counted once, as the notebook
+        counts a mote."""
+        s = self.settings.injection
         _, station = np.unique(data.sensors.station, return_inverse=True)
         pair_count = int(station.max()) + 1
         pairs = np.unique(
-            group_window[eligible] * pair_count + station[group_sensor[eligible]]
+            groups.group_window[groups.eligible] * pair_count
+            + station[groups.group_sensor[groups.eligible]]
         )
         split = float(np.quantile(pairs // pair_count * s.window_slots, s.train_share))
-        train = group_window * s.window_slots < split
+        return groups.group_window * s.window_slots < split
 
-        # spreads and fallback ranges from the clean training sensor-windows only
+    def training_stats(
+        self, data: SourceReadings, groups: WindowGroups, train: BoolArray
+    ) -> tuple[dict[str, float], dict[str, tuple[float, float]]]:
+        """Per type, from the clean training sensor-windows only: the spread of its
+        values, and the fallback range."""
         training: dict[str, list[FloatArray]] = {}
-        for g in np.flatnonzero(clean & train):
-            training.setdefault(str(group_type[g]), []).append(
-                data.readings.value[groups[g]]
+        for g in np.flatnonzero(groups.clean & train):
+            training.setdefault(str(groups.group_type[g]), []).append(
+                data.readings.value[groups.groups[g]]
             )
         spreads = self.injector.within_window_spreads(training)
         ranges = {
             name: self.value_range(data, name, arrays)
             for name, arrays in training.items()
         }
+        return spreads, ranges
 
+    def inject_groups(
+        self,
+        data: SourceReadings,
+        groups: WindowGroups,
+        spreads: dict[str, float],
+        ranges: dict[str, tuple[float, float]],
+        seed: int,
+        kinds: tuple[str, ...],
+    ) -> tuple[FloatArray, list[str], BoolArray]:
+        """The faulty values, the kind of each sensor-window ("", an injected kind,
+        "real_fault" or "event") and whether it went out of its range. The only step
+        that draws random numbers."""
         # a type with no clean training window has no spread or range;
         # dropped before any random draw so the draws of the others stay the same
-        missing = sorted(set(group_type[eligible].tolist()) - training.keys())
+        types = groups.group_type
+        missing = sorted(set(types[groups.eligible].tolist()) - ranges.keys())
         if missing:
             logger.warning(
                 "Not injecting types with no clean training window",
-                source=source,
+                source=str(data.info.source),
                 types=missing,
             )
-        targets = [int(g) for g in np.flatnonzero(eligible) if group_type[g] in ranges]
+        targets = [
+            int(g) for g in np.flatnonzero(groups.eligible) if types[g] in ranges
+        ]
         values, applied = self.injector.inject(
             data.readings.value,
-            [groups[g] for g in targets],
-            [str(group_type[g]) for g in targets],
+            [groups.groups[g] for g in targets],
+            [str(types[g]) for g in targets],
             spreads,
             ranges,
             np.random.default_rng(seed),
@@ -413,57 +480,49 @@ class LabelledWindows:
         )
         kind = [
             "real_fault" if r else "event" if e else ""
-            for r, e in zip(real, event, strict=True)
+            for r, e in zip(groups.real, groups.event, strict=True)
         ]
-        out_of_range = np.zeros(len(groups), dtype=np.bool_)
+        out_of_range = np.zeros(len(groups.groups), dtype=np.bool_)
         for g, applied_kind in zip(targets, applied, strict=True):
             if applied_kind:
                 kind[g] = applied_kind
-                low, high = ranges[str(group_type[g])]
-                faulted = values[groups[g]]
+                low, high = ranges[str(types[g])]
+                faulted = values[groups.groups[g]]
                 out_of_range[g] = bool(((faulted < low) | (faulted > high)).any())
+        return values, kind, out_of_range
 
+    def window_features(
+        self,
+        data: SourceReadings,
+        groups: WindowGroups,
+        values: FloatArray,
+        process: Process,
+        feature_keys: tuple[str, ...],
+    ) -> tuple[list[list[float]], IntArray]:
+        """The feature rows of each window's sensors, and the sensor-window of each
+        row."""
+        preprocessor, decompose = PreProcess(self.method), Decompose()
         base = datetime.fromtimestamp(float(data.info.start), UTC)
         sensor_ids = data.sensors.sensor_id.tolist()
         rows: list[list[float]] = []
-        kept: list[int] = []  # the sensor-window of each output row
+        kept: list[int] = []
         # rows are sorted by slot and groups by window: one window is contiguous in both
         row_windows = np.split(
-            np.arange(len(window)), np.flatnonzero(np.diff(window)) + 1
+            np.arange(len(groups.window)), np.flatnonzero(np.diff(groups.window)) + 1
         )
         group_windows = np.split(
-            np.arange(len(groups)), np.flatnonzero(np.diff(group_window)) + 1
+            np.arange(len(groups.groups)),
+            np.flatnonzero(np.diff(groups.group_window)) + 1,
         )
         for window_rows, members in zip(row_windows, group_windows, strict=True):
-            by_id = {sensor_ids[group_sensor[g]]: int(g) for g in members}
+            by_id = {sensor_ids[groups.group_sensor[g]]: int(g) for g in members}
             sensors = self.window_sensors(data, window_rows, values, base)
             for sensor_id, features in process(
                 preprocessor, decompose, self.method, sensors
             ).items():
                 kept.append(by_id[sensor_id])
                 rows.append([features[key] for key in feature_keys])
-
-        out = np.array(kept, dtype=np.int64)
-        kind_column = np.array([kind[g] for g in out], dtype=np.str_)
-        return WindowDataset(
-            features=np.array(rows, dtype=np.float64).reshape(
-                len(out), len(feature_keys)
-            ),
-            label=np.isin(kind_column, kinds),
-            kind=kind_column,
-            sensor_type=group_type[out],
-            real_fault=real[out],
-            event=event[out],
-            source_label=np.array(
-                [self.source_label(data, groups[g]) for g in out], dtype=np.str_
-            ),
-            train=train[out],
-            out_of_range=out_of_range[out],
-            sensor_id=data.sensors.sensor_id[group_sensor[out]],
-            window=group_window[out],
-            dataset=np.full(len(out), source),
-            spreads=spreads,
-        )
+        return rows, np.array(kept, dtype=np.int64)
 
     def value_range(
         self, data: SourceReadings, name: str, training: list[FloatArray]

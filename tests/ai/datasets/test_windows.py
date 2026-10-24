@@ -563,6 +563,13 @@ def test_empty_input_raises():
         LabelledWindows(settings()).read("src", [])
 
 
+def test_a_source_without_an_eligible_window_raises():
+    readings = stream(slots=2)  # 2 readings per sensor-window, under min_samples
+    builder = LabelledWindows(settings())
+    with pytest.raises(ValueError, match=r"no clean sensor-window with 4\+ readings"):
+        builder.build(builder.read("src", readings), 0)
+
+
 def test_empty_kinds_inject_nothing():
     data = run(stream(), config=settings(inject_share=1.0), kinds=())
     assert not data.label.any()
