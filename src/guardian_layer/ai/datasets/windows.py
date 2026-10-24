@@ -170,8 +170,12 @@ class LabelledWindows:
         sensor, packet_order = array("q"), array("q")
         label, event = array("b"), array("b")
         ids: dict[str, int] = {}  # sensor_id -> index, first-seen
-        # per sensor: cluster_id, unit, type, lower_range, upper_range
-        info: list[tuple[str, str, str, float, float]] = []
+        # one value per sensor, first-seen, filled in the same loop as ids
+        clusters: list[str] = []
+        units: list[str] = []
+        types: list[str] = []
+        lowers: list[float] = []
+        uppers: list[float] = []
         kept = 0
         for reading in readings:
             moment = reading.sensor.timestamp.timestamp()
@@ -192,15 +196,15 @@ class LabelledWindows:
                     f"{source}: reading without metadata: {reading.sensor.sensor_id}"
                 )
             index = ids.setdefault(reading.sensor.sensor_id, len(ids))
-            if index == len(info):
-                info.append(
-                    (
-                        reading.sensor.cluster_id,
-                        reading.sensor.unit,
-                        meta.type,
-                        math.nan if meta.lower_range is None else meta.lower_range,
-                        math.nan if meta.upper_range is None else meta.upper_range,
-                    )
+            if index == len(clusters):
+                clusters.append(reading.sensor.cluster_id)
+                units.append(reading.sensor.unit)
+                types.append(meta.type)
+                lowers.append(
+                    math.nan if meta.lower_range is None else meta.lower_range
+                )
+                uppers.append(
+                    math.nan if meta.upper_range is None else meta.upper_range
                 )
             time.append(moment)
             value.append(reading.sensor.value)
@@ -224,11 +228,11 @@ class LabelledWindows:
             label=np.asarray(label),
             event=np.asarray(event).astype(np.bool_),
             sensor_id=np.array(list(ids), dtype=np.str_),
-            cluster_id=np.array([i[0] for i in info], dtype=np.str_),
-            unit=np.array([i[1] for i in info], dtype=np.str_),
-            sensor_type=np.array([i[2] for i in info], dtype=np.str_),
-            lower_range=np.array([i[3] for i in info], dtype=np.float64),
-            upper_range=np.array([i[4] for i in info], dtype=np.float64),
+            cluster_id=np.array(clusters, dtype=np.str_),
+            unit=np.array(units, dtype=np.str_),
+            sensor_type=np.array(types, dtype=np.str_),
+            lower_range=np.array(lowers, dtype=np.float64),
+            upper_range=np.array(uppers, dtype=np.float64),
         )
 
     def drop_fast(self, source: str, raw: RawReadings, period: float) -> BoolArray:

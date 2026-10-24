@@ -466,6 +466,38 @@ def test_sensors_rank_by_natural_station_then_first_seen_type():
     ]  # fmt: skip
 
 
+def test_read_keeps_each_sensors_cluster_unit_type_and_range():
+    units = {"temperature": "C", "humidity": "%"}
+    readings = [
+        dataclasses.replace(
+            r,
+            sensor=r.sensor.model_copy(
+                update={"unit": units[r.sensor.metadata.type]}  # type: ignore[union-attr]
+            ),
+        )
+        for r in stream(stations=("1",), slots=5, ranges={"temperature": (-10.0, 50.0)})
+    ]
+    sensors = LabelledWindows(settings()).read("src", readings).sensors
+    rows = {
+        sensor_id: (cluster, unit, kind, low, high)
+        for sensor_id, cluster, unit, kind, low, high in zip(
+            sensors.sensor_id.tolist(),
+            sensors.cluster_id.tolist(),
+            sensors.unit.tolist(),
+            sensors.sensor_type.tolist(),
+            sensors.lower_range.tolist(),
+            sensors.upper_range.tolist(),
+            strict=True,
+        )
+    }
+    assert rows["src:1:temperature"] == (
+        "src:temperature", "C", "temperature", -10.0, 50.0,
+    )  # fmt: skip
+    humidity = rows["src:1:humidity"]
+    assert humidity[:3] == ("src:humidity", "%", "humidity")
+    assert np.isnan(humidity[3:]).all()
+
+
 def test_read_keeps_only_sampled_hours():
     readings = stream(stations=("1",), types=("temperature",), slots=3 * 86400 // 31)
     config = settings(sample_every_hours={"src": 29}, block_hours=2)
