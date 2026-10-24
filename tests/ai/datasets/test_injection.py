@@ -143,11 +143,11 @@ def test_same_seed_same_injection():
 def test_spreads_skip_short_and_flat_windows(injector):
     short_and_flat = [[1.0, 2.0, 3.0, 4.0], [5.0, 5.0, 5.0, 5.0], [1.0, 9.0]]
     windows = {"t": [np.array(w) for w in short_and_flat]}
-    assert injector.within_window_spreads(windows)["t"] == pytest.approx(
+    assert injector.within_window_spreads(windows, min_samples=4)["t"] == pytest.approx(
         np.std([1.0, 2.0, 3.0, 4.0])
     )
     flat = {"t": [np.array([5.0, 5.0, 5.0, 5.0])]}
-    assert injector.within_window_spreads(flat) == {"t": 0.0}
+    assert injector.within_window_spreads(flat, min_samples=4) == {"t": 0.0}
 
 
 # These pin the notebook's draw order (what is drawn, in which order), which the Intel

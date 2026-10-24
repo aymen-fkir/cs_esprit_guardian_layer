@@ -9,7 +9,6 @@ injected values as the notebook.
 import numpy as np
 
 from guardian_layer.ai.datasets.fault import FAULT_REGISTRY
-from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.dataset_config import InjectionSettings, get_dataset_settings
 from guardian_layer.utils.schema import FaultContext, FloatArray, IntArray
 
@@ -77,7 +76,7 @@ class FaultInjector:
         return faulty, applied
 
     def within_window_spreads(
-        self, windows: dict[str, list[FloatArray]]
+        self, windows: dict[str, list[FloatArray]], min_samples: int
     ) -> dict[str, float]:
         """Per type, the median std inside one sensor-window, over its windows.
 
@@ -85,7 +84,6 @@ class FaultInjector:
         Windows with too few readings are skipped, and so are flat ones (std 0, e.g.
         light at night), which would drag the median to 0.
         """
-        min_samples = get_settings().preprocess.min_samples
         spreads = {}
         for name, arrays in windows.items():
             stds = np.array([a.std() for a in arrays if len(a) >= min_samples])

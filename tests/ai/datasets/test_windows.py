@@ -14,6 +14,8 @@ from guardian_layer.ai.datasets.windows import (
     natural_key,
     process_window,
 )
+from guardian_layer.pipelines.decompose import Decompose
+from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.dataset_config import (
     ArrayOfThingsSettings,
     DatasetSettings,
@@ -621,3 +623,26 @@ def test_blocks_longer_than_a_window_do_not_warn(windows_log):
     config = settings(sample_every_hours={"src": 3}, block_hours=1)
     LabelledWindows(config).read("src", sampled_stream())
     assert not [r for r in windows_log.records if r.levelno == logging.WARNING]
+
+
+def test_build_uses_the_injected_pipeline():
+    preprocessor, decompose = PreProcess("fft"), Decompose()
+    seen = []
+
+    def process(p, d, method, window):  # test-only recorder
+        seen.append((p, d, method))
+        return process_window(p, d, method, window)
+
+    builder = LabelledWindows(
+        settings(), preprocessor=preprocessor, decompose=decompose
+    )
+    builder.build(builder.read("src", stream()), 0, process=process)
+    assert {(id(p), id(d), m) for p, d, m in seen} == {
+        (id(preprocessor), id(decompose), "fft")
+    }
+
+
+def test_method_alone_still_picks_the_features():
+    builder = LabelledWindows(settings(), method="fft")
+    data = builder.build(builder.read("src", stream()), 0)
+    assert data.features.shape[1] == len(PreProcess("fft").feature_keys())

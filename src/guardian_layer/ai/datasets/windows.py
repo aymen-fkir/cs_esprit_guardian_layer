@@ -114,11 +114,24 @@ def kept_rows(column: np.ndarray, keep: BoolArray, rows: IntArray) -> np.ndarray
 
 class LabelledWindows:
     def __init__(
-        self, settings: DatasetSettings | None = None, method: str | None = None
+        self,
+        settings: DatasetSettings | None = None,
+        method: str | None = None,
+        injector: FaultInjector | None = None,
+        preprocessor: PreProcess | None = None,
+        decompose: Decompose | None = None,
+        min_samples: int | None = None,
     ):
         self.settings = settings or get_dataset_settings()
-        self.method = method or get_settings().preprocess.default_method
-        self.injector = FaultInjector(self.settings.injection)
+        self.preprocessor = preprocessor or PreProcess(method)
+        self.method = self.preprocessor.method
+        self.decompose = decompose or Decompose()
+        self.injector = injector or FaultInjector(self.settings.injection)
+        self.min_samples = (
+            get_settings().preprocess.min_samples
+            if min_samples is None
+            else min_samples
+        )
 
     def read(self, source: str, readings: Iterable[LabeledReading]) -> SourceReadings:
         """The source's readings as columns, on its sample-period time grid."""
@@ -341,15 +354,14 @@ class LabelledWindows:
     ) -> WindowDataset:
         """One feature row per sensor-window, after injecting faults with this seed."""
         s = self.settings.injection
-        min_samples = get_settings().preprocess.min_samples
         if kinds is None:
             kinds = (*s.fault_kinds, *s.fabricated_kinds)
         if feature_keys is None:
-            feature_keys = PreProcess(self.method).feature_keys(self.method)
+            feature_keys = self.preprocessor.feature_keys()
 
-        groups = self.window_groups(data, min_samples)
+        groups = self.window_groups(data, self.min_samples)
         train = self.split_by_time(data, groups)
-        spreads, ranges = self.training_stats(data, groups, train)
+        spreads, ranges = self.training_stats(data, groups, train, self.min_samples)
         values, kind, out_of_range = self.inject_groups(
             data, groups, spreads, ranges, seed, kinds
         )
@@ -432,7 +444,11 @@ class LabelledWindows:
         return groups.group_window * groups.window_slots < split
 
     def training_stats(
-        self, data: SourceReadings, groups: WindowGroups, train: BoolArray
+        self,
+        data: SourceReadings,
+        groups: WindowGroups,
+        train: BoolArray,
+        min_samples: int,
     ) -> tuple[dict[str, float], dict[str, tuple[float, float]]]:
         """Per type, from the clean training sensor-windows only: the spread of its
         values, and the fallback range."""
@@ -441,7 +457,7 @@ class LabelledWindows:
             training.setdefault(str(groups.group_type[g]), []).append(
                 data.readings.value[groups.groups[g]]
             )
-        spreads = self.injector.within_window_spreads(training)
+        spreads = self.injector.within_window_spreads(training, min_samples)
         ranges = {
             name: self.value_range(data, name, arrays)
             for name, arrays in training.items()
@@ -505,7 +521,6 @@ class LabelledWindows:
     ) -> tuple[list[list[float]], IntArray]:
         """The feature rows of each window's sensors, and the sensor-window of each
         row."""
-        preprocessor, decompose = PreProcess(self.method), Decompose()
         base = datetime.fromtimestamp(float(data.info.start), UTC)
         sensor_ids = data.sensors.sensor_id.tolist()
         rows: list[list[float]] = []
@@ -522,7 +537,7 @@ class LabelledWindows:
             by_id = {sensor_ids[groups.group_sensor[g]]: int(g) for g in members}
             sensors = self.window_sensors(data, window_rows, values, base)
             for sensor_id, features in process(
-                preprocessor, decompose, self.method, sensors
+                self.preprocessor, self.decompose, self.method, sensors
             ).items():
                 kept.append(by_id[sensor_id])
                 rows.append([features[key] for key in feature_keys])
