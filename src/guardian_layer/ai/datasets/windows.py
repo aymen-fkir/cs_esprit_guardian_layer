@@ -381,7 +381,8 @@ class LabelledWindows:
         """The sensor-windows: the rows of each (window, sensor), in time order, and
         which are real faults, events, clean, or clean with min_samples+ readings."""
         # the sensor index is its target rank, so groups come in target order
-        window = data.readings.slot // self.settings.injection.window_slots
+        window_slots = self.settings.injection.window_slots
+        window = data.readings.slot // window_slots
         keys = window * len(data.sensors.sensor_id) + data.readings.sensor
         order = np.argsort(keys, kind="stable")
         starts = np.concatenate(([0], np.flatnonzero(np.diff(keys[order])) + 1))
@@ -400,6 +401,7 @@ class LabelledWindows:
                 f"{min_samples}+ readings"
             )
         return WindowGroups(
+            window_slots=window_slots,
             window=window,
             order=order,
             starts=starts,
@@ -417,15 +419,17 @@ class LabelledWindows:
         """Which sensor-windows train: those before a quantile of the start slots of
         the eligible (window, station) pairs, each counted once, as the notebook
         counts a mote."""
-        s = self.settings.injection
+        train_share = self.settings.injection.train_share
         _, station = np.unique(data.sensors.station, return_inverse=True)
         pair_count = int(station.max()) + 1
         pairs = np.unique(
             groups.group_window[groups.eligible] * pair_count
             + station[groups.group_sensor[groups.eligible]]
         )
-        split = float(np.quantile(pairs // pair_count * s.window_slots, s.train_share))
-        return groups.group_window * s.window_slots < split
+        split = float(
+            np.quantile(pairs // pair_count * groups.window_slots, train_share)
+        )
+        return groups.group_window * groups.window_slots < split
 
     def training_stats(
         self, data: SourceReadings, groups: WindowGroups, train: BoolArray

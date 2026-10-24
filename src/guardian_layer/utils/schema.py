@@ -363,6 +363,7 @@ class WindowGroups:
     is per sensor-window, in target order (the sensor index is the target rank).
     """
 
+    window_slots: int  # slots per window, the one place build reads it
     window: IntArray  # the window of each reading
     order: IntArray  # the rows sorted by (window, sensor), stable
     starts: IntArray  # where each sensor-window starts in ``order``
