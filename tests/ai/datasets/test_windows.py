@@ -453,6 +453,14 @@ def test_natural_key_orders_numbers_by_value():
     assert natural_key("a10") > natural_key("a9")
 
 
+def test_sensors_rank_by_natural_station_then_first_seen_type():
+    readings = stream(stations=("10", "2"), types=("humidity", "temperature"))
+    data = LabelledWindows(settings()).read("src", readings)
+    assert data.sensors.sensor_id.tolist() == [
+        "src:2:humidity", "src:2:temperature", "src:10:humidity", "src:10:temperature",
+    ]  # fmt: skip
+
+
 def test_read_keeps_only_sampled_hours():
     readings = stream(stations=("1",), types=("temperature",), slots=3 * 86400 // 31)
     config = settings(sample_every_hours={"src": 29}, block_hours=2)

@@ -23,10 +23,12 @@ from guardian_layer.utils.dataset_config import DatasetSettings, get_dataset_set
 from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import (
     Anomalies,
+    BoolArray,
     FloatArray,
     IntArray,
     LabeledReading,
     Metadata,
+    RawReadings,
     ReadInfo,
     ReadingColumns,
     Sensor,
@@ -99,6 +101,16 @@ def optional(number: float) -> float | None:
     return None if math.isnan(number) else number
 
 
+def station_of(sensor_id: str, sensor_type: str) -> str:
+    """The station inside a "source:station:type" sensor id."""
+    return sensor_id.partition(":")[2].removesuffix(":" + sensor_type)
+
+
+def kept_rows(column: np.ndarray, keep: BoolArray, rows: IntArray) -> np.ndarray:
+    """One per-reading column: the kept readings, in the sorted row order."""
+    return column[keep][rows]
+
+
 class LabelledWindows:
     def __init__(
         self, settings: DatasetSettings | None = None, method: str | None = None
@@ -109,6 +121,14 @@ class LabelledWindows:
 
     def read(self, source: str, readings: Iterable[LabeledReading]) -> SourceReadings:
         """The source's readings as columns, on its sample-period time grid."""
+        period, every_hours = self.check_source(source)
+        raw = self.collect(source, readings, every_hours)
+        keep = self.drop_fast(source, raw, period)
+        ranked = self.rank_sensors(raw, keep)
+        return self.assemble(source, raw, keep, ranked, period, every_hours)
+
+    def check_source(self, source: str) -> tuple[float, int]:
+        """The source's (period, every n hours); warns on short blocks."""
         s = self.settings.injection
         if source not in s.sample_seconds:
             raise ValueError(
@@ -125,8 +145,14 @@ class LabelledWindows:
                 block_hours=s.block_hours,
                 window_seconds=s.window_slots * period,
             )
-        label_names = [label.value for label in Anomalies]
-        label_index = {name: index for index, name in enumerate(label_names)}
+        return period, every_hours
+
+    def collect(
+        self, source: str, readings: Iterable[LabeledReading], every_hours: int
+    ) -> RawReadings:
+        """The sampled readings as columns, in loader order."""
+        s = self.settings.injection
+        label_index = {label.value: index for index, label in enumerate(Anomalies)}
 
         # array.array: 8 bytes a value, where a list of Python floats costs ~32
         time, value, lat, lon = array("d"), array("d"), array("d"), array("d")
@@ -177,49 +203,82 @@ class LabelledWindows:
             raise ValueError(
                 f"{source}: no reading (empty source, or none in the sampled hours)"
             )
+        return RawReadings(
+            time=np.asarray(time),
+            value=np.asarray(value),
+            lat=np.asarray(lat),
+            lon=np.asarray(lon),
+            sensor=np.asarray(sensor),
+            packet_order=np.asarray(packet_order),
+            label=np.asarray(label),
+            event=np.asarray(event).astype(np.bool_),
+            sensor_id=np.array(list(ids), dtype=np.str_),
+            cluster_id=np.array([i[0] for i in info], dtype=np.str_),
+            unit=np.array([i[1] for i in info], dtype=np.str_),
+            sensor_type=np.array([i[2] for i in info], dtype=np.str_),
+            lower_range=np.array([i[3] for i in info], dtype=np.float64),
+            upper_range=np.array([i[4] for i in info], dtype=np.float64),
+        )
 
-        times, sensors = np.asarray(time), np.asarray(sensor)
-        names = list(ids)
-        fast = self.fast_sensors(times, sensors, s.fast_sensor_share * period)
+    def drop_fast(self, source: str, raw: RawReadings, period: float) -> BoolArray:
+        """Which readings to keep: those of the sensors not faster than the period."""
+        fast = self.fast_sensors(
+            raw.time, raw.sensor, self.settings.injection.fast_sensor_share * period
+        )
         if fast:
             logger.warning(
                 "Dropped sensors faster than their source's sample period",
                 source=source,
-                sensors=[names[index] for index in fast],
+                sensors=[str(raw.sensor_id[index]) for index in fast],
             )
-        keep = ~np.isin(sensors, fast)
+        keep = ~np.isin(raw.sensor, fast)
         if not keep.any():
             raise ValueError(f"{source}: no reading left after dropping fast sensors")
+        return keep
 
-        # renumber the sensors by (station in natural order, type first-seen), so the
-        # sensor index is the notebook's (mote, type) target rank
-        stations = [
-            sensor_id.partition(":")[2].removesuffix(":" + info[index][2])
-            for index, sensor_id in enumerate(names)
-        ]
-        dropped = set(fast)
-        alive = [index for index in range(len(names)) if index not in dropped]
+    def rank_sensors(self, raw: RawReadings, keep: BoolArray) -> IntArray:
+        """The kept sensors' first-seen indices, in the notebook's (mote, type) target
+        order: station in natural order, then type first-seen."""
+        alive = np.unique(raw.sensor[keep]).tolist()
+        sensor_ids, types = raw.sensor_id.tolist(), raw.sensor_type.tolist()
         type_rank = {
             kind: rank
-            for rank, kind in enumerate(
-                dict.fromkeys(info[index][2] for index in alive)
-            )
+            for rank, kind in enumerate(dict.fromkeys(types[index] for index in alive))
         }
-        ranked = sorted(
-            alive,
-            key=lambda index: (natural_key(stations[index]), type_rank[info[index][2]]),
+        # the index last keeps equal (station, type) sensors in first-seen order
+        order = sorted(
+            (
+                natural_key(station_of(sensor_ids[index], types[index])),
+                type_rank[types[index]],
+                index,
+            )
+            for index in alive
         )
-        rank = np.full(len(names), -1, dtype=np.int64)
+        return np.array([index for *_, index in order], dtype=np.int64)
+
+    def assemble(
+        self,
+        source: str,
+        raw: RawReadings,
+        keep: BoolArray,
+        ranked: IntArray,
+        period: float,
+        every_hours: int,
+    ) -> SourceReadings:
+        """The kept readings on the slot grid, sorted, with the sensors renumbered by
+        rank so the sensor index is the target rank."""
+        sensor_ids, types = raw.sensor_id.tolist(), raw.sensor_type.tolist()
+        stations = [
+            station_of(sensor_ids[index], types[index]) for index in ranked.tolist()
+        ]
+        rank = np.full(len(sensor_ids), -1, dtype=np.int64)
         rank[ranked] = np.arange(len(ranked))
 
         # stations numbered in the same natural order, for the row sort below
-        station_rank = {
-            name: number
-            for number, name in enumerate(dict.fromkeys(stations[i] for i in ranked))
-        }
-        row_station = np.array([station_rank[stations[i]] for i in ranked])
+        station_rank = {name: n for n, name in enumerate(dict.fromkeys(stations))}
+        row_station = np.array([station_rank[name] for name in stations])
 
-        times, sensors = times[keep], rank[sensors[keep]]
+        times, sensors = raw.time[keep], rank[raw.sensor[keep]]
         start = float(times.min())
         slot = np.round((times - start) / period).astype(np.int64)
         # rows by (slot, station, time, loader order): the notebook's (slot, mote)
@@ -228,39 +287,33 @@ class LabelledWindows:
         # order come from the sensor index in build, not from this sort.
         rows = np.lexsort((np.arange(len(times)), times, row_station[sensors], slot))
 
-        def per_reading(column: "array[float] | array[int]") -> np.ndarray:
-            return np.asarray(column)[keep][rows]
-
-        def per_sensor(field: int) -> np.ndarray:
-            return np.array([info[index][field] for index in ranked])
-
         return SourceReadings(
             readings=ReadingColumns(
                 slot=slot[rows],
-                value=per_reading(value),
-                packet_order=per_reading(packet_order),
-                lat=per_reading(lat),
-                lon=per_reading(lon),
-                label=per_reading(label),
-                event=per_reading(event).astype(np.bool_),
+                value=kept_rows(raw.value, keep, rows),
+                packet_order=kept_rows(raw.packet_order, keep, rows),
+                lat=kept_rows(raw.lat, keep, rows),
+                lon=kept_rows(raw.lon, keep, rows),
+                label=kept_rows(raw.label, keep, rows),
+                event=kept_rows(raw.event, keep, rows),
                 sensor=sensors[rows],
             ),
             sensors=SensorTable(
-                sensor_id=np.array([names[index] for index in ranked], dtype=np.str_),
-                cluster_id=per_sensor(0).astype(np.str_),
-                unit=per_sensor(1).astype(np.str_),
-                sensor_type=per_sensor(2).astype(np.str_),
-                station=np.array([stations[index] for index in ranked], dtype=np.str_),
-                lower_range=per_sensor(3).astype(np.float64),
-                upper_range=per_sensor(4).astype(np.float64),
+                sensor_id=raw.sensor_id[ranked],
+                cluster_id=raw.cluster_id[ranked],
+                unit=raw.unit[ranked],
+                sensor_type=raw.sensor_type[ranked],
+                station=np.array(stations, dtype=np.str_),
+                lower_range=raw.lower_range[ranked],
+                upper_range=raw.upper_range[ranked],
             ),
             info=ReadInfo(
                 source=np.array(source, dtype=np.str_),
                 start=np.array(start, dtype=np.float64),
                 sample_seconds=np.array(period, dtype=np.float64),
                 every_hours=np.array(every_hours, dtype=np.int64),
-                block_hours=np.array(s.block_hours, dtype=np.int64),
-                label_names=np.array(label_names, dtype=np.str_),
+                block_hours=np.array(self.settings.injection.block_hours, np.int64),
+                label_names=np.array([a.value for a in Anomalies], dtype=np.str_),
             ),
         )
 

@@ -331,6 +331,30 @@ class ReadInfo(_Flat):
 
 
 @dataclass(frozen=True, slots=True)
+class RawReadings:
+    """What a loader's stream gives, before sampling drops and ranking.
+
+    Per reading in loader order, and per sensor in first-seen order (the ``sensor``
+    column indexes the per-sensor arrays).
+    """
+
+    time: FloatArray  # epoch seconds
+    value: FloatArray
+    lat: FloatArray  # NaN = none
+    lon: FloatArray
+    sensor: IntArray
+    packet_order: IntArray
+    label: npt.NDArray[np.int8]  # index into the Anomalies values, -1 = none
+    event: BoolArray
+    sensor_id: StrArray
+    cluster_id: StrArray
+    unit: StrArray
+    sensor_type: StrArray
+    lower_range: FloatArray  # NaN = none
+    upper_range: FloatArray
+
+
+@dataclass(frozen=True, slots=True)
 class SourceReadings:
     """One source's readings as numpy columns, ready to cut into windows.
 
