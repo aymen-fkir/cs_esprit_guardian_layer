@@ -27,8 +27,11 @@ from guardian_layer.utils.schema import (
     IntArray,
     LabeledReading,
     Metadata,
+    ReadInfo,
+    ReadingColumns,
     Sensor,
     SensorSummary,
+    SensorTable,
     SourceReadings,
     WindowDataset,
 )
@@ -232,27 +235,33 @@ class LabelledWindows:
             return np.array([info[index][field] for index in ranked])
 
         return SourceReadings(
-            slot=slot[rows],
-            value=per_reading(value),
-            packet_order=per_reading(packet_order),
-            lat=per_reading(lat),
-            lon=per_reading(lon),
-            label=per_reading(label),
-            event=per_reading(event).astype(np.bool_),
-            sensor=sensors[rows],
-            sensor_id=np.array([names[index] for index in ranked], dtype=np.str_),
-            cluster_id=per_sensor(0).astype(np.str_),
-            unit=per_sensor(1).astype(np.str_),
-            sensor_type=per_sensor(2).astype(np.str_),
-            station=np.array([stations[index] for index in ranked], dtype=np.str_),
-            lower_range=per_sensor(3).astype(np.float64),
-            upper_range=per_sensor(4).astype(np.float64),
-            label_names=np.array(label_names, dtype=np.str_),
-            source=np.array(source, dtype=np.str_),
-            start=np.array(start, dtype=np.float64),
-            sample_seconds=np.array(period, dtype=np.float64),
-            every_hours=np.array(every_hours, dtype=np.int64),
-            block_hours=np.array(s.block_hours, dtype=np.int64),
+            readings=ReadingColumns(
+                slot=slot[rows],
+                value=per_reading(value),
+                packet_order=per_reading(packet_order),
+                lat=per_reading(lat),
+                lon=per_reading(lon),
+                label=per_reading(label),
+                event=per_reading(event).astype(np.bool_),
+                sensor=sensors[rows],
+            ),
+            sensors=SensorTable(
+                sensor_id=np.array([names[index] for index in ranked], dtype=np.str_),
+                cluster_id=per_sensor(0).astype(np.str_),
+                unit=per_sensor(1).astype(np.str_),
+                sensor_type=per_sensor(2).astype(np.str_),
+                station=np.array([stations[index] for index in ranked], dtype=np.str_),
+                lower_range=per_sensor(3).astype(np.float64),
+                upper_range=per_sensor(4).astype(np.float64),
+            ),
+            info=ReadInfo(
+                source=np.array(source, dtype=np.str_),
+                start=np.array(start, dtype=np.float64),
+                sample_seconds=np.array(period, dtype=np.float64),
+                every_hours=np.array(every_hours, dtype=np.int64),
+                block_hours=np.array(s.block_hours, dtype=np.int64),
+                label_names=np.array(label_names, dtype=np.str_),
+            ),
         )
 
     def fast_sensors(
@@ -281,24 +290,24 @@ class LabelledWindows:
         min_samples = get_settings().preprocess.min_samples
         if kinds is None:
             kinds = (*s.fault_kinds, *s.fabricated_kinds)
-        source = str(data.source)
+        source = str(data.info.source)
         preprocessor, decompose = PreProcess(self.method), Decompose()
         if feature_keys is None:
             feature_keys = preprocessor.feature_keys(self.method)
 
         # a sensor-window is the rows of one (window, sensor), in time
         # order; the sensor index is its target rank, so groups come in target order
-        window = data.slot // s.window_slots
-        keys = window * len(data.sensor_id) + data.sensor
+        window = data.readings.slot // s.window_slots
+        keys = window * len(data.sensors.sensor_id) + data.readings.sensor
         order = np.argsort(keys, kind="stable")
         starts = np.concatenate(([0], np.flatnonzero(np.diff(keys[order])) + 1))
         groups = np.split(order, starts[1:])
         group_window = window[order[starts]]
-        group_sensor = data.sensor[order[starts]]
-        group_type = data.sensor_type[group_sensor]
-        real = np.logical_or.reduceat(data.label[order] >= 0, starts)
+        group_sensor = data.readings.sensor[order[starts]]
+        group_type = data.sensors.sensor_type[group_sensor]
+        real = np.logical_or.reduceat(data.readings.label[order] >= 0, starts)
         event = (
-            np.logical_or.reduceat(data.event[order], starts) & ~real
+            np.logical_or.reduceat(data.readings.event[order], starts) & ~real
         )  # real beats event
         clean = ~real & ~event
         sizes = np.diff(np.concatenate((starts, [len(order)])))
@@ -310,7 +319,7 @@ class LabelledWindows:
 
         # split at a quantile of the start slots of the eligible
         # (window, station) pairs, each counted once, as the notebook counts a mote
-        _, station = np.unique(data.station, return_inverse=True)
+        _, station = np.unique(data.sensors.station, return_inverse=True)
         pair_count = int(station.max()) + 1
         pairs = np.unique(
             group_window[eligible] * pair_count + station[group_sensor[eligible]]
@@ -321,7 +330,9 @@ class LabelledWindows:
         # spreads and fallback ranges from the clean training sensor-windows only
         training: dict[str, list[FloatArray]] = {}
         for g in np.flatnonzero(clean & train):
-            training.setdefault(str(group_type[g]), []).append(data.value[groups[g]])
+            training.setdefault(str(group_type[g]), []).append(
+                data.readings.value[groups[g]]
+            )
         spreads = self.injector.within_window_spreads(training)
         ranges = {
             name: self.value_range(data, name, arrays)
@@ -339,7 +350,7 @@ class LabelledWindows:
             )
         targets = [int(g) for g in np.flatnonzero(eligible) if group_type[g] in ranges]
         values, applied = self.injector.inject(
-            data.value,
+            data.readings.value,
             [groups[g] for g in targets],
             [str(group_type[g]) for g in targets],
             spreads,
@@ -359,8 +370,8 @@ class LabelledWindows:
                 faulted = values[groups[g]]
                 out_of_range[g] = bool(((faulted < low) | (faulted > high)).any())
 
-        base = datetime.fromtimestamp(float(data.start), UTC)
-        sensor_ids = data.sensor_id.tolist()
+        base = datetime.fromtimestamp(float(data.info.start), UTC)
+        sensor_ids = data.sensors.sensor_id.tolist()
         rows: list[list[float]] = []
         kept: list[int] = []  # the sensor-window of each output row
         # rows are sorted by slot and groups by window: one window is contiguous in both
@@ -395,7 +406,7 @@ class LabelledWindows:
             ),
             train=train[out],
             out_of_range=out_of_range[out],
-            sensor_id=data.sensor_id[group_sensor[out]],
+            sensor_id=data.sensors.sensor_id[group_sensor[out]],
             window=group_window[out],
             dataset=np.full(len(out), source),
             spreads=spreads,
@@ -407,21 +418,23 @@ class LabelledWindows:
         """The type's metadata range, else the min/max of its clean training values:
         ``uniform`` and the fabricated clip need one."""
         known = (
-            (data.sensor_type == name)
-            & np.isfinite(data.lower_range)
-            & np.isfinite(data.upper_range)
+            (data.sensors.sensor_type == name)
+            & np.isfinite(data.sensors.lower_range)
+            & np.isfinite(data.sensors.upper_range)
         )
         if known.any():
             first = int(np.flatnonzero(known)[0])
-            return float(data.lower_range[first]), float(data.upper_range[first])
+            return float(data.sensors.lower_range[first]), float(
+                data.sensors.upper_range[first]
+            )
         joined = np.concatenate(training)
         return float(joined.min()), float(joined.max())
 
     def source_label(self, data: SourceReadings, rows: IntArray) -> str:
         """The first source label among these rows, or ""."""
-        labels = data.label[rows]
+        labels = data.readings.label[rows]
         labelled = labels[labels >= 0]
-        return str(data.label_names[labelled[0]]) if len(labelled) else ""
+        return str(data.info.label_names[labelled[0]]) if len(labelled) else ""
 
     def window_sensors(
         self, data: SourceReadings, rows: IntArray, values: FloatArray, base: datetime
@@ -429,28 +442,28 @@ class LabelledWindows:
         """The window's readings as Sensors (faulted values), slot n at base + n s."""
         sensors: list[Sensor] = []
         for slot, value, order, lat, lon, index in zip(
-            data.slot[rows].tolist(),
+            data.readings.slot[rows].tolist(),
             values[rows].tolist(),
-            data.packet_order[rows].tolist(),
-            data.lat[rows].tolist(),
-            data.lon[rows].tolist(),
-            data.sensor[rows].tolist(),
+            data.readings.packet_order[rows].tolist(),
+            data.readings.lat[rows].tolist(),
+            data.readings.lon[rows].tolist(),
+            data.readings.sensor[rows].tolist(),
             strict=True,
         ):
             sensors.append(
                 Sensor(
-                    sensor_id=str(data.sensor_id[index]),
-                    cluster_id=str(data.cluster_id[index]),
+                    sensor_id=str(data.sensors.sensor_id[index]),
+                    cluster_id=str(data.sensors.cluster_id[index]),
                     value=value,
-                    unit=str(data.unit[index]),
+                    unit=str(data.sensors.unit[index]),
                     timestamp=base + timedelta(seconds=slot),
                     metadata=Metadata(
                         lat=optional(lat),
                         lon=optional(lon),
                         packet_order=order,
-                        type=str(data.sensor_type[index]),
-                        lower_range=optional(float(data.lower_range[index])),
-                        upper_range=optional(float(data.upper_range[index])),
+                        type=str(data.sensors.sensor_type[index]),
+                        lower_range=optional(float(data.sensors.lower_range[index])),
+                        upper_range=optional(float(data.sensors.upper_range[index])),
                     ),
                 )
             )

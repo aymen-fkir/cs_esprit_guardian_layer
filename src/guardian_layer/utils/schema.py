@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, Self
 from uuid import uuid4
 
 import numpy as np
@@ -277,24 +277,38 @@ class TwinSensorReading(BaseModel):
     location: dict[str, Any] | str | None = None
 
 
-@dataclass(frozen=True)
-class SourceReadings:
-    """One source's readings as numpy columns, ready to cut into windows.
+class _Flat:
+    """Arrays by field name: the flat layout of the ``.npz`` read cache."""
 
-    Only numpy arrays (scalars as 0-d arrays), so ``np.savez`` caches it and
-    ``SourceReadings(**np.load(path))`` reads it back: read once, build per seed.
-    """
+    __slots__ = ()
+    __dataclass_fields__: ClassVar[dict[str, Any]]  # set by @dataclass
 
-    # per reading, sorted by (slot, station in natural order, time, loader order)
+    @classmethod
+    def from_arrays(cls, arrays: Mapping[str, np.ndarray]) -> Self:
+        return cls(**{f.name: arrays[f.name] for f in fields(cls)})
+
+    def to_arrays(self) -> dict[str, np.ndarray]:
+        return {f.name: getattr(self, f.name) for f in fields(self)}
+
+
+@dataclass(frozen=True, slots=True)
+class ReadingColumns(_Flat):
+    """Per reading, sorted by (slot, station in natural order, time, loader order)."""
+
     slot: IntArray  # rescaled time: n-th sample period since the first reading
     value: FloatArray
     packet_order: IntArray
     lat: FloatArray  # NaN = none
     lon: FloatArray
-    label: npt.NDArray[np.int8]  # index into label_names, -1 = no source label
+    label: npt.NDArray[np.int8]  # index into ReadInfo.label_names, -1 = no source label
     event: BoolArray
-    sensor: IntArray  # index into the per-sensor arrays below
-    # per sensor, in (station, type) order: the sensor index is its target rank
+    sensor: IntArray  # index into the SensorTable arrays
+
+
+@dataclass(frozen=True, slots=True)
+class SensorTable(_Flat):
+    """Per sensor, in (station, type) order: the sensor index is its target rank."""
+
     sensor_id: StrArray
     cluster_id: StrArray
     unit: StrArray
@@ -302,13 +316,47 @@ class SourceReadings:
     station: StrArray
     lower_range: FloatArray  # NaN = none
     upper_range: FloatArray
-    label_names: StrArray
-    # 0-d: what the readings were read with, for a cache to compare with settings
+
+
+@dataclass(frozen=True, slots=True)
+class ReadInfo(_Flat):
+    """How the source was read, for a cache to compare with settings (0-d arrays)."""
+
     source: StrArray
     start: FloatArray  # epoch seconds of the first kept reading
     sample_seconds: FloatArray
     every_hours: IntArray
     block_hours: IntArray
+    label_names: StrArray  # 1-d: the Anomalies values the label column indexes
+
+
+@dataclass(frozen=True, slots=True)
+class SourceReadings:
+    """One source's readings as numpy columns, ready to cut into windows.
+
+    Only numpy arrays (scalars as 0-d arrays), so ``np.savez(path, **to_arrays())``
+    caches it and ``from_arrays(np.load(path))`` reads it back: read once, build per
+    seed. Each part loads alone, for the code that needs only its columns.
+    """
+
+    readings: ReadingColumns
+    sensors: SensorTable
+    info: ReadInfo
+
+    @classmethod
+    def from_arrays(cls, arrays: Mapping[str, np.ndarray]) -> SourceReadings:
+        return cls(
+            ReadingColumns.from_arrays(arrays),
+            SensorTable.from_arrays(arrays),
+            ReadInfo.from_arrays(arrays),
+        )
+
+    def to_arrays(self) -> dict[str, np.ndarray]:
+        return {
+            **self.readings.to_arrays(),
+            **self.sensors.to_arrays(),
+            **self.info.to_arrays(),
+        }
 
 
 @dataclass(frozen=True)

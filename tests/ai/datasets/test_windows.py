@@ -23,6 +23,7 @@ from guardian_layer.utils.schema import (
     Anomalies,
     LabeledReading,
     Metadata,
+    ReadInfo,
     Sensor,
     SourceReadings,
 )
@@ -129,6 +130,8 @@ def assert_same(a, b):
         x, y = getattr(a, field.name), getattr(b, field.name)
         if isinstance(x, np.ndarray):
             np.testing.assert_array_equal(x, y, err_msg=field.name)
+        elif dataclasses.is_dataclass(x):
+            assert_same(x, y)
         else:
             assert x == y, field.name
 
@@ -254,14 +257,35 @@ def test_read_once_build_twice():
     assert_same(builder.build(data, 2), run(readings, 2))
 
 
+FLAT_KEYS = {
+    "slot", "value", "packet_order", "lat", "lon", "label", "event", "sensor",
+    "sensor_id", "cluster_id", "unit", "sensor_type", "station", "lower_range",
+    "upper_range", "label_names", "source", "start", "sample_seconds",
+    "every_hours", "block_hours",
+}  # fmt: skip
+
+
+def test_the_cache_keys_are_unchanged():
+    data = LabelledWindows(settings()).read("src", stream())
+    assert set(data.to_arrays()) == FLAT_KEYS
+
+
 def test_source_readings_round_trip_through_npz(tmp_path):
     builder = LabelledWindows(settings())
     data = builder.read("src", stream())
-    path = tmp_path / "src.npz"
-    np.savez(path, **dataclasses.asdict(data))
-    with np.load(path) as loaded:
-        back = SourceReadings(**loaded)
+    np.savez(tmp_path / "src.npz", **data.to_arrays())
+    with np.load(tmp_path / "src.npz") as loaded:
+        back = SourceReadings.from_arrays(loaded)
+    assert_same(back, data)
     assert_same(builder.build(back, 3), builder.build(data, 3))
+
+
+def test_the_info_loads_without_the_readings(tmp_path):
+    data = LabelledWindows(settings()).read("src", stream())
+    np.savez(tmp_path / "src.npz", **data.to_arrays())
+    with np.load(tmp_path / "src.npz") as loaded:
+        info = ReadInfo.from_arrays(loaded)
+    assert str(info.source) == "src" and float(info.sample_seconds) == 31.0
 
 
 def test_split_is_by_time():
@@ -441,10 +465,10 @@ def test_read_keeps_only_sampled_hours():
     assert 0 < len(kept) < len(readings)
     start = min(kept)
     expected = np.round((np.array(kept) - start) / 31).astype(np.int64)
-    np.testing.assert_array_equal(data.slot, np.sort(expected))
-    assert float(data.start) == start
-    assert int(data.every_hours) == 29
-    assert int(data.block_hours) == 2
+    np.testing.assert_array_equal(data.readings.slot, np.sort(expected))
+    assert float(data.info.start) == start
+    assert int(data.info.every_hours) == 29
+    assert int(data.info.block_hours) == 2
 
 
 def test_loader_and_read_filters_agree(tmp_path):
@@ -469,7 +493,7 @@ def test_loader_and_read_filters_agree(tmp_path):
     readings = list(ArrayOfThings(config).load())
     assert 0 < len(readings) < 2 * 144
     data = LabelledWindows(config).read("array_of_things", readings)
-    assert len(data.slot) == len(readings)
+    assert len(data.readings.slot) == len(readings)
 
 
 def test_fast_sensors_are_dropped(windows_log):
@@ -489,7 +513,7 @@ def test_fast_sensors_are_dropped(windows_log):
     ]
     builder = LabelledWindows(settings())
     with_fast = builder.read("src", [*readings, *fast])
-    assert "src:fast:temperature" not in with_fast.sensor_id
+    assert "src:fast:temperature" not in with_fast.sensors.sensor_id
     assert_same(with_fast, builder.read("src", readings))
     warnings = [r for r in windows_log.records if r.levelno == logging.WARNING]
     assert any(
@@ -510,7 +534,7 @@ def test_max_readings_stops_reading(windows_log):
             yield reading
 
     data = LabelledWindows(settings(max_readings=100)).read("src", counted())
-    assert len(data.slot) == 100
+    assert len(data.readings.slot) == 100
     assert calls <= 101
     warnings = [r for r in windows_log.records if r.levelno == logging.WARNING]
     assert any(
@@ -550,14 +574,14 @@ def test_max_readings_counts_kept_readings_after_sampling(windows_log):
         r for r in readings if in_sampled_block(r.sensor.timestamp.timestamp(), 3, 1)
     ]
     assert 0 < len(in_block) < 500 < len(readings)  # the cap needs skipped ones
-    assert len(data.slot) == len(in_block)
+    assert len(data.readings.slot) == len(in_block)
     assert not [r for r in windows_log.records if r.levelno == logging.WARNING]
 
 
 def test_max_readings_warns_when_the_kept_readings_exceed_it(windows_log):
     config = settings(sample_every_hours={"src": 3}, block_hours=1, max_readings=300)
     data = LabelledWindows(config).read("src", sampled_stream())
-    assert len(data.slot) == 300
+    assert len(data.readings.slot) == 300
     assert any(
         r.getMessage() == "Stopped reading at max_readings" for r in windows_log.records
     )
