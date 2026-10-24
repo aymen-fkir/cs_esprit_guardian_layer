@@ -18,7 +18,6 @@ from guardian_layer.ai.datasets.common import in_sampled_block
 from guardian_layer.ai.datasets.injection import FaultInjector
 from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.preprocess import PreProcess
-from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.dataset_config import DatasetSettings, get_dataset_settings
 from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import (
@@ -128,9 +127,7 @@ class LabelledWindows:
         self.decompose = decompose or Decompose()
         self.injector = injector or FaultInjector(self.settings.injection)
         self.min_samples = (
-            get_settings().preprocess.min_samples
-            if min_samples is None
-            else min_samples
+            self.decompose.settings.min_samples if min_samples is None else min_samples
         )
 
     def read(self, source: str, readings: Iterable[LabeledReading]) -> SourceReadings:
@@ -327,7 +324,9 @@ class LabelledWindows:
                 sample_seconds=np.array(period, dtype=np.float64),
                 every_hours=np.array(every_hours, dtype=np.int64),
                 block_hours=np.array(self.settings.injection.block_hours, np.int64),
-                label_names=np.array([a.value for a in Anomalies], dtype=np.str_),
+                label_names=np.array(
+                    [label.value for label in Anomalies], dtype=np.str_
+                ),
             ),
         )
 
@@ -415,8 +414,6 @@ class LabelledWindows:
         return WindowGroups(
             window_slots=window_slots,
             window=window,
-            order=order,
-            starts=starts,
             groups=np.split(order, starts[1:]),
             group_window=group_window,
             group_sensor=group_sensor,
@@ -548,16 +545,15 @@ class LabelledWindows:
     ) -> tuple[float, float]:
         """The type's metadata range, else the min/max of its clean training values:
         ``uniform`` and the fabricated clip need one."""
+        sensors = data.sensors
         known = (
-            (data.sensors.sensor_type == name)
-            & np.isfinite(data.sensors.lower_range)
-            & np.isfinite(data.sensors.upper_range)
+            (sensors.sensor_type == name)
+            & np.isfinite(sensors.lower_range)
+            & np.isfinite(sensors.upper_range)
         )
         if known.any():
             first = int(np.flatnonzero(known)[0])
-            return float(data.sensors.lower_range[first]), float(
-                data.sensors.upper_range[first]
-            )
+            return float(sensors.lower_range[first]), float(sensors.upper_range[first])
         joined = np.concatenate(training)
         return float(joined.min()), float(joined.max())
 

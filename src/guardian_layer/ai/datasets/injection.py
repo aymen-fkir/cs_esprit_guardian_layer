@@ -26,13 +26,12 @@ class FaultInjector:
         value_range: tuple[float, float],
     ) -> FloatArray:
         """A faulty copy of one sensor window (needs >= 2 readings)."""
-        out = values.copy()
         sign = rng.choice((-1.0, 1.0))
         handler = FAULT_REGISTRY.get(kind)
         if handler is None:
             raise ValueError(f"unknown fault kind: {kind}")
         out = handler(
-            FaultContext(out, rng, self.settings.faults, spread, sign, value_range)
+            FaultContext(values, rng, self.settings.faults, spread, sign, value_range)
         )
         # fabricated streams stay in range by definition
         if kind in self.settings.fabricated_kinds:
