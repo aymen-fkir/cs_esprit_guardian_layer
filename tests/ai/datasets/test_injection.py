@@ -11,13 +11,17 @@ RANGE = (-100.0, 100.0)
 
 @pytest.fixture
 def injection_log(caplog):
-    # the guardian_layer logger does not propagate: caplog's root handler sees nothing
+    # the module logger gets caplog's handler directly, and must not also reach it
+    # through the root, or every record is captured twice
     name = "guardian_layer.ai.datasets.injection"
     module_logger = logging.getLogger(name)
+    propagate = module_logger.propagate
+    module_logger.propagate = False
     module_logger.addHandler(caplog.handler)
     caplog.set_level(logging.DEBUG, logger=name)
     yield caplog
     module_logger.removeHandler(caplog.handler)
+    module_logger.propagate = propagate
 
 
 def records(log, level, message):
@@ -339,24 +343,35 @@ def test_inject_without_kinds_leaves_everything():
 def test_inject_logs_the_counts(injection_log):
     injector = FaultInjector(InjectionSettings(inject_share=0.1))
     targets = [np.arange(i * 10, i * 10 + 10) for i in range(50)]
-    _, applied = run_inject(injector, np.arange(500.0), targets, ("spoof",))
-    record = next(iter(records(injection_log, logging.INFO, "Injected faults")))
+    _, kinds = run_inject(injector, np.arange(500.0), targets, ("spoof", "ramp"))
+    [record] = records(injection_log, logging.INFO, "Injected faults")
     assert record.targets == 50
     assert record.chosen == round(0.1 * 50)
-    assert record.chosen == record.applied + record.unchanged
-    assert record.applied == sum(record.kinds.values())
-    assert record.applied == sum(kind != "" for kind in applied)
-    assert record.kinds == {"spoof": record.applied}
+    assert record.chosen == record.faulted + record.unchanged
+    assert record.faulted == sum(kind != "" for kind in kinds)
+    assert record.per_kind == {k: kinds.count(k) for k in set(kinds) if k}
+    assert len(record.per_kind) >= 2
+    assert type(record.faulted) is int
 
 
 def test_a_fault_that_changes_nothing_is_logged_as_unchanged(injection_log):
     injector = FaultInjector(InjectionSettings(inject_share=1.0))
     run_inject(injector, np.full(10, 3.0), [np.arange(10)], ("stuck",))
-    record = next(iter(records(injection_log, logging.INFO, "Injected faults")))
+    [record] = records(injection_log, logging.INFO, "Injected faults")
     assert record.chosen == 1
-    assert record.unchanged >= 1
-    assert record.applied == 0
-    assert record.kinds == {}
+    assert record.unchanged == 1
+    assert record.faulted == 0
+    assert record.per_kind == {}
+
+
+def test_inject_with_no_share_logs_zero_counts(injection_log):
+    injector = FaultInjector(InjectionSettings(inject_share=0.0))
+    values = np.arange(20.0)
+    faulty, _ = run_inject(injector, values, [np.arange(10)], ("spoof",))
+    [record] = records(injection_log, logging.INFO, "Injected faults")
+    assert record.chosen == record.faulted == record.unchanged == 0
+    assert record.per_kind == {}
+    assert np.array_equal(faulty, values)
 
 
 def test_inject_without_kinds_logs_nothing(injection_log):
@@ -371,13 +386,9 @@ def test_flat_types_warn_about_their_spread(injection_log, injector):
         "usable": [np.array([1.0, 2.0, 3.0, 4.0])],
     }
     injector.within_window_spreads(windows, min_samples=4)
-    warning = next(
-        iter(
-            records(
-                injection_log,
-                logging.WARNING,
-                "No usable window to size the faults of types",
-            )
-        )
+    [warning] = records(
+        injection_log,
+        logging.WARNING,
+        "Types without a spread: their spread-sized faults change nothing",
     )
     assert warning.types == ["flat"]

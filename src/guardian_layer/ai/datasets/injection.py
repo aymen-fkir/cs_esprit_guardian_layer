@@ -68,6 +68,7 @@ class FaultInjector:
             replace=False,
         )
         unchanged = 0
+        per_kind: Counter[str] = Counter()
         for index in chosen:
             rows = targets[index]
             kind = str(rng.choice(kinds))
@@ -79,14 +80,14 @@ class FaultInjector:
                 continue  # e.g. stuck on a flat window: indistinguishable, stays clean
             faulty[rows] = changed
             applied[index] = kind
-        kept = Counter(kind for kind in applied if kind)
+            per_kind[kind] += 1
         logger.info(
             "Injected faults",
             targets=len(targets),
             chosen=len(chosen),
-            applied=sum(kept.values()),
+            faulted=per_kind.total(),
             unchanged=unchanged,
-            kinds=dict(kept),
+            per_kind=dict(per_kind),
         )
         return faulty, applied
 
@@ -100,12 +101,18 @@ class FaultInjector:
         light at night), which would drag the median to 0.
         """
         spreads = {}
+        flat = []
         for name, arrays in windows.items():
             stds = np.array([a.std() for a in arrays if len(a) >= min_samples])
-            spreads[name] = (
-                float(np.median(stds[stds > 0])) if (stds > 0).any() else 0.0
-            )
-        flat = sorted(name for name, spread in spreads.items() if spread == 0.0)
+            positive = stds[stds > 0]
+            if positive.size:
+                spreads[name] = float(np.median(positive))
+            else:
+                spreads[name] = 0.0
+                flat.append(name)
         if flat:
-            logger.warning("No usable window to size the faults of types", types=flat)
+            logger.warning(
+                "Types without a spread: their spread-sized faults change nothing",
+                types=sorted(flat),
+            )
         return spreads
