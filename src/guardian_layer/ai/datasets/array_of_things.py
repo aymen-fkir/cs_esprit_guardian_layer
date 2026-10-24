@@ -13,6 +13,7 @@ from guardian_layer.ai.datasets.common import (
     dataset_path,
     open_text,
     parse_float,
+    sampled_lines,
     to_utc,
 )
 from guardian_layer.ai.interface.dataset_interface import DatasetInterface
@@ -30,8 +31,16 @@ class ArrayOfThings(DatasetInterface):
         path = dataset_path(self.settings, config.folder, config.data_file)
         orders: defaultdict[str, count[int]] = defaultdict(lambda: count(1))
         skipped = 0
+        injection = self.settings.injection
+        # `read` applies the same rule to the readings: this is only a speed-up
+        every_hours = injection.sample_every_hours.get("array_of_things", 1)
         with open_text(path) as file:
-            for row in csv.DictReader(file):
+            header = next(file, "")
+            lines = sampled_lines(
+                file, every_hours, injection.block_hours, "%Y/%m/%d %H"
+            )
+            fieldnames = next(csv.reader([header]), None)
+            for row in csv.DictReader(lines, fieldnames=fieldnames):
                 if (
                     None in row.values()
                     or row["parameter"] in config.skipped_parameters

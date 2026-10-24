@@ -9,8 +9,10 @@ import pytest
 from guardian_layer.ai.datasets import common
 from guardian_layer.ai.datasets.common import (
     dataset_path,
+    in_sampled_block,
     open_text,
     parse_float,
+    sampled_lines,
     to_readings,
     to_utc,
     zip_names,
@@ -185,3 +187,36 @@ def test_to_readings_carries_the_event_marker():
     readings = list(to_readings("src", rows))
     assert [r.event for r in readings] == [True, False]
     assert all(r.label is None for r in readings)  # a marker, not a label
+
+
+def test_in_sampled_block_keeps_block_hours_out_of_every():
+    kept = [h for h in range(30) if in_sampled_block(h * 3600 + 59, 29, 2)]
+    assert kept == [0, 1, 29]
+    assert in_sampled_block(12345.0, 1, 2)  # every hour: keep everything
+
+
+def test_sampled_lines_keeps_whole_hours_and_unparseable_lines():
+    lines = [
+        "2019/01/01 00:10:00,a",
+        "2019/01/01 01:59:59,b",
+        "2019/01/01 02:00:00,c",
+        "garbage",
+    ]
+    kept = list(sampled_lines(lines, 3, 2, "%Y/%m/%d %H"))
+    assert kept == [lines[0], lines[1], "garbage"]
+
+
+def test_sampled_lines_parses_each_prefix_once(monkeypatch):
+    calls = []
+    real = common.datetime
+
+    class Counting:
+        @classmethod
+        def strptime(cls, text, fmt):
+            calls.append(text)
+            return real.strptime(text, fmt)
+
+    monkeypatch.setattr(common, "datetime", Counting)
+    lines = [f"2019/01/01 00:00:{i % 60:02d},{i}" for i in range(1000)]
+    assert len(list(sampled_lines(lines, 3, 2, "%Y/%m/%d %H"))) == 1000
+    assert calls == ["2019/01/01 00"]

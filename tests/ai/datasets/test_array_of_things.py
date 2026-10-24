@@ -5,7 +5,11 @@ from datetime import UTC, datetime
 import pytest
 
 from guardian_layer.ai.datasets.array_of_things import ArrayOfThings
-from guardian_layer.utils.dataset_config import ArrayOfThingsSettings, DatasetSettings
+from guardian_layer.utils.dataset_config import (
+    ArrayOfThingsSettings,
+    DatasetSettings,
+    InjectionSettings,
+)
 
 ROWS = """\
 timestamp,node_id,subsystem,sensor,parameter,value_raw,value_hrf
@@ -30,13 +34,16 @@ def aot_log(caplog):
     module_logger.removeHandler(caplog.handler)
 
 
-def load(tmp_path, rows=ROWS):
+def load(tmp_path, rows=ROWS, injection=None):
     folder = tmp_path / "array_of_things"
     folder.mkdir()
     (folder / ArrayOfThingsSettings().data_file).write_bytes(
         gzip.compress(rows.encode())
     )
-    return list(ArrayOfThings(DatasetSettings(root=str(tmp_path))).load())
+    # no sampling by default: these tests are about parsing
+    injection = injection or InjectionSettings(sample_every_hours={})
+    settings = DatasetSettings(root=str(tmp_path), injection=injection)
+    return list(ArrayOfThings(settings).load())
 
 
 def test_type_is_sensor_and_parameter(tmp_path):
@@ -108,3 +115,16 @@ not a time,001e0610e532,chemsense,co,concentration,10,0.5
 """
     readings = load(tmp_path, rows)
     assert [r.sensor.value for r in readings] == [0.6]
+
+
+def test_rows_outside_sampled_hours_are_not_read(tmp_path):
+    rows = """timestamp,node_id,subsystem,sensor,parameter,value_raw,value_hrf
+2018/01/01 00:00:06,001e0610e532,chemsense,co,concentration,10,0.5
+2018/01/01 01:00:06,001e0610e532,chemsense,co,concentration,10,0.6
+2018/01/01 02:00:06,001e0610e532,chemsense,co,concentration,10,0.7
+"""
+    injection = InjectionSettings(
+        block_hours=1, sample_every_hours={"array_of_things": 3}
+    )
+    readings = load(tmp_path, rows, injection)
+    assert [r.sensor.value for r in readings] == [0.5]

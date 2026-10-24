@@ -10,7 +10,7 @@ import os
 from functools import cache
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, PositiveInt
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -337,11 +337,9 @@ class GridFrequencySettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     folder: str = "grid_frequency"
-    # FrequencyData__<station>__<file>; the Numbers.txt summaries are not data
-    patterns: tuple[str, ...] = (
-        "FrequencyData__*__*.csv",
-        "FrequencyData__*__*_100ms.zip",
-    )
+    # FrequencyData__<station>__<file>; the Numbers.txt summaries are not data. The
+    # 100 ms zips are grid_frequency_100ms
+    patterns: tuple[str, ...] = ("FrequencyData__*__*.csv",)
     # station keys left out (matched case-insensitively inside the key)
     skipped_keys: dict[str, str] = {
         "sync01": "a 1 s copy of the 100 ms DE_KA, DE_OL, PT_LI, TUR_IS recordings",
@@ -604,6 +602,102 @@ class EmergencyCallsSettings(BaseModel):
     }
 
 
+class FaultSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    spike_count_max: int = 3  # most spikes in one window
+    # (low, high) ranges drawn per fault; "spreads" are multiples of the type's normal
+    # within-window spread (median std of clean training sensor-windows of that type)
+    spike_spreads: tuple[float, float] = (5.0, 10.0)  # size of a spike
+    drift_spreads: tuple[float, float] = (3.0, 6.0)  # size of a drift
+    noise_spreads: tuple[float, float] = (1.0, 3.0)  # size of the added noise
+    oscillation_spreads: tuple[float, float] = (2.0, 4.0)  # size of an oscillation
+    period_readings: tuple[float, float] = (4.0, 8.0)  # oscillation and sine period
+    spoof_spreads: tuple[float, float] = (3.0, 6.0)  # size of the spoof offset
+    sine_spreads: tuple[float, float] = (2.0, 4.0)  # size of a sine
+    ramp_spreads: tuple[float, float] = (3.0, 6.0)  # size of a ramp
+    pattern_values: tuple[int, int] = (2, 4)  # motif length, both ends included
+    pattern_spreads: float = 3.0  # motif values lie within this many spreads
+
+
+class InjectionSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # time slots per window (a sensor can have fewer readings in a window)
+    window_slots: int = 20
+    # share of the eligible (window, station) pairs, earliest first, that train (one
+    # time cut for the whole source, not per sensor)
+    train_share: float = 0.7
+    inject_share: float = 0.10  # share of windows that get a fault
+    # the fault kinds drawn from, in this order (the order fixes the random draws)
+    fault_kinds: tuple[str, ...] = (
+        "stuck",
+        "spike",
+        "drift",
+        "noise",
+        "oscillation",
+        "spoof",
+    )
+    # fabricated signals that replace a whole window; they are not sensor data
+    fabricated_kinds: tuple[str, ...] = ("sine", "ramp", "pattern", "uniform")
+    # kind -> label; spoof is absent on purpose (the static check owns spoofed_data)
+    labels: dict[str, Anomalies] = {
+        "stuck": Anomalies.SENSOR_MALFUNCTION,
+        "spike": Anomalies.SENSOR_MALFUNCTION,
+        "drift": Anomalies.SENSOR_MALFUNCTION,
+        "noise": Anomalies.SENSOR_MALFUNCTION,
+        "oscillation": Anomalies.SENSOR_MALFUNCTION,
+        "sine": Anomalies.NOT_SENSOR_DATA,
+        "ramp": Anomalies.NOT_SENSOR_DATA,
+        "pattern": Anomalies.NOT_SENSOR_DATA,
+        "uniform": Anomalies.NOT_SENSOR_DATA,
+    }
+    faults: FaultSettings = FaultSettings()
+    # source name -> measured seconds between one sensor's readings (median gap over the
+    # first 500,000 readings, whole seconds; Intel Lab keeps the notebook's 31.0)
+    sample_seconds: dict[str, float] = {
+        "array_of_things": 24.0,  # ~3,103,232,571 readings (estimate)
+        "beijing": 3600.0,  # 4,556,243 readings
+        "bellinge": 60.0,  # 43,684,104 readings
+        "chicago_beach": 3600.0,  # 1,724,650 readings
+        "emergency_calls": 60.0,  # 563,882 readings
+        "ett": 900.0,  # 836,160 readings
+        # 216,976,068 readings, the 100 ms recordings included
+        "grid_frequency": 1.0,
+        "grid_frequency_100ms": 0.1,  # 126,210,910 lines (raw count)
+        "intel_lab": 31.0,  # 6,630,162 readings
+        "jena": 600.0,  # 842,088 readings
+        "melbourne": 901.0,  # 10,317,038 readings
+        "nab": 300.0,  # 15,664 readings
+        "noaa_tides": 360.0,  # 74,400 readings
+        "sensor_community": 146.0,  # 840,504 readings
+        "traffic_speeds": 615.0,  # 1,620,335 readings
+        "uci_air_quality": 3600.0,  # 95,949 readings
+        "uci_household": 60.0,  # 12,295,680 readings
+        "uci_load": 900.0,  # 41,936,458 readings
+        "uk_flood": 900.0,  # 1,394,777 readings
+        "uk_traffic": 900.0,  # 59,698 readings
+        "usgs": 300.0,  # 25,746 readings
+    }
+    # a memory cap (about 3-6 GB at the cap); only sources above it are sampled in hour
+    # blocks
+    max_readings: int = 50_000_000  # most readings kept from one source
+    block_hours: int = 2  # hours kept in each sampling block
+    # source name -> keep one block in this many hours; only sources over max_readings.
+    # For such a source, the smallest every_hours >= 1.2 * total * block_hours /
+    # 10,000,000 that shares no factor with 24, so block starts move through every hour
+    # of the day and every weekday.
+    sample_every_hours: dict[str, PositiveInt] = {
+        "array_of_things": 745,  # about 8.3M readings kept
+        # from a total that counted the 100 ms recordings: about 3.6M readings kept
+        "grid_frequency": 53,
+        "grid_frequency_100ms": 31,  # about 8.1M readings kept
+    }
+    # a sensor reporting faster than this fraction of its source's sample period
+    # is dropped
+    fast_sensor_share: float = 0.5
+
+
 class DatasetSettings(BaseSettings):
     model_config = SettingsConfigDict(extra="forbid")
 
@@ -621,6 +715,10 @@ class DatasetSettings(BaseSettings):
     bellinge: BellingeSettings = BellingeSettings()
     chicago_beach: ChicagoBeachSettings = ChicagoBeachSettings()
     grid_frequency: GridFrequencySettings = GridFrequencySettings()
+    # DE_KA01, DE_OL01, PT_LI01 and TUR_IS01 at 10 readings a second, 2019-07/08
+    grid_frequency_100ms: GridFrequencySettings = GridFrequencySettings(
+        patterns=("FrequencyData__*__*_100ms.zip",)
+    )
     ett: EttSettings = EttSettings()
     uci_air_quality: UciAirQualitySettings = UciAirQualitySettings()
     uci_load: UciLoadSettings = UciLoadSettings()
@@ -630,6 +728,7 @@ class DatasetSettings(BaseSettings):
     sensor_community: SensorCommunitySettings = SensorCommunitySettings()
     melbourne: MelbourneSettings = MelbourneSettings()
     emergency_calls: EmergencyCallsSettings = EmergencyCallsSettings()
+    injection: InjectionSettings = InjectionSettings()
 
     @classmethod
     def settings_customise_sources(

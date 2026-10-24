@@ -10,7 +10,7 @@ from guardian_layer.ai.datasets.bellinge import Bellinge
 from guardian_layer.ai.datasets.chicago_beach import ChicagoBeach
 from guardian_layer.ai.datasets.emergency_calls import EmergencyCalls
 from guardian_layer.ai.datasets.ett import Ett
-from guardian_layer.ai.datasets.grid_frequency import GridFrequency
+from guardian_layer.ai.datasets.grid_frequency import GridFrequency, GridFrequency100ms
 from guardian_layer.ai.datasets.intel_lab import IntelLab
 from guardian_layer.ai.datasets.jena import Jena
 from guardian_layer.ai.datasets.melbourne import Melbourne
@@ -33,6 +33,7 @@ __all__ = [
     "EmergencyCalls",
     "Ett",
     "GridFrequency",
+    "GridFrequency100ms",
     "IntelLab",
     "Jena",
     "Melbourne",
