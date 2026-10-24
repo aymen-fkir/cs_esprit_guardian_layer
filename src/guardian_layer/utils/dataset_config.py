@@ -602,6 +602,24 @@ class EmergencyCallsSettings(BaseModel):
     }
 
 
+class FaultSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    spike_count_max: int = 3  # most spikes in one window
+    # (low, high) ranges drawn per fault; "spreads" are multiples of the type's normal
+    # within-window spread (median std of clean training sensor-windows of that type)
+    spike_spreads: tuple[float, float] = (5.0, 10.0)  # size of a spike
+    drift_spreads: tuple[float, float] = (3.0, 6.0)  # size of a drift
+    noise_spreads: tuple[float, float] = (1.0, 3.0)  # size of the added noise
+    oscillation_spreads: tuple[float, float] = (2.0, 4.0)  # size of an oscillation
+    period_readings: tuple[float, float] = (4.0, 8.0)  # oscillation and sine period
+    spoof_spreads: tuple[float, float] = (3.0, 6.0)  # size of the spoof offset
+    sine_spreads: tuple[float, float] = (2.0, 4.0)  # size of a sine
+    ramp_spreads: tuple[float, float] = (3.0, 6.0)  # size of a ramp
+    pattern_values: tuple[int, int] = (2, 4)  # motif length, both ends included
+    pattern_spreads: float = 3.0  # motif values lie within this many spreads
+
+
 class InjectionSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -634,19 +652,7 @@ class InjectionSettings(BaseModel):
         "pattern": Anomalies.NOT_SENSOR_DATA,
         "uniform": Anomalies.NOT_SENSOR_DATA,
     }
-    spike_count_max: int = 3  # most spikes in one window
-    # (low, high) ranges drawn per fault; "spreads" are multiples of the type's normal
-    # within-window spread (median std of clean training sensor-windows of that type)
-    spike_spreads: tuple[float, float] = (5.0, 10.0)  # size of a spike
-    drift_spreads: tuple[float, float] = (3.0, 6.0)  # size of a drift
-    noise_spreads: tuple[float, float] = (1.0, 3.0)  # size of the added noise
-    oscillation_spreads: tuple[float, float] = (2.0, 4.0)  # size of an oscillation
-    period_readings: tuple[float, float] = (4.0, 8.0)  # oscillation and sine period
-    spoof_spreads: tuple[float, float] = (3.0, 6.0)  # size of the spoof offset
-    sine_spreads: tuple[float, float] = (2.0, 4.0)  # size of a sine
-    ramp_spreads: tuple[float, float] = (3.0, 6.0)  # size of a ramp
-    pattern_values: tuple[int, int] = (2, 4)  # motif length, both ends included
-    pattern_spreads: float = 3.0  # motif values lie within this many spreads
+    faults: FaultSettings = FaultSettings()
     # source name -> measured seconds between one sensor's readings (median gap over the
     # first 500,000 readings, whole seconds; Intel Lab keeps the notebook's 31.0)
     sample_seconds: dict[str, float] = {

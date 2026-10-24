@@ -455,19 +455,20 @@ injection:
     ramp: not_sensor_data
     pattern: not_sensor_data
     uniform: not_sensor_data
-  spike_count_max: 3  # most spikes in one window
-  # (low, high) ranges drawn per fault; "spreads" are multiples of the type's normal
-  # within-window spread (median std of clean training sensor-windows of that type)
-  spike_spreads: [5.0, 10.0]  # size of a spike
-  drift_spreads: [3.0, 6.0]  # size of a drift
-  noise_spreads: [1.0, 3.0]  # size of the added noise
-  oscillation_spreads: [2.0, 4.0]  # size of an oscillation
-  period_readings: [4.0, 8.0]  # oscillation and sine period
-  spoof_spreads: [3.0, 6.0]  # size of the spoof offset
-  sine_spreads: [2.0, 4.0]  # size of a sine
-  ramp_spreads: [3.0, 6.0]  # size of a ramp
-  pattern_values: [2, 4]  # motif length, both ends included
-  pattern_spreads: 3.0  # motif values lie within this many spreads
+  faults:
+    spike_count_max: 3  # most spikes in one window
+    # (low, high) ranges drawn per fault; "spreads" are multiples of the type's normal
+    # within-window spread (median std of clean training sensor-windows of that type)
+    spike_spreads: [5.0, 10.0]  # size of a spike
+    drift_spreads: [3.0, 6.0]  # size of a drift
+    noise_spreads: [1.0, 3.0]  # size of the added noise
+    oscillation_spreads: [2.0, 4.0]  # size of an oscillation
+    period_readings: [4.0, 8.0]  # oscillation and sine period
+    spoof_spreads: [3.0, 6.0]  # size of the spoof offset
+    sine_spreads: [2.0, 4.0]  # size of a sine
+    ramp_spreads: [3.0, 6.0]  # size of a ramp
+    pattern_values: [2, 4]  # motif length, both ends included
+    pattern_spreads: 3.0  # motif values lie within this many spreads
   # source name -> measured seconds between one sensor's readings (median gap over the
   # first 500,000 readings, whole seconds; Intel Lab keeps the notebook's 31.0)
   sample_seconds:

@@ -28,6 +28,18 @@ def test_a_sampling_period_of_zero_is_rejected():
         InjectionSettings(sample_every_hours={"x": 0})
 
 
+def test_fault_sizes_live_in_their_own_group():
+    faults = InjectionSettings().faults
+    assert faults.spike_spreads == (5.0, 10.0)
+    assert faults.pattern_values == (2, 4)
+    assert not hasattr(InjectionSettings(), "spike_spreads")
+
+
+def test_an_unknown_fault_size_key_is_rejected():
+    with pytest.raises(ValidationError):
+        InjectionSettings(faults={"spike_spread": (1.0, 2.0)})
+
+
 def test_building_settings_reads_no_file(tmp_path, monkeypatch):
     # loaders' tests build their own settings: sections they don't pass are defaults
     project(tmp_path, monkeypatch, "nab:\n  folder: elsewhere\n")

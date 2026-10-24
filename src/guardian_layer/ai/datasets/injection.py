@@ -26,7 +26,7 @@ class FaultInjector:
         value_range: tuple[float, float],
     ) -> FloatArray:
         """A faulty copy of one sensor window (needs >= 2 readings)."""
-        s = self.settings
+        s = self.settings.faults
         out = values.copy()
         n = len(out)
         sign = rng.choice((-1.0, 1.0))
@@ -78,7 +78,8 @@ class FaultInjector:
             out = rng.uniform(*value_range, n)
         else:
             raise ValueError(f"unknown fault kind: {kind}")
-        if kind in s.fabricated_kinds:  # fabricated streams stay in range by definition
+        # fabricated streams stay in range by definition
+        if kind in self.settings.fabricated_kinds:
             out = np.clip(out, *value_range)
         return out
 
