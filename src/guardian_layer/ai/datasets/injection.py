@@ -6,11 +6,16 @@ The random draws keep the research notebook's order: a seeded run gives the same
 injected values as the notebook.
 """
 
+from collections import Counter
+
 import numpy as np
 
 from guardian_layer.ai.datasets.fault import FAULT_REGISTRY
 from guardian_layer.utils.dataset_config import InjectionSettings, get_dataset_settings
+from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import FaultContext, FloatArray, IntArray
+
+logger = get_logger(__name__)
 
 
 class FaultInjector:
@@ -62,6 +67,7 @@ class FaultInjector:
             size=round(self.settings.inject_share * len(targets)),
             replace=False,
         )
+        unchanged = 0
         for index in chosen:
             rows = targets[index]
             kind = str(rng.choice(kinds))
@@ -69,9 +75,19 @@ class FaultInjector:
                 faulty[rows], kind, spreads[types[index]], rng, ranges[types[index]]
             )
             if np.array_equal(changed, faulty[rows]):
+                unchanged += 1
                 continue  # e.g. stuck on a flat window: indistinguishable, stays clean
             faulty[rows] = changed
             applied[index] = kind
+        kept = Counter(kind for kind in applied if kind)
+        logger.info(
+            "Injected faults",
+            targets=len(targets),
+            chosen=len(chosen),
+            applied=sum(kept.values()),
+            unchanged=unchanged,
+            kinds=dict(kept),
+        )
         return faulty, applied
 
     def within_window_spreads(
@@ -89,4 +105,7 @@ class FaultInjector:
             spreads[name] = (
                 float(np.median(stds[stds > 0])) if (stds > 0).any() else 0.0
             )
+        flat = sorted(name for name, spread in spreads.items() if spread == 0.0)
+        if flat:
+            logger.warning("No usable window to size the faults of types", types=flat)
         return spreads
