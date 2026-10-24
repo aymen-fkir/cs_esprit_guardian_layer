@@ -8,9 +8,10 @@ injected values as the notebook.
 
 import numpy as np
 
+from guardian_layer.ai.datasets.fault import FAULT_REGISTRY
 from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.dataset_config import InjectionSettings, get_dataset_settings
-from guardian_layer.utils.schema import FloatArray, IntArray
+from guardian_layer.utils.schema import FaultContext, FloatArray, IntArray
 
 
 class FaultInjector:
@@ -26,58 +27,14 @@ class FaultInjector:
         value_range: tuple[float, float],
     ) -> FloatArray:
         """A faulty copy of one sensor window (needs >= 2 readings)."""
-        s = self.settings.faults
         out = values.copy()
-        n = len(out)
         sign = rng.choice((-1.0, 1.0))
-        if kind == "stuck":  # frozen from a random point to the end
-            start = int(rng.integers(0, n - 1))
-            out[start:] = out[start]
-        elif kind == "spike":  # a few readings jump several spreads
-            count = int(rng.integers(1, min(s.spike_count_max, n) + 1))
-            picks = rng.choice(n, size=count, replace=False)
-            out[picks] += sign * rng.uniform(*s.spike_spreads) * spread
-        elif kind == "drift":  # offset growing to its full size at the window end
-            out += (
-                sign * np.linspace(0.0, 1.0, n) * rng.uniform(*s.drift_spreads) * spread
-            )
-        elif kind == "noise":  # extra jitter
-            out += rng.normal(0.0, rng.uniform(*s.noise_spreads) * spread, n)
-        elif kind == "oscillation":  # a sine added on top of the readings
-            period = rng.uniform(*s.period_readings)
-            phase = rng.uniform(0, 2 * np.pi)
-            out += (
-                rng.uniform(*s.oscillation_spreads)
-                * spread
-                * np.sin(2 * np.pi * np.arange(n) / period + phase)
-            )
-        elif kind == "spoof":  # whole window shifted; neighbours unchanged
-            out += sign * rng.uniform(*s.spoof_spreads) * spread
-        elif kind == "sine":  # the real readings replaced by a noise-free sine
-            period = rng.uniform(*s.period_readings)
-            phase = rng.uniform(0, 2 * np.pi)
-            out = values.mean() + rng.uniform(*s.sine_spreads) * spread * np.sin(
-                2 * np.pi * np.arange(n) / period + phase
-            )
-        elif kind == "ramp":  # replaced by a perfect straight line
-            out = (
-                values.mean()
-                + sign
-                * np.linspace(-0.5, 0.5, n)
-                * rng.uniform(*s.ramp_spreads)
-                * spread
-            )
-        elif kind == "pattern":  # replaced by a short motif repeated to the window end
-            length = int(rng.integers(s.pattern_values[0], s.pattern_values[1] + 1))
-            motif = (
-                values.mean()
-                + rng.uniform(-s.pattern_spreads, s.pattern_spreads, length) * spread
-            )
-            out = np.resize(motif, n)
-        elif kind == "uniform":  # replaced by random values over the type's whole range
-            out = rng.uniform(*value_range, n)
-        else:
+        handler = FAULT_REGISTRY.get(kind)
+        if handler is None:
             raise ValueError(f"unknown fault kind: {kind}")
+        out = handler(
+            FaultContext(out, rng, self.settings.faults, spread, sign, value_range)
+        )
         # fabricated streams stay in range by definition
         if kind in self.settings.fabricated_kinds:
             out = np.clip(out, *value_range)

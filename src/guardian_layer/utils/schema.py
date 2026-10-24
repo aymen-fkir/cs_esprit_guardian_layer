@@ -14,6 +14,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 
 if TYPE_CHECKING:
     from guardian_layer.managers.buffer_manger import BufferManager
+    from guardian_layer.utils.dataset_config import FaultSettings
 
 FLUSH_QUEUE_MAXSIZE = 1000
 
@@ -53,6 +54,18 @@ class SensorRule:
     unit: str
     lower: float
     upper: float
+
+
+@dataclass(frozen=True, slots=True)
+class FaultContext:
+    """What a fault function needs for one sensor window."""
+
+    values: FloatArray
+    rng: np.random.Generator
+    settings: FaultSettings
+    spread: float  # the type's normal within-window std
+    sign: float  # drawn before the handler runs: +1 or -1
+    value_range: tuple[float, float]
 
 
 class CheckResult(StrEnum):  # a static check that names no anomaly, instead of None
