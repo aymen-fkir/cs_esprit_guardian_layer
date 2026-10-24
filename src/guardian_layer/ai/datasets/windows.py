@@ -136,7 +136,16 @@ class LabelledWindows:
         raw = self.collect(source, readings, every_hours)
         keep = self.drop_fast(source, raw, period)
         ranked = self.rank_sensors(raw, keep)
-        return self.assemble(source, raw, keep, ranked, period, every_hours)
+        data = self.assemble(source, raw, keep, ranked, period, every_hours)
+        logger.info(
+            "Read source",
+            source=source,
+            readings=len(data.readings.slot),
+            sensors=len(data.sensors.sensor_id),
+            sample_seconds=period,
+            every_hours=every_hours,
+        )
+        return data
 
     def check_source(self, source: str) -> tuple[float, int]:
         """The source's (period, every n hours); warns on short blocks."""
@@ -240,15 +249,18 @@ class LabelledWindows:
         fast = self.fast_sensors(
             raw.time, raw.sensor, self.settings.injection.fast_sensor_share * period
         )
+        names = [str(raw.sensor_id[index]) for index in fast]
+        keep = ~np.isin(raw.sensor, fast)
+        if not keep.any():  # raised, not logged: one event is never both
+            raise ValueError(
+                f"{source}: no reading left after dropping fast sensors: {names}"
+            )
         if fast:
             logger.warning(
                 "Dropped sensors faster than their source's sample period",
                 source=source,
-                sensors=[str(raw.sensor_id[index]) for index in fast],
+                sensors=names,
             )
-        keep = ~np.isin(raw.sensor, fast)
-        if not keep.any():
-            raise ValueError(f"{source}: no reading left after dropping fast sensors")
         return keep
 
     def rank_sensors(self, raw: RawReadings, keep: BoolArray) -> IntArray:
@@ -371,11 +383,21 @@ class LabelledWindows:
         rows, out = self.window_features(data, groups, values, process, feature_keys)
 
         kind_column = np.array([kind[g] for g in out], dtype=np.str_)
+        label = np.isin(kind_column, kinds)
+        logger.info(
+            "Built windows",
+            source=str(data.info.source),
+            seed=seed,
+            windows=len(out),
+            injected=int(label.sum()),
+            real_faults=int(groups.real[out].sum()),
+            events=int(groups.event[out].sum()),
+        )
         return WindowDataset(
             features=np.array(rows, dtype=np.float64).reshape(
                 len(out), len(feature_keys)
             ),
-            label=np.isin(kind_column, kinds),
+            label=label,
             kind=kind_column,
             sensor_type=groups.group_type[out],
             real_fault=groups.real[out],
@@ -459,6 +481,7 @@ class LabelledWindows:
                 data.readings.value[groups.groups[g]]
             )
         spreads = self.injector.within_window_spreads(training, min_samples)
+        logger.debug("Training statistics", types=sorted(spreads), spreads=spreads)
         ranges = {
             name: self.value_range(data, name, arrays)
             for name, arrays in training.items()

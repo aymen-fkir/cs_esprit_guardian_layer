@@ -569,6 +569,69 @@ def test_fast_sensors_are_dropped(windows_log):
     )
 
 
+def test_all_sensors_fast_raises_with_the_sensors_and_logs_nothing(windows_log):
+    names = ["src:fast:temperature", "src:fast:humidity"]
+    readings = [
+        LabeledReading(
+            sensor=Sensor(
+                sensor_id=name,
+                cluster_id="src:temperature",
+                value=1.0,
+                unit="u",
+                timestamp=START + timedelta(seconds=10 + 3 * i),
+                metadata=Metadata(packet_order=i + 1, type=name.split(":")[2]),
+            )
+        )
+        for name in names
+        for i in range(500)
+    ]
+    with pytest.raises(ValueError, match="no reading left") as error:
+        LabelledWindows(settings()).read("src", readings)
+    assert all(name in str(error.value) for name in names)
+    assert not [r for r in windows_log.records if r.levelno == logging.WARNING]
+
+
+def test_read_logs_what_it_kept(windows_log):
+    data = LabelledWindows(settings()).read("src", stream())
+    record = next(
+        r
+        for r in windows_log.records
+        if r.levelno == logging.INFO and r.getMessage() == "Read source"
+    )
+    assert record.source == "src"
+    assert record.readings == len(data.readings.slot)
+    assert record.sensors == len(data.sensors.sensor_id)
+    assert record.sample_seconds == 31.0
+    assert record.every_hours == 1
+
+
+def test_build_logs_the_window_counts(windows_log):
+    builder = LabelledWindows(settings())
+    dataset = builder.build(builder.read("src", stream()), 7)
+    record = next(
+        r
+        for r in windows_log.records
+        if r.levelno == logging.INFO and r.getMessage() == "Built windows"
+    )
+    assert record.source == "src"
+    assert record.seed == 7
+    assert record.windows == len(dataset.label)
+    assert record.injected == int(dataset.label.sum())
+    assert record.real_faults == int(dataset.real_fault.sum())
+    assert record.events == int(dataset.event.sum())
+
+
+def test_build_logs_the_training_spreads_at_debug(windows_log):
+    dataset = run(stream())
+    record = next(
+        r
+        for r in windows_log.records
+        if r.levelno == logging.DEBUG and r.getMessage() == "Training statistics"
+    )
+    assert record.types == sorted(dataset.spreads)
+    assert record.spreads == dataset.spreads
+
+
 def test_max_readings_stops_reading(windows_log):
     calls = 0
 
