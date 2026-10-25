@@ -277,6 +277,18 @@ class TwinSensorReading(BaseModel):
     location: dict[str, Any] | str | None = None
 
 
+class TwinDevice(BaseModel):
+    """One entry of the twin's list_devices answer: the fields the validator keeps."""
+
+    device_id: str = Field(min_length=1)
+    device_type: str
+    unit: str
+    lat: float | None = None
+    lon: float | None = None
+    min_val: float | None = None
+    max_val: float | None = None
+
+
 class _Flat:
     """Arrays by field name: the flat layout of the ``.npz`` read cache."""
 
