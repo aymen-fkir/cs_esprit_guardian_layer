@@ -1,4 +1,5 @@
 import queue
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 import pytest
@@ -42,7 +43,7 @@ def broken_sink():
 
 
 @pytest.fixture
-def make_sensor():
+def make_sensor() -> Callable[..., Sensor]:
     def _make(sensor_id="s1", value=1.0, cluster_id="c1", metadata=True):
         return Sensor(
             sensor_id=sensor_id,
@@ -57,10 +58,10 @@ def make_sensor():
 
 
 @pytest.fixture
-def cluster_manager(fake_sink):
+def cluster_manager(fake_sink) -> ClusterManager:
     return ClusterManager(fake_sink)
 
 
 @pytest.fixture
-def manager(fake_sink):
+def manager(fake_sink) -> BufferManager:
     return BufferManager(fake_sink)

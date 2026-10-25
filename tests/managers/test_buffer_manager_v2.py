@@ -3,12 +3,12 @@ import threading
 import pytest
 
 from guardian_layer.managers.buffer_manger import BufferManager
-from guardian_layer.utils.schema import Buffer, Status
+from guardian_layer.utils.schema import Ack, Buffer, Status
 
 FILL = 200  # Buffer.high_watermark: the next add triggers a flush
 
 
-def prefill(manager, make_sensor, sensor_id="s1", n=FILL):
+def prefill(manager: BufferManager, make_sensor, sensor_id="s1", n=FILL):
     manager.create(sensor_id)
     manager.buffers[sensor_id].readings.extend(make_sensor(sensor_id) for _ in range(n))
 
@@ -16,61 +16,68 @@ def prefill(manager, make_sensor, sensor_id="s1", n=FILL):
 # ---------- validate / create / get / delete ----------
 
 
-def test_validate_unknown(manager):
+def test_validate_unknown(manager: BufferManager):
     assert manager.validate("nope").status is Status.FAILED
 
 
-def test_validate_existing(manager):
+def test_validate_existing(manager: BufferManager):
     manager.create("s1")
     assert manager.validate("s1").ok
 
 
-def test_create_new(manager):
+def test_create_new(manager: BufferManager):
     assert manager.create("s1").ok
     assert "s1" in manager.buffers
 
 
-def test_create_duplicate(manager):
+def test_create_duplicate(manager: BufferManager):
     manager.create("s1")
     assert manager.create("s1").status is Status.FAILED
 
 
-def test_get_unknown_id(manager):
+def test_get_unknown_id(manager: BufferManager):
     result = manager.get("does-not-exist")
-    assert result.status is Status.FAILED
-    assert "not found" in result.detail
+    if isinstance(result, Ack):
+        assert result.status is Status.FAILED
+        assert "not found" in result.detail
+    else:
+        raise AssertionError("Expected a Buffer with FAILED status, got something else")
 
 
-def test_get_existing(manager):
+def test_get_existing(manager: BufferManager):
     manager.create("s1")
     assert isinstance(manager.get("s1"), Buffer)
 
 
-def test_delete_existing(manager):
+def test_delete_existing(manager: BufferManager):
     manager.create("s1")
     assert manager.delete("s1").ok
-    assert manager.get("s1").status is Status.FAILED
+    buffer = manager.get("s1")
+    if isinstance(buffer, Ack):
+        assert buffer.status is Status.FAILED
+    else:
+        raise AssertionError("Buffer was not deleted properly")
 
 
-def test_delete_unknown(manager):
+def test_delete_unknown(manager: BufferManager):
     assert manager.delete("nope").status is Status.FAILED
 
 
 # ---------- add: the five paths ----------
 
 
-def test_add_unknown_sensor(manager, make_sensor):
+def test_add_unknown_sensor(manager: BufferManager, make_sensor):
     assert manager.add(make_sensor("ghost")).status is Status.FAILED
 
 
-def test_add_no_flush(manager, make_sensor, fake_sink):
+def test_add_no_flush(manager: BufferManager, make_sensor, fake_sink):
     manager.create("s1")
     assert manager.add(make_sensor()).ok
     assert len(manager.buffers["s1"]) == 1
     assert fake_sink.batches == []
 
 
-def test_add_triggers_flush(manager, make_sensor, fake_sink):
+def test_add_triggers_flush(manager: BufferManager, make_sensor, fake_sink):
     prefill(manager, make_sensor)
     assert manager.add(make_sensor()).ok
     assert len(fake_sink.batches) == 1
@@ -81,13 +88,14 @@ def test_add_triggers_flush(manager, make_sensor, fake_sink):
 def test_add_sink_full_restores_readings(make_sensor, full_sink):
     mgr = BufferManager(full_sink)
     prefill(mgr, make_sensor)
-    ack = mgr.add(make_sensor())
+    sensor = make_sensor()
+    ack = mgr.add(sensor)
     print(ack)
     assert ack.ok  # what does the caller learn here?
     assert len(mgr.buffers["s1"]) == 201  # nothing lost
 
 
-def test_add_reading_raises(manager, make_sensor, monkeypatch):
+def test_add_reading_raises(manager: BufferManager, make_sensor, monkeypatch):
     manager.create("s1")
 
     def boom(self, reading):
@@ -105,9 +113,11 @@ def test_add_reading_raises(manager, make_sensor, monkeypatch):
 def test_add_unexpected_sink_error(make_sensor, broken_sink):
     mgr = BufferManager(broken_sink)
     prefill(mgr, make_sensor)
-    with pytest.raises(RuntimeError):
-        mgr.add(make_sensor())
-    print(len(mgr.buffers["s1"]))  # 100 readings were taken out; where did they go?
+    mgr.add(make_sensor())
+    print(
+        f"Length of buffer: {len(mgr.buffers['s1'])}"
+    )  # 100 readings were taken out; where did they go?
+    assert len(mgr.buffers["s1"]) == 201  # nothing lost, restored
 
 
 # ---------- multithreading ----------
@@ -128,7 +138,7 @@ def test_create_concurrent_same_id(manager):
 
 
 @pytest.mark.timeout(10)
-def test_add_concurrent_same_buffer(manager, make_sensor):
+def test_add_concurrent_same_buffer(manager: BufferManager, make_sensor):
     manager.create("s1")
     threads = [
         threading.Thread(target=lambda: [manager.add(make_sensor()) for _ in range(25)])
@@ -194,7 +204,7 @@ def test_bench_add_with_flush(benchmark, fake_sink, make_sensor):
 
 
 @pytest.mark.timeout(20)
-def test_add_concurrent_across_flush(manager, make_sensor, fake_sink):
+def test_add_concurrent_across_flush(manager: BufferManager, make_sensor, fake_sink):
     manager.create("s1")
     sensors = [make_sensor() for _ in range(400)]  # 8 threads x 50
     chunks = [sensors[i::8] for i in range(8)]
@@ -223,11 +233,14 @@ def test_create_empty_id_rejected(manager):
     assert manager.create("").status is Status.FAILED
 
 
-def test_get_empty_id_when_absent(manager):
-    assert manager.get("").status is Status.FAILED
+def test_get_empty_id_when_absent(manager: BufferManager):
+    buffer = manager.get("")
+    if isinstance(buffer, Ack):
+        assert buffer.status is Status.FAILED
+    else:
+        pytest.fail("Expected a Ack got buffer")
 
 
-def test_empty_id_roundtrip(manager):
+def test_empty_id_roundtrip(manager: BufferManager):
     result = manager.create("")
-    print(result)  # SUCCESS or FAILED? what does get("") then return?
-    print(manager.get(""))
+    assert result.status is Status.FAILED
