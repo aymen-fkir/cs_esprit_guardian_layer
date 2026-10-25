@@ -163,12 +163,12 @@ def test_channel_full_logs_error(sensor_factory):
     assert call.kwargs["restored"] == 1
 
 
-def test_get_delete_and_ack(manager, sensor_factory):
+def test_get_delete_and_ack(manager: BufferManager, sensor_factory):
     assert isinstance(manager.get("missing"), Ack)
     assert not manager.delete("missing").ok
     manager.create("sensor-1")
     assert isinstance(manager.get("sensor-1"), Buffer)
-    ack = manager._added(sensor_factory())
+    ack = manager._added(sensor=sensor_factory(), detail="test")
     assert ack.ok
     assert ack.sender is Component.BUFFER
     assert ack.receiver is Component.CLUSTER

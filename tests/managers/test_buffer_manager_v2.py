@@ -113,9 +113,11 @@ def test_add_reading_raises(manager: BufferManager, make_sensor, monkeypatch):
 def test_add_unexpected_sink_error(make_sensor, broken_sink):
     mgr = BufferManager(broken_sink)
     prefill(mgr, make_sensor)
-    with pytest.raises(RuntimeError):
-        mgr.add(make_sensor())
-    print(len(mgr.buffers["s1"]))  # 100 readings were taken out; where did they go?
+    mgr.add(make_sensor())
+    print(
+        f"Length of buffer: {len(mgr.buffers['s1'])}"
+    )  # 100 readings were taken out; where did they go?
+    assert len(mgr.buffers["s1"]) == 201  # nothing lost, restored
 
 
 # ---------- multithreading ----------
