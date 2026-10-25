@@ -42,28 +42,38 @@ class BufferManager(ManagerInterface):
 
     def create(self, value: str) -> Ack:
         """Create an empty buffer for a sensor if it does not already exist."""
-        with self._create_lock:
-            if value in self.buffers:
-                return Ack(
-                    id=str(uuid4()),
-                    detail=f"Buffer {value} already exists",
-                    status=Status.FAILED,
-                    sender=Component.BUFFER,
-                    receiver=Component.CLUSTER,
+        try:
+            with self._create_lock:
+                if value in self.buffers:
+                    return Ack(
+                        id=str(uuid4()),
+                        detail=f"Buffer {value} already exists",
+                        status=Status.FAILED,
+                        sender=Component.BUFFER,
+                        receiver=Component.CLUSTER,
+                    )
+                self.buffers[value] = Buffer(
+                    id=value,
+                    sensor_id=value,
+                    readings=[],
+                    last_update=datetime.now(UTC),
                 )
-            self.buffers[value] = Buffer(
-                id=value,
-                sensor_id=value,
-                readings=[],
-                last_update=datetime.now(UTC),
+            return Ack(
+                id=str(uuid4()),
+                detail=f"Buffer {value} created",
+                status=Status.SUCCESS,
+                sender=Component.BUFFER,
+                receiver=Component.CLUSTER,
             )
-        return Ack(
-            id=str(uuid4()),
-            detail=f"Buffer {value} created",
-            status=Status.SUCCESS,
-            sender=Component.BUFFER,
-            receiver=Component.CLUSTER,
-        )
+        except Exception as e:
+            logger.exception("Failed to create buffer", buffer_id=value)
+            return Ack(
+                id=str(uuid4()),
+                detail=f"Failed to create buffer {value}: {e}",
+                status=Status.FAILED,
+                sender=Component.BUFFER,
+                receiver=Component.CLUSTER,
+            )
 
     def add(self, sensor: Sensor) -> Ack:
         """Add a sensor reading to its buffer, publishing any flushed batch."""

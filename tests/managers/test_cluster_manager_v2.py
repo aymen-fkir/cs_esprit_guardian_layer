@@ -17,16 +17,16 @@ def run_threads(targets):
 # ---------- validate / create / get / delete / len ----------
 
 
-def test_validate_unknown(cluster_manager):
+def test_validate_unknown(cluster_manager: ClusterManager):
     assert cluster_manager.validate("nope").status is Status.FAILED
 
 
-def test_validate_existing(cluster_manager, make_sensor):
+def test_validate_existing(cluster_manager: ClusterManager, make_sensor):
     cluster_manager.create(make_sensor())
     assert cluster_manager.validate("c1").ok
 
 
-def test_create_new_cluster(cluster_manager, make_sensor):
+def test_create_new_cluster(cluster_manager: ClusterManager, make_sensor):
     cluster = cluster_manager.create(make_sensor())
     assert isinstance(cluster, Cluster)
     assert cluster.id == "c1"
@@ -35,12 +35,19 @@ def test_create_new_cluster(cluster_manager, make_sensor):
     assert len(cluster_manager) == 1
 
 
-def test_create_without_metadata_uses_cluster_id(cluster_manager, make_sensor):
+def test_create_without_metadata_uses_cluster_id(
+    cluster_manager: ClusterManager, make_sensor
+):
     cluster = cluster_manager.create(make_sensor(metadata=False))
-    assert cluster.sensor_type == "c1"
+    if cluster is not None:
+        assert cluster.sensor_type == "c1"
+    else:
+        raise AssertionError("Cluster creation failed when it should have succeeded")
 
 
-def test_create_existing_cluster_returns_none(cluster_manager, make_sensor):
+def test_create_existing_cluster_returns_none(
+    cluster_manager: ClusterManager, make_sensor
+):
     cluster_manager.create(make_sensor())
     assert cluster_manager.create(make_sensor("s2")) is None
     assert len(cluster_manager) == 1
@@ -50,41 +57,47 @@ def test_get_unknown(cluster_manager):
     assert cluster_manager.get("nope").status is Status.FAILED
 
 
-def test_get_existing(cluster_manager, make_sensor):
+def test_get_existing(cluster_manager: ClusterManager, make_sensor):
     cluster_manager.create(make_sensor())
     assert isinstance(cluster_manager.get("c1"), Cluster)
 
 
-def test_delete_existing(cluster_manager, make_sensor):
+def test_delete_existing(cluster_manager: ClusterManager, make_sensor):
     cluster_manager.create(make_sensor())
     assert cluster_manager.delete("c1").ok
     assert len(cluster_manager) == 0
 
 
-def test_delete_unknown(cluster_manager):
+def test_delete_unknown(cluster_manager: ClusterManager):
     assert cluster_manager.delete("nope").status is Status.FAILED
 
 
-def test_len_empty(cluster_manager):
+def test_len_empty(cluster_manager: ClusterManager):
     assert len(cluster_manager) == 0
 
 
 # ---------- add ----------
 
 
-def test_add_unknown_cluster(cluster_manager, make_sensor):
+def test_add_unknown_cluster(cluster_manager: ClusterManager, make_sensor):
     assert cluster_manager.add(make_sensor()).status is Status.FAILED
 
 
-def test_add_first_reading(cluster_manager, make_sensor):
+def test_add_first_reading(cluster_manager: ClusterManager, make_sensor):
     cluster = cluster_manager.create(make_sensor())
     assert cluster_manager.add(make_sensor()).ok
+    if cluster is None:
+        raise AssertionError("Cluster creation failed when it should have succeeded")
     assert len(cluster.buffers["s1"].buffers["s1"]) == 1
     assert cluster.last_update is not None
 
 
-def test_add_new_sensor_to_existing_cluster(cluster_manager, make_sensor):
+def test_add_new_sensor_to_existing_cluster(
+    cluster_manager: ClusterManager, make_sensor
+):
     cluster = cluster_manager.create(make_sensor("s1"))
+    if cluster is None:
+        raise AssertionError("Cluster creation failed when it should have succeeded")
     assert cluster_manager.add(make_sensor("s2")).ok
     assert set(cluster.buffers) == {"s1", "s2"}
 
@@ -97,7 +110,9 @@ def test_add_failure_does_not_touch_last_update(
     assert cluster.last_update is None
 
 
-def test_delete_cluster_with_readings(cluster_manager, make_sensor, fake_sink):
+def test_delete_cluster_with_readings(
+    cluster_manager: ClusterManager, make_sensor, fake_sink
+):
     sensor = make_sensor()
     cluster_manager.create(sensor)
     cluster_manager.add(sensor)
@@ -109,7 +124,7 @@ def test_delete_cluster_with_readings(cluster_manager, make_sensor, fake_sink):
 
 
 @pytest.mark.timeout(10)
-def test_create_concurrent_same_cluster(cluster_manager, make_sensor):
+def test_create_concurrent_same_cluster(cluster_manager: ClusterManager, make_sensor):
     sensor = make_sensor()
     results = []
     run_threads([lambda: results.append(cluster_manager.create(sensor))] * 20)
@@ -118,9 +133,13 @@ def test_create_concurrent_same_cluster(cluster_manager, make_sensor):
 
 
 @pytest.mark.timeout(10)
-def test_add_concurrent_first_readings_same_sensor(cluster_manager, make_sensor):
+def test_add_concurrent_first_readings_same_sensor(
+    cluster_manager: ClusterManager, make_sensor
+):
     cluster = cluster_manager.create(make_sensor("s0"))
     sensors = [make_sensor("new") for _ in range(40)]
+    if cluster is None:
+        raise AssertionError("Cluster creation failed when it should have succeeded")
 
     def worker(chunk):
         return lambda: [cluster_manager.add(s) for s in chunk]
@@ -131,7 +150,7 @@ def test_add_concurrent_first_readings_same_sensor(cluster_manager, make_sensor)
 
 
 @pytest.mark.timeout(10)
-def test_delete_concurrent_same_cluster(cluster_manager, make_sensor):
+def test_delete_concurrent_same_cluster(cluster_manager: ClusterManager, make_sensor):
     # hint: compare which of create / add / delete takes the lock. May be intermittent.
     cluster_manager.create(make_sensor())
     errors = []
