@@ -11,6 +11,7 @@ from guardian_layer.utils.schema import (
     Ack,
     Buffer,
     Component,
+    FlushedBatch,
     Sensor,
     Status,
 )
@@ -80,6 +81,21 @@ class BufferManager(ManagerInterface):
                 sender=Component.BUFFER,
                 receiver=Component.CLUSTER,
             )
+
+    def _sink_to_queue(self, batch: FlushedBatch, retry_count: int = 3):
+        """Publish a flushed batch to the sink, handling exceptions."""
+        for i in range(retry_count):
+            try:
+                self._sink.publish(batch)
+                return
+            except Exception as e:
+                logger.exception(
+                    f"Failed to publish flushed batch retrying {i + 1}/{retry_count}",
+                    batch_id=batch.id,
+                    sensor_id=batch.sensor_id,
+                )
+                if i == retry_count - 1:
+                    raise e
 
     def add(self, sensor: Sensor) -> Ack:
         """Add a sensor reading to its buffer, publishing any flushed batch."""
