@@ -16,15 +16,17 @@ section 3.
   model's (0.873 vs 0.076 at 1 s, 0.961 vs 0.077 at 100 ms). The current model flags
   every grid window (false alarms 1.000) and 88 % of clean generator windows.
 - **But the saved threshold is too strict for the kinds this model exists for.** It is
-  picked on the pooled validation windows (about 0.995), where generator windows are the
-  largest share and are easy. On the grid test windows it keeps false alarms near 0 but
-  misses most fast malfunctions: at 1 s it catches 18 % of spikes, 3 % of noise and 5 %
-  of oscillations (at 100 ms: 4 %, 3 %, 36 %). At 0.5 the same model catches 87-99 % of
-  them, for 12.5 % false alarms at 1 s and 5.0 % at 100 ms. The ranking is good
-  (PR-AUC); the single pooled threshold is the weak point.
+  about 0.995. On the grid test windows it keeps false alarms near 0 but misses most fast
+  malfunctions: at 1 s it catches 18 % of spikes, 3 % of noise and 5 % of oscillations
+  (at 100 ms: 4 %, 3 %, 36 %). At 0.5 the same model catches 87-99 % of them, for 12.5 %
+  false alarms at 1 s and 5.0 % at 100 ms. The ranking is good (PR-AUC); the threshold is
+  the weak point. Two likely causes, not measured apart here: it is picked on the pooled
+  validation windows, where generator windows are the largest share and are easy; and
+  it is picked on the scores of the model fitted without the validation windows, then
+  kept for the model refitted with them, whose scores near 0.995 can sit elsewhere.
 - **Live timing matters a lot.** With the 100 ms timestamps cut to whole seconds, as the
-  Twin sends them, PR-AUC falls from 0.961 to 0.541 and the malfunction kinds are almost
-  never caught. `PreProcess` orders a sensor's readings by (timestamp, value), so ten
+  Twin sends them, PR-AUC falls from 0.961 to 0.541, and spikes, noise and oscillations
+  are almost never caught (`stuck` still is: 0.945). `PreProcess` orders a sensor's readings by (timestamp, value), so ten
   readings sharing a second lose their order.
 - **It does not generalize to a source it never saw.** Trained without the source,
   PR-AUC is 0.176 on grid 1 s (0.873 with it), 0.332 on grid 100 ms (0.961) and 0.106
@@ -59,7 +61,7 @@ section 3.
   (`sensor_malfunction`), `sine`, `ramp`, `pattern`, `uniform` (`not_sensor_data`), and
   `spoof` (no model label: scored with the static check only). `drift` is left to the
   long-window model: inside 20 s it looks like normal change.
-- **Split** (per injection seed 0; seeds 1-2 within 0.1 %):
+- **Split** (injection seed 0; seeds 1-2 within 0.1 %, and within 1 % for the gap):
 
   | source | training | validation | test | dropped by the gap |
   |---|---|---|---|---|
@@ -81,7 +83,8 @@ section 3.
   `not_sensor_data`). The threshold is not 0.5: it is the best-F1 threshold on the last
   20 % of each source's training windows (section 7 found 0.5 far too low for this
   model), then the model is refitted on all training windows. Picked thresholds:
-  0.9952, 0.9963, 0.9966 (validation F1 0.85, false alarms 1.4-1.9 %). The seed-0 model
+  0.9952, 0.9963, 0.9966 (on the validation windows, with the model fitted without
+  them: F1 0.85, false alarms 1.4-1.9 %; all sources pooled). The seed-0 model
   is saved in `models/short_window/` (git-ignored) with `metrics.json`, and loads with
   `AnomalyDetector.from_directory`. The table rows "short-window @ 0.5" are the same
   model at 0.5.
@@ -117,10 +120,11 @@ section 3.
 
 ## 3. Results
 
-Output of `short_main()`, pasted verbatim (the model path is the run's local folder).
+Output of `short_main()`, pasted verbatim, except the model path on the first line,
+shortened to the repository-relative one (the run printed the local absolute path).
 
 ```
-model: D:\Everything\IEEE\TSYP CS\cs_esprit_guardian_layer\models\short_window; settings: {"window_seconds": 20, "injection_seeds": [0, 1, 2], "generator_training_runs": [100, 149], "generator_evaluation_runs": [0, 1, 2], "generator_run_seconds": 3600, "gap_windows": {"grid_frequency": 360, "grid_frequency_100ms": 360}, "kinds": ["stuck", "spike", "noise", "oscillation", "spoof", "sine", "ramp", "pattern", "uniform"], "seconds": 1556}
+model: models/short_window; settings: {"window_seconds": 20, "injection_seeds": [0, 1, 2], "generator_training_runs": [100, 149], "generator_evaluation_runs": [0, 1, 2], "generator_run_seconds": 3600, "gap_windows": {"grid_frequency": 360, "grid_frequency_100ms": 360}, "kinds": ["stuck", "spike", "noise", "oscillation", "spoof", "sine", "ramp", "pattern", "uniform"], "seconds": 1556}
 latency, 42 sensors x 200 readings: {"sensors": 42.0, "readings": 8400.0, "p50_ms": 118.52589999034535, "p99_ms": 133.18909299356164}
 target (false alarms <= 0.04, PR-AUC above): met=True
 {
@@ -290,12 +294,14 @@ target (false alarms <= 0.04, PR-AUC above): met=True
 
 ## 5. What next
 
-1. **Threshold per source (or per normalization path),** picked on that source's own
-   validation windows, or by a false-alarm budget on grid validation; the 0.5 rows show
-   the room: 87-99 % recall of spikes, noise and oscillations at 5-12 % false alarms.
+1. **Find which cause makes the threshold too strict** (record the validation metrics
+   per source, and score the validation windows with the refitted model too), then pick
+   a threshold per source (or per normalization path) on that source's own validation
+   windows, or by a false-alarm budget on grid validation. The 0.5 rows show the room:
+   87-99 % recall of spikes, noise and oscillations at 5-12 % false alarms.
 2. **Order readings by `packet_order` within a second in `PreProcess`** (and spread them
-   over it) before the model is wired to the Twin: whole-second timestamps halve the
-   PR-AUC on 100 ms data.
+   over it) before the model is wired to the Twin: whole-second timestamps nearly halve
+   the PR-AUC on 100 ms data.
 3. **Generalization to new sources** is the open problem for the live stream; the
    relative features of section 7 (type-noise scaling, neighbour fusion) helped on
    unseen types there and are the first thing to try here.
