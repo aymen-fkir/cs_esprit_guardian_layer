@@ -33,9 +33,10 @@ def injector():
     return FaultInjector()
 
 
-@pytest.fixture
-def values():
-    return np.arange(10.0)
+@pytest.fixture(params=[10, 200])  # 200: a 20 s window of 100 ms readings
+def values(request):
+    # 0..9 whatever the length: inside RANGE, which fabricated kinds are clipped to
+    return np.linspace(0.0, 9.0, request.param)
 
 
 def fault(injector, values, kind, seed=0, value_range=RANGE):

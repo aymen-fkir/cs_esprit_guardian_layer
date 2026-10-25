@@ -772,3 +772,54 @@ def test_min_samples_can_be_set_on_the_builder():
         default.build(default.read("src", readings), 0)
     builder = LabelledWindows(settings(), min_samples=3)
     assert len(builder.build(builder.read("src", readings), 0).features) > 0
+
+
+@pytest.mark.parametrize(
+    ("period", "window_seconds", "slots"),
+    [(1.0, 20.0, 20), (0.1, 20.0, 200), (0.3, 20.0, 67), (0.1, 0.04, 1)],
+)
+def test_window_seconds_sets_the_slots_per_window(period, window_seconds, slots):
+    config = settings(sample_seconds={"src": period}, window_seconds=window_seconds)
+    builder = LabelledWindows(config)
+    data = builder.read("src", stream(period=period, jitter=0.0, slots=400))
+    assert builder.window_groups(data, 1).window_slots == slots
+
+
+def test_window_seconds_keeps_the_real_spacing():
+    # 0.1 s readings: a 20 s window is 200 readings over 19.9 s, as live
+    windows, process = recorder()
+    config = settings(
+        sample_seconds={"src": 0.1}, window_seconds=20.0, inject_share=0.0
+    )
+    builder = LabelledWindows(config)
+    data = builder.read("src", stream(period=0.1, jitter=0.0, slots=400))
+    builder.build(data, 0, process=process)
+    assert windows
+    for window in windows:
+        times = defaultdict(list)
+        for s in window:
+            times[s.sensor_id].append(s.timestamp)
+        for stamps in times.values():
+            assert len(stamps) == 200
+            span = (max(stamps) - min(stamps)).total_seconds()
+            assert span == pytest.approx(19.9)
+
+
+def test_window_seconds_unset_matches_the_same_slot_count():
+    # 20 slots of 31 s either way: same windows, split, draws and labels
+    a = run(stream())
+    b = run(stream(), config=settings(window_seconds=620.0))
+    for name in ("window", "train", "kind", "label", "sensor_id"):
+        np.testing.assert_array_equal(getattr(a, name), getattr(b, name), err_msg=name)
+
+
+def test_blocks_shorter_than_window_seconds_warn(windows_log):
+    config = settings(
+        sample_every_hours={"src": 3}, block_hours=1, window_seconds=7200.0
+    )
+    LabelledWindows(config).read("src", sampled_stream())
+    warnings = [
+        r for r in windows_log.records if r.getMessage().startswith("Sampled blocks")
+    ]
+    assert warnings
+    assert warnings[0].window_seconds == 232 * 31.0  # round(7200 / 31) slots
