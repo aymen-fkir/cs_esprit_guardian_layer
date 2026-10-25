@@ -211,6 +211,28 @@ Replace `<KAFKA_CLIENT_PASSWORD>` with the value stored locally in `secrets/kafk
 
 **Security note:** `SASL_PLAINTEXT` provides authentication but does not encrypt network traffic. For production or untrusted networks, configure TLS and use `SASL_SSL`.
 
+### Verify producer-to-consumer delivery
+
+The Kafka integration test sends a unique JSON message to `spatial-anomalies` with
+`confluent-kafka`, then reads it through Guardian Layer's `KafkaConsumer` adapter.
+The test uses the local `admin` credentials because that account can both write
+and read the topic.
+
+After creating the Kafka secret files and starting the cluster, run this in
+PowerShell from the repository root:
+
+```powershell
+$env:RUN_KAFKA_INTEGRATION = "1"
+$env:KAFKA_TEST_PASSWORD = (Get-Content .\secrets\kafka_admin_password.txt -Raw).Trim()
+uv run --group dev pytest tests\consumer\test_kafka_consumer_integration.py
+Remove-Item Env:RUN_KAFKA_INTEGRATION, Env:KAFKA_TEST_PASSWORD
+```
+
+The broker addresses, username, and topic can be overridden with
+`KAFKA_TEST_BOOTSTRAP_SERVERS`, `KAFKA_TEST_USERNAME`, and `KAFKA_TEST_TOPIC`.
+Without `RUN_KAFKA_INTEGRATION=1`, the test is skipped so the regular test suite
+does not require a running Kafka cluster.
+
 ## 5. Log Storage (Elasticsearch)
 
 The stack includes an Elasticsearch service for application logs. The logging integration is designed to run in the background so application logging does not block normal application work during ordinary operation.
