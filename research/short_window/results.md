@@ -20,12 +20,12 @@ section 3.
 - **1 s data stays hard with today's features:** 65 % of the faults at 1.9 % false
   alarms, but only 25 % of spikes, 28 % of noise and 15 % of oscillations.
 - **Generalization improves a lot with other features** (section 4.2; notebook
-  research, not yet in the saved model): leaving out the columns that name the source
-  and adding shape features and `fft` at the sensor's own rate lifts the mean
-  unseen-source PR-AUC from 0.161 to 0.516 (grid 1 s from 0.193 to 0.844; the
-  generator stays low, 0.134), and raises the grid sources' in-source scores too (1 s
-  0.809 to 0.858, 100 ms 0.964 to 0.990; the generator 0.996 to 0.992; validation
-  windows).
+  research, not yet in the saved model): every window scaled the same way (robust z,
+  which drops the columns that name the source), shape features and `haar` at the
+  sensor's own rate lift the mean unseen-source PR-AUC from 0.161 to 0.574 (grid 1 s
+  from 0.193 to 0.786, grid 100 ms from 0.191 to 0.739; the generator stays low,
+  0.198), and raise the grid sources' in-source scores too (1 s 0.809 to 0.890,
+  100 ms 0.964 to 0.988; validation windows).
 - **The saved model now applies a threshold per sampling rate** (1 reading/s: the 1 s
   source's, 10 readings/s: the 100 ms source's), which `AnomalyDetector` picks from each
   window's readings per second.
@@ -326,43 +326,48 @@ PR-AUC is 0.817 (0.801 with 50).
 
 ### 4.2 Generalization: features that describe the fault, not the source
 
-Two stages, each kept by the rule: the mean unseen-source PR-AUC must rise, and no
-source's in-source validation PR-AUC may drop by more than 0.02.
+Two stages (and a third when both of stage B's kinds help), each kept by the rule: the
+mean unseen-source PR-AUC must rise, and no real source's in-source validation PR-AUC
+may drop by more than 0.02. The generator does not count in that margin: it is
+synthetic and its runs are near-repeats (decided 2026-10-26, after a first run in which
+it did count and the winner was base without the source columns + shape + `fft`).
 
 | variant | in-source: generator / 1 s / 100 ms | unseen: generator / 1 s / 100 ms / **mean** |
 |---|---|---|
 | base (the saved model's features) | 0.996 / 0.809 / 0.964 | 0.097 / 0.193 / 0.191 / **0.161** |
-| A: base without the source columns | 0.991 / 0.819 / 0.951 | 0.159 / 0.155 / 0.360 / **0.224** |
-| A: z-score | 0.821 / 0.862 / 0.947 | 0.190 / 0.726 / 0.339 / 0.418 (rule: fails) |
-| A: robust z | 0.839 / 0.881 / 0.949 | 0.192 / 0.770 / 0.420 / 0.461 (rule: fails) |
-| B: A + shape | 0.993 / 0.848 / 0.988 | 0.122 / 0.780 / 0.538 / 0.480 |
-| B: A + `fft` | 0.992 / 0.811 / 0.973 | 0.099 / 0.636 / 0.491 / 0.408 |
-| B: A + `ssa` | 0.991 / 0.873 / 0.977 | 0.138 / 0.718 / 0.250 / 0.369 |
-| B: A + `haar` | 0.992 / 0.817 / 0.975 | 0.096 / 0.554 / 0.271 / 0.307 |
-| B: A + `db4` | 0.991 / 0.805 / 0.975 | 0.085 / 0.425 / 0.278 / 0.262 |
-| **C: A + shape + `fft` (winner)** | **0.992 / 0.858 / 0.990** | 0.134 / **0.844** / **0.569** / **0.516** |
-| outside the rule: robust z + shape + `fft` | 0.891 / 0.894 / 0.987 | 0.223 / 0.789 / 0.713 / 0.575 |
+| A: base without the source columns | 0.991 / 0.819 / 0.951 | 0.159 / 0.155 / 0.360 / 0.224 |
+| A: z-score | 0.821 / 0.862 / 0.947 | 0.190 / 0.726 / 0.339 / 0.418 |
+| **A: robust z (stage A winner)** | 0.839 / 0.881 / 0.949 | 0.192 / 0.770 / 0.420 / **0.461** |
+| B: robust z + shape | 0.880 / 0.893 / 0.986 | 0.196 / 0.792 / 0.677 / 0.555 |
+| B: robust z + `fft` | 0.871 / 0.899 / 0.971 | 0.218 / 0.797 / 0.514 / 0.510 |
+| B: robust z + `haar` | 0.859 / 0.887 / 0.973 | 0.194 / 0.798 / 0.593 / 0.528 |
+| B: robust z + `ssa` | 0.873 / 0.904 / 0.975 | 0.224 / 0.782 / 0.568 / 0.525 |
+| B: robust z + `db4` | 0.853 / 0.886 / 0.971 | 0.201 / 0.778 / 0.418 / 0.466 |
+| **C: robust z + shape + `haar` (winner)** | 0.887 / **0.890** / **0.988** | 0.198 / 0.786 / **0.739** / **0.574** |
+| first run's winner: no source columns + shape + `fft` | 0.992 / 0.858 / 0.990 | 0.134 / 0.844 / 0.569 / 0.516 |
+| first run, extra row: robust z + shape + `fft` | 0.891 / 0.894 / 0.987 | 0.223 / 0.789 / 0.713 / 0.575 |
 
-- **Source columns:** `sample_count`, `has_range`, `mean` and the spatial columns.
-  Leaving them out of the model's columns (they stay in `PreProcess` for the static
-  checks) already lifts the unseen score.
+- **Robust z:** every window scaled by its own median and median absolute deviation,
+  the same for every source (no range scaling for the model's value columns; ranges
+  stay in `PreProcess` for the static checks). It drops the columns that name the
+  source (`sample_count`, `has_range`, `mean`, the spatial columns).
 - **Shape features**, per reading, the same at any scale (not at any rate: they are
-  counted in readings): the largest step and level
-  in the window's own robust spread, the share of sign flips of the steps, the lag-1
-  correlation of the steps, the spectral peak's share of the power, the steps'
-  kurtosis, rolling-variance max over median.
+  counted in readings): the largest step and level in the window's own robust spread,
+  the share of sign flips of the steps, the lag-1 correlation of the steps, the
+  spectral peak's share of the power, the steps' kurtosis, rolling-variance max over
+  median.
 - **Decoupling at the sensor's own rate:** the series resampled on its median step
   (today `PreProcess.resample` puts it on a 1 s grid, which keeps 21 of a 100 ms
   window's 200 readings), then each method; `haar` and `db4` as shares of their total
-  energy. `fft` helps most; on Intel Lab (#9) no method helped, but those windows held
-  20 readings over 10 minutes. The bands are fractions of each sensor's own rate, so
-  these columns are free of scale, not of rate.
-- **Robust z** (median and MAD for every window) with shape and `fft` generalizes better
-  than the winner on the mean (0.575 against 0.516) and on 100 ms and the generator
-  (unseen 0.713 and 0.223), worse on 1 s (0.789 against 0.844); it costs the
-  generator's own in-source score (0.996 to 0.891) and a little of 100 ms's (0.987
-  against 0.990), so it fails the rule as set; whether the synthetic source should count
-  in that margin is open.
+  energy. On robust z every method helps; `haar` most with shape features, `fft` and
+  `ssa` close behind (robust z + shape + `fft` scored 0.575 in the first run, the same
+  within the noise). On Intel Lab (#9) no method helped, but those windows held 20
+  readings over 10 minutes. The bands are fractions of each sensor's own rate, so these
+  columns are free of scale, not of rate.
+- **Against the first run's winner,** the new one generalizes better on 100 ms and the
+  generator (unseen 0.739 and 0.198 against 0.569 and 0.134) and scores higher in-source
+  on 1 s (0.890 against 0.858), but lower on 1 s unseen (0.786 against 0.844) and on
+  the generator's own in-source score (0.887 against 0.992).
 - These columns are research only: the saved model keeps `PreProcess`'s features, so
   `AnomalyDetector` can load it. The winner's numbers are on validation windows; its
   test numbers come with the move into `PreProcess` (section 6).
@@ -425,6 +430,9 @@ sensor without a range it scans its whole cluster; `sensor_series` 12 %):
 
 ### 4.7 Output of the experiments
 
+Pasted verbatim, except the first generalization run's headings, renamed to tell the
+two runs apart.
+
 ```
 ## Generator experiment
 | | val_pr_auc_generator | val_pr_auc_grid_frequency | val_pr_auc_grid_frequency_100ms | val_mean |
@@ -440,7 +448,33 @@ grid validation PR-AUC without the generator: +0.0088 -> keep 10 runs
 | base, no source columns | 0.991 ± 0.003 | 0.819 ± 0.002 | 0.951 ± 0.003 | 0.920 ± 0.001 | 0.159 ± 0.004 | 0.155 ± 0.008 | 0.360 ± 0.043 | 0.224 ± 0.011 |
 | z-score | 0.821 ± 0.006 | 0.862 ± 0.003 | 0.947 ± 0.006 | 0.877 ± 0.004 | 0.190 ± 0.013 | 0.726 ± 0.034 | 0.339 ± 0.073 | 0.418 ± 0.020 |
 | robust z | 0.839 ± 0.011 | 0.881 ± 0.002 | 0.949 ± 0.007 | 0.890 ± 0.005 | 0.192 ± 0.008 | 0.770 ± 0.019 | 0.420 ± 0.025 | 0.461 ± 0.005 |
+
 ## Generalization, stage B: shape and decoupling
+| | val_pr_auc_generator | val_pr_auc_grid_frequency | val_pr_auc_grid_frequency_100ms | val_mean | unseen_pr_auc_generator | unseen_pr_auc_grid_frequency | unseen_pr_auc_grid_frequency_100ms | unseen_mean |
+|---|---|---|---|---|---|---|---|---|
+| robust z | 0.839 ± 0.011 | 0.881 ± 0.002 | 0.949 ± 0.007 | 0.890 ± 0.005 | 0.192 ± 0.008 | 0.770 ± 0.019 | 0.420 ± 0.025 | 0.461 ± 0.005 |
+| robust z + shape | 0.880 ± 0.007 | 0.893 ± 0.005 | 0.986 ± 0.001 | 0.920 ± 0.002 | 0.196 ± 0.024 | 0.792 ± 0.004 | 0.677 ± 0.086 | 0.555 ± 0.021 |
+| robust z + fft | 0.871 ± 0.005 | 0.899 ± 0.001 | 0.971 ± 0.005 | 0.913 ± 0.003 | 0.218 ± 0.004 | 0.797 ± 0.029 | 0.514 ± 0.057 | 0.510 ± 0.016 |
+| robust z + haar | 0.859 ± 0.008 | 0.887 ± 0.003 | 0.973 ± 0.002 | 0.906 ± 0.004 | 0.194 ± 0.010 | 0.798 ± 0.015 | 0.593 ± 0.063 | 0.528 ± 0.019 |
+| robust z + db4 | 0.853 ± 0.013 | 0.886 ± 0.001 | 0.971 ± 0.002 | 0.903 ± 0.004 | 0.201 ± 0.010 | 0.778 ± 0.018 | 0.418 ± 0.072 | 0.466 ± 0.028 |
+| robust z + ssa | 0.873 ± 0.008 | 0.904 ± 0.003 | 0.975 ± 0.004 | 0.917 ± 0.003 | 0.224 ± 0.021 | 0.782 ± 0.011 | 0.568 ± 0.088 | 0.525 ± 0.038 |
+
+## Generalization, stage C: together
+| | val_pr_auc_generator | val_pr_auc_grid_frequency | val_pr_auc_grid_frequency_100ms | val_mean | unseen_pr_auc_generator | unseen_pr_auc_grid_frequency | unseen_pr_auc_grid_frequency_100ms | unseen_mean |
+|---|---|---|---|---|---|---|---|---|
+| robust z | 0.839 ± 0.011 | 0.881 ± 0.002 | 0.949 ± 0.007 | 0.890 ± 0.005 | 0.192 ± 0.008 | 0.770 ± 0.019 | 0.420 ± 0.025 | 0.461 ± 0.005 |
+| robust z + shape + haar | 0.887 ± 0.009 | 0.890 ± 0.007 | 0.988 ± 0.000 | 0.921 ± 0.004 | 0.198 ± 0.003 | 0.786 ± 0.013 | 0.739 ± 0.021 | 0.574 ± 0.011 |
+stage A: robust z; stage B: shape kept True, decoupling robust z + haar
+winner: robust z + shape + haar
+
+## First run (the generator counted in the margin), stage A: normalization
+| | val_pr_auc_generator | val_pr_auc_grid_frequency | val_pr_auc_grid_frequency_100ms | val_mean | unseen_pr_auc_generator | unseen_pr_auc_grid_frequency | unseen_pr_auc_grid_frequency_100ms | unseen_mean |
+|---|---|---|---|---|---|---|---|---|
+| base | 0.996 ± 0.001 | 0.809 ± 0.009 | 0.964 ± 0.005 | 0.923 ± 0.003 | 0.097 ± 0.005 | 0.193 ± 0.025 | 0.191 ± 0.029 | 0.161 ± 0.015 |
+| base, no source columns | 0.991 ± 0.003 | 0.819 ± 0.002 | 0.951 ± 0.003 | 0.920 ± 0.001 | 0.159 ± 0.004 | 0.155 ± 0.008 | 0.360 ± 0.043 | 0.224 ± 0.011 |
+| z-score | 0.821 ± 0.006 | 0.862 ± 0.003 | 0.947 ± 0.006 | 0.877 ± 0.004 | 0.190 ± 0.013 | 0.726 ± 0.034 | 0.339 ± 0.073 | 0.418 ± 0.020 |
+| robust z | 0.839 ± 0.011 | 0.881 ± 0.002 | 0.949 ± 0.007 | 0.890 ± 0.005 | 0.192 ± 0.008 | 0.770 ± 0.019 | 0.420 ± 0.025 | 0.461 ± 0.005 |
+## First run, stage B: shape and decoupling
 | | val_pr_auc_generator | val_pr_auc_grid_frequency | val_pr_auc_grid_frequency_100ms | val_mean | unseen_pr_auc_generator | unseen_pr_auc_grid_frequency | unseen_pr_auc_grid_frequency_100ms | unseen_mean |
 |---|---|---|---|---|---|---|---|---|
 | base, no source columns | 0.991 ± 0.003 | 0.819 ± 0.002 | 0.951 ± 0.003 | 0.920 ± 0.001 | 0.159 ± 0.004 | 0.155 ± 0.008 | 0.360 ± 0.043 | 0.224 ± 0.011 |
@@ -449,7 +483,7 @@ grid validation PR-AUC without the generator: +0.0088 -> keep 10 runs
 | base, no source columns + haar | 0.992 ± 0.003 | 0.817 ± 0.004 | 0.975 ± 0.001 | 0.928 ± 0.001 | 0.096 ± 0.034 | 0.554 ± 0.064 | 0.271 ± 0.027 | 0.307 ± 0.040 |
 | base, no source columns + db4 | 0.991 ± 0.003 | 0.805 ± 0.003 | 0.975 ± 0.002 | 0.924 ± 0.001 | 0.085 ± 0.014 | 0.425 ± 0.073 | 0.278 ± 0.121 | 0.262 ± 0.037 |
 | base, no source columns + ssa | 0.991 ± 0.004 | 0.873 ± 0.007 | 0.977 ± 0.004 | 0.947 ± 0.003 | 0.138 ± 0.016 | 0.718 ± 0.043 | 0.250 ± 0.097 | 0.369 ± 0.041 |
-## Generalization, stage C: together
+## First run, stage C: together
 | | val_pr_auc_generator | val_pr_auc_grid_frequency | val_pr_auc_grid_frequency_100ms | val_mean | unseen_pr_auc_generator | unseen_pr_auc_grid_frequency | unseen_pr_auc_grid_frequency_100ms | unseen_mean |
 |---|---|---|---|---|---|---|---|---|
 | base, no source columns | 0.991 ± 0.003 | 0.819 ± 0.002 | 0.951 ± 0.003 | 0.920 ± 0.001 | 0.159 ± 0.004 | 0.155 ± 0.008 | 0.360 ± 0.043 | 0.224 ± 0.011 |
@@ -457,7 +491,7 @@ grid validation PR-AUC without the generator: +0.0088 -> keep 10 runs
 stage A: base, no source columns; stage B: shape kept True, decoupling base, no source columns + fft
 winner: base, no source columns + shape + fft
 
-## Generalization, outside the rule: robust z with shape and fft
+## First run, extra row: robust z with shape and fft
 | | val_pr_auc_generator | val_pr_auc_grid_frequency | val_pr_auc_grid_frequency_100ms | val_mean | unseen_pr_auc_generator | unseen_pr_auc_grid_frequency | unseen_pr_auc_grid_frequency_100ms | unseen_mean |
 |---|---|---|---|---|---|---|---|---|
 | robust z + shape + fft | 0.891 ± 0.007 | 0.894 ± 0.007 | 0.987 ± 0.004 | 0.924 ± 0.001 | 0.223 ± 0.025 | 0.789 ± 0.007 | 0.713 ± 0.083 | 0.575 ± 0.018 |
@@ -506,14 +540,15 @@ pick: 100 trees, depth 6, rate 0.3 -> SHORT_PARAMS = {'n_estimators': 100, 'max_
 
 ## 6. What next
 
-1. **Move section 4.2's winner into `PreProcess`** (shape features, `fft` at the
-   sensor's own rate, the model without the source columns), retrain this model and
-   the notebook's section 4 model, and report both on their test windows; re-run the
-   Intel Lab sections too, whose features the tie order changed (section 4.5). It changes `feature_keys()`, so
-   it is asked on the issue first.
-2. **Decide whether the generator counts in the keep rule's margin;** if not, robust z
-   with shape and `fft` is the stronger candidate on the real sources (section 4.2).
+1. **Move section 4.2's winner into `PreProcess`** (robust z scaling for the model's
+   value columns, shape features, `haar` at the sensor's own rate), retrain this model
+   and the notebook's section 4 model, and report both on their test windows; re-run
+   the Intel Lab sections too, whose features the tie order changed (section 4.5). It
+   changes `feature_keys()`, so it is asked on the issue first.
+2. **Then re-run the generator experiment** (section 4.1): with source-free features
+   the generator may add nothing to training, and the lead's direction on #13 is to
+   train on real data.
 3. On 1 s data, look for what separates noise and oscillation from normal 1 s
-   variation (the shape features lift 1 s in-source PR-AUC from 0.809 to 0.858).
+   variation (the winner lifts 1 s in-source PR-AUC from 0.809 to 0.890).
 4. A 60 s window (the lead allows 20-60 s) needs the live buffer changed first.
 5. #66: test the noise filters against these per-kind recalls and false alarms.
