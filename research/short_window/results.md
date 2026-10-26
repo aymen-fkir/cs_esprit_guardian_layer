@@ -19,11 +19,13 @@ section 3.
   spikes, 50 % of noise, 90 % of oscillations, 98 % of stuck values.
 - **1 s data stays hard with today's features:** 65 % of the faults at 1.9 % false
   alarms, but only 25 % of spikes, 28 % of noise and 15 % of oscillations.
-- **Generalization is fixable, and section 4 shows how** (notebook research, not yet in
-  the saved model): leaving out the columns that name the source and adding shape
-  features and `fft` at the sensor's own rate lifts the mean unseen-source PR-AUC from
-  0.161 to 0.516 (grid 1 s from 0.193 to 0.844), and raises the in-source scores too
-  (1 s 0.809 to 0.858, 100 ms 0.964 to 0.990, validation windows).
+- **Generalization improves a lot with other features** (section 4.2; notebook
+  research, not yet in the saved model): leaving out the columns that name the source
+  and adding shape features and `fft` at the sensor's own rate lifts the mean
+  unseen-source PR-AUC from 0.161 to 0.516 (grid 1 s from 0.193 to 0.844; the
+  generator stays low, 0.134), and raises the grid sources' in-source scores too (1 s
+  0.809 to 0.858, 100 ms 0.964 to 0.990; the generator 0.996 to 0.992; validation
+  windows).
 - **The saved model now applies a threshold per sampling rate** (1 reading/s: the 1 s
   source's, 10 readings/s: the 100 ms source's), which `AnomalyDetector` picks from each
   window's readings per second.
@@ -34,7 +36,8 @@ section 3.
   readings, the neighbour search included; well inside the 10 s between windows.
 - **Recommendation:** not ready for the live pipeline yet: the saved model still uses
   today's features and does not generalize to a source it never saw (PR-AUC 0.10-0.21).
-  Moving section 4's winning features into `PreProcess` is the next step (section 6).
+  Moving section 4.2's winning features into `PreProcess` is the next step
+  (section 6).
 
 ## 2. Setup
 
@@ -105,7 +108,8 @@ section 3.
   training rows. PR-AUC is the comparison that does not depend on a threshold; the
   other columns are at each model's own cut (the training fault share for Isolation
   Forest and LOF, 0.5 for the others).
-- **Compared model:** the Intel-only model of section 4 (`models/anomaly_baseline`).
+- **Compared model:** the Intel-only model of the notebook's section 4
+  (`models/anomaly_baseline`).
   The all-sources model of #95 was not kept, so it is not compared.
 - **Target** (set with the design): at most 4 % false alarms on clean generator
   windows, and a higher held-out grid PR-AUC than the current model. The design first
@@ -342,7 +346,8 @@ source's in-source validation PR-AUC may drop by more than 0.02.
 - **Source columns:** `sample_count`, `has_range`, `mean` and the spatial columns.
   Leaving them out of the model's columns (they stay in `PreProcess` for the static
   checks) already lifts the unseen score.
-- **Shape features**, per reading, the same at any scale: the largest step and level
+- **Shape features**, per reading, the same at any scale (not at any rate: they are
+  counted in readings): the largest step and level
   in the window's own robust spread, the share of sign flips of the steps, the lag-1
   correlation of the steps, the spectral peak's share of the power, the steps'
   kurtosis, rolling-variance max over median.
@@ -350,11 +355,14 @@ source's in-source validation PR-AUC may drop by more than 0.02.
   (today `PreProcess.resample` puts it on a 1 s grid, which keeps 21 of a 100 ms
   window's 200 readings), then each method; `haar` and `db4` as shares of their total
   energy. `fft` helps most; on Intel Lab (#9) no method helped, but those windows held
-  20 readings over 10 minutes.
-- **Robust z** (median and MAD for every window) generalizes almost as well as the
-  winner and better on 100 ms (unseen 0.713), but costs the generator's own in-source
-  score (0.996 to 0.891), so it fails the rule as set; whether the synthetic source
-  should count in that margin is open.
+  20 readings over 10 minutes. The bands are fractions of each sensor's own rate, so
+  these columns are free of scale, not of rate.
+- **Robust z** (median and MAD for every window) with shape and `fft` generalizes better
+  than the winner on the mean (0.575 against 0.516) and on 100 ms and the generator
+  (unseen 0.713 and 0.223), worse on 1 s (0.789 against 0.844); it costs the
+  generator's own in-source score (0.996 to 0.891) and a little of 100 ms's (0.987
+  against 0.990), so it fails the rule as set; whether the synthetic source should count
+  in that margin is open.
 - These columns are research only: the saved model keeps `PreProcess`'s features, so
   `AnomalyDetector` can load it. The winner's numbers are on validation windows; its
   test numbers come with the move into `PreProcess` (section 6).
@@ -380,16 +388,40 @@ undeployable threshold).
 
 `PreProcess.sensor_series` sorted a sensor's readings by time, then by value; it now
 breaks ties by `packet_order` (the sending order), which is right for any source; no
-reading is moved in time. Nothing changes where timestamps differ (every test of the
-datasets, Intel Lab included, is unchanged). On the 100 ms windows with whole-second
-timestamps it lifts PR-AUC from 0.569 to 0.696 and cuts false alarms from 34 % to 5 %.
+reading is moved in time, and nothing changes where timestamps differ (the grid sources
+and the generator have no ties, so section 3's model is unaffected).
+
+**Intel Lab changes.** The notebook puts Intel Lab on a 31 s slot grid, and two
+readings of one sensor often fall into one slot, so they share a window timestamp:
+390,366 such pairs, in 252,621 of 582,795 sensor-windows. Ordered by `packet_order`
+(their real order) instead of by value, the features of 84,386 sensor-windows (14.5 %)
+change: the level and spread do not (`mean`, `variance`), but the order-dependent ones
+do, by up to 0.67 (`flatline_ratio`), 2.41 (`rate_of_change_max_abs`,
+`spatial_delta_last`), 0.80 (`rate_of_change_mean_abs`) and 0.46
+(`rolling_variance_max`), in range units. The section 4 model and the earlier Intel Lab
+results (sections 2-7 of the notebook) were made with the value order; re-running
+them belongs to the step that moves the new features into `PreProcess` (section 6),
+which retrains section 4 anyway. Measured once on all Intel Lab windows (old and new
+order side by side, outside the notebook). On the 100 ms windows with whole-second
+timestamps it alone lifts PR-AUC from 0.569 to 0.683 and cuts false alarms from 34 %
+to 4.3 % (same tables, before the generator share changed; 0.696 and 5.3 % in
+section 3, with 10 generator runs).
 
 ### 4.6 Latency
 
 The latency window's 42 sensors now have locations, so the k-nearest search runs
 (5 neighbours each): 103 ms (p50) and 106 ms (p99), under the 1 s budget, so nothing was
-optimized. One profiled run: `deduplicate` about 40 %, `find_range` about 20 % (for a
-sensor without a range it scans its whole cluster), `sensor_series` about 12 %.
+optimized. One profiled run of section 3 (`deduplicate` 43 %, `find_range` 21 %: for a
+sensor without a range it scans its whole cluster; `sensor_series` 12 %):
+
+```
+         252699 function calls (252698 primitive calls) in 0.174 seconds
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.012    0.012    0.172    0.172 src\guardian_layer\ai\datasets\windows.py:60(process_window)
+        1    0.042    0.042    0.074    0.074 src\guardian_layer\pipelines\preprocess.py:110(deduplicate)
+       42    0.037    0.001    0.037    0.001 src\guardian_layer\pipelines\preprocess.py:201(find_range)
+       42    0.002    0.000    0.021    0.000 src\guardian_layer\pipelines\preprocess.py:193(sensor_series)
+```
 
 ### 4.7 Output of the experiments
 
@@ -476,7 +508,8 @@ pick: 100 trees, depth 6, rate 0.3 -> SHORT_PARAMS = {'n_estimators': 100, 'max_
 
 1. **Move section 4.2's winner into `PreProcess`** (shape features, `fft` at the
    sensor's own rate, the model without the source columns), retrain this model and
-   section 4's, and report both on their test windows. It changes `feature_keys()`, so
+   the notebook's section 4 model, and report both on their test windows; re-run the
+   Intel Lab sections too, whose features the tie order changed (section 4.5). It changes `feature_keys()`, so
    it is asked on the issue first.
 2. **Decide whether the generator counts in the keep rule's margin;** if not, robust z
    with shape and `fft` is the stronger candidate on the real sources (section 4.2).
