@@ -6,28 +6,24 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from guardian_layer.utils.helpers import decrypt_data
-from guardian_layer.utils.log_throttle import LogThrottle
 from guardian_layer.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 ED25519_KEY_BYTES = 32
-ED25519_SIG_BYTES = 64
 
 
 class ReadingCrypto:
     """The cryptography the validator needs, around Guardian's RSA private key."""
 
-    def __init__(
-        self, private_key: rsa.RSAPrivateKey, log_interval_seconds: float = 30.0
-    ) -> None:
+    def __init__(self, private_key: rsa.RSAPrivateKey) -> None:
         self._private_key = private_key
-        self._throttle = LogThrottle(log_interval_seconds)
 
     def decrypt(self, message: bytes) -> dict[str, Any] | None:
         """The reading as a dict, or None if the message cannot be decrypted or
@@ -37,24 +33,14 @@ class ReadingCrypto:
         except (ValueError, TypeError):
             # ValueError covers a failed decryption, bad UTF-8 and bad JSON;
             # the ciphertext is not logged, only its size
-            self._warn("undecryptable message", f"{len(message)} bytes")
+            logger.warning(
+                "reading dropped: undecryptable message (%d bytes)", len(message)
+            )
             return None
         if not isinstance(reading, dict):
-            self._warn("decrypted message is not a JSON object")
+            logger.warning("reading dropped: decrypted message is not a JSON object")
             return None
         return reading
-
-    def _warn(self, reason: str, detail: str = "") -> None:
-        # no device_id before decryption: every message shares one line per reason
-        suppressed = self._throttle.allow(LogThrottle.NO_DEVICE, reason)
-        if suppressed is None:
-            return
-        logger.warning(
-            "reading dropped: %s%s (%d similar suppressed)",
-            reason,
-            f": {detail}" if detail else "",
-            suppressed,
-        )
 
     @staticmethod
     def load_public_key(encoded: str) -> Ed25519PublicKey:
@@ -81,12 +67,18 @@ class ReadingCrypto:
         return json.dumps(unsigned, sort_keys=True, separators=(",", ":")).encode()
 
     @staticmethod
-    def decode_signature(value: Any) -> bytes | None:
-        """The raw 64-byte signature, or None if it is missing or malformed."""
-        if not isinstance(value, str):
-            return None
+    def verify_signature(key: Ed25519PublicKey, reading: Mapping[str, Any]) -> bool:
+        """Whether reading["sig"] is the device's ed25519 signature of the reading.
+
+        The signature is only checked: it travels as base64 text and is turned back
+        into bytes for verify(), nothing more.
+        """
         try:
-            signature = base64.b64decode(value, validate=True)
-        except (binascii.Error, ValueError):
-            return None
-        return signature if len(signature) == ED25519_SIG_BYTES else None
+            encoded_signature = reading.get("sig")
+            if not isinstance(encoded_signature, str):
+                return False
+            signature = base64.b64decode(encoded_signature, validate=True)
+            key.verify(signature, ReadingCrypto.signed_bytes(reading))
+        except (InvalidSignature, ValueError, TypeError):
+            return False
+        return True
