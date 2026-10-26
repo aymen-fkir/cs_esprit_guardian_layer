@@ -185,11 +185,17 @@ class PreProcess:
 
     # --- value features: one sensor's readings as a normalized series ---------
 
+    def series_key(self, reading: Reading) -> tuple[float, int]:
+        """Sort key: time, then sending order (readings can share a timestamp)."""
+        order = reading.metadata.packet_order if reading.metadata is not None else 0
+        return self.timestamp_seconds(reading), order
+
     def sensor_series(self, readings: list[Reading]) -> tuple[Array, Array]:
-        """Timestamps (seconds) and raw values of one sensor, sorted by time."""
-        pairs = sorted((self.timestamp_seconds(r), r.value) for r in readings)
-        times = np.array([time for time, _ in pairs], dtype=np.float64)
-        values = np.array([value for _, value in pairs], dtype=np.float64)
+        """Timestamps (seconds) and raw values of one sensor, sorted by time; ties in
+        sending order (the sort is stable: ties without metadata keep arrival order)."""
+        ordered = sorted(readings, key=self.series_key)
+        times = np.array([self.timestamp_seconds(r) for r in ordered], dtype=np.float64)
+        values = np.array([r.value for r in ordered], dtype=np.float64)
         return times, values
 
     def find_range(

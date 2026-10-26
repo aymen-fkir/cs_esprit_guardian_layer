@@ -99,6 +99,24 @@ def test_series_is_sorted_by_time():
     assert values.tolist() == [1.0, 2.0]
 
 
+def test_readings_sharing_a_timestamp_keep_their_packet_order():
+    readings = [
+        make_reading(value=value, second=3, packet_order=order)
+        for value, order in ((5.0, 2), (1.0, 3), (9.0, 1))
+    ]
+    times, values = PreProcess().sensor_series(readings)
+    assert values.tolist() == [9.0, 5.0, 1.0]
+    assert len(set(times.tolist())) == 1  # timestamps untouched: nothing is spread
+
+
+def test_tied_readings_without_metadata_keep_their_arrival_order():
+    readings = [
+        make_reading(value=value, second=3, with_metadata=False)
+        for value in (5.0, 1.0, 9.0)
+    ]
+    assert PreProcess().sensor_series(readings)[1].tolist() == [5.0, 1.0, 9.0]
+
+
 def test_own_range_wins():
     own = make_reading(lower_range=0.0, upper_range=10.0)
     peer = make_reading("water_level-02", lower_range=0.0, upper_range=500.0)
