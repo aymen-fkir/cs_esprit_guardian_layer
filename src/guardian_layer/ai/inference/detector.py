@@ -34,9 +34,10 @@ class AnomalyDetector:
             sensor_id: Verdict(
                 sensor_id,
                 float(score),
-                # the score decides whether it is an anomaly, the class says which
+                # the score decides whether it is an anomaly, at the threshold of the
+                # sensor's sampling rate; the class says which
                 self.model.classes[int(index) - 1]
-                if score > self.model.threshold
+                if score > self.model.threshold_for(features[sensor_id]["sample_count"])
                 else None,
             )
             for sensor_id, score, index in zip(sensor_ids, scores, classes, strict=True)

@@ -1,7 +1,9 @@
 """Baseline anomaly model: gradient-boosted trees on one sensor's window features."""
 
 import json
+import math
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -26,12 +28,17 @@ class BaselineModel:
         threshold: float,
         keys: tuple[str, ...],
         classes: tuple[Anomalies, ...],
+        rate_thresholds: dict[float, float] | None = None,
+        window_seconds: float | None = None,
     ) -> None:
         self.classifier = classifier
         self.method = method
-        self.threshold = threshold
+        self.threshold = threshold  # used when no rate threshold applies
         self.keys = keys  # the feature columns: PreProcess.feature_keys(method)
         self.classes = classes  # the anomaly labels the model can name, in order
+        # readings per second -> threshold; copied so callers can't change it
+        self.rate_thresholds = dict(rate_thresholds or {})
+        self.window_seconds = window_seconds  # the window the rates are counted in
 
     @classmethod
     def fit(
@@ -43,10 +50,12 @@ class BaselineModel:
         keys: tuple[str, ...],
         classes: tuple[Anomalies, ...],
         seed: int = 0,
+        params: dict[str, Any] | None = None,
     ) -> "BaselineModel":
         """Train on rows whose columns are ``keys`` (feature_keys(method)).
 
         ``labels`` holds one class index per row: 0 for normal, i for classes[i - 1].
+        ``params`` are XGBoost settings other than its defaults.
         """
         if features.shape[1] != len(keys):
             raise ValueError("features must have one column per feature_keys(method)")
@@ -61,7 +70,7 @@ class BaselineModel:
         # balanced weights: each class counts the same in total (faults are rare)
         counts = np.bincount(indices, minlength=class_count)
         weights = len(indices) / (class_count * counts[indices])
-        classifier = XGBClassifier(random_state=seed).fit(
+        classifier = XGBClassifier(random_state=seed, **(params or {})).fit(
             features, indices, sample_weight=weights
         )
         return cls(classifier, method, threshold, keys, classes)
@@ -80,6 +89,16 @@ class BaselineModel:
         classes = probabilities[:, 1:].argmax(axis=1).astype(np.int64) + 1
         return scores, classes
 
+    def threshold_for(self, sample_count: float) -> float:
+        """The threshold of a window with this many readings: the rate threshold
+        nearest its readings per second, else the single threshold."""
+        if not self.rate_thresholds or not self.window_seconds or sample_count <= 0:
+            return self.threshold
+        rate = sample_count / self.window_seconds
+        # rates are compared as ratios: 7.5/s is nearer 10/s than 1/s
+        distance = {key: abs(math.log(rate / key)) for key in self.rate_thresholds}
+        return self.rate_thresholds[min(distance, key=distance.__getitem__)]
+
     def score(self, features: Array) -> Array:
         """Anomaly score per row, 1 - P(normal)."""
         return self.predict(features)[0]
@@ -97,6 +116,10 @@ class BaselineModel:
             "threshold": self.threshold,
             "keys": list(self.keys),
             "classes": list(self.classes),
+            "rate_thresholds": {
+                str(rate): t for rate, t in self.rate_thresholds.items()
+            },
+            "window_seconds": self.window_seconds,
         }
         (directory / files.meta_file).write_text(json.dumps(meta, indent=2))
 
@@ -118,4 +141,14 @@ class BaselineModel:
             )
         classifier = XGBClassifier()
         classifier.load_model(directory / files.model_file)
-        return cls(classifier, meta["method"], meta["threshold"], keys, files.classes)
+        # .get: a model saved before the rate thresholds has a single threshold
+        rates = {float(rate): t for rate, t in meta.get("rate_thresholds", {}).items()}
+        return cls(
+            classifier,
+            meta["method"],
+            meta["threshold"],
+            keys,
+            files.classes,
+            rates,
+            meta.get("window_seconds"),
+        )

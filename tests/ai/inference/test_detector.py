@@ -22,10 +22,13 @@ def model():
     return BaselineModel.fit(features, labels, "none", 0.5, KEYS, CLASSES)
 
 
-def feature_row(variance: float = 0.0, flatline: float = 0.0) -> dict[str, float]:
+def feature_row(
+    variance: float = 0.0, flatline: float = 0.0, sample_count: float = 0.0
+) -> dict[str, float]:
     row = dict.fromkeys(KEYS, 0.0)
     row["variance"] = variance
     row["flatline_ratio"] = flatline
+    row["sample_count"] = sample_count
     return row
 
 
@@ -76,3 +79,20 @@ def test_predict_features_rejects_missing_feature(model):
     del row["mean"]
     with pytest.raises(KeyError):
         AnomalyDetector(model).predict_features({"a": row})
+
+
+def test_each_sensor_is_judged_at_its_rate_threshold(model):
+    by_rate = BaselineModel(
+        model.classifier,
+        "none",
+        0.5,
+        KEYS,
+        CLASSES,
+        rate_thresholds={1.0: 1.0, 10.0: -1.0},
+        window_seconds=20.0,
+    )
+    verdicts = AnomalyDetector(by_rate).predict_features(
+        {"slow": feature_row(sample_count=20), "fast": feature_row(sample_count=200)}
+    )
+    assert verdicts["slow"].label is None  # no score is above 1.0
+    assert verdicts["fast"].label is not None  # every score is above -1.0
