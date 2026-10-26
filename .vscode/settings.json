@@ -25,5 +25,9 @@
 
   // Updated Ruff Settings (Deprecated ruff.lint.run removed)
   "ruff.configuration": "${workspaceFolder}/pyproject.toml",
-  "ruff.importStrategy": "fromEnvironment"
+  "ruff.importStrategy": "fromEnvironment",
+  "python.testing.pytestEnabled": true,
+  "python.testing.pytestArgs": [
+    "tests"
+  ]
 }

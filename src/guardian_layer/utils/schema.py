@@ -179,6 +179,17 @@ class Buffer:  # what workers receive
     def __len__(self) -> int:
         return len(self.readings)
 
+    def __post_init__(self) -> None:
+        if self.flush_size > self.high_watermark:
+            raise ValueError(
+                f"flush_size {self.flush_size} cannot exceed "
+                + f"high_watermark {self.high_watermark}"
+            )
+        if not self.sensor_id.strip():
+            raise ValueError("sensor_id must not be empty or whitespace")
+        if not self.id.strip():
+            raise ValueError("id must not be empty or whitespace")
+
     @property
     def is_full(self) -> bool:
         """Check if readings have hit the high watermark."""
