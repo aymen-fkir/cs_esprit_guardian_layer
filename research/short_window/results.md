@@ -24,10 +24,11 @@ section 3.
   spikes, 29 % of noise and 14 % of oscillations. Its best validation F1 is 0.70; normal
   1 s windows often score high, so any threshold trades many false alarms for these
   kinds (at 0.5: 92-97 % of them, 18.5 % false alarms).
-- **Live timing is the blocker.** With the 100 ms timestamps cut to whole seconds, as
-  the Twin sends them, PR-AUC falls from 0.963 to 0.569 and, at the saved threshold, 34 %
-  of normal windows are flagged. `PreProcess` orders a sensor's readings by
-  (timestamp, value), so ten readings sharing a second lose their order.
+- **Whole-second timestamps, for the record.** With the 100 ms timestamps cut to whole
+  seconds, as the Twin sends them, PR-AUC falls from 0.963 to 0.569 and, at the saved
+  threshold, 34 % of normal windows are flagged (`PreProcess` orders readings that share
+  a timestamp by value). The Twin's timestamps were raised on #13, where the decision
+  was not to optimise the model for the Twin's window, so no change is proposed here.
 - **It does not generalize to a source it never saw.** Trained without the source,
   PR-AUC is 0.176 on grid 1 s, 0.214 on grid 100 ms and 0.100 on the generator, and the
   pooled threshold of the other sources flags 59 % and 71 % of normal grid windows. The
@@ -39,8 +40,7 @@ section 3.
 - **Latency:** 114 ms (p50) and 140 ms (p99) for one window of 42 sensors x 200
   readings, well inside the 10 s between windows.
 - **Recommendation:** not ready for the live pipeline yet. The threshold is fixed; what
-  remains is the whole-second ordering in `PreProcess` and the generalization to new
-  sources (section 5).
+  remains is the generalization to sources the model never saw (section 5).
 
 ## 2. Setup
 
@@ -334,18 +334,15 @@ target (false alarms <= 0.04, PR-AUC above): met=True
 
 ## 5. What next
 
-1. **Order readings by `packet_order` within a second in `PreProcess`** (and spread them
-   over it) before the model is wired to the Twin: whole-second timestamps nearly halve
-   the PR-AUC on 100 ms data and flag a third of the normal windows.
-2. **Generalization to new sources** is the open problem for the live stream; the
+1. **Generalization to new sources** is the open problem for the live stream; the
    relative features of section 7 (type-noise scaling, neighbour fusion) helped on
    unseen types there and are the first thing to try here.
-3. **Per-source thresholds in the detector** (e.g. keyed by the sensor's rate) when the
+2. **Per-source thresholds in the detector** (e.g. keyed by the sensor's rate) when the
    model is wired; until then the saved threshold fits 10 readings/s streams only.
-4. Tune XGBoost on the validation split (section 7: 300 trees of depth 8 added about
+3. Tune XGBoost on the validation split (section 7: 300 trees of depth 8 added about
    0.05 PR-AUC on Intel Lab); on 1 s data, look for features that separate noise and
    oscillation from normal 1 s variation.
-5. A 60 s window (the lead allows 20-60 s) needs the live buffer changed first.
-6. When wiring, record the window length in `meta.json`, so a detector cannot be
+4. A 60 s window (the lead allows 20-60 s) needs the live buffer changed first.
+5. When wiring, record the window length in `meta.json`, so a detector cannot be
    loaded for windows it was not trained on.
-7. #66: test the noise filters against these per-kind recalls and false alarms.
+6. #66: test the noise filters against these per-kind recalls and false alarms.
