@@ -184,3 +184,20 @@ def test_fit_passes_xgboost_settings():
         features, labels, "none", 0.5, KEYS, CLASSES, params={"n_estimators": 7}
     )
     assert model.classifier.n_estimators == 7
+
+
+def test_load_keeps_a_mixed_key_list(tmp_path):
+    keys = (*get_settings().preprocess.counter_keys, *PreProcess().short_keys())
+    features = np.random.default_rng(0).normal(0.0, 0.1, (60, len(keys)))
+    fit(features, np.arange(60) % 3, keys=keys).save(tmp_path)
+    assert BaselineModel.load(tmp_path).keys == keys
+
+
+def test_load_rejects_an_unknown_key(tmp_path):
+    fit(*make_data()).save(tmp_path)
+    meta = tmp_path / get_settings().inference.meta_file
+    content = json.loads(meta.read_text())
+    content["keys"][0] = "gone"
+    meta.write_text(json.dumps(content))
+    with pytest.raises(ValueError, match="retrain"):
+        BaselineModel.load(tmp_path)

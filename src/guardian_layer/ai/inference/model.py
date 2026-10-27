@@ -34,7 +34,7 @@ class BaselineModel:
         self.classifier = classifier
         self.method = method
         self.threshold = threshold  # used when no rate threshold applies
-        self.keys = keys  # the feature columns: PreProcess.feature_keys(method)
+        self.keys = keys  # the feature columns, keys PreProcess writes
         self.classes = classes  # the anomaly labels the model can name, in order
         # readings per second -> threshold; copied so callers can't change it
         self.rate_thresholds = dict(rate_thresholds or {})
@@ -52,13 +52,13 @@ class BaselineModel:
         seed: int = 0,
         params: dict[str, Any] | None = None,
     ) -> "BaselineModel":
-        """Train on rows whose columns are ``keys`` (feature_keys(method)).
+        """Train on rows whose columns are ``keys`` (keys PreProcess writes).
 
         ``labels`` holds one class index per row: 0 for normal, i for classes[i - 1].
         ``params`` are XGBoost settings other than its defaults.
         """
         if features.shape[1] != len(keys):
-            raise ValueError("features must have one column per feature_keys(method)")
+            raise ValueError("features must have one column per key")
         class_count = len(classes) + 1  # plus normal
         indices = labels.astype(np.int64)
         # checked here: XGBoost would train on fewer classes without complaining, and
@@ -127,11 +127,14 @@ class BaselineModel:
     def load(cls, directory: Path) -> "BaselineModel":
         files = get_settings().inference
         meta = json.loads((directory / files.meta_file).read_text())
-        keys = PreProcess().feature_keys(meta["method"])
-        if list(keys) != meta["keys"]:
+        # the saved columns, as long as PreProcess still writes each of them: the
+        # short-window model mixes feature_keys with the short-window keys
+        keys = tuple(meta["keys"])
+        unknown = sorted(set(keys) - PreProcess().known_keys())
+        if unknown:
             raise ValueError(
-                "model was trained on different features than feature_keys() "
-                "returns now; retrain it"
+                f"model was trained on features PreProcess no longer writes: "
+                f"{unknown}; retrain it"
             )
         # .get: a model saved before #55 has no classes and is binary
         if meta.get("classes") != list(files.classes):
