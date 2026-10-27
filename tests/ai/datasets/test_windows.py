@@ -823,3 +823,19 @@ def test_blocks_shorter_than_window_seconds_warn(windows_log):
     ]
     assert warnings
     assert warnings[0].window_seconds == 232 * 31.0  # round(7200 / 31) slots
+
+
+def test_process_window_rows_carry_the_short_window_keys():
+    windows, process = recorder()
+    config = settings(sample_seconds={"src": 1.0}, window_seconds=20.0)
+    builder = LabelledWindows(config)
+    builder.build(
+        builder.read("src", stream(period=1.0, jitter=0.0)), 0, process=process
+    )
+    preprocessor = PreProcess()
+    rows = process_window(preprocessor, Decompose(), "none", windows[0])
+    expected = (*preprocessor.feature_keys("none"), *preprocessor.short_keys())
+    assert len(rows) > 1
+    for row in rows.values():
+        assert tuple(row) == expected
+        assert all(np.isfinite(value) for value in row.values())

@@ -60,7 +60,8 @@ def natural_key(text: str) -> tuple[str | int, ...]:
 def process_window(
     preprocessor: PreProcess, decompose: Decompose, method: str, window: list[Sensor]
 ) -> dict[str, dict[str, float]]:
-    """Map each sensor_id in the window to its features (keys: feature_keys)."""
+    """Map each sensor_id in the window to its features (keys: feature_keys, then
+    short_keys for the short-window model)."""
     unique, counters = preprocessor.deduplicate(preprocessor.finite(window))
     by_sensor: dict[str, list[Sensor]] = {}
     by_cluster: dict[str, list[Sensor]] = {}
@@ -69,6 +70,7 @@ def process_window(
         by_cluster.setdefault(preprocessor.cluster_key(reading), []).append(reading)
 
     features: dict[str, dict[str, float]] = {}
+    short: dict[str, dict[str, float]] = {}
     summaries = []
     for sensor_id, readings in by_sensor.items():
         cluster = preprocessor.cluster_key(readings[0])
@@ -80,6 +82,7 @@ def process_window(
             **counters[sensor_id],
             **decompose.caller(method, preprocessor.resample(times, values)),
         }
+        short[sensor_id] = preprocessor.short_features(decompose, times, raw)
         lat, lon = preprocessor.location(readings)
         summaries.append(
             SensorSummary(
@@ -93,6 +96,8 @@ def process_window(
         )
     for sensor_id, spatial in preprocessor.spatial_features(summaries).items():
         features[sensor_id].update(spatial)
+    for sensor_id, row in short.items():  # last: feature_keys stay a prefix
+        features[sensor_id].update(row)
     return features
 
 
