@@ -557,3 +557,71 @@ def test_dropped_non_finite_readings_name_their_sensors(preprocess_log):
     records = {id(r): r for r in preprocess_log.records}.values()
     (record,) = [r for r in records if r.getMessage() == "Dropped non-finite readings"]
     assert record.sensor_ids == ["a", "b"]
+
+
+# --- short-window features (#96) -------------------------------------------------
+
+
+def test_robust_z_uses_median_and_mad():
+    z = PreProcess().robust_z(np.array([1.0, 2.0, 3.0, 4.0, 100.0]))
+    assert z[2] == 0.0
+    assert z[3] == pytest.approx(1 / 1.4826)
+
+
+def test_robust_z_falls_back_to_z_score_then_zeros():
+    preprocessor = PreProcess()
+    assert preprocessor.robust_z(np.array([5.0, 5.0, 5.0, 9.0])).std() == (
+        pytest.approx(1.0)
+    )
+    assert not preprocessor.robust_z(np.full(4, 7.0)).any()
+
+
+def test_a_spike_gives_a_large_step_and_level():
+    values = np.random.default_rng(0).normal(0.0, 0.1, 20)
+    values[10] = 5.0
+    features = PreProcess().shape_features(values)
+    assert features["max_abs_step"] > 10
+    assert features["max_abs_level"] > 10
+
+
+def test_native_grid_keeps_a_100ms_spacing():
+    times = np.arange(200) * 0.1
+    assert len(PreProcess().native_grid(times, np.sin(times))) == 200
+
+
+def test_native_grid_is_bounded_by_an_old_timestamp():
+    times = np.array([0.0, 1e9, 1e9 + 1, 1e9 + 2])
+    assert len(PreProcess().native_grid(times, np.arange(4.0))) <= 21
+
+
+def test_native_haar_energies_are_shares():
+    times = np.arange(64) * 0.1
+    features = PreProcess().native_decoupling(
+        Decompose(), "haar", times, np.sin(times * 7)
+    )
+    shares = [features[f"n_haar_d{level}_energy"] for level in (1, 2, 3)]
+    assert sum(shares) == pytest.approx(1.0)
+
+
+def test_short_features_of_a_single_reading_are_zeros():
+    features = PreProcess().short_features(
+        Decompose(), np.array([0.0]), np.array([3.0])
+    )
+    assert tuple(features) == PreProcess().short_keys()
+    assert all(value == 0.0 for value in features.values())
+
+
+def test_short_features_of_a_flat_window_only_show_the_flatline():
+    times = np.arange(20, dtype=np.float64)
+    features = PreProcess().short_features(Decompose(), times, np.full(20, 3.0))
+    assert tuple(features) == PreProcess().short_keys()
+    assert features.pop("rz_flatline_ratio") == 1.0
+    assert all(value == 0.0 for value in features.values())
+
+
+def test_known_keys_cover_every_method_and_the_short_keys():
+    preprocessor = PreProcess()
+    assert (
+        set(preprocessor.feature_keys("ssa")) | set(preprocessor.short_keys())
+        <= preprocessor.known_keys()
+    )
