@@ -11,33 +11,33 @@ section 3.
 
 **Short answer.**
 
-- **The target is met:** 0.2 % false alarms on clean generator windows in test 2 and
-  0.06 % in test 3 (budget 4 %), and a held-out grid PR-AUC far above the current
-  model's (0.817 vs 0.076 at 1 s, 0.962 vs 0.077 at 100 ms). The current model flags
-  every grid window (false alarms 1.000) and 88 % of clean generator windows.
-- **100 ms data works well:** 88 % of the faults at 1.2 % false alarms; 76 % of
-  spikes, 50 % of noise, 90 % of oscillations, 98 % of stuck values.
-- **1 s data stays hard with today's features:** 65 % of the faults at 1.9 % false
-  alarms, but only 25 % of spikes, 28 % of noise and 15 % of oscillations.
-- **Generalization improves a lot with other features** (section 4.2; notebook
-  research, not yet in the saved model): every window scaled the same way (robust z,
-  which drops the columns that name the source), shape features and `haar` at the
-  sensor's own rate lift the mean unseen-source PR-AUC from 0.161 to 0.574 (grid 1 s
-  from 0.193 to 0.786, grid 100 ms from 0.191 to 0.739; the generator stays low,
-  0.198), and raise the grid sources' in-source scores too (1 s 0.809 to 0.890,
-  100 ms 0.964 to 0.988; validation windows).
-- **The saved model now applies a threshold per sampling rate** (1 reading/s: the 1 s
-  source's, 10 readings/s: the 100 ms source's), which `AnomalyDetector` picks from each
-  window's readings per second.
-- **XGBoost stays the best family** (PR-AUC on grid 1 s 0.874, logistic regression
-  0.457, Isolation Forest 0.350, LOF 0.215), and its default settings are as good as
-  any tuned ones.
-- **Latency:** 103 ms (p50) and 106 ms (p99) for one window of 42 located sensors x 200
-  readings, the neighbour search included; well inside the 10 s between windows.
-- **Recommendation:** not ready for the live pipeline yet: the saved model still uses
-  today's features and does not generalize to a source it never saw (PR-AUC 0.10-0.21).
-  Moving section 4.2's winning features into `PreProcess` is the next step
-  (section 6).
+- **The target is met** with the model the pipeline now runs: 1.5 % false alarms on
+  clean generator windows in test 2 and 0.4 % in test 3 (budget 4 %), and a held-out
+  grid PR-AUC far above the current model's (0.917 vs 0.078 at 1 s, 0.984 vs 0.075 at
+  100 ms). The current model flags every grid window (false alarms 1.000) and 91 % of
+  clean generator windows.
+- **The saved model uses the features that generalize** (section 4.2, now in
+  `PreProcess`): every window scaled the same way (robust z), shape features and `haar`
+  at the sensor's own rate. A source it never trained on scores 0.693 (grid 1 s) and
+  0.733 (grid 100 ms) PR-AUC on its test windows, against 0.10-0.21 with the earlier
+  features; the generator, held out, stays low (0.198).
+- **100 ms data works well:** 94 % of the faults at 0.6 % false alarms; 89 % of
+  spikes, 76 % of noise, 98 % of oscillations, 90 % of stuck values.
+- **1 s data is much better than before but noise stays hard:** 76 % of the faults at
+  0.4 % false alarms (before: 65 % at 1.9 %), 92 % of spikes and 82 % of oscillations
+  (before 25 % and 15 %), but 6 % of noise.
+- **The pipeline routes by rate:** `AnomalyDetector` sends a sensor with at least 0.5
+  readings/s to this model, at the threshold of its rate (1 reading/s 0.950,
+  10 readings/s 0.814), and slower sensors to the section 4 model.
+- **XGBoost stays the best family** (PR-AUC on grid 1 s: binary XGBoost 0.941,
+  logistic regression 0.666, Isolation Forest 0.498, LOF 0.162), and its default
+  settings are as good as any tuned ones.
+- **Latency:** 95 ms (p50) and 111 ms (p99) for one window of 42 located sensors x 200
+  readings, both models' features and the neighbour search included; well inside the
+  10 s between windows.
+- **Recommendation:** ready to be wired once the orchestrator exists; the open limits
+  are 1 s noise, sensor types it never saw (no real fast data of another type to test
+  them, section 5) and the generator's low unseen score.
 
 ## 2. Setup
 
@@ -77,28 +77,32 @@ section 3.
     one part only. Every kind is present on both sides of every source (checked by an
     assert).
 - **Model:** section 4's (`BaselineModel.fit`: XGBoost, 100 trees, depth 6, balanced
-  class weights, `feature_keys("none")`, classes `sensor_malfunction` and
-  `not_sensor_data`), trained on the training windows and not refitted after the
+  class weights, classes `sensor_malfunction` and `not_sensor_data`) on the 20 columns
+  of section 4.2's winner (`SHORT_MODEL_KEYS`: the packet counters and
+  `PreProcess.short_keys()`, robust z value features, shape, `haar` at the sensor's own
+  rate), trained on the training windows and not refitted after the
   thresholds are picked. Thresholds: the best F1 on each source's validation windows,
   with this model's scores (section 7 found 0.5 far too low for this model). The
   `short-window` rows use each source's own threshold; `short-window, pooled threshold`
   uses one picked on all validation windows together; `short-window @ 0.5` is the same
   model at 0.5; `short-window, rate threshold` uses the threshold of the source's
   sampling rate, as the detector would (the generator runs at 1 reading/s, so it gets
-  the 1 s source's). Picked thresholds (seeds 0-2): grid 1 s 0.996-0.998, grid 100 ms
-  0.79-0.94, generator 0.84-0.91. The seed-0 model is saved in `models/short_window/`
-  (git-ignored) with `metrics.json` and loads with `AnomalyDetector.from_directory`.
-  It holds a threshold per sampling rate (1 reading/s 0.996, 10 readings/s 0.794, from
+  the 1 s source's). Picked thresholds (seeds 0-2): grid 1 s 0.950-0.963, grid 100 ms
+  0.76-0.91, generator 0.98-0.99. The seed-0 model is saved in `models/short_window/`
+  (git-ignored) with `metrics.json` and loads with `AnomalyDetector.from_directories`
+  next to the section 4 model (section 4.7). It holds a threshold per sampling rate
+  (1 reading/s 0.950, 10 readings/s 0.814, from
   the real grid sources only; the generator picks none) and the 100 ms one as its
   single threshold, for a window of an unknown rate. XGBoost settings: its defaults
   (section 4.3).
 - **Tests,** every cell mean ± sample sd over injection seeds 0-2:
   1. each grid source's held-out windows; for 100 ms also with the timestamps cut to
      whole seconds (`whole_second_window`), at the 100 ms threshold;
-  2. section 5 (`evaluate_seed`, unchanged) on generator runs 0-2 with the generator's
-     own labels (value faults `out_of_range`, `spoofed`, `stuck`; packet problems kept
-     apart), run with the saved seed-0 model through `AnomalyDetector`, so at the
-     1 reading/s threshold;
+  2. section 5 (`evaluate_seed`) on generator runs 0-2 with the generator's own labels
+     (value faults `out_of_range`, `spoofed`, `stuck`; packet problems kept apart), run
+     with the saved seed-0 model through `AnomalyDetector`: a window is flagged when the
+     detector's verdict is, so at the 1 reading/s threshold, as live (section 4.7; the
+     threshold sweep still uses the raw scores);
   3. generator runs 0-2 through `LabelledWindows` with the injected kinds, every window.
 - **Unseen source:** each source left out of training in turn (same recipe), scored on
   the same rows as the main model. A source the model never saw has no threshold of
@@ -123,7 +127,7 @@ section 3.
 - **Reproduce:** run section 8 of `research/research.ipynb` (`short_main()`; needs the
   section 4 model). Everything is seeded. Each seed's windows are built once (about
   10 minutes) and cached in `~/.cache/guardian_layer/short_tables/`; with the cache this
-  output took 254 s on a 16-CPU Windows machine (Python 3.12.12, XGBoost 3.4.1).
+  output took 121 s on a 16-CPU Windows machine (Python 3.12.12, XGBoost 3.4.1).
 
 ### 2.1 Why one pooled threshold failed
 
@@ -158,46 +162,46 @@ one per grid source. Test windows, recall / false alarms:
 Output of `short_main()`, pasted verbatim.
 
 ```
-model: models/short_window; settings: {"window_seconds": 20, "injection_seeds": [0, 1, 2], "generator_training_runs": [100, 109], "generator_evaluation_runs": [0, 1, 2], "generator_run_seconds": 3600, "gap_windows": {"grid_frequency": 360, "grid_frequency_100ms": 360}, "kinds": ["stuck", "spike", "noise", "oscillation", "spoof", "sine", "ramp", "pattern", "uniform"], "seconds": 254}
-latency, 42 sensors x 200 readings: {"sensors": 42.0, "readings": 8400.0, "p50_ms": 102.57064999314025, "p99_ms": 106.42325199965853}
+model: models/short_window; settings: {"window_seconds": 20, "injection_seeds": [0, 1, 2], "generator_training_runs": [100, 109], "generator_evaluation_runs": [0, 1, 2], "generator_run_seconds": 3600, "gap_windows": {"grid_frequency": 360, "grid_frequency_100ms": 360}, "kinds": ["stuck", "spike", "noise", "oscillation", "spoof", "sine", "ramp", "pattern", "uniform"], "seconds": 121}
+latency, 42 sensors x 200 readings: {"sensors": 42.0, "readings": 8400.0, "p50_ms": 95.46615002909675, "p99_ms": 111.12289700889959}
 target (false alarms <= 0.04, PR-AUC above): met=True
 {
-  "test 2 clean false alarms": 0.0017130216339124574,
-  "test 3 false alarms": 0.0006497569440902025,
-  "grid_frequency PR-AUC, short minus Intel-only": 0.7405124769421015,
-  "grid_frequency_100ms PR-AUC, short minus Intel-only": 0.8846643963431037
+  "test 2 clean false alarms": 0.015361289173374088,
+  "test 3 false alarms": 0.0042956327253818255,
+  "grid_frequency PR-AUC, short minus Intel-only": 0.8393651646583775,
+  "grid_frequency_100ms PR-AUC, short minus Intel-only": 0.9095135044182161
 }
 
 ## Test 1, grid_frequency
 
 | | precision | recall | f1 | false_alarms | pr_auc | recall_stuck | recall_spike | recall_noise | recall_oscillation | recall_sine | recall_ramp | recall_pattern | recall_uniform | precision_sensor_malfunction | recall_sensor_malfunction | f1_sensor_malfunction | precision_not_sensor_data | recall_not_sensor_data | f1_not_sensor_data |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| short-window | 0.773 ± 0.017 | 0.649 ± 0.021 | 0.706 ± 0.008 | 0.019 ± 0.002 | 0.817 ± 0.006 | 0.921 ± 0.001 | 0.246 ± 0.063 | 0.279 ± 0.041 | 0.151 ± 0.040 | 0.894 ± 0.018 | 0.994 ± 0.002 | 0.935 ± 0.013 | 0.819 ± 0.030 | 0.777 ± 0.045 | 0.321 ± 0.023 | 0.453 ± 0.016 | 0.708 ± 0.018 | 0.899 ± 0.009 | 0.792 ± 0.011 |
-| short-window, pooled threshold | 0.743 ± 0.008 | 0.712 ± 0.009 | 0.727 ± 0.004 | 0.024 ± 0.001 | 0.817 ± 0.006 | 0.933 ± 0.010 | 0.418 ± 0.025 | 0.373 ± 0.016 | 0.242 ± 0.026 | 0.935 ± 0.011 | 0.994 ± 0.002 | 0.956 ± 0.011 | 0.881 ± 0.005 | 0.704 ± 0.008 | 0.400 ± 0.017 | 0.510 ± 0.016 | 0.682 ± 0.017 | 0.923 ± 0.005 | 0.784 ± 0.011 |
-| short-window, rate threshold | 0.773 ± 0.017 | 0.649 ± 0.021 | 0.706 ± 0.008 | 0.019 ± 0.002 | 0.817 ± 0.006 | 0.921 ± 0.001 | 0.246 ± 0.063 | 0.279 ± 0.041 | 0.151 ± 0.040 | 0.894 ± 0.018 | 0.994 ± 0.002 | 0.935 ± 0.013 | 0.819 ± 0.030 | 0.777 ± 0.045 | 0.321 ± 0.023 | 0.453 ± 0.016 | 0.708 ± 0.018 | 0.899 ± 0.009 | 0.792 ± 0.011 |
-| short-window @ 0.5 | 0.353 ± 0.005 | 0.975 ± 0.001 | 0.518 ± 0.005 | 0.177 ± 0.002 | 0.817 ± 0.006 | 0.999 ± 0.001 | 0.961 ± 0.007 | 0.929 ± 0.004 | 0.915 ± 0.006 | 0.999 ± 0.001 | 1.000 ± 0.000 | 0.999 ± 0.001 | 0.999 ± 0.001 | 0.210 ± 0.005 | 0.845 ± 0.005 | 0.337 ± 0.006 | 0.642 ± 0.015 | 0.954 ± 0.005 | 0.767 ± 0.011 |
-| Intel-only (section 4) | 0.080 ± 0.000 | 0.884 ± 0.005 | 0.148 ± 0.001 | 1.000 ± 0.000 | 0.076 ± 0.001 | 0.055 ± 0.005 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.998 ± 0.001 | 0.999 ± 0.001 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.035 ± 0.001 | 0.592 ± 0.022 | 0.065 ± 0.001 | 0.046 ± 0.001 | 0.221 ± 0.001 | 0.076 ± 0.001 |
+| short-window | 0.953 ± 0.006 | 0.762 ± 0.017 | 0.847 ± 0.008 | 0.004 ± 0.001 | 0.917 ± 0.004 | 0.850 ± 0.022 | 0.920 ± 0.024 | 0.063 ± 0.022 | 0.816 ± 0.029 | 0.998 ± 0.001 | 0.999 ± 0.001 | 1.000 ± 0.000 | 0.447 ± 0.040 | 0.960 ± 0.008 | 0.641 ± 0.017 | 0.769 ± 0.010 | 0.916 ± 0.009 | 0.856 ± 0.015 | 0.885 ± 0.008 |
+| short-window, pooled threshold | 0.952 ± 0.007 | 0.763 ± 0.017 | 0.847 ± 0.008 | 0.004 ± 0.001 | 0.917 ± 0.004 | 0.852 ± 0.023 | 0.920 ± 0.024 | 0.064 ± 0.023 | 0.817 ± 0.030 | 0.998 ± 0.001 | 0.999 ± 0.001 | 1.000 ± 0.000 | 0.450 ± 0.040 | 0.959 ± 0.009 | 0.642 ± 0.018 | 0.769 ± 0.010 | 0.915 ± 0.010 | 0.857 ± 0.015 | 0.885 ± 0.008 |
+| short-window, rate threshold | 0.953 ± 0.006 | 0.762 ± 0.017 | 0.847 ± 0.008 | 0.004 ± 0.001 | 0.917 ± 0.004 | 0.850 ± 0.022 | 0.920 ± 0.024 | 0.063 ± 0.022 | 0.816 ± 0.029 | 0.998 ± 0.001 | 0.999 ± 0.001 | 1.000 ± 0.000 | 0.447 ± 0.040 | 0.960 ± 0.008 | 0.641 ± 0.017 | 0.769 ± 0.010 | 0.916 ± 0.009 | 0.856 ± 0.015 | 0.885 ± 0.008 |
+| short-window @ 0.5 | 0.432 ± 0.005 | 0.957 ± 0.002 | 0.596 ± 0.005 | 0.124 ± 0.003 | 0.917 ± 0.004 | 0.921 ± 0.016 | 0.992 ± 0.007 | 0.804 ± 0.015 | 0.959 ± 0.003 | 0.999 ± 0.001 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.979 ± 0.000 | 0.266 ± 0.005 | 0.859 ± 0.008 | 0.406 ± 0.006 | 0.785 ± 0.006 | 0.933 ± 0.008 | 0.853 ± 0.003 |
+| Intel-only (section 4) | 0.080 ± 0.000 | 0.884 ± 0.005 | 0.148 ± 0.001 | 1.000 ± 0.000 | 0.078 ± 0.001 | 0.055 ± 0.005 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.998 ± 0.001 | 0.999 ± 0.001 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.021 ± 0.005 | 0.005 ± 0.001 | 0.008 ± 0.002 | 0.043 ± 0.000 | 0.938 ± 0.004 | 0.082 ± 0.001 |
 
 ## Test 1, grid_frequency_100ms
 
 | | precision | recall | f1 | false_alarms | pr_auc | recall_stuck | recall_spike | recall_noise | recall_oscillation | recall_sine | recall_ramp | recall_pattern | recall_uniform | precision_sensor_malfunction | recall_sensor_malfunction | f1_sensor_malfunction | precision_not_sensor_data | recall_not_sensor_data | f1_not_sensor_data |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| short-window | 0.887 ± 0.052 | 0.884 ± 0.029 | 0.885 ± 0.013 | 0.012 ± 0.007 | 0.962 ± 0.003 | 0.982 ± 0.009 | 0.757 ± 0.091 | 0.502 ± 0.135 | 0.903 ± 0.018 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.998 ± 0.004 | 0.993 ± 0.013 | 0.774 ± 0.084 | 0.740 ± 0.048 | 0.753 ± 0.017 | 0.960 ± 0.016 | 0.991 ± 0.007 | 0.975 ± 0.006 |
-| short-window, pooled threshold | 0.998 ± 0.002 | 0.666 ± 0.019 | 0.799 ± 0.014 | 0.000 ± 0.000 | 0.962 ± 0.003 | 0.924 ± 0.027 | 0.120 ± 0.042 | 0.034 ± 0.030 | 0.495 ± 0.050 | 0.992 ± 0.008 | 1.000 ± 0.000 | 0.957 ± 0.025 | 0.921 ± 0.066 | 0.986 ± 0.006 | 0.349 ± 0.021 | 0.516 ± 0.024 | 0.975 ± 0.013 | 0.965 ± 0.014 | 0.970 ± 0.002 |
-| short-window, rate threshold | 0.887 ± 0.052 | 0.884 ± 0.029 | 0.885 ± 0.013 | 0.012 ± 0.007 | 0.962 ± 0.003 | 0.982 ± 0.009 | 0.757 ± 0.091 | 0.502 ± 0.135 | 0.903 ± 0.018 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.998 ± 0.004 | 0.993 ± 0.013 | 0.774 ± 0.084 | 0.740 ± 0.048 | 0.753 ± 0.017 | 0.960 ± 0.016 | 0.991 ± 0.007 | 0.975 ± 0.006 |
-| short-window @ 0.5 | 0.703 ± 0.023 | 0.965 ± 0.007 | 0.814 ± 0.013 | 0.041 ± 0.003 | 0.962 ± 0.003 | 0.987 ± 0.005 | 0.942 ± 0.026 | 0.842 ± 0.008 | 0.972 ± 0.028 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.998 ± 0.004 | 1.000 ± 0.000 | 0.529 ± 0.023 | 0.897 ± 0.021 | 0.665 ± 0.016 | 0.952 ± 0.015 | 0.991 ± 0.006 | 0.971 ± 0.005 |
-| Intel-only (section 4) | 0.083 ± 0.004 | 0.885 ± 0.006 | 0.151 ± 0.006 | 1.000 ± 0.000 | 0.077 ± 0.005 | 0.039 ± 0.015 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.016 ± 0.009 | 0.022 ± 0.012 | 0.018 ± 0.010 | 0.036 ± 0.002 | 0.733 ± 0.011 | 0.069 ± 0.003 |
-| short-window, whole-second timestamps | 0.584 ± 0.051 | 0.706 ± 0.071 | 0.636 ± 0.008 | 0.053 ± 0.018 | 0.696 ± 0.008 | 0.969 ± 0.013 | 0.383 ± 0.039 | 0.593 ± 0.099 | 0.664 ± 0.102 | 0.950 ± 0.025 | 0.237 ± 0.403 | 0.970 ± 0.015 | 0.932 ± 0.029 | 0.369 ± 0.059 | 0.574 ± 0.035 | 0.446 ± 0.037 | 0.812 ± 0.032 | 0.685 ± 0.109 | 0.741 ± 0.076 |
+| short-window | 0.938 ± 0.024 | 0.937 ± 0.014 | 0.937 ± 0.006 | 0.006 ± 0.003 | 0.984 ± 0.003 | 0.903 ± 0.044 | 0.889 ± 0.037 | 0.755 ± 0.041 | 0.978 ± 0.014 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.890 ± 0.041 | 0.873 ± 0.028 | 0.881 ± 0.009 | 0.984 ± 0.003 | 1.000 ± 0.000 | 0.992 ± 0.002 |
+| short-window, pooled threshold | 0.976 ± 0.004 | 0.892 ± 0.008 | 0.932 ± 0.005 | 0.002 ± 0.000 | 0.984 ± 0.003 | 0.856 ± 0.027 | 0.798 ± 0.014 | 0.587 ± 0.073 | 0.947 ± 0.043 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.998 ± 0.004 | 1.000 ± 0.000 | 0.955 ± 0.007 | 0.786 ± 0.014 | 0.862 ± 0.011 | 0.991 ± 0.005 | 0.999 ± 0.001 | 0.995 ± 0.002 |
+| short-window, rate threshold | 0.938 ± 0.024 | 0.937 ± 0.014 | 0.937 ± 0.006 | 0.006 ± 0.003 | 0.984 ± 0.003 | 0.903 ± 0.044 | 0.889 ± 0.037 | 0.755 ± 0.041 | 0.978 ± 0.014 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.890 ± 0.041 | 0.873 ± 0.028 | 0.881 ± 0.009 | 0.984 ± 0.003 | 1.000 ± 0.000 | 0.992 ± 0.002 |
+| short-window @ 0.5 | 0.855 ± 0.010 | 0.972 ± 0.012 | 0.910 ± 0.004 | 0.017 ± 0.001 | 0.984 ± 0.003 | 0.956 ± 0.028 | 0.944 ± 0.021 | 0.895 ± 0.055 | 0.995 ± 0.005 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.756 ± 0.014 | 0.942 ± 0.024 | 0.839 ± 0.008 | 0.977 ± 0.002 | 1.000 ± 0.000 | 0.988 ± 0.001 |
+| Intel-only (section 4) | 0.083 ± 0.004 | 0.886 ± 0.007 | 0.151 ± 0.006 | 1.000 ± 0.000 | 0.075 ± 0.004 | 0.052 ± 0.025 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.007 ± 0.000 | 0.002 ± 0.000 | 0.003 ± 0.000 | 0.035 ± 0.002 | 0.745 ± 0.013 | 0.067 ± 0.003 |
+| short-window, whole-second timestamps | 0.794 ± 0.086 | 0.789 ± 0.039 | 0.789 ± 0.038 | 0.022 ± 0.013 | 0.878 ± 0.026 | 0.763 ± 0.050 | 0.512 ± 0.111 | 0.354 ± 0.086 | 0.790 ± 0.081 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.983 ± 0.005 | 0.981 ± 0.013 | 0.592 ± 0.118 | 0.590 ± 0.072 | 0.584 ± 0.059 | 0.997 ± 0.003 | 0.976 ± 0.013 | 0.986 ± 0.006 |
 
 ## Test 3, generator
 
 | | precision | recall | f1 | false_alarms | pr_auc | recall_stuck | recall_spike | recall_noise | recall_oscillation | recall_sine | recall_ramp | recall_pattern | recall_uniform | precision_sensor_malfunction | recall_sensor_malfunction | f1_sensor_malfunction | precision_not_sensor_data | recall_not_sensor_data | f1_not_sensor_data |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| short-window | 0.993 ± 0.002 | 0.977 ± 0.002 | 0.985 ± 0.001 | 0.001 ± 0.000 | 0.997 ± 0.001 | 0.846 ± 0.011 | 1.000 ± 0.000 | 0.972 ± 0.013 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.983 ± 0.021 | 1.000 ± 0.000 | 0.981 ± 0.009 | 0.947 ± 0.004 | 0.964 ± 0.006 | 0.991 ± 0.002 | 0.992 ± 0.007 | 0.992 ± 0.004 |
-| short-window, pooled threshold | 1.000 ± 0.000 | 0.933 ± 0.002 | 0.965 ± 0.001 | 0.000 ± 0.000 | 0.997 ± 0.001 | 0.724 ± 0.023 | 1.000 ± 0.000 | 0.936 ± 0.017 | 0.989 ± 0.004 | 0.955 ± 0.033 | 0.995 ± 0.004 | 0.822 ± 0.074 | 1.000 ± 0.000 | 0.995 ± 0.005 | 0.909 ± 0.005 | 0.950 ± 0.003 | 0.992 ± 0.002 | 0.945 ± 0.009 | 0.968 ± 0.005 |
-| short-window, rate threshold | 1.000 ± 0.000 | 0.908 ± 0.018 | 0.952 ± 0.010 | 0.000 ± 0.000 | 0.997 ± 0.001 | 0.682 ± 0.037 | 0.983 ± 0.023 | 0.915 ± 0.007 | 0.972 ± 0.029 | 0.907 ± 0.051 | 0.995 ± 0.004 | 0.749 ± 0.101 | 1.000 ± 0.000 | 0.996 ± 0.004 | 0.886 ± 0.023 | 0.938 ± 0.014 | 0.993 ± 0.001 | 0.918 ± 0.017 | 0.954 ± 0.009 |
-| short-window @ 0.5 | 0.971 ± 0.007 | 0.986 ± 0.002 | 0.978 ± 0.004 | 0.003 ± 0.001 | 0.997 ± 0.001 | 0.892 ± 0.026 | 1.000 ± 0.000 | 0.991 ± 0.015 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.994 ± 0.006 | 1.000 ± 0.000 | 0.940 ± 0.015 | 0.962 ± 0.007 | 0.951 ± 0.009 | 0.988 ± 0.003 | 0.995 ± 0.005 | 0.991 ± 0.004 |
-| Intel-only (section 4) | 0.086 ± 0.004 | 0.810 ± 0.025 | 0.155 ± 0.006 | 0.871 ± 0.001 | 0.214 ± 0.036 | 0.752 ± 0.049 | 0.843 ± 0.010 | 0.959 ± 0.004 | 0.974 ± 0.013 | 0.957 ± 0.021 | 0.125 ± 0.040 | 0.959 ± 0.008 | 1.000 ± 0.000 | 0.047 ± 0.003 | 0.883 ± 0.015 | 0.089 ± 0.006 | 0.640 ± 0.061 | 0.296 ± 0.055 | 0.405 ± 0.063 |
+| short-window | 0.946 ± 0.017 | 0.736 ± 0.039 | 0.827 ± 0.019 | 0.004 ± 0.002 | 0.888 ± 0.015 | 0.709 ± 0.061 | 0.682 ± 0.104 | 0.021 ± 0.022 | 0.437 ± 0.069 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.960 ± 0.006 | 0.991 ± 0.009 | 0.464 ± 0.035 | 0.632 ± 0.032 | 0.923 ± 0.023 | 0.990 ± 0.003 | 0.955 ± 0.014 |
+| short-window, pooled threshold | 0.857 ± 0.024 | 0.787 ± 0.029 | 0.820 ± 0.020 | 0.013 ± 0.003 | 0.888 ± 0.015 | 0.740 ± 0.044 | 0.799 ± 0.053 | 0.089 ± 0.024 | 0.578 ± 0.121 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.947 ± 0.018 | 0.545 ± 0.029 | 0.692 ± 0.020 | 0.802 ± 0.037 | 1.000 ± 0.000 | 0.890 ± 0.022 |
+| short-window, rate threshold | 0.858 ± 0.023 | 0.786 ± 0.031 | 0.820 ± 0.020 | 0.013 ± 0.003 | 0.888 ± 0.015 | 0.740 ± 0.044 | 0.797 ± 0.055 | 0.089 ± 0.024 | 0.576 ± 0.121 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.952 ± 0.016 | 0.544 ± 0.031 | 0.692 ± 0.021 | 0.803 ± 0.036 | 1.000 ± 0.000 | 0.890 ± 0.022 |
+| short-window @ 0.5 | 0.337 ± 0.010 | 0.953 ± 0.005 | 0.497 ± 0.011 | 0.190 ± 0.006 | 0.888 ± 0.015 | 0.820 ± 0.039 | 0.984 ± 0.016 | 0.877 ± 0.009 | 0.927 ± 0.031 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.220 ± 0.011 | 0.854 ± 0.013 | 0.350 ± 0.014 | 0.543 ± 0.008 | 1.000 ± 0.000 | 0.704 ± 0.007 |
+| Intel-only (section 4) | 0.089 ± 0.003 | 0.870 ± 0.018 | 0.162 ± 0.005 | 0.899 ± 0.000 | 0.213 ± 0.036 | 0.792 ± 0.046 | 0.843 ± 0.016 | 0.977 ± 0.012 | 0.980 ± 0.017 | 0.987 ± 0.015 | 0.445 ± 0.052 | 0.997 ± 0.005 | 1.000 ± 0.000 | 0.046 ± 0.004 | 0.898 ± 0.016 | 0.087 ± 0.007 | 0.919 ± 0.007 | 0.295 ± 0.053 | 0.445 ± 0.062 |
 
 ## Test 3, spoofed_data rule
 
@@ -209,103 +213,103 @@ target (false alarms <= 0.04, PR-AUC above): met=True
 
 | | precision | recall | f1 | false_alarms | pr_auc | recall_stuck | recall_spike | recall_noise | recall_oscillation | recall_sine | recall_ramp | recall_pattern | recall_uniform | precision_sensor_malfunction | recall_sensor_malfunction | f1_sensor_malfunction | precision_not_sensor_data | recall_not_sensor_data | f1_not_sensor_data |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| grid_frequency: seen | 0.773 ± 0.017 | 0.649 ± 0.021 | 0.706 ± 0.008 | 0.019 ± 0.002 | 0.817 ± 0.006 | 0.921 ± 0.001 | 0.246 ± 0.063 | 0.279 ± 0.041 | 0.151 ± 0.040 | 0.894 ± 0.018 | 0.994 ± 0.002 | 0.935 ± 0.013 | 0.819 ± 0.030 | 0.777 ± 0.045 | 0.321 ± 0.023 | 0.453 ± 0.016 | 0.708 ± 0.018 | 0.899 ± 0.009 | 0.792 ± 0.011 |
-| grid_frequency: unseen | 0.046 ± 0.016 | 0.295 ± 0.055 | 0.079 ± 0.026 | 0.631 ± 0.108 | 0.174 ± 0.020 | 1.000 ± 0.000 | 0.292 ± 0.209 | 0.094 ± 0.067 | 0.123 ± 0.081 | 0.036 ± 0.028 | 0.730 ± 0.332 | 0.008 ± 0.009 | 0.104 ± 0.099 | 0.426 ± 0.329 | 0.351 ± 0.097 | 0.318 ± 0.074 | 0.017 ± 0.009 | 0.182 ± 0.080 | 0.030 ± 0.017 |
-| grid_frequency_100ms: seen | 0.887 ± 0.052 | 0.884 ± 0.029 | 0.885 ± 0.013 | 0.012 ± 0.007 | 0.962 ± 0.003 | 0.982 ± 0.009 | 0.757 ± 0.091 | 0.502 ± 0.135 | 0.903 ± 0.018 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.998 ± 0.004 | 0.993 ± 0.013 | 0.774 ± 0.084 | 0.740 ± 0.048 | 0.753 ± 0.017 | 0.960 ± 0.016 | 0.991 ± 0.007 | 0.975 ± 0.006 |
-| grid_frequency_100ms: unseen | 0.105 ± 0.019 | 0.722 ± 0.020 | 0.183 ± 0.028 | 0.639 ± 0.116 | 0.213 ± 0.031 | 0.982 ± 0.016 | 0.649 ± 0.074 | 0.881 ± 0.056 | 0.880 ± 0.035 | 0.832 ± 0.042 | 0.005 ± 0.009 | 0.612 ± 0.135 | 0.970 ± 0.029 | 0.074 ± 0.022 | 0.635 ± 0.111 | 0.131 ± 0.033 | 0.152 ± 0.141 | 0.386 ± 0.166 | 0.191 ± 0.142 |
-| generator: seen | 0.993 ± 0.002 | 0.977 ± 0.002 | 0.985 ± 0.001 | 0.001 ± 0.000 | 0.997 ± 0.001 | 0.846 ± 0.011 | 1.000 ± 0.000 | 0.972 ± 0.013 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.983 ± 0.021 | 1.000 ± 0.000 | 0.981 ± 0.009 | 0.947 ± 0.004 | 0.964 ± 0.006 | 0.991 ± 0.002 | 0.992 ± 0.007 | 0.992 ± 0.004 |
-| generator: unseen | 0.077 ± 0.001 | 0.118 ± 0.003 | 0.093 ± 0.001 | 0.143 ± 0.001 | 0.100 ± 0.008 | 0.939 ± 0.011 | 0.066 ± 0.038 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.077 ± 0.001 | 0.242 ± 0.017 | 0.116 ± 0.003 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 |
+| grid_frequency: seen | 0.953 ± 0.006 | 0.762 ± 0.017 | 0.847 ± 0.008 | 0.004 ± 0.001 | 0.917 ± 0.004 | 0.850 ± 0.022 | 0.920 ± 0.024 | 0.063 ± 0.022 | 0.816 ± 0.029 | 0.998 ± 0.001 | 0.999 ± 0.001 | 1.000 ± 0.000 | 0.447 ± 0.040 | 0.960 ± 0.008 | 0.641 ± 0.017 | 0.769 ± 0.010 | 0.916 ± 0.009 | 0.856 ± 0.015 | 0.885 ± 0.008 |
+| grid_frequency: unseen | 0.387 ± 0.056 | 0.687 ± 0.005 | 0.493 ± 0.044 | 0.110 ± 0.026 | 0.693 ± 0.011 | 0.731 ± 0.047 | 0.787 ± 0.043 | 0.009 ± 0.009 | 0.941 ± 0.016 | 0.999 ± 0.001 | 1.000 ± 0.000 | 0.994 ± 0.001 | 0.020 ± 0.011 | 0.239 ± 0.035 | 0.602 ± 0.018 | 0.340 ± 0.034 | 0.735 ± 0.121 | 0.734 ± 0.011 | 0.731 ± 0.062 |
+| grid_frequency_100ms: seen | 0.938 ± 0.024 | 0.937 ± 0.014 | 0.937 ± 0.006 | 0.006 ± 0.003 | 0.984 ± 0.003 | 0.903 ± 0.044 | 0.889 ± 0.037 | 0.755 ± 0.041 | 0.978 ± 0.014 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.890 ± 0.041 | 0.873 ± 0.028 | 0.881 ± 0.009 | 0.984 ± 0.003 | 1.000 ± 0.000 | 0.992 ± 0.002 |
+| grid_frequency_100ms: unseen | 0.742 ± 0.165 | 0.595 ± 0.066 | 0.652 ± 0.074 | 0.024 ± 0.020 | 0.733 ± 0.052 | 0.603 ± 0.027 | 0.877 ± 0.099 | 0.002 ± 0.004 | 0.203 ± 0.067 | 1.000 ± 0.000 | 0.898 ± 0.158 | 0.998 ± 0.004 | 0.191 ± 0.324 | 0.530 ± 0.199 | 0.405 ± 0.033 | 0.443 ± 0.069 | 0.975 ± 0.002 | 0.776 ± 0.109 | 0.861 ± 0.067 |
+| generator: seen | 0.946 ± 0.017 | 0.736 ± 0.039 | 0.827 ± 0.019 | 0.004 ± 0.002 | 0.888 ± 0.015 | 0.709 ± 0.061 | 0.682 ± 0.104 | 0.021 ± 0.022 | 0.437 ± 0.069 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.960 ± 0.006 | 0.991 ± 0.009 | 0.464 ± 0.035 | 0.632 ± 0.032 | 0.923 ± 0.023 | 0.990 ± 0.003 | 0.955 ± 0.014 |
+| generator: unseen | 0.243 ± 0.017 | 0.657 ± 0.029 | 0.354 ± 0.021 | 0.208 ± 0.011 | 0.198 ± 0.006 | 0.948 ± 0.019 | 0.404 ± 0.119 | 0.275 ± 0.103 | 0.072 ± 0.031 | 0.990 ± 0.016 | 1.000 ± 0.000 | 0.964 ± 0.037 | 0.599 ± 0.090 | 0.093 ± 0.008 | 0.363 ± 0.042 | 0.148 ± 0.014 | 0.553 ± 0.032 | 0.884 ± 0.033 | 0.680 ± 0.033 |
 
 ## Model families: Test 1, grid_frequency
 
 | | precision | recall | f1 | false_alarms | pr_auc | recall_stuck | recall_spike | recall_noise | recall_oscillation | recall_sine | recall_ramp | recall_pattern | recall_uniform |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| isolation_forest | 0.779 ± 0.083 | 0.101 ± 0.023 | 0.177 ± 0.034 | 0.003 ± 0.002 | 0.350 ± 0.021 | 0.558 ± 0.107 | 0.169 ± 0.053 | 0.038 ± 0.026 | 0.001 ± 0.001 | 0.003 ± 0.001 | 0.003 ± 0.005 | 0.016 ± 0.019 | 0.030 ± 0.025 |
-| lof | 0.263 ± 0.009 | 0.317 ± 0.014 | 0.287 ± 0.010 | 0.088 ± 0.004 | 0.215 ± 0.006 | 0.391 ± 0.039 | 0.409 ± 0.032 | 0.278 ± 0.024 | 0.129 ± 0.022 | 0.164 ± 0.017 | 0.339 ± 0.035 | 0.527 ± 0.025 | 0.316 ± 0.041 |
-| xgboost | 0.516 ± 0.006 | 0.952 ± 0.002 | 0.669 ± 0.006 | 0.089 ± 0.003 | 0.874 ± 0.001 | 0.996 ± 0.005 | 0.937 ± 0.004 | 0.829 ± 0.008 | 0.877 ± 0.017 | 0.996 ± 0.005 | 1.000 ± 0.000 | 0.997 ± 0.004 | 0.991 ± 0.001 |
-| logistic_regression | 0.347 ± 0.003 | 0.817 ± 0.007 | 0.488 ± 0.004 | 0.152 ± 0.001 | 0.457 ± 0.005 | 0.922 ± 0.005 | 0.913 ± 0.017 | 0.807 ± 0.019 | 0.877 ± 0.013 | 0.998 ± 0.002 | 0.001 ± 0.002 | 0.996 ± 0.002 | 0.988 ± 0.002 |
+| isolation_forest | 0.522 ± 0.030 | 0.312 ± 0.012 | 0.391 ± 0.016 | 0.028 ± 0.003 | 0.498 ± 0.019 | 0.679 ± 0.049 | 0.856 ± 0.012 | 0.104 ± 0.017 | 0.016 ± 0.011 | 0.061 ± 0.051 | 0.014 ± 0.009 | 0.738 ± 0.039 | 0.049 ± 0.014 |
+| lof | 0.183 ± 0.011 | 0.185 ± 0.013 | 0.184 ± 0.011 | 0.082 ± 0.003 | 0.162 ± 0.009 | 0.331 ± 0.045 | 0.405 ± 0.049 | 0.077 ± 0.009 | 0.050 ± 0.013 | 0.065 ± 0.024 | 0.149 ± 0.049 | 0.381 ± 0.049 | 0.037 ± 0.006 |
+| xgboost | 0.692 ± 0.006 | 0.931 ± 0.004 | 0.794 ± 0.003 | 0.041 ± 0.001 | 0.941 ± 0.003 | 0.920 ± 0.010 | 0.982 ± 0.010 | 0.647 ± 0.023 | 0.947 ± 0.003 | 0.998 ± 0.002 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.950 ± 0.004 |
+| logistic_regression | 0.469 ± 0.008 | 0.850 ± 0.011 | 0.604 ± 0.009 | 0.095 ± 0.003 | 0.666 ± 0.008 | 0.875 ± 0.016 | 0.983 ± 0.009 | 0.716 ± 0.005 | 0.609 ± 0.034 | 0.798 ± 0.051 | 0.999 ± 0.002 | 0.999 ± 0.001 | 0.838 ± 0.030 |
 
 ## Model families: Test 1, grid_frequency_100ms
 
 | | precision | recall | f1 | false_alarms | pr_auc | recall_stuck | recall_spike | recall_noise | recall_oscillation | recall_sine | recall_ramp | recall_pattern | recall_uniform |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| isolation_forest | 0.128 ± 0.015 | 0.942 ± 0.023 | 0.224 ± 0.023 | 0.665 ± 0.085 | 0.393 ± 0.016 | 1.000 ± 0.000 | 0.997 ± 0.004 | 1.000 ± 0.000 | 0.990 ± 0.007 | 0.999 ± 0.002 | 0.554 ± 0.178 | 1.000 ± 0.000 | 1.000 ± 0.000 |
-| lof | 0.083 ± 0.006 | 0.559 ± 0.022 | 0.145 ± 0.010 | 0.629 ± 0.035 | 0.201 ± 0.027 | 0.982 ± 0.017 | 0.524 ± 0.145 | 0.241 ± 0.032 | 0.637 ± 0.067 | 0.393 ± 0.075 | 0.998 ± 0.004 | 0.515 ± 0.225 | 0.219 ± 0.071 |
-| xgboost | 0.716 ± 0.015 | 0.947 ± 0.008 | 0.815 ± 0.008 | 0.038 ± 0.002 | 0.953 ± 0.005 | 0.989 ± 0.005 | 0.904 ± 0.025 | 0.755 ± 0.033 | 0.964 ± 0.030 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.998 ± 0.004 | 1.000 ± 0.000 |
-| logistic_regression | 0.395 ± 0.023 | 0.805 ± 0.009 | 0.530 ± 0.022 | 0.125 ± 0.006 | 0.701 ± 0.015 | 0.853 ± 0.023 | 0.621 ± 0.040 | 0.987 ± 0.017 | 0.997 ± 0.005 | 1.000 ± 0.000 | 0.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 |
+| isolation_forest | 0.249 ± 0.017 | 0.766 ± 0.030 | 0.376 ± 0.021 | 0.236 ± 0.017 | 0.453 ± 0.022 | 0.850 ± 0.041 | 1.000 ± 0.002 | 0.956 ± 0.020 | 0.621 ± 0.116 | 0.665 ± 0.158 | 0.004 ± 0.010 | 1.000 ± 0.000 | 0.999 ± 0.006 |
+| lof | 0.262 ± 0.056 | 0.360 ± 0.077 | 0.303 ± 0.064 | 0.104 ± 0.009 | 0.330 ± 0.068 | 0.747 ± 0.060 | 0.646 ± 0.110 | 0.061 ± 0.054 | 0.244 ± 0.216 | 0.228 ± 0.258 | 0.174 ± 0.098 | 0.751 ± 0.240 | 0.024 ± 0.032 |
+| xgboost | 0.882 ± 0.009 | 0.970 ± 0.007 | 0.924 ± 0.002 | 0.013 ± 0.001 | 0.986 ± 0.002 | 0.966 ± 0.020 | 0.922 ± 0.013 | 0.895 ± 0.045 | 0.994 ± 0.005 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 |
+| logistic_regression | 0.342 ± 0.020 | 0.925 ± 0.001 | 0.500 ± 0.021 | 0.181 ± 0.018 | 0.552 ± 0.014 | 0.859 ± 0.035 | 0.838 ± 0.008 | 0.969 ± 0.015 | 0.804 ± 0.031 | 0.915 ± 0.035 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 |
 
 ## Model families: Test 3, generator
 
 | | precision | recall | f1 | false_alarms | pr_auc | recall_stuck | recall_spike | recall_noise | recall_oscillation | recall_sine | recall_ramp | recall_pattern | recall_uniform |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| isolation_forest | 0.426 ± 0.058 | 0.888 ± 0.036 | 0.573 ± 0.049 | 0.125 ± 0.031 | 0.815 ± 0.032 | 0.923 ± 0.031 | 0.998 ± 0.005 | 0.965 ± 0.022 | 0.992 ± 0.012 | 0.963 ± 0.038 | 0.518 ± 0.171 | 0.790 ± 0.089 | 1.000 ± 0.000 |
-| lof | 0.289 ± 0.029 | 0.228 ± 0.024 | 0.254 ± 0.021 | 0.057 ± 0.008 | 0.246 ± 0.020 | 0.572 ± 0.140 | 0.150 ± 0.024 | 0.081 ± 0.022 | 0.022 ± 0.009 | 0.044 ± 0.016 | 0.028 ± 0.012 | 0.143 ± 0.036 | 0.798 ± 0.108 |
-| xgboost | 0.977 ± 0.004 | 0.984 ± 0.000 | 0.981 ± 0.002 | 0.002 ± 0.000 | 0.997 ± 0.001 | 0.883 ± 0.012 | 1.000 ± 0.000 | 0.983 ± 0.017 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.996 ± 0.006 | 1.000 ± 0.000 |
-| logistic_regression | 0.096 ± 0.010 | 0.284 ± 0.037 | 0.143 ± 0.016 | 0.270 ± 0.006 | 0.190 ± 0.002 | 1.000 ± 0.000 | 0.176 ± 0.024 | 0.030 ± 0.032 | 0.049 ± 0.072 | 0.036 ± 0.034 | 0.008 ± 0.008 | 0.038 ± 0.033 | 0.934 ± 0.098 |
+| isolation_forest | 0.407 ± 0.034 | 0.322 ± 0.018 | 0.359 ± 0.019 | 0.048 ± 0.008 | 0.413 ± 0.018 | 0.731 ± 0.061 | 0.899 ± 0.043 | 0.092 ± 0.027 | 0.010 ± 0.011 | 0.065 ± 0.069 | 0.035 ± 0.031 | 0.695 ± 0.071 | 0.102 ± 0.053 |
+| lof | 0.188 ± 0.014 | 0.178 ± 0.017 | 0.183 ± 0.014 | 0.078 ± 0.005 | 0.177 ± 0.015 | 0.369 ± 0.078 | 0.390 ± 0.073 | 0.058 ± 0.016 | 0.074 ± 0.023 | 0.036 ± 0.035 | 0.198 ± 0.070 | 0.292 ± 0.082 | 0.019 ± 0.018 |
+| xgboost | 0.411 ± 0.010 | 0.930 ± 0.008 | 0.570 ± 0.010 | 0.134 ± 0.003 | 0.890 ± 0.010 | 0.792 ± 0.035 | 0.971 ± 0.029 | 0.741 ± 0.022 | 0.899 ± 0.049 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 |
+| logistic_regression | 0.201 ± 0.009 | 0.877 ± 0.025 | 0.327 ± 0.014 | 0.353 ± 0.007 | 0.333 ± 0.015 | 0.930 ± 0.032 | 0.939 ± 0.009 | 0.789 ± 0.012 | 0.784 ± 0.044 | 0.767 ± 0.083 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.794 ± 0.081 |
 
 ## Test 2, Model vs rules, all sensor types
 
 | | precision | recall | f1 | false_alarms | recall_out_of_range | recall_spoofed | recall_stuck |
 |---|---|---|---|---|---|---|---|
-| short-window / model | 0.981 ± 0.010 | 0.829 ± 0.014 | 0.899 ± 0.009 | 0.002 ± 0.001 | 0.868 ± 0.020 | 0.997 ± 0.006 | 0.703 ± 0.008 |
+| short-window / model | 0.843 ± 0.033 | 0.812 ± 0.009 | 0.827 ± 0.020 | 0.016 ± 0.005 | 0.990 ± 0.002 | 0.948 ± 0.018 | 0.616 ± 0.004 |
 | short-window / rules | 0.658 ± 0.043 | 0.693 ± 0.034 | 0.675 ± 0.037 | 0.038 ± 0.003 | 1.000 ± 0.000 | 0.091 ± 0.030 | 0.907 ± 0.015 |
-| short-window / rules + model | 0.726 ± 0.032 | 0.964 ± 0.010 | 0.828 ± 0.018 | 0.038 ± 0.004 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.919 ± 0.025 |
-| Intel-only (section 4) / model | 0.071 ± 0.004 | 0.640 ± 0.026 | 0.127 ± 0.007 | 0.882 ± 0.003 | 0.780 ± 0.062 | 0.742 ± 0.054 | 0.469 ± 0.030 |
+| short-window / rules + model | 0.651 ± 0.015 | 0.951 ± 0.010 | 0.773 ± 0.008 | 0.053 ± 0.002 | 1.000 ± 0.000 | 0.964 ± 0.017 | 0.915 ± 0.018 |
+| Intel-only (section 4) / model | 0.069 ± 0.004 | 0.635 ± 0.022 | 0.124 ± 0.006 | 0.904 ± 0.005 | 0.722 ± 0.054 | 0.739 ± 0.050 | 0.489 ± 0.016 |
 | Intel-only (section 4) / rules | 0.658 ± 0.043 | 0.693 ± 0.034 | 0.675 ± 0.037 | 0.038 ± 0.003 | 1.000 ± 0.000 | 0.091 ± 0.030 | 0.907 ± 0.015 |
-| Intel-only (section 4) / rules + model | 0.097 ± 0.007 | 0.923 ± 0.011 | 0.176 ± 0.012 | 0.897 ± 0.002 | 1.000 ± 0.000 | 0.806 ± 0.036 | 0.951 ± 0.017 |
+| Intel-only (section 4) / rules + model | 0.096 ± 0.008 | 0.926 ± 0.013 | 0.174 ± 0.013 | 0.916 ± 0.005 | 1.000 ± 0.000 | 0.803 ± 0.035 | 0.961 ± 0.011 |
 
 ## Test 2, Model by sensor type
 
 | | positive_share | precision | recall | f1 | false_alarms | pr_auc |
 |---|---|---|---|---|---|---|
-| short-window / all | 0.095 ± 0.006 | 0.981 ± 0.010 | 0.829 ± 0.014 | 0.899 ± 0.009 | 0.002 ± 0.001 | 0.947 ± 0.002 |
-| short-window / water_level | 0.095 ± 0.010 | 0.948 ± 0.022 | 0.849 ± 0.027 | 0.895 ± 0.007 | 0.005 ± 0.002 | 0.922 ± 0.014 |
-| short-window / rainfall | 0.083 ± 0.016 | 0.981 ± 0.019 | 0.778 ± 0.034 | 0.868 ± 0.027 | 0.001 ± 0.001 | 0.948 ± 0.019 |
-| short-window / temperature | 0.092 ± 0.009 | 1.000 ± 0.000 | 0.840 ± 0.063 | 0.912 ± 0.037 | 0.000 ± 0.000 | 0.966 ± 0.003 |
-| short-window / traffic_flow | 0.109 ± 0.003 | 0.996 ± 0.007 | 0.837 ± 0.005 | 0.910 ± 0.004 | 0.000 ± 0.001 | 0.972 ± 0.010 |
-| Intel-only (section 4) / all | 0.095 ± 0.006 | 0.071 ± 0.004 | 0.640 ± 0.026 | 0.127 ± 0.007 | 0.882 ± 0.003 | 0.108 ± 0.009 |
-| Intel-only (section 4) / water_level | 0.095 ± 0.010 | 0.058 ± 0.012 | 0.366 ± 0.043 | 0.101 ± 0.018 | 0.620 ± 0.014 | 0.072 ± 0.010 |
-| Intel-only (section 4) / rainfall | 0.083 ± 0.016 | 0.062 ± 0.004 | 0.714 ± 0.093 | 0.113 ± 0.005 | 0.972 ± 0.004 | 0.105 ± 0.038 |
-| Intel-only (section 4) / temperature | 0.092 ± 0.009 | 0.073 ± 0.010 | 0.737 ± 0.031 | 0.132 ± 0.017 | 0.958 ± 0.007 | 0.125 ± 0.029 |
-| Intel-only (section 4) / traffic_flow | 0.109 ± 0.003 | 0.085 ± 0.005 | 0.746 ± 0.052 | 0.153 ± 0.010 | 0.980 ± 0.007 | 0.130 ± 0.024 |
+| short-window / all | 0.095 ± 0.006 | 0.843 ± 0.033 | 0.812 ± 0.009 | 0.827 ± 0.020 | 0.016 ± 0.005 | 0.855 ± 0.009 |
+| short-window / water_level | 0.095 ± 0.010 | 0.911 ± 0.061 | 0.812 ± 0.002 | 0.858 ± 0.027 | 0.009 ± 0.008 | 0.891 ± 0.024 |
+| short-window / rainfall | 0.083 ± 0.016 | 0.793 ± 0.022 | 0.792 ± 0.031 | 0.792 ± 0.026 | 0.019 ± 0.002 | 0.823 ± 0.026 |
+| short-window / temperature | 0.092 ± 0.009 | 0.806 ± 0.064 | 0.811 ± 0.056 | 0.809 ± 0.057 | 0.020 ± 0.006 | 0.846 ± 0.049 |
+| short-window / traffic_flow | 0.109 ± 0.003 | 0.856 ± 0.026 | 0.824 ± 0.023 | 0.839 ± 0.017 | 0.017 ± 0.003 | 0.870 ± 0.014 |
+| Intel-only (section 4) / all | 0.095 ± 0.006 | 0.069 ± 0.004 | 0.635 ± 0.022 | 0.124 ± 0.006 | 0.904 ± 0.005 | 0.134 ± 0.012 |
+| Intel-only (section 4) / water_level | 0.095 ± 0.010 | 0.046 ± 0.013 | 0.309 ± 0.051 | 0.079 ± 0.021 | 0.687 ± 0.016 | 0.079 ± 0.024 |
+| Intel-only (section 4) / rainfall | 0.083 ± 0.016 | 0.061 ± 0.005 | 0.713 ± 0.081 | 0.113 ± 0.007 | 0.977 ± 0.002 | 0.124 ± 0.059 |
+| Intel-only (section 4) / temperature | 0.092 ± 0.009 | 0.074 ± 0.010 | 0.761 ± 0.036 | 0.135 ± 0.017 | 0.966 ± 0.007 | 0.162 ± 0.025 |
+| Intel-only (section 4) / traffic_flow | 0.109 ± 0.003 | 0.086 ± 0.004 | 0.752 ± 0.023 | 0.154 ± 0.006 | 0.985 ± 0.004 | 0.165 ± 0.008 |
 
 ## Test 2, Share flagged among windows without a value fault
 
 | | model | rules |
 |---|---|---|
-| short-window / clean | 0.002 ± 0.001 | 0.037 ± 0.003 |
-| short-window / duplicate | 0.000 ± 0.000 | 0.029 ± 0.018 |
-| short-window / replayed | 0.000 ± 0.000 | 0.067 ± 0.040 |
-| short-window / out_of_order | 0.000 ± 0.000 | 0.036 ± 0.015 |
-| short-window / packet_gap | 0.004 ± 0.006 | 0.026 ± 0.024 |
-| Intel-only (section 4) / clean | 0.884 ± 0.003 | 0.037 ± 0.003 |
-| Intel-only (section 4) / duplicate | 0.842 ± 0.049 | 0.029 ± 0.018 |
-| Intel-only (section 4) / replayed | 0.867 ± 0.029 | 0.067 ± 0.040 |
-| Intel-only (section 4) / out_of_order | 0.819 ± 0.017 | 0.036 ± 0.015 |
-| Intel-only (section 4) / packet_gap | 0.948 ± 0.017 | 0.026 ± 0.024 |
+| short-window / clean | 0.015 ± 0.005 | 0.037 ± 0.003 |
+| short-window / duplicate | 0.016 ± 0.007 | 0.029 ± 0.018 |
+| short-window / replayed | 0.025 ± 0.021 | 0.067 ± 0.040 |
+| short-window / out_of_order | 0.019 ± 0.018 | 0.036 ± 0.015 |
+| short-window / packet_gap | 0.032 ± 0.027 | 0.026 ± 0.024 |
+| Intel-only (section 4) / clean | 0.907 ± 0.005 | 0.037 ± 0.003 |
+| Intel-only (section 4) / duplicate | 0.881 ± 0.056 | 0.029 ± 0.018 |
+| Intel-only (section 4) / replayed | 0.854 ± 0.029 | 0.067 ± 0.040 |
+| Intel-only (section 4) / out_of_order | 0.821 ± 0.016 | 0.036 ± 0.015 |
+| Intel-only (section 4) / packet_gap | 0.948 ± 0.027 | 0.026 ± 0.024 |
 
 ## Test 2, Model threshold sweep, all sensor types
 
 | | precision | recall | f1 | false_alarms |
 |---|---|---|---|---|
-| short-window / 0.1 | 0.865 ± 0.011 | 0.897 ± 0.005 | 0.880 ± 0.005 | 0.015 ± 0.001 |
-| short-window / 0.2 | 0.916 ± 0.008 | 0.886 ± 0.009 | 0.901 ± 0.003 | 0.008 ± 0.001 |
-| short-window / 0.3 | 0.935 ± 0.007 | 0.883 ± 0.009 | 0.908 ± 0.006 | 0.006 ± 0.000 |
-| short-window / 0.4 | 0.954 ± 0.012 | 0.877 ± 0.009 | 0.914 ± 0.008 | 0.004 ± 0.001 |
-| short-window / 0.5 | 0.968 ± 0.014 | 0.874 ± 0.009 | 0.919 ± 0.007 | 0.003 ± 0.001 |
-| short-window / 0.6 | 0.972 ± 0.011 | 0.868 ± 0.010 | 0.917 ± 0.008 | 0.003 ± 0.001 |
-| short-window / 0.7 | 0.978 ± 0.008 | 0.854 ± 0.006 | 0.912 ± 0.005 | 0.002 ± 0.001 |
-| short-window / 0.8 | 0.982 ± 0.008 | 0.827 ± 0.010 | 0.898 ± 0.006 | 0.002 ± 0.001 |
-| short-window / 0.9 | 0.992 ± 0.000 | 0.762 ± 0.010 | 0.862 ± 0.006 | 0.001 ± 0.000 |
-| Intel-only (section 4) / 0.1 | 0.086 ± 0.006 | 0.893 ± 0.004 | 0.158 ± 0.010 | 0.989 ± 0.002 |
-| Intel-only (section 4) / 0.2 | 0.078 ± 0.006 | 0.772 ± 0.028 | 0.141 ± 0.009 | 0.961 ± 0.002 |
-| Intel-only (section 4) / 0.3 | 0.074 ± 0.005 | 0.714 ± 0.023 | 0.134 ± 0.008 | 0.936 ± 0.004 |
-| Intel-only (section 4) / 0.4 | 0.072 ± 0.005 | 0.671 ± 0.027 | 0.129 ± 0.009 | 0.912 ± 0.006 |
-| Intel-only (section 4) / 0.5 | 0.071 ± 0.004 | 0.640 ± 0.026 | 0.127 ± 0.007 | 0.882 ± 0.003 |
-| Intel-only (section 4) / 0.6 | 0.069 ± 0.004 | 0.603 ± 0.027 | 0.124 ± 0.007 | 0.852 ± 0.006 |
-| Intel-only (section 4) / 0.7 | 0.068 ± 0.005 | 0.562 ± 0.026 | 0.121 ± 0.008 | 0.813 ± 0.003 |
-| Intel-only (section 4) / 0.8 | 0.063 ± 0.007 | 0.476 ± 0.024 | 0.112 ± 0.011 | 0.739 ± 0.002 |
-| Intel-only (section 4) / 0.9 | 0.051 ± 0.003 | 0.303 ± 0.000 | 0.088 ± 0.005 | 0.589 ± 0.011 |
+| short-window / 0.1 | 0.192 ± 0.010 | 0.913 ± 0.005 | 0.318 ± 0.013 | 0.402 ± 0.004 |
+| short-window / 0.2 | 0.236 ± 0.012 | 0.888 ± 0.004 | 0.373 ± 0.015 | 0.301 ± 0.001 |
+| short-window / 0.3 | 0.266 ± 0.014 | 0.874 ± 0.004 | 0.408 ± 0.017 | 0.253 ± 0.006 |
+| short-window / 0.4 | 0.292 ± 0.015 | 0.866 ± 0.003 | 0.437 ± 0.016 | 0.220 ± 0.002 |
+| short-window / 0.5 | 0.324 ± 0.014 | 0.862 ± 0.007 | 0.471 ± 0.015 | 0.188 ± 0.002 |
+| short-window / 0.6 | 0.361 ± 0.009 | 0.856 ± 0.008 | 0.508 ± 0.007 | 0.158 ± 0.004 |
+| short-window / 0.7 | 0.418 ± 0.002 | 0.850 ± 0.005 | 0.560 ± 0.001 | 0.124 ± 0.008 |
+| short-window / 0.8 | 0.511 ± 0.002 | 0.841 ± 0.005 | 0.636 ± 0.001 | 0.084 ± 0.005 |
+| short-window / 0.9 | 0.694 ± 0.025 | 0.832 ± 0.009 | 0.757 ± 0.017 | 0.038 ± 0.005 |
+| Intel-only (section 4) / 0.1 | 0.083 ± 0.004 | 0.859 ± 0.021 | 0.151 ± 0.006 | 0.997 ± 0.001 |
+| Intel-only (section 4) / 0.2 | 0.076 ± 0.005 | 0.767 ± 0.029 | 0.138 ± 0.008 | 0.979 ± 0.001 |
+| Intel-only (section 4) / 0.3 | 0.072 ± 0.004 | 0.702 ± 0.031 | 0.130 ± 0.006 | 0.955 ± 0.001 |
+| Intel-only (section 4) / 0.4 | 0.069 ± 0.004 | 0.662 ± 0.026 | 0.125 ± 0.007 | 0.931 ± 0.002 |
+| Intel-only (section 4) / 0.5 | 0.069 ± 0.004 | 0.635 ± 0.022 | 0.124 ± 0.006 | 0.904 ± 0.005 |
+| Intel-only (section 4) / 0.6 | 0.066 ± 0.004 | 0.589 ± 0.030 | 0.118 ± 0.007 | 0.879 ± 0.004 |
+| Intel-only (section 4) / 0.7 | 0.063 ± 0.004 | 0.548 ± 0.032 | 0.113 ± 0.006 | 0.850 ± 0.005 |
+| Intel-only (section 4) / 0.8 | 0.057 ± 0.002 | 0.467 ± 0.020 | 0.101 ± 0.004 | 0.811 ± 0.003 |
+| Intel-only (section 4) / 0.9 | 0.039 ± 0.005 | 0.272 ± 0.030 | 0.068 ± 0.008 | 0.710 ± 0.009 |
 ```
 
 ## 4. Improvements
@@ -334,7 +338,7 @@ it did count and the winner was base without the source columns + shape + `fft`)
 
 | variant | in-source: generator / 1 s / 100 ms | unseen: generator / 1 s / 100 ms / **mean** |
 |---|---|---|
-| base (the saved model's features) | 0.996 / 0.809 / 0.964 | 0.097 / 0.193 / 0.191 / **0.161** |
+| base (the earlier saved model's features) | 0.996 / 0.809 / 0.964 | 0.097 / 0.193 / 0.191 / **0.161** |
 | A: base without the source columns | 0.991 / 0.819 / 0.951 | 0.159 / 0.155 / 0.360 / 0.224 |
 | A: z-score | 0.821 / 0.862 / 0.947 | 0.190 / 0.726 / 0.339 / 0.418 |
 | **A: robust z (stage A winner)** | 0.839 / 0.881 / 0.949 | 0.192 / 0.770 / 0.420 / **0.461** |
@@ -368,16 +372,19 @@ it did count and the winner was base without the source columns + shape + `fft`)
   generator (unseen 0.739 and 0.198 against 0.569 and 0.134) and scores higher in-source
   on 1 s (0.890 against 0.858), but lower on 1 s unseen (0.786 against 0.844) and on
   the generator's own in-source score (0.887 against 0.992).
-- These columns are research only: the saved model keeps `PreProcess`'s features, so
-  `AnomalyDetector` can load it. The winner's numbers are on validation windows; its
-  test numbers come with the move into `PreProcess` (section 6).
+- The winner is now `PreProcess.short_features` (keys in `settings.yaml`, checked like
+  the others) and the saved model's columns; the notebook builds its columns with the
+  same code. Moved code and notebook code gave equal values on 88 test series and two
+  whole windows before the notebook's copies were deleted, and the re-run of this
+  experiment on the rebuilt tables gives the same table. Its test numbers are in
+  section 3.
 
 ### 4.3 XGBoost settings
 
 12 settings (100/300 trees, depth 4/6/8, learning rate 0.1/0.3), in-source validation
-PR-AUC on the base features. XGBoost's defaults (100 trees, depth 6, rate 0.3: 0.923)
-are within 0.005 of the best (300 trees, depth 8, rate 0.1: 0.924) at a quarter of its
-size, so they stay (`SHORT_PARAMS = {}`).
+PR-AUC on the base features (not redone on the winner's columns). XGBoost's defaults
+(100 trees, depth 6, rate 0.3: 0.923) are within 0.005 of the best (300 trees, depth 8,
+rate 0.1: 0.924) at a quarter of its size, so they stay (`SHORT_PARAMS = {}`).
 
 ### 4.4 A threshold per sampling rate
 
@@ -386,8 +393,8 @@ size, so they stay (`SHORT_PARAMS = {}`).
 readings per second (on a log scale), and at the single threshold when no rate applies.
 Models saved before keep loading with their single threshold. The rates' thresholds come
 from the real grid sources' validation windows only. In test 3 the generator, at the
-1 reading/s threshold, keeps 0.0 % false alarms and 91 % recall (98 % at its own,
-undeployable threshold).
+1 reading/s threshold, has 1.3 % false alarms and 79 % recall (0.4 % and 74 % at its
+own, undeployable threshold).
 
 ### 4.5 Readings that share a timestamp
 
@@ -403,32 +410,62 @@ readings of one sensor often fall into one slot, so they share a window timestam
 change: the level and spread do not (`mean`, `variance`), but the order-dependent ones
 do, by up to 0.67 (`flatline_ratio`), 2.41 (`rate_of_change_max_abs`,
 `spatial_delta_last`), 0.80 (`rate_of_change_mean_abs`) and 0.46
-(`rolling_variance_max`), in range units. The section 4 model and the earlier Intel Lab
-results (sections 2-7 of the notebook) were made with the value order; re-running
-them belongs to the step that moves the new features into `PreProcess` (section 6),
-which retrains section 4 anyway. Measured once on all Intel Lab windows (old and new
+(`rolling_variance_max`), in range units. The section 4 model was retrained
+with the new order (same seed and features): held-out PR-AUC 0.863 to 0.871,
+`not_sensor_data` recall 0.866 to 0.895 and F1 0.717 to 0.739, `pattern` recall 0.978
+to 0.994, every other metric within 0.01; `models/anomaly_baseline` is the retrained
+one. The other Intel Lab results (sections 2, 3, 5-7 of the notebook) were not re-run.
+Measured once on all Intel Lab windows (old and new
 order side by side, outside the notebook). On the 100 ms windows with whole-second
 timestamps it alone lifts PR-AUC from 0.569 to 0.683 and cuts false alarms from 34 %
-to 4.3 % (same tables, before the generator share changed; 0.696 and 5.3 % in
-section 3, with 10 generator runs).
+to 4.3 % (same tables, before the generator share changed and with the earlier
+features; with the winner's features, section 3: 0.878 and 2.2 %).
 
 ### 4.6 Latency
 
-The latency window's 42 sensors now have locations, so the k-nearest search runs
-(5 neighbours each): 103 ms (p50) and 106 ms (p99), under the 1 s budget, so nothing was
-optimized. One profiled run of section 3 (`deduplicate` 43 %, `find_range` 21 %: for a
-sensor without a range it scans its whole cluster; `sensor_series` 12 %):
+The latency window's 42 sensors have locations, so the k-nearest search runs
+(5 neighbours each), and the detector routes them (all 10 readings/s: the short-window
+model): 95 ms (p50) and 111 ms (p99), under the 1 s budget, so nothing was optimized
+(an earlier run of the same code measured 123 / 159 ms; the machine was busier). The
+short-window features take 29 of the 166 ms of one profiled run (17 %);
+`deduplicate` is still the largest step (35 %), then `find_range` (17 %: for a sensor
+without a range it scans its whole cluster):
 
 ```
-         252699 function calls (252698 primitive calls) in 0.174 seconds
+         282060 function calls (282059 primitive calls) in 0.168 seconds
    ncalls  tottime  percall  cumtime  percall filename:lineno(function)
-        1    0.012    0.012    0.172    0.172 src\guardian_layer\ai\datasets\windows.py:60(process_window)
-        1    0.042    0.042    0.074    0.074 src\guardian_layer\pipelines\preprocess.py:110(deduplicate)
-       42    0.037    0.001    0.037    0.001 src\guardian_layer\pipelines\preprocess.py:201(find_range)
-       42    0.002    0.000    0.021    0.000 src\guardian_layer\pipelines\preprocess.py:193(sensor_series)
+        1    0.009    0.009    0.166    0.166 src\guardian_layer\ai\datasets\windows.py:60(process_window)
+        1    0.032    0.032    0.058    0.058 src\guardian_layer\pipelines\preprocess.py:125(deduplicate)
+       42    0.000    0.000    0.029    0.001 src\guardian_layer\pipelines\preprocess.py:379(short_features)
+       42    0.029    0.001    0.029    0.001 src\guardian_layer\pipelines\preprocess.py:216(find_range)
+       42    0.002    0.000    0.018    0.000 src\guardian_layer\pipelines\preprocess.py:208(sensor_series)
+       42    0.002    0.000    0.013    0.000 src\guardian_layer\pipelines\preprocess.py:314(shape_features)
 ```
 
-### 4.7 Output of the experiments
+### 4.7 In the pipeline: two models, routed by rate
+
+- `PreProcess.short_features` computes the winner's columns for every sensor, and
+  `process_window` adds them after today's keys, so one row serves both models;
+  `feature_keys(method)` is unchanged, so the section 4 model reads the same columns.
+- `BaselineModel.load` keeps the columns saved in `meta.json` (it used to rebuild
+  them from the decoupling method) and refuses a model that names a key `PreProcess`
+  no longer writes.
+- `AnomalyDetector(model, short_model)` (or `from_directories`) sends a sensor to the
+  short-window model when its window holds at least `inference.short_window_min_rate`
+  readings per second (0.5: the model trained at 1/s and 10/s, and 0.5 keeps a 1/s
+  sensor that lost half its packets), else to `model`; each model judges at its own
+  threshold for the sensor's rate. A check on one live-sized window (the 42 sensors
+  at 10/s, and the same sensors thinned to 4 readings per window) gave every fast
+  sensor the short-window model's verdict and every slow one the section 4 model's.
+- **Test 2 now flags what the detector flags.** It compared the raw score with the
+  model's single threshold, the 10 readings/s one (0.814), also for the generator's
+  1 reading/s sensors. With the new features that gave 7.7 % false alarms on clean
+  windows (0.2 % with the earlier features and thresholds); judged as the detector
+  judges them live, at the 1 reading/s threshold (0.950), they are 1.5 %. The change
+  was made after the 7.7 % run, so both are given here; for the section 4 model, which
+  has a single threshold, nothing changes.
+
+### 4.8 Output of the experiments
 
 Pasted verbatim, except the first generalization run's headings, renamed to tell the
 two runs apart.
@@ -516,11 +553,13 @@ pick: 100 trees, depth 6, rate 0.3 -> SHORT_PARAMS = {'n_estimators': 100, 'max_
 
 ## 5. Caveats
 
-- **The sources score differently with today's features.** Grid windows are z-scored
-  inside each window (grid frequency has no range), generator windows are scaled by
-  their range, and `has_range`, `sample_count`, `mean` and the spatial columns tell the
-  sources apart. Section 4.2 shows that removing them and adding shape features is what
-  generalizes; until those reach `PreProcess`, the saved model learns per source.
+- **New sensor types are untested on real data.** Grid frequency is the only real
+  source fast enough for 20 s windows, so "unseen source" here means a grid source at
+  another rate, or the synthetic generator (0.198 held out). How the model does on a
+  real sensor type it never saw is not measured.
+- **Sensors between the two models' rates.** Below 0.5 readings/s a sensor goes to the
+  section 4 model, which trained on 31 s Intel Lab slots; nothing trained between
+  0.03 and 1 reading/s.
 - **The generator test is not independent.** The generator trains (10 runs), and every
   run follows the same per-type waves, so tests 2 and 3 say little about new sensors;
   the unseen-source rows are the honest ones.
@@ -530,7 +569,7 @@ pick: 100 trees, depth 6, rate 0.3 -> SHORT_PARAMS = {'n_estimators': 100, 'max_
   runs on every window and never fires: the injected spoofs (3-6 normal spreads) stay
   far below its fixed 0.2 range-delta.
 - **The 100 ms data is four stations** recorded in 2019; with about 5,160 validation
-  windows a seed, its threshold varies between seeds (0.79-0.94).
+  windows a seed, its threshold varies between seeds (0.76-0.91).
 - **Whole-second timestamps** (as the Twin sends them) are reported for information
   only: the Twin's timestamps were raised on #13, where the decision was not to
   optimise the model for the Twin's window.
@@ -540,15 +579,13 @@ pick: 100 trees, depth 6, rate 0.3 -> SHORT_PARAMS = {'n_estimators': 100, 'max_
 
 ## 6. What next
 
-1. **Move section 4.2's winner into `PreProcess`** (robust z scaling for the model's
-   value columns, shape features, `haar` at the sensor's own rate), retrain this model
-   and the notebook's section 4 model, and report both on their test windows; re-run
-   the Intel Lab sections too, whose features the tie order changed (section 4.5). It
-   changes `feature_keys()`, so it is asked on the issue first.
-2. **Then re-run the generator experiment** (section 4.1): with source-free features
-   the generator may add nothing to training, and the lead's direction on #13 is to
-   train on real data.
-3. On 1 s data, look for what separates noise and oscillation from normal 1 s
-   variation (the winner lifts 1 s in-source PR-AUC from 0.809 to 0.890).
-4. A 60 s window (the lead allows 20-60 s) needs the live buffer changed first.
-5. #66: test the noise filters against these per-kind recalls and false alarms.
+1. **Wire the detector** (`AnomalyDetector.from_directories`) once the orchestrator
+   chains the stages; `process_window` is its stand-in until then.
+2. **Re-run the generator experiment** (section 4.1): with source-free features the
+   generator may add nothing to training, and the lead's direction on #13 is to train
+   on real data.
+3. On 1 s data, look for what separates noise from normal 1 s variation (6 % recall at
+   the 1 s threshold, 80 % at 0.5 with 12 % false alarms).
+4. A real fast source of another sensor type, to test unseen types honestly.
+5. A 60 s window (the lead allows 20-60 s) needs the live buffer changed first.
+6. #66: test the noise filters against these per-kind recalls and false alarms.
