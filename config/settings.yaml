@@ -70,6 +70,9 @@ preprocess:
   native_method: haar
   native_keys: [n_haar_d1_energy, n_haar_d2_energy, n_haar_d3_energy, n_haar_d1_max_abs]
   ratio_cap: 1.0e6  # rolling_variance_ratio when the median variance is 0
+  # most native-grid points per reading: timestamps a burst sends microseconds apart
+  # must not give a grid of millions of points (a regular series needs about 1)
+  native_grid_per_reading: 4
 
 static_check:
   # silence before the window end that counts as down (half the 20 s window)

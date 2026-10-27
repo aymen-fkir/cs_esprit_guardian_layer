@@ -119,6 +119,9 @@ class PreprocessSettings(BaseModel):
     native_method: str = "haar"  # the generalization winner (results.md 4.2)
     native_keys: tuple[str, ...] = EXPECTED_KEYS["native_keys"]
     ratio_cap: float = 1e6  # rolling_variance_ratio when the median variance is 0
+    # most native-grid points per reading: timestamps a burst sends microseconds apart
+    # must not give a grid of millions of points (a regular series needs about 1)
+    native_grid_per_reading: int = Field(default=4, gt=0)
 
     @model_validator(mode="after")
     def check_methods(self) -> Self:

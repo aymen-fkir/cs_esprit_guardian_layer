@@ -347,13 +347,16 @@ class PreProcess:
     def native_grid(self, times: Array, values: Array) -> Array:
         """The values resampled on the sensor's own median step (resample's 1 s grid
         keeps 21 of a 100 ms window's 200 readings), over the last max_span_seconds
-        as resample does (an old timestamp must not stretch the grid)."""
+        as resample does (an old timestamp must not stretch the grid), and with at most
+        native_grid_per_reading points a reading."""
         steps = np.diff(times)
         steps = steps[steps > 0]
         if len(values) < 2 or not len(steps):
             return values.copy()
-        step = float(np.median(steps))
         start = max(times[0], times[-1] - self.settings.max_span_seconds)
+        # the median step, but no finer than native_grid_per_reading points a reading
+        most = self.settings.native_grid_per_reading * len(values)  # points
+        step = max(float(np.median(steps)), (times[-1] - start) / (most - 1))
         grid = np.arange(start, times[-1] + step / 2, step)
         return np.interp(grid, times, values)
 

@@ -625,3 +625,10 @@ def test_known_keys_cover_every_method_and_the_short_keys():
         set(preprocessor.feature_keys("ssa")) | set(preprocessor.short_keys())
         <= preprocessor.known_keys()
     )
+
+
+def test_native_grid_is_bounded_by_a_burst_of_close_timestamps():
+    # a device that flushes a batch microseconds apart must not give a huge grid
+    times = 1.7e9 + np.array([0.0, 1e-6, 2e-6, 3e-6, 4e-6, 20.0])
+    grid = PreProcess().native_grid(times, np.arange(6.0))
+    assert len(grid) <= CONFIG.native_grid_per_reading * 6
