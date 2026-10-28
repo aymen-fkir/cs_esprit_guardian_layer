@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Rotate every communication key pair. Run every 24 h. Exit code 1 on any failure."""
 
+import hashlib
 import json
 import logging
 import os
@@ -47,7 +48,12 @@ def rotate_pair(c, owner, peer, overlap):
     # 1) public key first: peers can verify the new key immediately
     kv.create_or_update_secret(
         f"{base}/public",
-        {"public_key": pub, "kid": kid, "created_at": now},
+        {
+            "public_key": pub,
+            "kid": kid,
+            "created_at": now,
+            "fingerprint": hashlib.sha256(pub.encode()).hexdigest(),
+        },
         mount_point="secret",
     )
     # 2) private key: the owner switches to it only after the overlap window

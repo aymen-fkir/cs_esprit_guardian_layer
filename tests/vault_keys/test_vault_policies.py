@@ -118,3 +118,15 @@ def test_destroyed_secret_id_cannot_login(admin):
 
 def test_audit_device_enabled(admin):
     assert "file/" in admin.sys.list_enabled_audit_devices()["data"]
+
+
+def test_tampered_public_key_is_rejected(keys, clients):
+    r, t = clients["rotator"], clients["twin-app"]
+    data = read(t, "comm/guardian/twin/public")["data"]["data"]
+    r.secrets.kv.v2.create_or_update_secret(
+        "comm/guardian/twin/public",
+        {**data, "public_key": data["public_key"] + "x"},
+        mount_point="secret",
+    )
+    with pytest.raises(ValueError):
+        vault_keys.verification_keys(t, "guardian", "twin")

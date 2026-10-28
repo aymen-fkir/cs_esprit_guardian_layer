@@ -1,5 +1,6 @@
 """Key lookup helpers that stay compatible across rotations (issue #111)."""
 
+import hashlib
 import time
 
 
@@ -8,6 +9,14 @@ def _read(c, path, version=None):
         path=path, version=version, mount_point="secret", raise_on_deleted_version=True
     )
     return r["data"]["data"], r["data"]["metadata"]["version"]
+
+
+def _checked(data):
+    """Return the public key PEM, or raise if it does not match its fingerprint."""
+    digest = hashlib.sha256(data["public_key"].encode()).hexdigest()
+    if digest != data.get("fingerprint"):
+        raise ValueError(f"public key {data['kid']} failed integrity check")
+    return data["public_key"]
 
 
 def signing_key(c, owner, peer, now=None):
@@ -27,8 +36,8 @@ def verification_keys(c, owner, peer):
     """
     path = f"comm/{owner}/{peer}/public"
     data, version = _read(c, path)
-    keys = {data["kid"]: data["public_key"]}
+    keys = {data["kid"]: _checked(data)}
     if version > 1:
         prev, _ = _read(c, path, version - 1)
-        keys[prev["kid"]] = prev["public_key"]
+        keys[prev["kid"]] = _checked(prev)
     return keys
