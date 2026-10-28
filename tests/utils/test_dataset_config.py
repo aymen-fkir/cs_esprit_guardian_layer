@@ -1,3 +1,5 @@
+import math
+
 import pytest
 from pydantic import ValidationError
 
@@ -26,6 +28,12 @@ def test_a_sampling_period_of_zero_is_rejected():
     # 0 would divide by zero in common.in_sampled_block
     with pytest.raises(ValidationError):
         InjectionSettings(sample_every_hours={"x": 0})
+
+
+@pytest.mark.parametrize("bad", [0.0, -1.0, math.inf, math.nan])
+def test_window_seconds_must_be_positive_and_finite(bad):
+    with pytest.raises(ValidationError):
+        InjectionSettings(window_seconds=bad)
 
 
 def test_fault_sizes_live_in_their_own_group():

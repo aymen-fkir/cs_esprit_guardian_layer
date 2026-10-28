@@ -9,8 +9,9 @@ utils/config.py (lead's review on #87): the datasets are a large, separate group
 import os
 from functools import cache
 from pathlib import Path
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, PositiveInt
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -625,6 +626,10 @@ class InjectionSettings(BaseModel):
 
     # time slots per window (a sensor can have fewer readings in a window)
     window_slots: int = 20
+    # window length in seconds; set, it replaces window_slots (max(1, round(
+    # window_seconds / period)) slots) and readings keep their real spacing; unset
+    # keeps window_slots one-second slots (#95)
+    window_seconds: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None
     # share of the eligible (window, station) pairs, earliest first, that train (one
     # time cut for the whole source, not per sensor)
     train_share: float = 0.7

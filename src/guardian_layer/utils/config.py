@@ -53,6 +53,29 @@ EXPECTED_KEYS: dict[str, Any] = {
         "flatline_ratio",
     ),
     "spatial_keys": ("spatial_delta_mean", "spatial_delta_last", "neighbor_count"),
+    # the short-window model's own columns (research/short_window/results.md 4.2)
+    "robust_keys": (
+        "rz_variance",
+        "rz_rolling_variance_max",
+        "rz_rate_of_change_mean_abs",
+        "rz_rate_of_change_max_abs",
+        "rz_flatline_ratio",
+    ),
+    "shape_keys": (
+        "max_abs_step",
+        "max_abs_level",
+        "sign_flip_share",
+        "diff_autocorr",
+        "spectral_peak_share",
+        "diff_kurtosis",
+        "rolling_variance_ratio",
+    ),
+    "native_keys": (
+        "n_haar_d1_energy",
+        "n_haar_d2_energy",
+        "n_haar_d3_energy",
+        "n_haar_d1_max_abs",
+    ),
 }
 
 
@@ -89,6 +112,17 @@ class PreprocessSettings(BaseModel):
     # array, ~100 MB peak with the temporaries of one block
     spatial_chunk_rows: int = Field(default=256, gt=0)
 
+    # short-window features: robust z value features, shape, decoupling at the
+    # sensor's own rate
+    robust_keys: tuple[str, ...] = EXPECTED_KEYS["robust_keys"]
+    shape_keys: tuple[str, ...] = EXPECTED_KEYS["shape_keys"]
+    native_method: str = "haar"  # the generalization winner (results.md 4.2)
+    native_keys: tuple[str, ...] = EXPECTED_KEYS["native_keys"]
+    ratio_cap: float = 1e6  # rolling_variance_ratio when the median variance is 0
+    # most native-grid points per reading: timestamps a burst sends microseconds apart
+    # must not give a grid of millions of points (a regular series needs about 1)
+    native_grid_per_reading: int = Field(default=4, gt=0)
+
     @model_validator(mode="after")
     def check_methods(self) -> Self:
         for field, expected in EXPECTED_KEYS.items():
@@ -96,6 +130,9 @@ class PreprocessSettings(BaseModel):
                 raise ValueError(f"{field} must equal the keys PreProcess writes")
         if self.default_method not in self.method_keys:
             raise ValueError(f"default_method {self.default_method!r} is unknown")
+        native = self.method_keys.get(self.native_method)
+        if native is None or self.native_keys != tuple(f"n_{k}" for k in native):
+            raise ValueError("native_keys must be n_ + the native_method's keys")
         return self
 
 
@@ -118,6 +155,8 @@ class InferenceSettings(BaseModel):
     model_file: str = "model.json"  # XGBoost's own format: no pickle, safe to load
     meta_file: str = "meta.json"
     default_threshold: float = 0.5  # same as the research (research/general_model)
+    # readings per second from which a sensor goes to the short-window model
+    short_window_min_rate: float = Field(default=0.5, gt=0)
     # anomaly classes the model names, in order; class index 0 is always "normal"
     classes: tuple[Anomalies, ...] = (
         Anomalies.SENSOR_MALFUNCTION,

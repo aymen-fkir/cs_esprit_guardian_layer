@@ -153,3 +153,22 @@ def test_yaml_is_read_as_utf8(tmp_path, monkeypatch):
     path.write_bytes('elasticsearch:\n  username: "é"\n'.encode())
     monkeypatch.setenv("GUARDIAN_CONFIG", str(path))
     assert Settings().elasticsearch.username == "é"
+
+
+def test_short_window_keys_are_the_expected_ones():
+    s = Settings().preprocess
+    assert s.robust_keys == EXPECTED_KEYS["robust_keys"]
+    assert s.shape_keys[0] == "max_abs_step" and len(s.shape_keys) == 7
+    assert s.native_keys == tuple(f"n_{k}" for k in s.method_keys[s.native_method])
+
+
+def test_native_keys_must_follow_the_native_method():
+    assert PreprocessSettings(native_method="haar").native_keys[0] == "n_haar_d1_energy"
+    with pytest.raises(ValidationError):
+        PreprocessSettings(native_method="fft")  # the keys still say haar
+
+
+def test_short_window_min_rate_must_be_positive():
+    assert InferenceSettings(short_window_min_rate=0.5).short_window_min_rate == 0.5
+    with pytest.raises(ValidationError):
+        InferenceSettings(short_window_min_rate=0.0)

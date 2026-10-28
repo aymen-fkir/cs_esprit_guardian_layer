@@ -131,3 +131,73 @@ def test_loaded_keys_match_preprocess_feature_keys(tmp_path):
     fit(features, labels, "haar", keys=keys).save(tmp_path)
     loaded = BaselineModel.load(tmp_path)
     assert loaded.keys == PreProcess().feature_keys("haar")
+
+
+def by_rate(threshold=0.9, rates=None, window_seconds=20.0):
+    """A fitted model with a threshold per sampling rate (readings per second)."""
+    rates = {1.0: 0.99, 10.0: 0.86} if rates is None else rates
+    base = fit(*make_data())
+    return BaselineModel(
+        base.classifier,
+        "none",
+        threshold,
+        KEYS,
+        CLASSES,
+        rate_thresholds=rates,
+        window_seconds=window_seconds,
+    )
+
+
+def test_threshold_for_picks_the_nearest_rate():
+    model = by_rate()
+    assert model.threshold_for(20) == 0.99  # 1 reading/s in a 20 s window
+    assert model.threshold_for(200) == 0.86  # 10 readings/s
+    assert model.threshold_for(150) == 0.86  # 7.5/s: nearer 10 than 1 on a log scale
+    assert model.threshold_for(0) == 0.9  # no reading: the single threshold
+
+
+def test_without_rate_thresholds_the_single_threshold_is_used():
+    assert fit(*make_data()).threshold_for(200) == 0.5
+    assert by_rate(window_seconds=None).threshold_for(200) == 0.9
+
+
+def test_rate_thresholds_survive_save_and_load(tmp_path):
+    by_rate().save(tmp_path)
+    loaded = BaselineModel.load(tmp_path)
+    assert loaded.rate_thresholds == {1.0: 0.99, 10.0: 0.86}
+    assert loaded.window_seconds == 20.0
+
+
+def test_a_model_saved_without_rate_thresholds_still_loads(tmp_path):
+    by_rate().save(tmp_path)
+    meta = tmp_path / "meta.json"
+    content = json.loads(meta.read_text())
+    del content["rate_thresholds"], content["window_seconds"]
+    meta.write_text(json.dumps(content))
+    loaded = BaselineModel.load(tmp_path)
+    assert loaded.threshold_for(200) == loaded.threshold == 0.9
+
+
+def test_fit_passes_xgboost_settings():
+    features, labels = make_data()
+    model = BaselineModel.fit(
+        features, labels, "none", 0.5, KEYS, CLASSES, params={"n_estimators": 7}
+    )
+    assert model.classifier.n_estimators == 7
+
+
+def test_load_keeps_a_mixed_key_list(tmp_path):
+    keys = (*get_settings().preprocess.counter_keys, *PreProcess().short_keys())
+    features = np.random.default_rng(0).normal(0.0, 0.1, (60, len(keys)))
+    fit(features, np.arange(60) % 3, keys=keys).save(tmp_path)
+    assert BaselineModel.load(tmp_path).keys == keys
+
+
+def test_load_rejects_an_unknown_key(tmp_path):
+    fit(*make_data()).save(tmp_path)
+    meta = tmp_path / get_settings().inference.meta_file
+    content = json.loads(meta.read_text())
+    content["keys"][0] = "gone"
+    meta.write_text(json.dumps(content))
+    with pytest.raises(ValueError, match="retrain"):
+        BaselineModel.load(tmp_path)

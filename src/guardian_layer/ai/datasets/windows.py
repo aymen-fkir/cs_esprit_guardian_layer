@@ -60,7 +60,8 @@ def natural_key(text: str) -> tuple[str | int, ...]:
 def process_window(
     preprocessor: PreProcess, decompose: Decompose, method: str, window: list[Sensor]
 ) -> dict[str, dict[str, float]]:
-    """Map each sensor_id in the window to its features (keys: feature_keys)."""
+    """Map each sensor_id in the window to its features (keys: feature_keys, then
+    short_keys for the short-window model)."""
     unique, counters = preprocessor.deduplicate(preprocessor.finite(window))
     by_sensor: dict[str, list[Sensor]] = {}
     by_cluster: dict[str, list[Sensor]] = {}
@@ -69,6 +70,7 @@ def process_window(
         by_cluster.setdefault(preprocessor.cluster_key(reading), []).append(reading)
 
     features: dict[str, dict[str, float]] = {}
+    short: dict[str, dict[str, float]] = {}
     summaries = []
     for sensor_id, readings in by_sensor.items():
         cluster = preprocessor.cluster_key(readings[0])
@@ -80,6 +82,7 @@ def process_window(
             **counters[sensor_id],
             **decompose.caller(method, preprocessor.resample(times, values)),
         }
+        short[sensor_id] = preprocessor.short_features(decompose, times, raw)
         lat, lon = preprocessor.location(readings)
         summaries.append(
             SensorSummary(
@@ -93,6 +96,8 @@ def process_window(
         )
     for sensor_id, spatial in preprocessor.spatial_features(summaries).items():
         features[sensor_id].update(spatial)
+    for sensor_id, row in short.items():  # last: feature_keys stay a prefix
+        features[sensor_id].update(row)
     return features
 
 
@@ -157,15 +162,24 @@ class LabelledWindows:
             )
         period = s.sample_seconds[source]
         every_hours = s.sample_every_hours.get(source, 1)
-        if every_hours > 1 and s.block_hours * 3600 < s.window_slots * period:
+        window_seconds = self.slots_per_window(period) * period
+        if every_hours > 1 and s.block_hours * 3600 < window_seconds:
             logger.warning(
                 "Sampled blocks are shorter than a window: the block edges cut "
                 "every window",
                 source=source,
                 block_hours=s.block_hours,
-                window_seconds=s.window_slots * period,
+                window_seconds=window_seconds,
             )
         return period, every_hours
+
+    def slots_per_window(self, period: float) -> int:
+        """Time slots per window: window_slots, or window_seconds cut into periods."""
+        s = self.settings.injection
+        if s.window_seconds is None:
+            return s.window_slots
+        # at least one: a window shorter than one period still holds a reading
+        return max(1, round(s.window_seconds / period))
 
     def collect(
         self, source: str, readings: Iterable[LabeledReading], every_hours: int
@@ -418,7 +432,7 @@ class LabelledWindows:
         """The sensor-windows: the rows of each (window, sensor), in time order, and
         which are real faults, events, clean, or clean with min_samples+ readings."""
         # the sensor index is its target rank, so groups come in target order
-        window_slots = self.settings.injection.window_slots
+        window_slots = self.slots_per_window(float(data.info.sample_seconds))
         window = data.readings.slot // window_slots
         keys = window * len(data.sensors.sensor_id) + data.readings.sensor
         order = np.argsort(keys, kind="stable")
@@ -551,6 +565,13 @@ class LabelledWindows:
         """The feature rows of each window's sensors, and the sensor-window of each
         row."""
         base = datetime.fromtimestamp(float(data.info.start), UTC)
+        # windows set in seconds keep the readings' real spacing, as live; else one
+        # second per slot, as the notebook did (#95)
+        slot_seconds = (
+            float(data.info.sample_seconds)
+            if self.settings.injection.window_seconds is not None
+            else 1.0
+        )
         sensor_ids = data.sensors.sensor_id.tolist()
         rows: list[list[float]] = []
         kept: list[int] = []
@@ -564,7 +585,7 @@ class LabelledWindows:
         )
         for window_rows, members in zip(row_windows, group_windows, strict=True):
             by_id = {sensor_ids[groups.group_sensor[g]]: int(g) for g in members}
-            sensors = self.window_sensors(data, window_rows, values, base)
+            sensors = self.window_sensors(data, window_rows, values, base, slot_seconds)
             for sensor_id, features in process(
                 self.preprocessor, self.decompose, self.method, sensors
             ).items():
@@ -596,9 +617,15 @@ class LabelledWindows:
         return str(data.info.label_names[labelled[0]]) if len(labelled) else ""
 
     def window_sensors(
-        self, data: SourceReadings, rows: IntArray, values: FloatArray, base: datetime
+        self,
+        data: SourceReadings,
+        rows: IntArray,
+        values: FloatArray,
+        base: datetime,
+        slot_seconds: float,
     ) -> list[Sensor]:
-        """The window's readings as Sensors (faulted values), slot n at base + n s."""
+        """The window's readings as Sensors (faulted values), slot n at
+        base + n * slot_seconds."""
         sensors: list[Sensor] = []
         for slot, value, order, lat, lon, index in zip(
             data.readings.slot[rows].tolist(),
@@ -615,7 +642,7 @@ class LabelledWindows:
                     cluster_id=str(data.sensors.cluster_id[index]),
                     value=value,
                     unit=str(data.sensors.unit[index]),
-                    timestamp=base + timedelta(seconds=slot),
+                    timestamp=base + timedelta(seconds=slot * slot_seconds),
                     metadata=Metadata(
                         lat=optional(lat),
                         lon=optional(lon),
