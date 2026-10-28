@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Rotate every communication key pair. Run every 24 h. Exit code 1 on any failure."""
+
 import json
 import logging
 import os
@@ -26,10 +27,14 @@ def new_keypair():
         serialization.PrivateFormat.PKCS8,
         serialization.NoEncryption(),
     ).decode()
-    pub = key.public_key().public_bytes(
-        serialization.Encoding.PEM,
-        serialization.PublicFormat.SubjectPublicKeyInfo,
-    ).decode()
+    pub = (
+        key.public_key()
+        .public_bytes(
+            serialization.Encoding.PEM,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        .decode()
+    )
     return priv, pub
 
 
@@ -83,9 +88,13 @@ def rotate_all(c, overlap=None) -> list:
 
 
 def main() -> int:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
+    )
     try:
-        c = hvac.Client(url=os.environ["VAULT_ADDR"], verify=os.getenv("VAULT_CACERT", True))
+        c = hvac.Client(
+            url=os.environ["VAULT_ADDR"], verify=os.getenv("VAULT_CACERT", True)
+        )
         c.auth.approle.login(
             role_id=os.environ["ROTATOR_ROLE_ID"],
             secret_id=os.environ["ROTATOR_SECRET_ID"],

@@ -8,17 +8,23 @@ from hvac.exceptions import Forbidden, InvalidRequest
 
 from guardian_layer.utils import vault_keys
 
-ALL_PATHS = {f"comm/{a}/{b}/{k}" for a, b in rotate_keys.PAIRS for k in ("private", "public")}
+ALL_PATHS = {
+    f"comm/{a}/{b}/{k}" for a, b in rotate_keys.PAIRS for k in ("private", "public")
+}
 
 
 def expected(role):
     svc = role.removesuffix("-app")
     peers = [s for s in rotate_keys.SERVICES if s != svc]
-    return {f"comm/{svc}/{p}/private" for p in peers} | {f"comm/{p}/{svc}/public" for p in peers}
+    return {f"comm/{svc}/{p}/private" for p in peers} | {
+        f"comm/{p}/{svc}/public" for p in peers
+    }
 
 
 def read(c, path, version=None):
-    return c.secrets.kv.v2.read_secret_version(path=path, version=version, mount_point="secret", raise_on_deleted_version=True)
+    return c.secrets.kv.v2.read_secret_version(
+        path=path, version=version, mount_point="secret", raise_on_deleted_version=True
+    )
 
 
 @pytest.fixture
@@ -72,8 +78,12 @@ def test_signing_key_waits_for_overlap(clients):
     assert kid == old_kid  # still the old key during the overlap window
     accepted = vault_keys.verification_keys(t, "guardian", "twin")
     assert old_kid in accepted  # peer still accepts it
-    future_kid, _ = vault_keys.signing_key(g, "guardian", "twin", now=time.time() + 3601)
-    assert future_kid != old_kid and future_kid in accepted  # and already knows the new one
+    future_kid, _ = vault_keys.signing_key(
+        g, "guardian", "twin", now=time.time() + 3601
+    )
+    assert (
+        future_kid != old_kid and future_kid in accepted
+    )  # and already knows the new one
 
 
 def test_failed_rotation_raises_alert(clients, monkeypatch):
@@ -101,7 +111,9 @@ def test_destroyed_secret_id_cannot_login(admin):
     secret_id = admin.auth.approle.generate_secret_id("brain-app")["data"]["secret_id"]
     admin.auth.approle.destroy_secret_id("brain-app", secret_id)
     with pytest.raises(InvalidRequest):
-        hvac.Client(url=admin.url).auth.approle.login(role_id=role_id, secret_id=secret_id)
+        hvac.Client(url=admin.url).auth.approle.login(
+            role_id=role_id, secret_id=secret_id
+        )
 
 
 def test_audit_device_enabled(admin):

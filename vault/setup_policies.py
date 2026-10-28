@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Idempotent Vault setup for issue #111. Needs VAULT_ADDR and an admin VAULT_TOKEN."""
+
 import os
 import pathlib
 
