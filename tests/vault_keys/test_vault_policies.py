@@ -29,7 +29,7 @@ def read(c, path, version=None):
 
 @pytest.fixture
 def keys(clients):
-    assert rotate_keys.rotate_all(clients["rotator"]) == []
+    assert rotate_keys.rotate_all(clients["rotator"]) == 0
 
 
 @pytest.mark.parametrize("role", ["guardian-app", "twin-app", "brain-app"])
@@ -64,16 +64,16 @@ def test_rotator_cannot_read_private_keys(keys, clients):
 def test_rotation_creates_new_version_and_keeps_previous(keys, clients):
     g, path = clients["guardian-app"], "comm/twin/guardian/public"
     before = read(g, path)["data"]["metadata"]["version"]
-    assert rotate_keys.rotate_all(clients["rotator"]) == []
+    assert rotate_keys.rotate_all(clients["rotator"]) == 0
     assert read(g, path)["data"]["metadata"]["version"] == before + 1
     assert read(g, path, version=before)  # previous version still readable
 
 
 def test_signing_key_waits_for_overlap(clients):
     r, g, t = clients["rotator"], clients["guardian-app"], clients["twin-app"]
-    assert rotate_keys.rotate_all(r, overlap=0) == []
+    assert rotate_keys.rotate_all(r, overlap=0) == 0
     old_kid, _ = vault_keys.signing_key(g, "guardian", "twin")
-    assert rotate_keys.rotate_all(r, overlap=3600) == []
+    assert rotate_keys.rotate_all(r, overlap=3600) == 0
     kid, _ = vault_keys.signing_key(g, "guardian", "twin")
     assert kid == old_kid  # still the old key during the overlap window
     accepted = vault_keys.verification_keys(t, "guardian", "twin")
@@ -88,14 +88,14 @@ def test_signing_key_waits_for_overlap(clients):
 
 def test_failed_rotation_raises_alert(clients, monkeypatch):
     alerts = []
-    monkeypatch.setattr(rotate_keys, "alert", alerts.append)
+    monkeypatch.setattr(rotate_keys, "alert", lambda: alerts.append(True))
 
     def boom(*a, **k):
         raise RuntimeError("vault down")
 
     monkeypatch.setattr(rotate_keys, "rotate_pair", boom)
-    assert rotate_keys.rotate_all(clients["rotator"])
-    assert alerts and "guardian->twin" in alerts[0]
+    assert rotate_keys.rotate_all(clients["rotator"]) == len(rotate_keys.PAIRS)
+    assert alerts == [True]
 
 
 def test_revoked_token_is_denied(keys, admin):

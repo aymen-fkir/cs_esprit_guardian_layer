@@ -2,26 +2,27 @@
 """Rotate every communication key pair. Run every 24 h. Exit code 1 on any failure."""
 
 import hashlib
-import json
 import logging
 import os
 import secrets
 import sys
 import time
-import urllib.request
 
+import httpx
 import hvac
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("key-rotation")
+
 SERVICES = ("guardian", "twin", "brain")
 PAIRS = [(a, b) for a in SERVICES for b in SERVICES if a != b]
 KEY_SIZE = int(os.getenv("ROTATION_KEY_SIZE", "4096"))
 OVERLAP = int(os.getenv("ROTATION_OVERLAP_SECONDS", "3600"))
 
 
-def new_keypair():
+def new_keypair() -> tuple[str, str]:
     key = rsa.generate_private_key(public_exponent=65537, key_size=KEY_SIZE)
     priv = key.private_bytes(
         serialization.Encoding.PEM,
@@ -39,12 +40,12 @@ def new_keypair():
     return priv, pub
 
 
-def rotate_pair(c, owner, peer, overlap):
+def rotate_pair(client: hvac.Client, owner: str, peer: str, overlap: int) -> None:
     priv, pub = new_keypair()
     now = int(time.time())
     kid = f"{owner}-{peer}-{now}-{secrets.token_hex(4)}"
     base = f"comm/{owner}/{peer}"
-    kv = c.secrets.kv.v2
+    kv = client.secrets.kv.v2
     # 1) public key first: peers can verify the new key immediately
     kv.create_or_update_secret(
         f"{base}/public",
@@ -64,51 +65,51 @@ def rotate_pair(c, owner, peer, overlap):
     )
 
 
-def alert(message: str) -> None:
-    log.error(message)
-    url = os.getenv("ALERT_WEBHOOK_URL")
-    if url:
+def alert_urls() -> dict[str, str]:
+    """One trigger URL per service (guardian, twin, brain)."""
+    urls = {s: os.getenv(f"{s.upper()}_ROTATION_URL", "") for s in SERVICES}
+    return {service: url for service, url in urls.items() if url}
+
+
+def alert() -> None:
+    """POST {"rotation": true} to the trigger URL of every service."""
+    for service, url in alert_urls().items():
         try:
-            req = urllib.request.Request(
-                url,
-                json.dumps({"text": message}).encode(),
-                {"Content-Type": "application/json"},
-            )
-            urllib.request.urlopen(req, timeout=10)
-        except Exception:
-            log.exception("alert webhook failed")
+            httpx.post(url, json={"rotation": True}, timeout=10).raise_for_status()
+        except httpx.HTTPError:
+            log.exception("trigger for %s failed", service)
 
 
-def rotate_all(c, overlap=None) -> list:
+def rotate_all(client: hvac.Client, overlap: int | None = None) -> int:
+    """Rotate every pair and return the number of failures."""
     overlap = OVERLAP if overlap is None else overlap
-    failures = []
+    failures = 0
     for owner, peer in PAIRS:
         try:
-            rotate_pair(c, owner, peer, overlap)
+            rotate_pair(client, owner, peer, overlap)
             log.info("rotated %s->%s", owner, peer)
-        except Exception as exc:  # one failing pair must not block the others
-            failures.append(f"{owner}->{peer}: {exc}")
+        except Exception:  # one failing pair must not block the others
+            failures += 1
+            log.exception("rotation failed for %s->%s", owner, peer)
     if failures:
-        alert("Key rotation failed for: " + "; ".join(failures))
+        alert()
     return failures
 
 
 def main() -> int:
-    logging.basicConfig(
-        level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
-    )
     try:
-        c = hvac.Client(
+        client = hvac.Client(
             url=os.environ["VAULT_ADDR"], verify=os.getenv("VAULT_CACERT", True)
         )
-        c.auth.approle.login(
+        client.auth.approle.login(
             role_id=os.environ["ROTATOR_ROLE_ID"],
             secret_id=os.environ["ROTATOR_SECRET_ID"],
         )
-    except Exception as exc:
-        alert(f"Key rotation could not authenticate to Vault: {exc}")
+    except Exception:
+        log.exception("could not authenticate to Vault")
+        alert()
         return 1
-    return 1 if rotate_all(c) else 0
+    return 1 if rotate_all(client) else 0
 
 
 if __name__ == "__main__":

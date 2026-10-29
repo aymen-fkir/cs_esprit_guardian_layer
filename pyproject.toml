@@ -15,6 +15,7 @@ dependencies = [
     "sqlalchemy>=2.0,<3",
     "xgboost-cpu>=3.4.1",
     "pydantic-settings[yaml]>=2.15.0",
+    "hvac>=2.4.0",
 ]
 
 [project.scripts]
@@ -28,7 +29,6 @@ build-backend = "uv_build"
 dev = [
     "basedpyright>=1.40.2",
     "commitizen>=4.19.1",
-    "hvac>=2.4.0",
     "mypy>=2.3.1",
     "pre-commit>=4.6.2",
     "pytest>=9.1.1",

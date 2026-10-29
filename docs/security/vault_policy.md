@@ -96,7 +96,10 @@ Failed (403) requests must be reviewed regularly.
 
 tests/vault_keys/ runs against a disposable Vault in dev mode:
 
-    docker compose -f docker-compose.vault-test.yml up -d
+    docker network create vault-test-net
+    docker run --rm -d --name vault-test --network vault-test-net --cap-add=IPC_LOCK \
+      -p 127.0.0.1:8300:8200 -e VAULT_DEV_ROOT_TOKEN_ID=dev-root \
+      -e VAULT_DEV_LISTEN_ADDRESS=0.0.0.0:8200 hashicorp/vault:1.17
     export VAULT_TEST_ADDR=http://127.0.0.1:8300 VAULT_TEST_TOKEN=dev-root
     uv run pytest tests/vault_keys -v
 

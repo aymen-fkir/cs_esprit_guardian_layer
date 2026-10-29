@@ -497,6 +497,7 @@ source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
     { name = "httpx" },
+    { name = "hvac" },
     { name = "numpy" },
     { name = "psycopg", extra = ["binary", "pool"] },
     { name = "pydantic" },
@@ -510,7 +511,6 @@ dependencies = [
 dev = [
     { name = "basedpyright" },
     { name = "commitizen" },
-    { name = "hvac" },
     { name = "mypy" },
     { name = "pre-commit" },
     { name = "pytest" },
@@ -525,6 +525,7 @@ dev = [
 requires-dist = [
     { name = "cryptography", specifier = ">=50.0.2" },
     { name = "httpx", specifier = ">=0.27,<1" },
+    { name = "hvac", specifier = ">=2.4.0" },
     { name = "numpy", specifier = ">=2.5.3" },
     { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.2,<4" },
     { name = "pydantic", specifier = ">=2.13.5" },
@@ -538,7 +539,6 @@ requires-dist = [
 dev = [
     { name = "basedpyright", specifier = ">=1.40.2" },
     { name = "commitizen", specifier = ">=4.19.1" },
-    { name = "hvac", specifier = ">=2.4.0" },
     { name = "mypy", specifier = ">=2.3.1" },
     { name = "pre-commit", specifier = ">=4.6.2" },
     { name = "pytest", specifier = ">=9.1.1" },
