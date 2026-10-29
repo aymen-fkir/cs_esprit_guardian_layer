@@ -17,6 +17,7 @@ from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.config import LongWindowSettings
 from guardian_layer.utils.logger import get_logger
+from guardian_layer.utils.schema import Sensor
 
 logger = get_logger(__name__)
 
@@ -134,3 +135,78 @@ class LongPreProcess:
         features["lw_trend_scatter_ratio"] = self.trend_scatter_ratio(grid_times, grid)
         features["lw_flat_run_share"] = self.flat_run_share(grid)
         return features, self.slope(grid_times, grid)
+
+    def neighbour_slopes(
+        self, slopes: dict[str, float], clusters: dict[str, str]
+    ) -> dict[str, dict[str, float]]:
+        """Each sensor's slope minus the median slope of the others in its cluster,
+        and how many others there are.
+
+        Weather, tides or traffic move a whole cluster together; a drifting sensor
+        moves alone. 0 and 0 for a sensor alone in its cluster.
+        """
+        members: dict[str, list[str]] = {}
+        for sensor_id, cluster in clusters.items():
+            members.setdefault(cluster, []).append(sensor_id)
+        result: dict[str, dict[str, float]] = {}
+        for sensor_ids in members.values():
+            cluster_slopes = np.array([slopes[s] for s in sensor_ids], dtype=np.float64)
+            for index, sensor_id in enumerate(sensor_ids):
+                others = np.delete(cluster_slopes, index)
+                delta = (
+                    slopes[sensor_id] - float(np.median(others)) if len(others) else 0.0
+                )
+                result[sensor_id] = {
+                    "lw_neighbour_slope_delta": delta,
+                    "lw_neighbor_count": float(len(others)),
+                }
+        return result
+
+
+def process_long_window(
+    long_preprocess: LongPreProcess,
+    preprocessor: PreProcess,
+    decompose: Decompose,
+    method: str,
+    window: list[Sensor],
+) -> dict[str, dict[str, float]]:
+    """Map each sensor_id in one long window to its row: the long_keys in order, then
+    ``sample_count`` (its readings after deduplication, for the rate thresholds).
+
+    The long counterpart of ``windows.process_window``: bound with
+    ``functools.partial(process_long_window, long_preprocess)`` it has the shape
+    ``LabelledWindows.build`` calls. ``preprocessor``, ``decompose`` and ``method`` are
+    that shape's; the bound ``long_preprocess`` carries its own.
+    """
+    pre = long_preprocess.preprocessor
+    unique, _ = pre.deduplicate(pre.finite(window))
+    by_sensor: dict[str, list[Sensor]] = {}
+    for reading in unique:
+        by_sensor.setdefault(reading.sensor_id, []).append(reading)
+
+    rows: dict[str, dict[str, float]] = {}
+    slopes: dict[str, float] = {}
+    clusters: dict[str, str] = {}
+    for sensor_id, readings in by_sensor.items():
+        times, raw = pre.sensor_series(readings)
+        rows[sensor_id], slopes[sensor_id] = long_preprocess.long_features(times, raw)
+        clusters[sensor_id] = pre.cluster_key(readings[0])
+
+    keys = pre.settings.long_keys
+    features: dict[str, dict[str, float]] = {}
+    for sensor_id, neighbours in long_preprocess.neighbour_slopes(
+        slopes, clusters
+    ).items():
+        row = rows[sensor_id] | neighbours
+        features[sensor_id] = {key: row[key] for key in keys}
+        features[sensor_id]["sample_count"] = float(len(by_sensor[sensor_id]))
+
+    grid_points = [row["lw_grid_points"] for row in features.values()]
+    logger.info(
+        "Built long-window features",
+        sensors=len(features),
+        min_grid_points=min(grid_points, default=0.0),
+        median_grid_points=float(np.median(grid_points)) if grid_points else 0.0,
+        alone=sum(row["lw_neighbor_count"] == 0 for row in features.values()),
+    )
+    return features

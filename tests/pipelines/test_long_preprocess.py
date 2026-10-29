@@ -1,10 +1,17 @@
+from datetime import UTC, datetime, timedelta
+
 import numpy as np
 import pytest
+from message_factory import make_message_dict
 
 from guardian_layer.pipelines.decompose import Decompose
-from guardian_layer.pipelines.long_preprocess import LongPreProcess
+from guardian_layer.pipelines.long_preprocess import (
+    LongPreProcess,
+    process_long_window,
+)
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.config import LongWindowSettings, get_settings
+from guardian_layer.utils.schema import Sensor
 
 LONG_KEYS = get_settings().preprocess.long_keys
 NEIGHBOUR_KEYS = {"lw_neighbour_slope_delta", "lw_neighbor_count"}
@@ -104,3 +111,73 @@ def test_a_change_at_the_window_start_changes_the_features(long_preprocess):
 def test_long_features_writes_the_long_keys_minus_neighbours(long_preprocess):
     row, _ = long_preprocess.long_features(SIX_HOURS, noise(len(SIX_HOURS)))
     assert tuple(row) == tuple(key for key in LONG_KEYS if key not in NEIGHBOUR_KEYS)
+
+
+# --- several sensors: neighbour slopes and process_long_window ------------------
+
+START = datetime(2026, 10, 2, tzinfo=UTC)
+
+
+def reading_at(
+    sensor_id: str, value: float, seconds: float, order: int, cluster: str = "temp"
+) -> Sensor:
+    """One reading ``seconds`` after 2026-10-02T00:00Z, sent ``order``-th."""
+    message = make_message_dict(
+        sensor_id, value, packet_order=order, cluster_id=cluster
+    )
+    message["timestamp"] = (START + timedelta(seconds=seconds)).isoformat()
+    return Sensor.model_validate(message)
+
+
+def series(sensor_id: str, values: np.ndarray, cluster: str = "temp") -> list[Sensor]:
+    """One reading a minute, as SIX_HOURS."""
+    return [
+        reading_at(sensor_id, float(value), float(seconds), order + 1, cluster)
+        for order, (seconds, value) in enumerate(zip(SIX_HOURS, values, strict=True))
+    ]
+
+
+def ramp(seed: int) -> np.ndarray:
+    return np.linspace(0.0, 10.0, len(SIX_HOURS)) + 0.1 * noise(len(SIX_HOURS), seed)
+
+
+def rows_of(long_preprocess: LongPreProcess, window: list[Sensor]):
+    preprocessor = long_preprocess.preprocessor
+    return process_long_window(
+        long_preprocess, preprocessor, long_preprocess.decompose, "none", window
+    )
+
+
+def test_a_shared_trend_gives_a_small_delta(long_preprocess):
+    window = [r for seed in range(4) for r in series(f"s{seed}", ramp(seed))]
+    rows = rows_of(long_preprocess, window)
+    assert all(abs(row["lw_neighbour_slope_delta"]) < 0.1 for row in rows.values())
+    assert all(row["lw_neighbor_count"] == 3.0 for row in rows.values())
+
+
+def test_one_drifting_sensor_stands_out(long_preprocess):
+    flat = ["f0", "f1", "f2"]
+    window = [r for seed, s in enumerate(flat) for r in series(s, noise(360, seed))]
+    rows = rows_of(long_preprocess, window + series("drift", ramp(9)))
+    others = max(abs(rows[s]["lw_neighbour_slope_delta"]) for s in flat)
+    # noise alone moves a 6 h slope by about 0.07 z/h; the ramp gives about 0.5
+    assert abs(rows["drift"]["lw_neighbour_slope_delta"]) > 5 * others
+
+
+def test_a_lone_sensor_has_no_neighbours(long_preprocess):
+    window = series("a", ramp(0)) + series("alone", ramp(1), cluster="water")
+    rows = rows_of(long_preprocess, window + series("b", ramp(2)))
+    assert rows["alone"]["lw_neighbor_count"] == 0.0
+    assert rows["alone"]["lw_neighbour_slope_delta"] == 0.0
+    assert rows["a"]["lw_neighbor_count"] == 1.0
+
+
+def test_rows_hold_the_long_keys_then_the_reading_count(long_preprocess):
+    readings = series("drift", ramp(0))
+    rows = rows_of(long_preprocess, readings + readings[:10])  # 10 repeats dropped
+    assert tuple(rows["drift"]) == (*LONG_KEYS, "sample_count")
+    assert rows["drift"]["sample_count"] == float(len(readings))
+
+
+def test_an_empty_window_gives_no_rows(long_preprocess):
+    assert rows_of(long_preprocess, []) == {}
