@@ -95,3 +95,24 @@ def test_env_var_naming_a_missing_file_raises(tmp_path, monkeypatch):
 
 def test_get_dataset_settings_is_cached():
     assert get_dataset_settings() is get_dataset_settings()
+
+
+def test_long_window_applies_the_override():
+    long = DatasetSettings().long_window(21600.0)
+    assert long.injection.window_seconds == 21600.0
+    assert long.injection.fault_kinds == ("stuck", "drift")
+    assert long.injection.fabricated_kinds == ("sine", "ramp", "pattern", "uniform")
+    assert long.injection.block_hours == 24
+    assert long.injection.sample_every_hours["array_of_things"] == 1801
+    assert long.injection.sample_every_hours["grid_frequency"] == 53  # kept
+
+
+def test_long_window_leaves_the_short_settings_alone():
+    base = DatasetSettings()
+    base.long_window(86400.0)
+    assert base.injection == InjectionSettings()
+
+
+def test_long_window_validates_the_window():
+    with pytest.raises(ValidationError):
+        DatasetSettings().long_window(0.0)
