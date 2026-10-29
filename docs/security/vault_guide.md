@@ -199,14 +199,18 @@ def read_secret(client: hvac.Client, path: str, mount_point: str = "secret"):
 ### 2.4 Writing and updating a secret (if the policy allows it)
 
 ```python
-def write_secret(client: hvac.Client, path: str, data: dict, mount_point: str = "secret"):
+def write_secret(
+    client: hvac.Client, path: str, data: dict, mount_point: str = "secret"
+):
     """Create a new version of the secret. Replaces all keys of the previous version."""
     return client.secrets.kv.v2.create_or_update_secret(
         path=path, secret=data, mount_point=mount_point
     )
 
 
-def patch_secret(client: hvac.Client, path: str, data: dict, mount_point: str = "secret"):
+def patch_secret(
+    client: hvac.Client, path: str, data: dict, mount_point: str = "secret"
+):
     """Update only the given keys and keep the others (needs the `patch` capability)."""
     return client.secrets.kv.v2.patch(path=path, secret=data, mount_point=mount_point)
 ```
@@ -304,7 +308,9 @@ def wrap_rsa_ciphertext(raw: bytes, key_version: int = 1) -> str:
     return f"vault:v{key_version}:" + base64.b64encode(raw).decode()
 
 
-def decrypt_for_department(client: hvac.Client, department: str, ciphertext: str) -> bytes:
+def decrypt_for_department(
+    client: hvac.Client, department: str, ciphertext: str
+) -> bytes:
     """Decrypt `ciphertext` (`vault:vN:...`) with the department's Transit key."""
     response = client.secrets.transit.decrypt_data(
         name=f"dept-{department}",
