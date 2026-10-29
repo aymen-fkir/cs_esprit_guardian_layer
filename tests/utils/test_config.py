@@ -5,6 +5,7 @@ from guardian_layer.utils.config import (
     EXPECTED_KEYS,
     ElasticsearchSettings,
     InferenceSettings,
+    LongWindowSettings,
     PreprocessSettings,
     Settings,
     StaticCheckSettings,
@@ -34,6 +35,7 @@ def test_the_shipped_yaml_equals_the_class_defaults():
     assert Settings().inference == InferenceSettings()
     assert Settings().static_check == StaticCheckSettings()
     assert Settings().elasticsearch == ElasticsearchSettings()
+    assert Settings().long_window == LongWindowSettings()
 
 
 def test_yaml_overrides_a_value(tmp_path, monkeypatch):
@@ -172,3 +174,28 @@ def test_short_window_min_rate_must_be_positive():
     assert InferenceSettings(short_window_min_rate=0.5).short_window_min_rate == 0.5
     with pytest.raises(ValidationError):
         InferenceSettings(short_window_min_rate=0.0)
+
+
+def test_long_keys_are_checked_like_the_other_groups():
+    assert PreprocessSettings().long_keys == EXPECTED_KEYS["long_keys"]
+    with pytest.raises(ValidationError):
+        PreprocessSettings(long_keys=("lw_grid_points",))
+
+
+def test_every_long_window_is_longer_than_the_grid_step():
+    with pytest.raises(ValidationError):
+        LongWindowSettings(grid_seconds=300.0, window_seconds=(300.0,))
+
+
+def test_long_window_lengths_are_required():
+    with pytest.raises(ValidationError):
+        LongWindowSettings(window_seconds=())
+
+
+def test_min_grid_points_is_at_least_the_decoupling_minimum(tmp_path, monkeypatch):
+    path = tmp_path / "settings.yaml"
+    # preprocess.min_samples is 4: fewer grid points give all-zero decoupling
+    path.write_text("long_window:\n  min_grid_points: 3\n")
+    monkeypatch.setenv("GUARDIAN_CONFIG", str(path))
+    with pytest.raises(ValidationError, match="min_grid_points"):
+        Settings()

@@ -76,6 +76,32 @@ EXPECTED_KEYS: dict[str, Any] = {
         "n_haar_d3_energy",
         "n_haar_d1_max_abs",
     ),
+    # the long-window model's columns, on the time grid (pipelines/long_preprocess.py):
+    # the robust z value features, shape, decoupling, the 3 long-only features and the
+    # filled grid points
+    "long_keys": (
+        "lw_rz_variance",
+        "lw_rz_rolling_variance_max",
+        "lw_rz_rate_of_change_mean_abs",
+        "lw_rz_rate_of_change_max_abs",
+        "lw_rz_flatline_ratio",
+        "lw_max_abs_step",
+        "lw_max_abs_level",
+        "lw_sign_flip_share",
+        "lw_diff_autocorr",
+        "lw_spectral_peak_share",
+        "lw_diff_kurtosis",
+        "lw_rolling_variance_ratio",
+        "lw_haar_d1_energy",
+        "lw_haar_d2_energy",
+        "lw_haar_d3_energy",
+        "lw_haar_d1_max_abs",
+        "lw_trend_scatter_ratio",
+        "lw_flat_run_share",
+        "lw_neighbour_slope_delta",
+        "lw_neighbor_count",
+        "lw_grid_points",
+    ),
 }
 
 
@@ -122,6 +148,8 @@ class PreprocessSettings(BaseModel):
     # most native-grid points per reading: timestamps a burst sends microseconds apart
     # must not give a grid of millions of points (a regular series needs about 1)
     native_grid_per_reading: int = Field(default=4, gt=0)
+    # the long-window model's columns (#96)
+    long_keys: tuple[str, ...] = EXPECTED_KEYS["long_keys"]
 
     @model_validator(mode="after")
     def check_methods(self) -> Self:
@@ -170,6 +198,26 @@ class InferenceSettings(BaseModel):
         return self
 
 
+class LongWindowSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # readings are averaged into buckets this long (never finer than the sensor's own
+    # period), so a series has the same shape at any sampling rate
+    grid_seconds: float = Field(default=300.0, gt=0)
+    # the window lengths the research measures (research/long_window/results.md)
+    window_seconds: tuple[float, ...] = (21600.0, 86400.0)
+    # filled buckets a sensor needs for a verdict; interpolated gaps do not count
+    min_grid_points: int = 6
+
+    @model_validator(mode="after")
+    def check_windows(self) -> Self:
+        if not self.window_seconds:
+            raise ValueError("window_seconds must list at least one length")
+        if any(window <= self.grid_seconds for window in self.window_seconds):
+            raise ValueError("every window_seconds must be longer than grid_seconds")
+        return self
+
+
 class ElasticsearchSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -192,6 +240,14 @@ class Settings(BaseSettings):
     static_check: StaticCheckSettings = StaticCheckSettings()
     inference: InferenceSettings = InferenceSettings()
     elasticsearch: ElasticsearchSettings = ElasticsearchSettings()
+    long_window: LongWindowSettings = LongWindowSettings()
+
+    @model_validator(mode="after")
+    def check_long_window(self) -> Self:
+        # fewer grid points than the decoupling minimum give all-zero haar features
+        if self.long_window.min_grid_points < self.preprocess.min_samples:
+            raise ValueError("long_window.min_grid_points must be >= min_samples")
+        return self
 
     @classmethod
     def settings_customise_sources(

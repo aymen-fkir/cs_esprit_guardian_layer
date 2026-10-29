@@ -74,6 +74,31 @@ preprocess:
   # must not give a grid of millions of points (a regular series needs about 1)
   native_grid_per_reading: 4
 
+  # the long-window model's columns (#96): the robust z value features, shape and
+  # decoupling on the time grid, the 3 long-only features and the filled grid points
+  long_keys:
+    - lw_rz_variance
+    - lw_rz_rolling_variance_max
+    - lw_rz_rate_of_change_mean_abs
+    - lw_rz_rate_of_change_max_abs
+    - lw_rz_flatline_ratio
+    - lw_max_abs_step
+    - lw_max_abs_level
+    - lw_sign_flip_share
+    - lw_diff_autocorr
+    - lw_spectral_peak_share
+    - lw_diff_kurtosis
+    - lw_rolling_variance_ratio
+    - lw_haar_d1_energy
+    - lw_haar_d2_energy
+    - lw_haar_d3_energy
+    - lw_haar_d1_max_abs
+    - lw_trend_scatter_ratio
+    - lw_flat_run_share
+    - lw_neighbour_slope_delta
+    - lw_neighbor_count
+    - lw_grid_points
+
 static_check:
   # silence before the window end that counts as down (half the 20 s window)
   down_after_seconds: 10.0
@@ -105,3 +130,12 @@ elasticsearch:
   queue_size: 1000
   shutdown_timeout_seconds: 5.0
   error_log_interval_seconds: 30.0
+
+long_window:
+  # readings are averaged into buckets this long (never finer than the sensor's own
+  # period), so a series has the same shape at any sampling rate
+  grid_seconds: 300.0
+  # the window lengths the research measures (research/long_window/results.md)
+  window_seconds: [21600.0, 86400.0]
+  # filled buckets a sensor needs for a verdict; interpolated gaps do not count
+  min_grid_points: 6

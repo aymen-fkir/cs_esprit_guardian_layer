@@ -63,13 +63,14 @@ class PreProcess:
         return (*cfg.robust_keys, *cfg.shape_keys, *cfg.native_keys)
 
     def known_keys(self) -> frozenset[str]:
-        """Every key a feature row can hold: all methods' keys and the short ones."""
+        """Every key a feature row can hold: all methods' keys, the short and the long
+        ones."""
         keys = {
             key
             for method in self.settings.method_keys
             for key in self.feature_keys(method)
         }
-        return frozenset(keys | set(self.short_keys()))
+        return frozenset(keys | set(self.short_keys()) | set(self.settings.long_keys))
 
     # --- readings: fields of the Sensor readings a Buffer holds ---------------
     # ``metadata`` is optional and may be None, so every metadata read guards it.
