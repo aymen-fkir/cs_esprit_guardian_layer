@@ -181,3 +181,18 @@ def test_rows_hold_the_long_keys_then_the_reading_count(long_preprocess):
 
 def test_an_empty_window_gives_no_rows(long_preprocess):
     assert rows_of(long_preprocess, []) == {}
+
+
+def test_a_long_window_keeps_all_its_readings(long_preprocess):
+    # 2,800 readings 31 s apart: their packet orders spread far beyond the 20 s
+    # path's max_jump (1000), and none of them is a repeat
+    window = [reading_at("s", float(n % 7), n * 31.0, n + 1) for n in range(2800)]
+    rows = rows_of(long_preprocess, window)
+    assert rows["s"]["sample_count"] == 2800.0
+
+
+def test_a_restarted_packet_order_keeps_its_readings(long_preprocess):
+    # the device restarts after 300 readings: its packet orders start again at 1
+    window = [reading_at("s", float(n % 7), n * 60.0, n % 300 + 1) for n in range(600)]
+    rows = rows_of(long_preprocess, window)
+    assert rows["s"]["sample_count"] == 600.0

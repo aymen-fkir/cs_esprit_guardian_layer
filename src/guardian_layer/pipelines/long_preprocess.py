@@ -136,6 +136,24 @@ class LongPreProcess:
         features["lw_flat_run_share"] = self.flat_run_share(grid)
         return features, self.slope(grid_times, grid)
 
+    def unique_readings(self, window: list[Sensor]) -> list[Sensor]:
+        """The window with one reading per sensor and timestamp, the first kept.
+
+        Not ``PreProcess.deduplicate``: its packet_order checks are made for 20 s. In
+        a window of hours a sensor's packet orders spread over thousands (and restart
+        with the device), so it would drop the start and end of the window.
+        """
+        seen: set[tuple[str, float]] = set()
+        unique: list[Sensor] = []
+        for reading in window:
+            key = (reading.sensor_id, self.preprocessor.timestamp_seconds(reading))
+            if key not in seen:
+                seen.add(key)
+                unique.append(reading)
+        if len(unique) < len(window):
+            logger.info("Dropped repeated readings", dropped=len(window) - len(unique))
+        return unique
+
     def neighbour_slopes(
         self, slopes: dict[str, float], clusters: dict[str, str]
     ) -> dict[str, dict[str, float]]:
@@ -179,7 +197,7 @@ def process_long_window(
     that shape's; the bound ``long_preprocess`` carries its own.
     """
     pre = long_preprocess.preprocessor
-    unique, _ = pre.deduplicate(pre.finite(window))
+    unique = long_preprocess.unique_readings(pre.finite(window))
     by_sensor: dict[str, list[Sensor]] = {}
     for reading in unique:
         by_sensor.setdefault(reading.sensor_id, []).append(reading)
