@@ -7,11 +7,15 @@ import os
 import secrets
 import sys
 import time
+from pathlib import Path
 
 import httpx
 import hvac
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from guardian_layer.utils.helpers import find_project_root
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("key-rotation")
@@ -65,9 +69,26 @@ def rotate_pair(client: hvac.Client, owner: str, peer: str, overlap: int) -> Non
     )
 
 
-def alert_urls() -> dict[str, str]:
+_ROOT = find_project_root(Path(__file__).parent)
+
+
+class RotationSettings(BaseSettings):
+    """Trigger URLs, one per service, read from .env (or the environment)."""
+
+    model_config = SettingsConfigDict(
+        env_file=_ROOT / ".env" if _ROOT else ".env",
+        extra="ignore",  # .env also holds settings for other components
+    )
+
+    guardian_rotation_url: str = ""
+    twin_rotation_url: str = ""
+    brain_rotation_url: str = ""
+
+
+def alert_urls(settings: RotationSettings | None = None) -> dict[str, str]:
     """One trigger URL per service (guardian, twin, brain)."""
-    urls = {s: os.getenv(f"{s.upper()}_ROTATION_URL", "") for s in SERVICES}
+    settings = settings or RotationSettings()
+    urls = {s: getattr(settings, f"{s}_rotation_url") for s in SERVICES}
     return {service: url for service, url in urls.items() if url}
 
 

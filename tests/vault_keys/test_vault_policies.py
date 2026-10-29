@@ -130,3 +130,38 @@ def test_tampered_public_key_is_rejected(keys, clients):
     )
     with pytest.raises(ValueError):
         vault_keys.verification_keys(t, "guardian", "twin")
+
+
+def test_alert_urls_are_read_from_env_file(tmp_path, monkeypatch):
+    for service in rotate_keys.SERVICES:
+        monkeypatch.delenv(f"{service.upper()}_ROTATION_URL", raising=False)
+    env = tmp_path / ".env"
+    env.write_text(
+        "GUARDIAN_ROTATION_URL=http://g/rotate\n"
+        "TWIN_ROTATION_URL=http://t/rotate\n"
+        "POSTGRES_USER=ignored\n"
+    )
+    settings = rotate_keys.RotationSettings(_env_file=env)
+    assert rotate_keys.alert_urls(settings) == {
+        "guardian": "http://g/rotate",
+        "twin": "http://t/rotate",
+    }
+
+
+def test_alert_posts_rotation_true_to_each_url(monkeypatch):
+    calls = []
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+    def fake_post(url, **kwargs):
+        calls.append((url, kwargs["json"]))
+        return Response()
+
+    monkeypatch.setattr(
+        rotate_keys, "alert_urls", lambda settings=None: {"twin": "http://t/rotate"}
+    )
+    monkeypatch.setattr(rotate_keys.httpx, "post", fake_post)
+    rotate_keys.alert()
+    assert calls == [("http://t/rotate", {"rotation": True})]
