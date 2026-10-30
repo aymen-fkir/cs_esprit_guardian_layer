@@ -111,9 +111,9 @@ the features of part 1 alone, and with the other model families of section 3.
 | 6 h | 0.048 | 0.861 | 0.046 | 0.756 | no |
 | 24 h | 0.008 | 0.951 | 0.029 | 0.826 | yes |
 
-The target (spec section 5) is at most 0.04 false alarms per sensor-day on clean
-held-out windows, and a held-out PR-AUC above both the reuse-only model and the
-Intel-only model.
+The target, set before the runs, is at most 0.04 false alarms per sensor-day (one
+per sensor per 25 days) on clean held-out windows, and a held-out PR-AUC above both
+the reuse-only model and the Intel-only model.
 
 ### 3.2 Comparisons, all held-out windows, 24 h
 
