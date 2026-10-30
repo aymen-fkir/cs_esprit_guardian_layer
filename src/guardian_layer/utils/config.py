@@ -204,8 +204,9 @@ class LongWindowSettings(BaseModel):
     # readings are averaged into buckets this long (never finer than the sensor's own
     # period), so a series has the same shape at any sampling rate
     grid_seconds: float = Field(default=300.0, gt=0)
-    # the window lengths the research measures (research/long_window/results.md)
-    window_seconds: tuple[float, ...] = (21600.0, 86400.0)
+    # the window length: 24 h kept within the false-alarm budget, 6 h did not
+    # (research/long_window/results.md); add a length here to measure it again
+    window_seconds: tuple[float, ...] = (86400.0,)
     # filled buckets a sensor needs for a verdict; interpolated gaps do not count
     min_grid_points: int = 6
 
