@@ -28,10 +28,11 @@ def noise(size: int, seed: int = 0) -> np.ndarray:
 
 
 def test_grid_averages_each_bucket(long_preprocess):
-    times = np.arange(0.0, 600.0, 60.0)  # 10 readings, two 300 s buckets
-    _, grid, filled = long_preprocess.time_grid(times, np.arange(10.0))
+    # the first bucket is centred on the first reading: [-150, 150), [150, 450)
+    times = np.array([0.0, 60.0, 120.0, 300.0, 360.0, 420.0])
+    _, grid, filled = long_preprocess.time_grid(times, np.arange(6.0))
     assert filled == 2
-    assert grid.tolist() == [2.0, 7.0]
+    assert grid.tolist() == [1.0, 4.0]
 
 
 def test_a_gap_is_interpolated_but_not_counted(long_preprocess):
@@ -48,10 +49,29 @@ def test_hourly_sensor_is_not_interpolated(long_preprocess):
     assert len(grid) == 6
 
 
+def test_a_jittered_hourly_sensor_keeps_one_bucket_per_reading(long_preprocess):
+    # live clocks jitter: the first reading late, another early, by under half a step
+    times = np.arange(6) * 3600.0 + np.array([10.0, -30.0, 0.0, 45.0, -5.0, 20.0])
+    _, grid, filled = long_preprocess.time_grid(times, np.arange(6.0))
+    assert filled == 6
+    np.testing.assert_allclose(grid, np.arange(6.0))
+
+
 def test_an_old_timestamp_does_not_stretch_the_grid(long_preprocess):
     ten_years = 10 * 365 * 86400.0
     times = np.concatenate(([-ten_years], np.arange(0.0, 86400.0, 300.0)))
     _, grid, _ = long_preprocess.time_grid(times, np.ones(len(times)))
+    assert len(grid) <= 86400 / 300 + 1
+
+
+def test_a_future_timestamp_does_not_erase_the_window(long_preprocess):
+    ten_years = 10 * 365 * 86400.0
+    day = np.arange(0.0, 86400.0, 300.0)
+    times = np.concatenate((day, [ten_years]))
+    _, grid, filled = long_preprocess.time_grid(
+        times, np.arange(len(times), dtype=float)
+    )
+    assert filled == len(day)
     assert len(grid) <= 86400 / 300 + 1
 
 
@@ -67,7 +87,8 @@ def test_frozen_tail_gives_a_long_flat_run(long_preprocess):
     # 0.1 is not exact in binary: bucket means of 0.1 differ in the last bit
     values = np.concatenate((noise(half), np.full(len(SIX_HOURS) - half, 0.1)))
     row, _ = long_preprocess.long_features(SIX_HOURS, values)
-    assert row["lw_flat_run_share"] >= 0.5
+    # half the readings frozen; the bucket holding the change mixes both halves
+    assert row["lw_flat_run_share"] >= 36 / 73
 
 
 def test_flat_series_has_no_nan(long_preprocess):
@@ -76,6 +97,19 @@ def test_flat_series_has_no_nan(long_preprocess):
     assert row["lw_trend_scatter_ratio"] == 0.0
     assert row["lw_flat_run_share"] == 1.0
     assert all(np.isfinite(list(row.values())))
+
+
+def test_a_day_stuck_at_an_inexact_value_is_flat(long_preprocess):
+    # epoch timestamps with a fraction, uneven bucket counts, and 0.1 (not exact in
+    # binary): a stuck sensor's grid must still be exactly constant
+    times = 1.7e9 + 0.37 + np.arange(1440) * 60.0
+    times[::7] += 17.0  # still sorted: 17 s < the 60 s step
+    row, slope = long_preprocess.long_features(times, np.full(len(times), 0.1))
+    assert slope == 0.0
+    assert row["lw_trend_scatter_ratio"] == 0.0
+    assert row["lw_flat_run_share"] == 1.0
+    assert row["lw_rz_variance"] == 0.0
+    assert row["lw_max_abs_level"] == 0.0
 
 
 def test_a_perfect_ramp_is_capped(long_preprocess):

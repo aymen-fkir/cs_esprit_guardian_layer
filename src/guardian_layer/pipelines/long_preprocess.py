@@ -48,25 +48,34 @@ class LongPreProcess:
 
         ``times`` are sorted. The step is ``grid_seconds``, or the sensor's median
         step when it is slower. An empty bucket (a gap) is interpolated from its
-        neighbours but not counted. The grid reaches back at most the longest window:
-        one old timestamp (a bad clock, a replay) must not give millions of buckets.
+        neighbours but not counted.
+
+        Only readings within the longest window of the median time are kept: one
+        timestamp far back or ahead (a bad clock, a replay) must neither give millions
+        of buckets nor push the real readings out. The first bucket is centred on the
+        first reading, so a clock jitter under half a step leaves each reading of a
+        slow sensor in its own bucket.
         """
         steps = np.diff(times)
         steps = steps[steps > 0]
         step = self.settings.grid_seconds
         if len(steps):
             step = max(step, float(np.median(steps)))
-        start = max(
-            float(times[0]), float(times[-1]) - max(self.settings.window_seconds)
-        )
-        kept = times >= start
+        span = max(self.settings.window_seconds)
+        near = np.abs(times - np.median(times)) <= span
+        start = max(float(times[near][0]), float(times[near][-1]) - span) - step / 2
+        kept = near & (times >= start)
         bucket = np.floor((times[kept] - start) / step).astype(np.intp)
         size = int(bucket[-1]) + 1
         counts = np.bincount(bucket, minlength=size)
-        sums = np.bincount(bucket, values[kept], minlength=size)
+        # sums of differences from one reading: a constant series stays exactly
+        # constant (bucket means of 0.1 would differ in the last bit)
+        reference = float(values[kept][0])
+        sums = np.bincount(bucket, values[kept] - reference, minlength=size)
         filled = counts > 0
         centres = start + (np.arange(size, dtype=np.float64) + 0.5) * step
-        grid = np.interp(centres, centres[filled], sums[filled] / counts[filled])
+        means = sums[filled] / counts[filled] + reference
+        grid = np.interp(centres, centres[filled], means)
         return centres, grid, int(filled.sum())
 
     def line(self, grid_times: Array, grid_values: Array) -> tuple[float, Array]:
@@ -86,7 +95,9 @@ class LongPreProcess:
     def trend_scatter_ratio(self, grid_times: Array, grid_values: Array) -> float:
         """The line's change over the window over the spread around it: drift moves
         the level far more than the noise does. 0 when flat or under 3 points."""
-        if len(grid_values) < 3:
+        # a constant series: its mean can miss it in the last bit, which would fit a
+        # line through rounding noise
+        if len(grid_values) < 3 or np.ptp(grid_values) == 0:
             return 0.0
         slope, residuals = self.line(grid_times, grid_values)
         change = abs(slope) * float(grid_times[-1] - grid_times[0])
