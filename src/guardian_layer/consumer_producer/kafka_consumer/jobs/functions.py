@@ -15,6 +15,7 @@ from guardian_layer.data_transformer.transformer.twin_v1 import (
     TransformRejected,
 )
 from guardian_layer.mcp_client.client import McpToolClient
+from guardian_layer.utils.config import Settings
 from guardian_layer.utils.schema import Metadata, Sensor
 
 from .enrichment import CachedMetadataProvider, fetch_metadata
@@ -53,7 +54,9 @@ class VerifySignature(ProcessFunction):
         self._verifier = None
         if self._skip:
             return
-        self._client = McpToolClient(url="http://localhost:8000/sse", timeout_s=15.0)
+        self._client = McpToolClient(
+            url=Settings.mcp.url, timeout_s=Settings.mcp.timeout
+        )
         self._verifier = Ed25519SignatureVerifier(DeviceKeyProvider(self._client))
 
     def close(self):
