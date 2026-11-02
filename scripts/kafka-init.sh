@@ -202,7 +202,6 @@ done
   --operation Read \
   --group brain-processor
 
-
 echo "Kafka topic configurations and Guardian ACLs applied."
 
 echo "Current ACLs:"
