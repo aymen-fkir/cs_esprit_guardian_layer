@@ -63,13 +63,14 @@ class PreProcess:
         return (*cfg.robust_keys, *cfg.shape_keys, *cfg.native_keys)
 
     def known_keys(self) -> frozenset[str]:
-        """Every key a feature row can hold: all methods' keys and the short ones."""
+        """Every key a feature row can hold: all methods' keys, the short and the long
+        ones."""
         keys = {
             key
             for method in self.settings.method_keys
             for key in self.feature_keys(method)
         }
-        return frozenset(keys | set(self.short_keys()))
+        return frozenset(keys | set(self.short_keys()) | set(self.settings.long_keys))
 
     # --- readings: fields of the Sensor readings a Buffer holds ---------------
     # ``metadata`` is optional and may be None, so every metadata read guards it.
@@ -364,10 +365,23 @@ class PreProcess:
         self, decompose: Decompose, method: str, times: Array, values: Array
     ) -> dict[str, float]:
         """``method`` on the robust z of the raw ``values`` at the sensor's own rate,
-        keys prefixed n_. haar and db4 give raw energies, which carry the window's
-        scale: each level's energy becomes its share of the total, the largest
-        level-1 detail a multiple of the grid's spread (fft and ssa are shares)."""
+        keys prefixed n_."""
         grid = self.native_grid(times, self.robust_z(values))
+        return {
+            f"n_{key}": value
+            for key, value in self.scale_free_decoupling(
+                decompose, method, grid
+            ).items()
+        }
+
+    def scale_free_decoupling(
+        self, decompose: Decompose, method: str, grid: Array
+    ) -> dict[str, float]:
+        """``method`` on an evenly spaced series, free of its scale (the long-window
+        features reuse it on their time grid). haar and db4 give raw energies, which
+        carry the window's scale: each level's energy becomes its share of the total,
+        the largest level-1 detail a multiple of the grid's spread (fft and ssa are
+        shares)."""
         raw = decompose.caller(method, grid)
         if method in ("haar", "db4"):
             spread = float(grid.std())
@@ -377,7 +391,7 @@ class PreProcess:
                     raw[key] = value / total if total > 0 else 0.0
                 else:
                     raw[key] = value / spread if spread > 0 else 0.0
-        return {f"n_{key}": value for key, value in raw.items()}
+        return raw
 
     def short_features(
         self, decompose: Decompose, times: Array, raw: Array

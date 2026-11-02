@@ -1,4 +1,5 @@
 import dataclasses
+import functools
 import gzip
 import logging
 from collections import defaultdict
@@ -15,7 +16,12 @@ from guardian_layer.ai.datasets.windows import (
     process_window,
 )
 from guardian_layer.pipelines.decompose import Decompose
+from guardian_layer.pipelines.long_preprocess import (
+    LongPreProcess,
+    process_long_window,
+)
 from guardian_layer.pipelines.preprocess import PreProcess
+from guardian_layer.utils.config import LongWindowSettings, get_settings
 from guardian_layer.utils.dataset_config import (
     ArrayOfThingsSettings,
     DatasetSettings,
@@ -839,3 +845,14 @@ def test_process_window_rows_carry_the_short_window_keys():
     for row in rows.values():
         assert tuple(row) == expected
         assert all(np.isfinite(value) for value in row.values())
+
+
+def test_build_takes_the_long_pipeline():
+    keys = get_settings().preprocess.long_keys
+    long_preprocess = LongPreProcess(PreProcess(), Decompose(), LongWindowSettings())
+    process = functools.partial(process_long_window, long_preprocess)
+    builder = LabelledWindows(settings())
+    data = builder.build(
+        builder.read("src", stream()), 0, process=process, feature_keys=keys
+    )
+    assert data.features.shape[1] == len(keys)

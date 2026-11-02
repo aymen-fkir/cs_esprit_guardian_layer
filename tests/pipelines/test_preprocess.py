@@ -632,3 +632,7 @@ def test_native_grid_is_bounded_by_a_burst_of_close_timestamps():
     times = 1.7e9 + np.array([0.0, 1e-6, 2e-6, 3e-6, 4e-6, 20.0])
     grid = PreProcess().native_grid(times, np.arange(6.0))
     assert len(grid) <= CONFIG.native_grid_per_reading * 6
+
+
+def test_known_keys_include_the_long_keys():
+    assert set(get_settings().preprocess.long_keys) <= PreProcess().known_keys()
