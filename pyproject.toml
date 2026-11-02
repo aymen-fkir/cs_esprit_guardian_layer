@@ -18,6 +18,8 @@ dependencies = [
     "hvac>=2.4.0",
     "apache-flink==2.3.0",
     "fastmcp>=4.1.4",
+    "confluent-kafka>=2.16.1",
+    "tenacity>=9.2.1",
 ]
 
 [project.scripts]

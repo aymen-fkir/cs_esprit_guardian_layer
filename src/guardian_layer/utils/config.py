@@ -260,6 +260,7 @@ class Settings(BaseSettings):
     inference: InferenceSettings = InferenceSettings()
     elasticsearch: ElasticsearchSettings = ElasticsearchSettings()
     long_window: LongWindowSettings = LongWindowSettings()
+    mcp: MCPSettings = Field(default_factory=MCPSettings)
 
     @model_validator(mode="after")
     def check_long_window(self) -> Self:

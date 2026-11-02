@@ -89,6 +89,7 @@ create_topic video-frames-ingest 4
 create_topic spatial-anomalies 3
 create_topic telemetry-validated 6
 create_topic telemetry-dlq 3
+create_topic devices.metadata 3
 
 echo "Applying topic configurations..."
 set_topic_config telemetry-ingest \
@@ -106,8 +107,11 @@ set_topic_config telemetry-validated \
 set_topic_config telemetry-dlq \
   "retention.ms=2592000000,min.insync.replicas=2"
 
+set_topic_config devices.metadata \
+  "cleanup.policy=compact,min.insync.replicas=2"
+
 echo "Granting Guardian input-topic permissions..."
-for topic in telemetry-ingest video-frames-ingest; do
+for topic in telemetry-ingest video-frames-ingest devices.metadata; do
   /opt/kafka/bin/kafka-acls.sh \
     --bootstrap-server "$BOOTSTRAP" \
     --command-config "$ADMIN_CONFIG" \
@@ -126,6 +130,18 @@ for topic in spatial-anomalies telemetry-validated telemetry-dlq; do
     --add \
     --allow-principal User:guardian \
     --operation Write \
+    --operation Describe \
+    --topic "$topic"
+done
+
+echo "Granting executioner  Read Access..."
+for topic in spatial-anomalies telemetry-validated telemetry-dlq; do
+  /opt/kafka/bin/kafka-acls.sh \
+    --bootstrap-server "$BOOTSTRAP" \
+    --command-config "$ADMIN_CONFIG" \
+    --add \
+    --allow-principal User:executioner \
+    --operation Read \
     --operation Describe \
     --topic "$topic"
 done
@@ -170,6 +186,15 @@ for topic in telemetry-ingest video-frames-ingest; do
 done
 
 /opt/kafka/bin/kafka-acls.sh \
+    --bootstrap-server "$BOOTSTRAP" \
+    --command-config "$ADMIN_CONFIG" \
+    --add \
+    --allow-principal User:broadcast \
+    --operation Write \
+    --operation Describe \
+    --topic devices.metadata
+
+/opt/kafka/bin/kafka-acls.sh \
   --bootstrap-server "$BOOTSTRAP" \
   --command-config "$ADMIN_CONFIG" \
   --add \
@@ -177,4 +202,11 @@ done
   --operation Read \
   --group brain-processor
 
+
 echo "Kafka topic configurations and Guardian ACLs applied."
+
+echo "Current ACLs:"
+/opt/kafka/bin/kafka-acls.sh \
+  --bootstrap-server "$BOOTSTRAP" \
+  --command-config "$ADMIN_CONFIG" \
+  --list

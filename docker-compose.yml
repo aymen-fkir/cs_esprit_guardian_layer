@@ -31,6 +31,7 @@ x-kafka-environment: &kafka-environment
 x-kafka-common: &kafka-common
   image: apache/kafka:4.3.1
   restart: unless-stopped
+  stop_grace_period: 30s
   entrypoint: ["/bin/sh", "/scripts/kafka-entrypoint.sh"]
   environment:
     <<: *kafka-environment
@@ -88,10 +89,14 @@ services:
       - kafka_client_password
       - kafka_twin_password
       - kafka_brain_password
+      - kafka_broadcast_password
+      - kafka_executioner_password
       
     volumes:
       - ./scripts/kafka-entrypoint.sh:/scripts/kafka-entrypoint.sh:ro
       - kafka1_data:/var/lib/kafka/data
+    networks:
+      - shared-backend
 
   kafka-2:
     <<: *kafka-common
@@ -108,9 +113,13 @@ services:
       - kafka_client_password
       - kafka_twin_password
       - kafka_brain_password
+      - kafka_broadcast_password
+      - kafka_executioner_password
     volumes:
       - ./scripts/kafka-entrypoint.sh:/scripts/kafka-entrypoint.sh:ro
       - kafka2_data:/var/lib/kafka/data
+    networks:
+      - shared-backend
 
   kafka-3:
     <<: *kafka-common
@@ -127,9 +136,13 @@ services:
       - kafka_client_password
       - kafka_twin_password
       - kafka_brain_password
+      - kafka_broadcast_password
+      - kafka_executioner_password
     volumes:
       - ./scripts/kafka-entrypoint.sh:/scripts/kafka-entrypoint.sh:ro
       - kafka3_data:/var/lib/kafka/data
+    networks:
+      - shared-backend
 
   kafka-init:
     image: apache/kafka:4.3.1
@@ -143,6 +156,8 @@ services:
     volumes:
       - ./scripts/kafka-init.sh:/scripts/kafka-init.sh:ro
     entrypoint: ["/bin/sh", "/scripts/kafka-init.sh"]
+    networks:
+      - shared-backend
 
   postgres:
     image: postgres:16-alpine
@@ -187,25 +202,27 @@ services:
       timeout: 5s
       retries: 20
       start_period: 20s
-  vault:
-    image: hashicorp/vault:1.17
-    container_name: vault
-    command: server
+  jobmanager:
+    <<: *flink-common
+    container_name: flink-jobmanager
+    command: jobmanager
     ports:
-      - "127.0.0.1:8200:8200"
-    cap_add:
-      - IPC_LOCK
-    environment:
-      VAULT_ADDR: http://127.0.0.1:8200
-      VAULT_LOCAL_CONFIG: '{"ui": true, "storage": {"file": {"path": "/vault/file"}}, "listener": {"tcp": {"address": "0.0.0.0:8200", "tls_disable": 1}}}'
-    volumes:
-      - vault_data:/vault/file
+      - "127.0.0.1:8081:8081"
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null 'http://127.0.0.1:8200/v1/sys/health?sealedcode=200&uninitcode=200' || exit 1"]
-      interval: 5s
+      test: ["CMD", "curl", "-fsS", "http://localhost:8081/overview"]
+      interval: 10s
       timeout: 5s
-      retries: 10
-    restart: unless-stopped
+      retries: 12
+      start_period: 15s
+
+  taskmanager:
+    <<: *flink-common
+    command: taskmanager
+    depends_on:
+      jobmanager:
+        condition: service_healthy
+    deploy:
+      replicas: 2        # 2 x 3 slots = 6 slots = env.set_parallelism(6)
   job-submitter:
     <<: *flink-common
     restart: "no"
@@ -225,7 +242,27 @@ services:
         condition: service_started
       kafka-init:
         condition: service_completed_successfully
+  device-metadata-producer:
+    build:
+      context: ./src/guardian_layer/consumer_producer/
+      dockerfile: Dockerfile.producer
 
+    container_name: device-metadata-producer
+    restart: unless-stopped
+
+    environment:
+      Sync_confgig: /app/src/guardian_layer/consumer_producer/kafka_producer/utils/settings.yaml
+      LOG_LEVEL: INFO
+
+    volumes:
+      - ./src/guardian_layer/consumer_producer/kafka_producer/data:/app/src/guardian_layer/consumer_producer/kafka_producer/data
+
+    networks:
+      - shared-backend
+
+networks:
+  shared-backend:
+    external: true
 volumes:
   postgres_data:
   kafka1_data:
@@ -233,6 +270,9 @@ volumes:
   kafka3_data:
   elasticsearch_data:
   vault_data:
+  producer_data:
+  flink_checkpoints:
+  flink_savepoints:
 secrets:
   kafka_broker_password:
     file: ./secrets/kafka_broker_password.txt
@@ -244,5 +284,9 @@ secrets:
     file: ./secrets/kafka_twin_password.txt
   kafka_brain_password:
     file: ./secrets/kafka_brain_password.txt
+  kafka_broadcast_password:
+    file: ./secrets/kafka_broadcast_password.txt
+  kafka_executioner_password:
+    file: ./secrets/kafka_executioner_password.txt
   postgres_password:
     file: ./secrets/postgres_password.txt
