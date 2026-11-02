@@ -20,7 +20,8 @@ read_secret() {
 KAFKA_BROKER_PASSWORD="$(read_secret /run/secrets/kafka_broker_password)"
 KAFKA_ADMIN_PASSWORD="$(read_secret /run/secrets/kafka_admin_password)"
 KAFKA_CLIENT_PASSWORD="$(read_secret /run/secrets/kafka_client_password)"
-
+KAFKA_TWIN_PASSWORD="$(read_secret /run/secrets/kafka_twin_password)"
+KAFKA_BRAIN_PASSWORD="$(read_secret /run/secrets/kafka_brain_password)"
 JAAS_FILE=/tmp/kafka_server_jaas.conf
 
 cat > "$JAAS_FILE" <<JAAS
@@ -30,7 +31,9 @@ KafkaServer {
   password="${KAFKA_BROKER_PASSWORD}"
   user_broker="${KAFKA_BROKER_PASSWORD}"
   user_admin="${KAFKA_ADMIN_PASSWORD}"
-  user_guardian="${KAFKA_CLIENT_PASSWORD}";
+  user_guardian="${KAFKA_CLIENT_PASSWORD}"
+  user_twin="${KAFKA_TWIN_PASSWORD}"
+  user_brain="${KAFKA_BRAIN_PASSWORD}";
 };
 controller.KafkaServer {
   org.apache.kafka.common.security.plain.PlainLoginModule required
@@ -47,7 +50,7 @@ KafkaClient {
 };
 JAAS
 
-unset KAFKA_BROKER_PASSWORD KAFKA_ADMIN_PASSWORD KAFKA_CLIENT_PASSWORD
+unset KAFKA_BROKER_PASSWORD KAFKA_ADMIN_PASSWORD KAFKA_CLIENT_PASSWORD KAFKA_TWIN_PASSWORD KAFKA_BRAIN_PASSWORD
 
 export KAFKA_OPTS="${KAFKA_OPTS:-} -Djava.security.auth.login.config=$JAAS_FILE"
 

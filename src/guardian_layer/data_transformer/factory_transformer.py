@@ -6,7 +6,7 @@ class, so adding a twin schema version is one new module: the factory does not c
 
 from collections.abc import Callable
 from importlib import import_module
-from typing import ClassVar
+from typing import ClassVar, TypeVar
 
 from guardian_layer.data_transformer.interface.factory_transformer_interface import (
     TransformerInterface,
@@ -15,14 +15,14 @@ from guardian_layer.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+T = TypeVar("T", bound=TransformerInterface)
+
 
 class TransformerFactory:
     registry: ClassVar[dict[str, type[TransformerInterface]]] = {}
 
     @classmethod
-    def register[T: TransformerInterface](
-        cls, name: str
-    ) -> Callable[[type[T]], type[T]]:
+    def register(cls, name: str) -> Callable[[type[T]], type[T]]:
         """A class decorator adding the transformer under ``name``, taken once."""
 
         def add(transformer: type[T]) -> type[T]:

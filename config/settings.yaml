@@ -140,3 +140,6 @@ long_window:
   window_seconds: [86400.0]
   # filled buckets a sensor needs for a verdict; interpolated gaps do not count
   min_grid_points: 6
+mcp:
+  url: "http://localhost:8000/sse"
+  timeout: 3.0
