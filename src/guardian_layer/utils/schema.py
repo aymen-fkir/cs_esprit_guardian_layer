@@ -14,6 +14,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 
 if TYPE_CHECKING:
     from guardian_layer.managers.buffer_manger import BufferManager
+    from guardian_layer.utils.config import KalmanSettings
     from guardian_layer.utils.dataset_config import FaultSettings
 
 FLUSH_QUEUE_MAXSIZE = 1000
@@ -66,6 +67,25 @@ class FaultContext:
     spread: float  # the type's normal within-window std
     sign: float  # drawn before the handler runs: +1 or -1
     value_range: tuple[float, float]
+
+
+@dataclass(frozen=True, slots=True)
+class CleanContext:
+    """What a noise-cleaning function needs for one sensor's series (#66)."""
+
+    values: FloatArray  # the raw readings, in time order
+    kalman: KalmanSettings
+    min_samples: int  # shorter series are returned unchanged
+
+
+@dataclass(frozen=True, slots=True)
+class KalmanPass:
+    """The Kalman filter's forward pass over one series, per reading."""
+
+    means: FloatArray  # the filtered level
+    variances: FloatArray  # its variance after the update
+    predicted: FloatArray  # its variance before the update (index 0 unused)
+    jumps: BoolArray  # taken as they are, not smoothed
 
 
 class CheckResult(StrEnum):  # a static check that names no anomaly, instead of None
