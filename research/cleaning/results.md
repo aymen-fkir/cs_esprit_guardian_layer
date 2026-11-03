@@ -211,8 +211,9 @@ The rule fails on several counts for each filter; the first failure is enough.
 - **100 ms:** false alarms fall by more than the floor, but stuck values (91 % to
   55-66 %) and noise (82 % to 71-73 %) drop far beyond seed noise, and the median filter
   erases spikes.
-- **Cost is not the issue:** each filter adds about 2 ms (p50) per live-sized window
-  (42 sensors × 200 readings).
+- **Cost is not the issue:** each filter adds a few milliseconds (p50) per live-sized
+  window (42 sensors × 200 readings): about 2 ms on an idle machine, 6-9 ms in the run
+  pasted above, which ran on a loaded one.
 - **The rows the rule does not gate say the same:** on the generator false alarms rise
   (0.015 to 0.023-0.037) and PR-AUC falls (0.887 to 0.78-0.85).
 
