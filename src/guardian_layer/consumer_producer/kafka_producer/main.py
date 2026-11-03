@@ -1,9 +1,10 @@
 import asyncio
 import logging
+import os
 from pathlib import Path
 
 from mcp import ClientSession
-from mcp.client.sse import sse_client
+from mcp.client.streamable_http import streamable_http_client
 from tenacity import (
     before_sleep_log,
     retry,
@@ -12,16 +13,18 @@ from tenacity import (
     wait_exponential,
 )
 
-from guardian_layer.consumer_producer.kafka_producer.synchronizer import (
+from .synchronizer import (
     DeviceMetadataSynchronizer,
 )
-from guardian_layer.consumer_producer.kafka_producer.utils.logger import get_logger
-from guardian_layer.consumer_producer.kafka_producer.utils.settings import get_settings
+from .utils.settings import get_settings
 
 settings = get_settings()
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO"),
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
 
-
-logger = get_logger(__name__)
+logger: logging.Logger = logging.getLogger(name=__name__)
 
 
 @retry(
@@ -37,31 +40,24 @@ async def main() -> None:
     cache_path = Path(settings.data_path)
 
     logger.info("Starting device metadata synchronizer")
-    try:
-        async with sse_client(mcp_url) as (
+
+    async with streamable_http_client(mcp_url) as (
+        read_stream,
+        write_stream,
+    ):
+        async with ClientSession(
             read_stream,
             write_stream,
-        ):
-            async with ClientSession(
-                read_stream,
-                write_stream,
-            ) as session:
-                await session.initialize()
+        ) as session:
+            await session.initialize()
 
-                synchronizer = DeviceMetadataSynchronizer(
-                    call_tool=session.call_tool,
-                    bootstrap_servers=bootstrap_servers,
-                    cache_path=str(cache_path),
-                )
+            synchronizer = DeviceMetadataSynchronizer(
+                call_tool=session.call_tool,
+                bootstrap_servers=bootstrap_servers,
+                cache_path=str(cache_path),
+            )
 
-                await synchronizer.run()
-    except BaseExceptionGroup as group:
-        for sub in group.exceptions:
-            logger.error("Underlying error: %r", sub)
-        raise
-    except Exception:
-        logger.exception("Error in metadata synchronizer")
-        raise
+            await synchronizer.run()
 
 
 if __name__ == "__main__":
