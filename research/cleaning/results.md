@@ -21,6 +21,11 @@ and no kind's recall does; otherwise to close #66 with the numbers. This is that
   median filter erases spikes (92 % to 2 %).
 - **The model ranks windows worse with every filter:** held-out PR-AUC falls from 0.918
   to 0.80-0.85 (1 s) and from 0.984 to 0.87-0.97 (100 ms).
+- **1 s noise recall, the model's weakest kind, does not really improve.** At each
+  filter's own threshold it rises (0.073 to 0.10-0.18), but those thresholds also flag
+  more clean windows. At the baseline's false-alarm rate EMA and Kalman catch the same
+  noise as no filter (0.065, 0.075 vs 0.073); only the median keeps a gain (0.123),
+  while its spike recall falls from 0.928 to 0.184.
 - **Why:** the 1 s false alarms do look like noise (fast-alternating steps), but a
   filter smooths injected noise and healthy jitter alike, and it also makes every
   healthy window smoother, so a stuck (flat) value stands out less. On 100 ms data the
@@ -55,6 +60,11 @@ and no kind's recall does; otherwise to close #66 with the numbers. This is that
   live): tests 1 (each grid source's held-out windows) and 3 (generator runs 0-2). The
   unseen-source rows keep section 8's thresholds: the source's own one for "seen", the
   pooled one of the other sources for "unseen".
+- **Also at the baseline's false-alarm rate** (reported, not gated): each filter's
+  test 1 again, at the threshold that flags the same share of clean test windows as
+  `none` does in that seed (`... at the baseline's false alarms` tables). Picked on
+  the test windows themselves, so it is a comparison at one operating point, not a
+  threshold the detector could use.
 - **Keep rule** (fixed before the run): on both grid sources' test 1, mean over the 3
   seeds,
   - false alarms below `none`'s mean minus max(`none`'s seed sd, 0.001), and
@@ -89,8 +99,8 @@ and no kind's recall does; otherwise to close #66 with the numbers. This is that
 Output of `clean_main()`, pasted verbatim.
 
 ```
-settings: {"filters": ["none", "median", "ema", "kalman"], "clean_window": 5, "ema_alpha": 0.3, "kalman_process_ratio": 0.1, "injection_seeds": [0, 1, 2], "recall_floor": 0.01, "false_alarm_floor": 0.001, "seconds": 65}
-filter latency, 42 sensors x 200 readings: {"none": {"p50_ms": 0.010100000508828089, "p99_ms": 0.0117570003203582}, "median": {"p50_ms": 1.8100500001310138, "p99_ms": 2.4170889996094047}, "ema": {"p50_ms": 2.195499999288586, "p99_ms": 2.2995429999900807}, "kalman": {"p50_ms": 1.99849999989965, "p99_ms": 2.1916330010208185}}
+settings: {"filters": ["none", "median", "ema", "kalman"], "clean_window": 5, "ema_alpha": 0.3, "kalman_process_ratio": 0.1, "injection_seeds": [0, 1, 2], "recall_floor": 0.01, "false_alarm_floor": 0.001, "seconds": 403}
+filter latency, 42 sensors x 200 readings: {"none": {"p50_ms": 0.028049995307810605, "p99_ms": 0.03608099796110764}, "median": {"p50_ms": 8.924049994675443, "p99_ms": 11.248838003230047}, "ema": {"p50_ms": 6.196200003614649, "p99_ms": 9.585887997673124}, "kalman": {"p50_ms": 6.822450006438885, "p99_ms": 15.026306998042855}}
 median: keeps=False
 ema: keeps=False
 kalman: keeps=False
@@ -152,6 +162,24 @@ picked: none
 | kalman / generator: seen | 0.865 ± 0.016 | 0.684 ± 0.036 | 0.764 ± 0.028 | 0.011 ± 0.001 | 0.839 ± 0.024 | 0.528 ± 0.029 | 0.510 ± 0.002 | 0.052 ± 0.023 | 0.338 ± 0.037 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.968 ± 0.008 | 0.905 ± 0.010 | 0.334 ± 0.020 | 0.488 ± 0.021 | 0.831 ± 0.015 | 0.992 ± 0.003 | 0.904 ± 0.009 |
 | kalman / generator: unseen | 0.452 ± 0.017 | 0.631 ± 0.009 | 0.527 ± 0.014 | 0.077 ± 0.004 | 0.615 ± 0.017 | 0.550 ± 0.032 | 0.575 ± 0.096 | 0.291 ± 0.056 | 0.058 ± 0.004 | 0.916 ± 0.073 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.636 ± 0.028 | 0.329 ± 0.026 | 0.297 ± 0.030 | 0.312 ± 0.026 | 0.468 ± 0.012 | 0.875 ± 0.042 | 0.609 ± 0.011 |
 
+## Test 1, grid_frequency, at the baseline's false alarms
+
+| | precision | recall | f1 | false_alarms | pr_auc | recall_stuck | recall_spike | recall_noise | recall_oscillation | recall_sine | recall_ramp | recall_pattern | recall_uniform | precision_sensor_malfunction | recall_sensor_malfunction | f1_sensor_malfunction | precision_not_sensor_data | recall_not_sensor_data | f1_not_sensor_data |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| none | 0.948 ± 0.003 | 0.770 ± 0.014 | 0.850 ± 0.008 | 0.004 ± 0.000 | 0.918 ± 0.004 | 0.853 ± 0.012 | 0.928 ± 0.020 | 0.073 ± 0.023 | 0.824 ± 0.016 | 0.998 ± 0.002 | 0.999 ± 0.001 | 1.000 ± 0.000 | 0.477 ± 0.043 | 0.953 ± 0.005 | 0.647 ± 0.015 | 0.770 ± 0.009 | 0.910 ± 0.008 | 0.863 ± 0.015 | 0.886 ± 0.011 |
+| median | 0.932 ± 0.004 | 0.586 ± 0.004 | 0.720 ± 0.002 | 0.004 ± 0.000 | 0.803 ± 0.004 | 0.561 ± 0.031 | 0.184 ± 0.006 | 0.123 ± 0.022 | 0.643 ± 0.016 | 0.950 ± 0.009 | 0.999 ± 0.001 | 0.998 ± 0.002 | 0.238 ± 0.015 | 0.810 ± 0.025 | 0.285 ± 0.005 | 0.422 ± 0.009 | 0.830 ± 0.014 | 0.755 ± 0.004 | 0.791 ± 0.005 |
+| ema | 0.939 ± 0.003 | 0.648 ± 0.015 | 0.767 ± 0.010 | 0.004 ± 0.000 | 0.854 ± 0.004 | 0.425 ± 0.027 | 0.777 ± 0.037 | 0.065 ± 0.006 | 0.621 ± 0.033 | 0.995 ± 0.003 | 0.999 ± 0.001 | 0.997 ± 0.000 | 0.305 ± 0.021 | 0.878 ± 0.005 | 0.418 ± 0.021 | 0.566 ± 0.018 | 0.894 ± 0.006 | 0.813 ± 0.011 | 0.851 ± 0.009 |
+| kalman | 0.938 ± 0.003 | 0.641 ± 0.014 | 0.761 ± 0.009 | 0.004 ± 0.000 | 0.852 ± 0.007 | 0.533 ± 0.017 | 0.728 ± 0.038 | 0.075 ± 0.007 | 0.506 ± 0.030 | 0.996 ± 0.001 | 0.999 ± 0.001 | 0.999 ± 0.001 | 0.295 ± 0.021 | 0.882 ± 0.005 | 0.399 ± 0.015 | 0.549 ± 0.014 | 0.884 ± 0.011 | 0.811 ± 0.010 | 0.846 ± 0.009 |
+
+## Test 1, grid_frequency_100ms, at the baseline's false alarms
+
+| | precision | recall | f1 | false_alarms | pr_auc | recall_stuck | recall_spike | recall_noise | recall_oscillation | recall_sine | recall_ramp | recall_pattern | recall_uniform | precision_sensor_malfunction | recall_sensor_malfunction | f1_sensor_malfunction | precision_not_sensor_data | recall_not_sensor_data | f1_not_sensor_data |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| none | 0.913 ± 0.003 | 0.953 ± 0.007 | 0.933 ± 0.004 | 0.009 ± 0.001 | 0.984 ± 0.003 | 0.911 ± 0.026 | 0.924 ± 0.013 | 0.820 ± 0.033 | 0.989 ± 0.005 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.848 ± 0.005 | 0.905 ± 0.014 | 0.875 ± 0.008 | 0.981 ± 0.002 | 1.000 ± 0.000 | 0.990 ± 0.001 |
+| median | 0.899 ± 0.003 | 0.809 ± 0.017 | 0.852 ± 0.010 | 0.009 ± 0.001 | 0.870 ± 0.012 | 0.717 ± 0.030 | 0.021 ± 0.012 | 0.798 ± 0.040 | 0.997 ± 0.005 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.997 ± 0.005 | 0.740 ± 0.009 | 0.554 ± 0.051 | 0.633 ± 0.037 | 0.916 ± 0.018 | 0.967 ± 0.005 | 0.941 ± 0.008 |
+| ema | 0.911 ± 0.003 | 0.923 ± 0.011 | 0.917 ± 0.005 | 0.009 ± 0.001 | 0.965 ± 0.005 | 0.609 ± 0.073 | 0.932 ± 0.027 | 0.856 ± 0.026 | 0.994 ± 0.005 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.829 ± 0.004 | 0.837 ± 0.025 | 0.833 ± 0.014 | 0.979 ± 0.004 | 0.997 ± 0.002 | 0.988 ± 0.003 |
+| kalman | 0.909 ± 0.003 | 0.911 ± 0.013 | 0.910 ± 0.006 | 0.009 ± 0.001 | 0.961 ± 0.005 | 0.582 ± 0.079 | 0.900 ± 0.018 | 0.819 ± 0.008 | 0.997 ± 0.005 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.817 ± 0.009 | 0.801 ± 0.035 | 0.809 ± 0.020 | 0.968 ± 0.006 | 0.992 ± 0.004 | 0.980 ± 0.002 |
+
 ## False alarms of the baseline
 
 | | windows | n_haar_d1_energy | sign_flip_share | diff_autocorr | rolling_variance_ratio | max_abs_step |
@@ -188,7 +216,32 @@ The rule fails on several counts for each filter; the first failure is enough.
 - **The rows the rule does not gate say the same:** on the generator false alarms rise
   (0.015 to 0.023-0.037) and PR-AUC falls (0.887 to 0.78-0.85).
 
-### 4.2 What the baseline's false alarms are
+### 4.2 Noise recall, at the same false-alarm rate
+
+Each filter re-picks its own threshold, so at the live threshold the filters flag
+different shares of clean windows; their 1 s noise recall rises (0.073 to 0.099-0.177)
+while their false alarms rise too (0.004 to 0.006-0.007). At the baseline's false-alarm
+rate (test 1 recall, mean ± sd over the seeds):
+
+| | noise 1 s | spike 1 s | stuck 1 s | noise 100 ms | spike 100 ms | stuck 100 ms |
+|---|---|---|---|---|---|---|
+| `none` | 0.073 ± 0.023 | 0.928 ± 0.020 | 0.853 ± 0.012 | 0.820 ± 0.033 | 0.924 ± 0.013 | 0.911 ± 0.026 |
+| `median` | 0.123 ± 0.022 | 0.184 ± 0.006 | 0.561 ± 0.031 | 0.798 ± 0.040 | 0.021 ± 0.012 | 0.717 ± 0.030 |
+| `ema` | 0.065 ± 0.006 | 0.777 ± 0.037 | 0.425 ± 0.027 | 0.856 ± 0.026 | 0.932 ± 0.027 | 0.609 ± 0.073 |
+| `kalman` | 0.075 ± 0.007 | 0.728 ± 0.038 | 0.533 ± 0.017 | 0.819 ± 0.008 | 0.900 ± 0.018 | 0.582 ± 0.079 |
+
+- **EMA and Kalman:** their 1 s noise gain was the looser threshold; at the same false
+  alarms they catch what no filter catches. On 100 ms EMA's noise recall is about one
+  seed sd higher (0.856 vs 0.820), within seed noise.
+- **Median:** keeps a 1 s noise gain (0.073 to 0.123, about two sds), but it is the
+  filter that erases spikes (0.928 to 0.184 at 1 s, 0.924 to 0.021 at 100 ms).
+- **Stuck values fall with every filter at any threshold** (1 s 0.853 to 0.43-0.56,
+  100 ms 0.911 to 0.58-0.72): smoothing makes every healthy window flatter (section
+  4.3).
+- So the comparison at one operating point says the same as the rule: no filter makes
+  the model better at noise without making it worse at other kinds.
+
+### 4.3 What the baseline's false alarms are
 
 - **1 s: they look like noise.** The 205 clean windows a seed flags (of about 48,700)
   have the texture of the injected noise windows, not of the clean windows the model
@@ -208,7 +261,7 @@ The rule fails on several counts for each filter; the first failure is enough.
   sensor's normal variation. A filter makes every healthy window flatter, so the
   difference the model learned shrinks (stuck recall 85-91 % to 45-66 %).
 
-### 4.3 What the filters do help: an unseen, much noisier source
+### 4.4 What the filters do help: an unseen, much noisier source
 
 Reported only (not gated): a model trained without the generator scores the generator
 better when the series are filtered (PR-AUC 0.201 without a filter, 0.588-0.615 with
@@ -236,7 +289,9 @@ front of it.
 - **Grid frequency only.** It is the only real source fast enough for a 20 s window;
   noisier real sensor types at this rate are not available to test.
 - **The generator and unseen sources do not gate** (decided before the run); section
-  4.3 reports them.
+  4.4 reports them.
+- **The same-false-alarm comparison picks its threshold on the test windows** (section
+  4.2): fine for comparing filters at one operating point, not a threshold to deploy.
 - **The profile compares texture, not amplitude:** its five columns are scale-free, so
   it shows what the flagged windows look like, not how much raw jitter they carry.
 - **The baseline was rebuilt** with the merged #96 code (the earlier cached tables were
