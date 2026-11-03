@@ -9,9 +9,22 @@ import numpy as np
 import numpy.typing as npt
 from xgboost import XGBClassifier
 
+from guardian_layer.pipelines.denoise import cleaning_setup
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.schema import Anomalies
+
+
+def reads_short_features(keys: tuple[str, ...]) -> bool:
+    """Whether a model with these columns reads the cleaned short-window features."""
+    return set(PreProcess().short_keys()) <= set(keys)
+
+
+def current_cleaning() -> dict[str, Any]:
+    """The cleaning setup the settings apply now (pipelines/denoise.py)."""
+    cfg = get_settings().preprocess
+    return cleaning_setup(cfg.clean_method, cfg.kalman)
+
 
 Array = npt.NDArray[np.float64]
 BoolArray = npt.NDArray[np.bool_]
@@ -121,6 +134,9 @@ class BaselineModel:
             },
             "window_seconds": self.window_seconds,
         }
+        # the cleaning in force when saved: the model must be trained under it (#66)
+        if reads_short_features(self.keys):
+            meta["cleaning"] = current_cleaning()
         (directory / files.meta_file).write_text(json.dumps(meta, indent=2))
 
     @classmethod
@@ -136,6 +152,15 @@ class BaselineModel:
                 f"model was trained on features PreProcess no longer writes: "
                 f"{unknown}; retrain it"
             )
+        # a short-window model scores cleaned features; a meta from before #66 has no
+        # cleaning and was trained on the raw series
+        if reads_short_features(keys):
+            saved = meta.get("cleaning", {"clean_method": "none"})
+            if saved != current_cleaning():
+                raise ValueError(
+                    f"model was trained with cleaning {saved}, the settings now apply "
+                    f"{current_cleaning()}; retrain it"
+                )
         # .get: a model saved before #55 has no classes and is binary
         if meta.get("classes") != list(files.classes):
             raise ValueError(

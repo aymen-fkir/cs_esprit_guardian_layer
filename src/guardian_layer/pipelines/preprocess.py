@@ -14,10 +14,11 @@ import numpy as np
 import numpy.typing as npt
 
 from guardian_layer.pipelines.decompose import Decompose
+from guardian_layer.pipelines.denoise import CLEAN_REGISTRY
 from guardian_layer.utils.config import PreprocessSettings, get_settings
 from guardian_layer.utils.helpers import epoch_seconds
 from guardian_layer.utils.logger import get_logger
-from guardian_layer.utils.schema import Sensor, SensorSummary
+from guardian_layer.utils.schema import CleanContext, Sensor, SensorSummary
 
 logger = get_logger(__name__)
 
@@ -393,11 +394,21 @@ class PreProcess:
                     raw[key] = value / spread if spread > 0 else 0.0
         return raw
 
+    def clean(self, values: Array) -> Array:
+        """One sensor's series with the settings' noise cleaning (#66), a new array."""
+        cfg = self.settings
+        return CLEAN_REGISTRY[cfg.clean_method](
+            CleanContext(values, cfg.kalman, cfg.min_samples)
+        )
+
     def short_features(
         self, decompose: Decompose, times: Array, raw: Array
     ) -> dict[str, float]:
         """The short-window features of one sensor's raw series (keys: short_keys)."""
         cfg = self.settings
+        # cleaned for the short-window model only: the section 4 model's live inputs
+        # are slow sensors, about one reading a window, which a filter leaves as is
+        raw = self.clean(raw)
         robust = self.value_features(times, self.robust_z(raw), False)
         return {
             **{key: robust[key.removeprefix("rz_")] for key in cfg.robust_keys},
