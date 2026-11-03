@@ -6,7 +6,7 @@ for the fields themselves are not read.
 """
 
 import os
-from functools import cache
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Self
 
@@ -234,6 +234,24 @@ class ElasticsearchSettings(BaseModel):
     error_log_interval_seconds: float = Field(default=30.0, ge=0)
 
 
+class MCPSettings(BaseModel):
+    url: str = Field(default="http://localhost:8000/sse", description="MCP server URL")
+    timeout: float = Field(
+        default=3.0, description="Timeout for MCP requests in seconds"
+    )
+
+
+class KafkaSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    topic: str = Field(default="sensors.raw", description="Kafka topic for sensor data")
+    bootstrap_servers: str = Field(
+        default="broker:9092", description="Kafka bootstrap servers"
+    )
+
+    connector_jar: str = Field()
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(extra="forbid")
 
@@ -242,6 +260,7 @@ class Settings(BaseSettings):
     inference: InferenceSettings = InferenceSettings()
     elasticsearch: ElasticsearchSettings = ElasticsearchSettings()
     long_window: LongWindowSettings = LongWindowSettings()
+    mcp: MCPSettings = Field(default_factory=MCPSettings)
 
     @model_validator(mode="after")
     def check_long_window(self) -> Self:
@@ -277,6 +296,6 @@ class Settings(BaseSettings):
         )
 
 
-@cache
+@lru_cache(maxsize=1)
 def get_settings() -> Settings:
     return Settings()
