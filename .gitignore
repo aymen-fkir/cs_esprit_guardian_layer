@@ -8,6 +8,7 @@ __pycache__/
 /models/
 .env
 /secrets/
+./secrets/
 vault/secrets/
 vault/data/
 vault/tls/*.pem
