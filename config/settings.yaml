@@ -10,11 +10,12 @@ preprocess:
   default_method: none
 
   # noise cleaning of each sensor's series before the short-window features (#66):
-  # none or kalman (pipelines/denoise.py)
-  clean_method: none
+  # none or kalman (pipelines/denoise.py); the setup research section 11 picked (best
+  # mean PR-AUC on unseen sources)
+  clean_method: kalman
   kalman:
     # filter: forward only; smoother: also uses the readings after each point
-    mode: filter
+    mode: smoother
     # fixed: measurement noise from the window, process noise = process_ratio x it;
     # estimated: both noises from the window's one- and two-step changes
     noise: fixed
@@ -23,7 +24,7 @@ preprocess:
     # least process noise as a share of the measurement noise (estimated noise)
     process_floor: 0.001
     # a reading this many prediction sds away is taken as it is; null: all smoothed
-    jump_sigmas: null
+    jump_sigmas: 4.0
     # a run of equal readings (a stuck value) comes out as it is, never smoothed
     keep_repeats: true
 

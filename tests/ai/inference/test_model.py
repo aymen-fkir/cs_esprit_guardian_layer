@@ -175,7 +175,9 @@ def test_short_window_model_records_its_cleaning(tmp_path, monkeypatch):
     short_model().save(tmp_path / "model")
     meta = json.loads((tmp_path / "model" / "meta.json").read_text())
     assert meta["cleaning"]["clean_method"] == "kalman"
-    assert meta["cleaning"]["kalman"]["mode"] == "filter"
+    # the shipped setup (research section 11's pick), recorded whole
+    assert meta["cleaning"]["kalman"] == get_settings().preprocess.kalman.model_dump()
+    assert meta["cleaning"]["kalman"]["mode"] == "smoother"
 
 
 def test_load_rejects_a_model_trained_with_other_cleaning(tmp_path, monkeypatch):

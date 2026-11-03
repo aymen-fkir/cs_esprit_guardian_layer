@@ -149,9 +149,10 @@ class PreprocessSettings(BaseModel):
 
     default_method: str = "none"
 
-    # noise cleaning of each sensor's series before the short-window features (#66)
-    clean_method: str = "none"
-    kalman: KalmanSettings = KalmanSettings()
+    # noise cleaning of each sensor's series before the short-window features (#66):
+    # the setup research section 11 picked (best mean PR-AUC on unseen sources)
+    clean_method: str = "kalman"
+    kalman: KalmanSettings = KalmanSettings(mode="smoother", jump_sigmas=4.0)
 
     # decoupling
     min_samples: int = 4  # fewer readings than this give all-zero decoupling features
