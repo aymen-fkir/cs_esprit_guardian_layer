@@ -1,16 +1,16 @@
 import asyncio
 import json
+import logging
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
 from confluent_kafka import Producer
 
-from guardian_layer.consumer_producer.kafka_producer.utils.logger import get_logger
-from guardian_layer.consumer_producer.kafka_producer.utils.settings import get_settings
+from .utils.settings import get_settings
 
 settings = get_settings()
-logger = get_logger(__name__)
+logger = logging.getLogger(__name__)
 
 SYNC_INTERVAL = 30 * 60
 METADATA_TOPIC = "devices.metadata"
@@ -33,9 +33,9 @@ class DeviceMetadataSynchronizer:
         bootstrap_servers: str,
         cache_path: str = "cache.json",
     ):
-        logger.info("i'm int the constructor of DeviceMetadataSynchronizer")
         self.call_tool = call_tool
         self.cache_path = Path(cache_path)
+
         self.producer = Producer(
             {
                 "bootstrap.servers": bootstrap_servers,
@@ -44,10 +44,6 @@ class DeviceMetadataSynchronizer:
                 "sasl.username": settings.kafka.username,  # "broadcast"
                 "sasl.password": settings.kafka.password,
             }
-        )
-        logger.info(
-            f"settings.kafka.password: {settings.kafka.password} and"
-            + f"settings.kafka.username: {settings.kafka.username}"
         )
         self.cached_zones: set[str] = set()
         self.cached_devices: dict[str, dict[str, Any]] = {}
@@ -59,17 +55,21 @@ class DeviceMetadataSynchronizer:
     # --------------------------------------------------
 
     def _load_cache(self) -> None:
-        if not self.cache_path.exists() or self.cache_path.stat().st_size == 0:
+        if not self.cache_path.exists():
             logger.info("No previous metadata cache found.")
             return
-        try:
-            with self.cache_path.open("r", encoding="utf-8") as file:
-                cache = json.load(file)
-        except (json.JSONDecodeError, OSError):
-            logger.warning("Cache unreadable, starting empty", exc_info=True)
-            return
+
+        with self.cache_path.open("r", encoding="utf-8") as file:
+            cache = json.load(file)
+
         self.cached_zones = set(cache.get("zones", []))
         self.cached_devices = cache.get("devices", {})
+
+        logger.info(
+            "Loaded cache: %d zones, %d devices",
+            len(self.cached_zones),
+            len(self.cached_devices),
+        )
 
     def _save_cache(self) -> None:
         self.cache_path.parent.mkdir(
@@ -112,19 +112,17 @@ class DeviceMetadataSynchronizer:
             return structured
 
         content = getattr(result, "content", None)
-        result = []
+
         if content:
             for item in content:
                 if hasattr(item, "text"):
-                    result.append(json.loads(item.text))
-            return result
+                    return json.loads(item.text)
+
         raise ValueError("Unable to decode MCP tool response")
 
     async def _call(self, name: str, arguments: dict) -> Any:
         result = await self.call_tool(name, arguments)
-        logger.debug("MCP call %s returned: %r", name, result)
-        result = self._unwrap_result(result)
-        return result
+        return self._unwrap_result(result)
 
     async def _fetch_snapshot(
         self,
@@ -135,7 +133,8 @@ class DeviceMetadataSynchronizer:
             "get_city_state",
             {},
         )
-        zones = city_state[0]["zones"]
+
+        zones = city_state["zones"]
 
         zone_ids = set(zones.keys())
 
