@@ -8,6 +8,7 @@ from guardian_layer.pipelines.denoise import (
     NOISE_ESTIMATORS,
     PASS_OUTPUTS,
     cleaning_setup,
+    repeat_runs,
 )
 from guardian_layer.utils.config import (
     CLEAN_METHODS,
@@ -100,7 +101,8 @@ def test_none_returns_an_equal_copy():
 
 def test_tested_setup_reproduces_the_section_10_filter():
     values = 50 + 0.01 * np.random.default_rng(0).standard_normal(20)
-    assert np.allclose(clean(values), TESTED_OUTPUT, rtol=0, atol=1e-12)
+    tested = KalmanSettings(keep_repeats=False)  # section 10 tested the plain filter
+    assert np.allclose(clean(values, tested), TESTED_OUTPUT, rtol=0, atol=1e-12)
 
 
 def test_smoother_lags_less_than_the_filter():
@@ -150,3 +152,35 @@ def test_cleaning_setup_names_the_kalman_settings_only_when_used():
     setup = cleaning_setup("kalman", KalmanSettings(mode="smoother"))
     assert setup["clean_method"] == "kalman"
     assert setup["kalman"]["mode"] == "smoother"
+
+
+def test_repeat_runs_marks_every_member():
+    marks = repeat_runs(np.array([1.0, 2.0, 2.0, 3.0, 4.0, 4.0, 4.0, 5.0]))
+    assert marks.tolist() == [False, True, True, False, True, True, True, False]
+    ends = repeat_runs(np.array([1.0, 1.0, 2.0, 3.0, 3.0]))
+    assert ends.tolist() == [True, True, False, True, True]
+    assert not repeat_runs(np.array([1.0, 2.0, 3.0])).any()
+
+
+def test_repeat_runs_tolerates_the_last_bit():
+    assert repeat_runs(np.array([0.3, 0.1 + 0.2, 0.3])).all()  # 0.1 + 0.2 != 0.3
+
+
+def stuck_series():
+    values = 0.5 + 0.01 * np.random.default_rng(1).standard_normal(120)
+    values[40:80] = values[40]
+    return values
+
+
+@pytest.mark.parametrize("settings", SETUPS)
+def test_a_stuck_run_stays_raw(settings):
+    values = stuck_series()
+    out = clean(values, settings)
+    assert np.array_equal(out[40:80], values[40:80])
+    assert not np.array_equal(out[:40], values[:40])  # the rest is still cleaned
+
+
+def test_repeats_are_smoothed_when_switched_off():
+    values = stuck_series()
+    out = clean(values, KalmanSettings(keep_repeats=False))
+    assert not np.array_equal(out[40:80], values[40:80])

@@ -24,6 +24,8 @@ preprocess:
     process_floor: 0.001
     # a reading this many prediction sds away is taken as it is; null: all smoothed
     jump_sigmas: null
+    # a run of equal readings (a stuck value) comes out as it is, never smoothed
+    keep_repeats: true
 
   # decoupling
   min_samples: 4  # fewer readings than this give all-zero decoupling features

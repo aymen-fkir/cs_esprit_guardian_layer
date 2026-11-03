@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 
 from guardian_layer.utils.config import KalmanSettings
-from guardian_layer.utils.schema import CleanContext, FloatArray, KalmanPass
+from guardian_layer.utils.schema import BoolArray, CleanContext, FloatArray, KalmanPass
 
 CleanHandler = Callable[[CleanContext], FloatArray]
 NoiseEstimator = Callable[[FloatArray, KalmanSettings], tuple[float, float]]
@@ -112,12 +112,24 @@ NOISE_ESTIMATORS: dict[str, NoiseEstimator] = {
 PASS_OUTPUTS: dict[str, PassOutput] = {"filter": filtered, "smoother": backward_pass}
 
 
+def repeat_runs(values: FloatArray) -> BoolArray:
+    """Every reading in a run of two or more consecutive equal readings. Equal within
+    1e-9 relative, as ``LongPreProcess.flat_run_share`` counts a stuck grid: bucket
+    means of one repeated value can differ in the last bit."""
+    same = np.isclose(values[1:], values[:-1], rtol=1e-9, atol=0.0)
+    marks = np.zeros(len(values), dtype=np.bool_)
+    marks[1:] |= same
+    marks[:-1] |= same
+    return marks
+
+
 def kalman(ctx: CleanContext) -> FloatArray:
     """A local-level Kalman filter or smoother on one sensor's series: the true value
     moves as a random walk (process noise Q per reading) and each reading adds
     measurement noise R. Both come from the window itself, so no per-type value is
     needed and sensor types never seen get the same treatment. Short, flat or
-    noise-free series come back unchanged."""
+    noise-free series come back unchanged, and so does every run of repeated
+    readings (``keep_repeats``): a stuck value stays exactly flat."""
     cfg = ctx.kalman
     if not filterable(ctx):
         return ctx.values.copy()
@@ -127,7 +139,11 @@ def kalman(ctx: CleanContext) -> FloatArray:
     forward = forward_pass(
         ctx.values, process * cfg.process_scale, measurement, cfg.jump_sigmas
     )
-    return PASS_OUTPUTS[cfg.mode](forward)
+    out = PASS_OUTPUTS[cfg.mode](forward)
+    if cfg.keep_repeats:
+        repeats = repeat_runs(ctx.values)
+        out[repeats] = ctx.values[repeats]
+    return out
 
 
 # PreprocessSettings.clean_method -> cleaning (names: config.CLEAN_METHODS)

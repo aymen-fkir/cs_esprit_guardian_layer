@@ -131,6 +131,9 @@ class KalmanSettings(BaseModel):
     # a reading this many prediction sds away is taken as it is (spikes and steps pass
     # through); None: every reading is smoothed
     jump_sigmas: FiniteFloat | None = Field(default=None, gt=0)
+    # a run of equal readings is a stuck value or a quantised sensor, never noise:
+    # it comes out as it is, so a stuck stretch does not become a slow curve
+    keep_repeats: bool = True
 
     @model_validator(mode="after")
     def check_names(self) -> Self:
