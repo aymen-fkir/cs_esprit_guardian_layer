@@ -254,9 +254,15 @@ class LongWindowSettings(BaseModel):
     window_seconds: tuple[float, ...] = (86400.0,)
     # filled buckets a sensor needs for a verdict; interpolated gaps do not count
     min_grid_points: int = 6
+    # the cleaning of each sensor's grid before the features (#66): the long model's
+    # own setup, as a 5-minute mean holds far less noise than one reading
+    clean_method: str = "none"
+    kalman: KalmanSettings = KalmanSettings()
 
     @model_validator(mode="after")
     def check_windows(self) -> Self:
+        if self.clean_method not in CLEAN_METHODS:
+            raise ValueError(f"clean_method {self.clean_method!r} is unknown")
         if not self.window_seconds:
             raise ValueError("window_seconds must list at least one length")
         if any(window <= self.grid_seconds for window in self.window_seconds):

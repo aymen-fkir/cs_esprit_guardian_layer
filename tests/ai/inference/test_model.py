@@ -143,12 +143,25 @@ def fresh_settings():
     get_settings.cache_clear()
 
 
-def use_cleaning(tmp_path, monkeypatch, method: str) -> None:
-    """Switch the settings' clean_method by pointing GUARDIAN_CONFIG at a small YAML."""
-    path = tmp_path / f"settings_{method}.yaml"
-    path.write_text(f"preprocess:\n  clean_method: {method}\n")
+def use_cleaning(tmp_path, monkeypatch, method: str, long_method: str = "none") -> None:
+    """Switch the short and long clean_method by pointing GUARDIAN_CONFIG at a small
+    YAML."""
+    path = tmp_path / f"settings_{method}_{long_method}.yaml"
+    path.write_text(
+        f"preprocess:\n  clean_method: {method}\n"
+        f"long_window:\n  clean_method: {long_method}\n"
+    )
     monkeypatch.setenv("GUARDIAN_CONFIG", str(path))
     get_settings.cache_clear()
+
+
+LONG_KEYS = get_settings().preprocess.long_keys
+
+
+def long_model():
+    rng = np.random.default_rng(0)
+    features = rng.normal(0.0, 0.1, (60, len(LONG_KEYS)))
+    return fit(features, np.arange(60) % 3, keys=LONG_KEYS)
 
 
 def short_model():
@@ -262,3 +275,39 @@ def test_load_rejects_an_unknown_key(tmp_path):
     meta.write_text(json.dumps(content))
     with pytest.raises(ValueError, match="retrain"):
         BaselineModel.load(tmp_path)
+
+
+def test_long_window_model_records_its_cleaning(tmp_path, monkeypatch):
+    use_cleaning(tmp_path, monkeypatch, "none", "kalman")
+    long_model().save(tmp_path / "model")
+    meta = json.loads((tmp_path / "model" / "meta.json").read_text())
+    assert meta["cleaning"]["clean_method"] == "kalman"
+    assert "kalman" in meta["cleaning"]
+
+
+def test_load_rejects_a_long_model_trained_with_other_cleaning(tmp_path, monkeypatch):
+    use_cleaning(tmp_path, monkeypatch, "none", "kalman")
+    long_model().save(tmp_path / "model")
+    use_cleaning(tmp_path, monkeypatch, "none", "none")
+    with pytest.raises(ValueError, match="retrain"):
+        BaselineModel.load(tmp_path / "model")
+
+
+def test_long_meta_without_cleaning_counts_as_none(tmp_path, monkeypatch):
+    use_cleaning(tmp_path, monkeypatch, "none", "none")
+    long_model().save(tmp_path / "model")
+    meta = tmp_path / "model" / "meta.json"
+    content = json.loads(meta.read_text())
+    del content["cleaning"]  # a long-window model saved before #66
+    meta.write_text(json.dumps(content))
+    assert BaselineModel.load(tmp_path / "model").keys == LONG_KEYS
+    use_cleaning(tmp_path, monkeypatch, "none", "kalman")
+    with pytest.raises(ValueError, match="retrain"):
+        BaselineModel.load(tmp_path / "model")
+
+
+def test_short_cleaning_does_not_affect_a_long_model(tmp_path, monkeypatch):
+    use_cleaning(tmp_path, monkeypatch, "none", "none")
+    long_model().save(tmp_path / "model")
+    use_cleaning(tmp_path, monkeypatch, "kalman", "none")
+    assert BaselineModel.load(tmp_path / "model").keys == LONG_KEYS

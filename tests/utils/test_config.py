@@ -176,6 +176,11 @@ def test_unknown_clean_method_raises():
         PreprocessSettings(clean_method="wiener")
 
 
+def test_unknown_long_clean_method_raises():
+    with pytest.raises(ValidationError, match="clean_method"):
+        LongWindowSettings(clean_method="wiener")
+
+
 @pytest.mark.parametrize("field", ["mode", "noise"])
 def test_unknown_kalman_mode_or_noise_raises(field):
     with pytest.raises(ValidationError, match=field):

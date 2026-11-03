@@ -158,6 +158,17 @@ long_window:
   window_seconds: [86400.0]
   # filled buckets a sensor needs for a verdict; interpolated gaps do not count
   min_grid_points: 6
+  # the cleaning of each sensor's grid before the features: none | kalman; the long
+  # model's own setup, as a 5-minute mean holds far less noise than one reading
+  clean_method: none
+  kalman:
+    mode: filter  # filter: forward only; smoother: also the readings after each point
+    noise: fixed  # fixed: process noise = process_ratio x measurement; estimated
+    process_ratio: 0.1
+    process_scale: 1.0  # process noise multiplied by this: smaller smooths more
+    process_floor: 0.001  # least process noise / measurement noise (estimated)
+    jump_sigmas: null  # prediction sds past which a reading passes; null: none
+    keep_repeats: true  # a run of equal readings (a stuck value) is never smoothed
 mcp:
   url: "http://localhost:8000/sse"
   timeout: 3.0

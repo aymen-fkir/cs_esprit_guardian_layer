@@ -5,13 +5,18 @@ import pytest
 from message_factory import make_message_dict
 
 from guardian_layer.pipelines.decompose import Decompose
+from guardian_layer.pipelines.denoise import kalman
 from guardian_layer.pipelines.long_preprocess import (
     LongPreProcess,
     process_long_window,
 )
 from guardian_layer.pipelines.preprocess import PreProcess
-from guardian_layer.utils.config import LongWindowSettings, get_settings
-from guardian_layer.utils.schema import Sensor
+from guardian_layer.utils.config import (
+    KalmanSettings,
+    LongWindowSettings,
+    get_settings,
+)
+from guardian_layer.utils.schema import CleanContext, Sensor
 
 LONG_KEYS = get_settings().preprocess.long_keys
 NEIGHBOUR_KEYS = {"lw_neighbour_slope_delta", "lw_neighbor_count"}
@@ -230,3 +235,48 @@ def test_a_restarted_packet_order_keeps_its_readings(long_preprocess):
     window = [reading_at("s", float(n % 7), n * 60.0, n % 300 + 1) for n in range(600)]
     rows = rows_of(long_preprocess, window)
     assert rows["s"]["sample_count"] == 600.0
+
+
+ONE_DAY = np.arange(0.0, 86400.0, 60.0)  # one reading a minute
+LONG_KALMAN = LongWindowSettings(
+    clean_method="kalman", kalman=KalmanSettings(mode="smoother", jump_sigmas=3.0)
+)
+
+
+def long_cleaning(settings: LongWindowSettings) -> LongPreProcess:
+    return LongPreProcess(PreProcess(), Decompose(), settings)
+
+
+def test_clean_reads_the_long_window_settings():
+    grid = 0.5 + 0.01 * noise(200)
+    cfg = get_settings().preprocess
+    short_kalman = PreProcess(
+        settings=cfg.model_copy(update={"clean_method": "kalman"})
+    )
+    # the short model's cleaning does not reach the long grid
+    raw = LongPreProcess(short_kalman, Decompose(), LongWindowSettings()).clean(grid)
+    assert np.array_equal(raw, grid) and raw is not grid
+    cleaned = long_cleaning(LongWindowSettings(clean_method="kalman")).clean(grid)
+    expected = kalman(CleanContext(grid, KalmanSettings(), cfg.min_samples))
+    assert np.array_equal(cleaned, expected)
+
+
+def test_cleaning_changes_a_noisy_grid():
+    values = 20.0 + noise(len(ONE_DAY))
+    raw, _ = long_cleaning(LongWindowSettings()).long_features(ONE_DAY, values)
+    cleaned, _ = long_cleaning(LONG_KALMAN).long_features(ONE_DAY, values)
+    assert any(raw[key] != cleaned[key] for key in raw)
+    assert raw["lw_grid_points"] == cleaned["lw_grid_points"]
+
+
+def test_cleaning_keeps_a_stuck_day_flat():
+    # the inexact-value case of test_a_day_stuck_at_an_inexact_value_is_flat, after a
+    # noisy morning: the stuck afternoon must stay one flat run under the cleaning
+    times = 1.7e9 + 0.37 + ONE_DAY
+    times[::7] += 17.0
+    values = np.full(len(times), 0.1)
+    values[:720] += 0.01 * noise(720)
+    raw, _ = long_cleaning(LongWindowSettings()).long_features(times, values)
+    cleaned, _ = long_cleaning(LONG_KALMAN).long_features(times, values)
+    assert raw["lw_flat_run_share"] >= 0.49
+    assert cleaned["lw_flat_run_share"] == raw["lw_flat_run_share"]

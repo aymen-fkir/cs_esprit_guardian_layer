@@ -15,15 +15,18 @@ from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.schema import Anomalies
 
 
-def reads_short_features(keys: tuple[str, ...]) -> bool:
-    """Whether a model with these columns reads the cleaned short-window features."""
-    return set(PreProcess().short_keys()) <= set(keys)
-
-
-def current_cleaning() -> dict[str, Any]:
-    """The cleaning setup the settings apply now (pipelines/denoise.py)."""
-    cfg = get_settings().preprocess
-    return cleaning_setup(cfg.clean_method, cfg.kalman)
+def trained_cleaning(keys: tuple[str, ...]) -> dict[str, Any] | None:
+    """The cleaning (pipelines/denoise.py) the settings apply now to the features a
+    model with these columns reads: the short-window setup, the long-window one, or
+    None for a model that reads no cleaned feature (section 4's)."""
+    settings = get_settings()
+    if set(PreProcess().short_keys()) <= set(keys):
+        cfg = settings.preprocess
+        return cleaning_setup(cfg.clean_method, cfg.kalman)
+    if set(settings.preprocess.long_keys) <= set(keys):
+        long = settings.long_window
+        return cleaning_setup(long.clean_method, long.kalman)
+    return None
 
 
 Array = npt.NDArray[np.float64]
@@ -135,8 +138,9 @@ class BaselineModel:
             "window_seconds": self.window_seconds,
         }
         # the cleaning in force when saved: the model must be trained under it (#66)
-        if reads_short_features(self.keys):
-            meta["cleaning"] = current_cleaning()
+        cleaning = trained_cleaning(self.keys)
+        if cleaning is not None:
+            meta["cleaning"] = cleaning
         (directory / files.meta_file).write_text(json.dumps(meta, indent=2))
 
     @classmethod
@@ -152,14 +156,15 @@ class BaselineModel:
                 f"model was trained on features PreProcess no longer writes: "
                 f"{unknown}; retrain it"
             )
-        # a short-window model scores cleaned features; a meta from before #66 has no
-        # cleaning and was trained on the raw series
-        if reads_short_features(keys):
+        # a short- or long-window model scores cleaned features; a meta from before
+        # #66 has no cleaning and was trained on the raw series
+        current = trained_cleaning(keys)
+        if current is not None:
             saved = meta.get("cleaning", {"clean_method": "none"})
-            if saved != current_cleaning():
+            if saved != current:
                 raise ValueError(
                     f"model was trained with cleaning {saved}, the settings now apply "
-                    f"{current_cleaning()}; retrain it"
+                    f"{current}; retrain it"
                 )
         # .get: a model saved before #55 has no classes and is binary
         if meta.get("classes") != list(files.classes):
