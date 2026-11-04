@@ -37,7 +37,7 @@ KafkaServer {
   user_twin="${KAFKA_TWIN_PASSWORD}"
   user_brain="${KAFKA_BRAIN_PASSWORD}"
   user_broadcast="${KAFKA_BROADCAST_PASSWORD}"
-  user_executioner="${KAFKA_EXECUTIONER_PASSWORD}";
+  user_executioner="${KAFKA_EXECUTIONER_PASSWORD}"
   user_brain="${KAFKA_BRAIN_PASSWORD}";
 };
 controller.KafkaServer {
