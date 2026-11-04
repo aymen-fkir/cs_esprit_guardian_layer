@@ -254,6 +254,10 @@ services:
     environment:
       Sync_confgig: /app/src/guardian_layer/consumer_producer/kafka_producer/utils/settings.yaml
       LOG_LEVEL: INFO
+      KAFKA_PASSWORD: /run/secrets/kafka_broadcast_password
+      MCP_URL: http://twin-mcp:8000/sse
+    secrets:
+      - kafka_broadcast_password
 
     volumes:
       - ./src/guardian_layer/consumer_producer/kafka_producer/data:/app/src/guardian_layer/consumer_producer/kafka_producer/data
