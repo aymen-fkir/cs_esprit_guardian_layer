@@ -23,7 +23,6 @@ KAFKA_CLIENT_PASSWORD="$(read_secret /run/secrets/kafka_client_password)"
 KAFKA_TWIN_PASSWORD="$(read_secret /run/secrets/kafka_twin_password)"
 KAFKA_BRAIN_PASSWORD="$(read_secret /run/secrets/kafka_brain_password)"
 KAFKA_BROADCAST_PASSWORD="$(read_secret /run/secrets/kafka_broadcast_password)"
-KAFKA_EXECUTIONER_PASSWORD="$(read_secret /run/secrets/kafka_executioner_password)"
 KAFKA_ACTION_TAKER_PASSWORD="$(read_secret /run/secrets/kafka_action_taker_password)"
 JAAS_FILE=/tmp/kafka_server_jaas.conf
 
@@ -38,7 +37,6 @@ KafkaServer {
   user_twin="${KAFKA_TWIN_PASSWORD}"
   user_brain="${KAFKA_BRAIN_PASSWORD}"
   user_broadcast="${KAFKA_BROADCAST_PASSWORD}"
-  user_executioner="${KAFKA_EXECUTIONER_PASSWORD}"
   user_action_taker="${KAFKA_ACTION_TAKER_PASSWORD}";
 };
 controller.KafkaServer {

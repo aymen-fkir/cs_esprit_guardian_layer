@@ -86,7 +86,6 @@ set_topic_config() {
 echo "Creating topics if needed..."
 create_topic telemetry-ingest 6
 create_topic video-frames-ingest 4
-create_topic spatial-anomalies 3
 create_topic telemetry-validated 6
 create_topic telemetry-dlq 3
 create_topic devices.metadata 3
@@ -98,9 +97,6 @@ set_topic_config telemetry-ingest \
 
 set_topic_config video-frames-ingest \
   "max.message.bytes=5242880,retention.ms=3600000,min.insync.replicas=2"
-
-set_topic_config spatial-anomalies \
-  "retention.ms=604800000,min.insync.replicas=2"
 
 set_topic_config telemetry-validated \
   "retention.ms=604800000,min.insync.replicas=2"
@@ -127,25 +123,13 @@ for topic in telemetry-ingest video-frames-ingest devices.metadata; do
 done
 
 echo "Granting Guardian output-topic permissions..."
-for topic in spatial-anomalies telemetry-validated telemetry-dlq telemetry-anomaly; do
+for topic in telemetry-validated telemetry-dlq telemetry-anomaly; do
   /opt/kafka/bin/kafka-acls.sh \
     --bootstrap-server "$BOOTSTRAP" \
     --command-config "$ADMIN_CONFIG" \
     --add \
     --allow-principal User:guardian \
     --operation Write \
-    --operation Describe \
-    --topic "$topic"
-done
-
-echo "Granting executioner  Read Access..."
-for topic in spatial-anomalies telemetry-validated telemetry-dlq; do
-  /opt/kafka/bin/kafka-acls.sh \
-    --bootstrap-server "$BOOTSTRAP" \
-    --command-config "$ADMIN_CONFIG" \
-    --add \
-    --allow-principal User:executioner \
-    --operation Read \
     --operation Describe \
     --topic "$topic"
 done

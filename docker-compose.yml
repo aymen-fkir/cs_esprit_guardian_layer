@@ -90,7 +90,6 @@ services:
       - kafka_twin_password
       - kafka_brain_password
       - kafka_broadcast_password
-      - kafka_executioner_password
       - kafka_action_taker_password
       
     volumes:
@@ -115,7 +114,6 @@ services:
       - kafka_twin_password
       - kafka_brain_password
       - kafka_broadcast_password
-      - kafka_executioner_password
       - kafka_action_taker_password
     volumes:
       - ./scripts/kafka-entrypoint.sh:/scripts/kafka-entrypoint.sh:ro
@@ -139,7 +137,6 @@ services:
       - kafka_twin_password
       - kafka_brain_password
       - kafka_broadcast_password
-      - kafka_executioner_password
       - kafka_action_taker_password
     volumes:
       - ./scripts/kafka-entrypoint.sh:/scripts/kafka-entrypoint.sh:ro
@@ -309,8 +306,6 @@ secrets:
     file: ./secrets/kafka_brain_password.txt
   kafka_broadcast_password:
     file: ./secrets/kafka_broadcast_password.txt
-  kafka_executioner_password:
-    file: ./secrets/kafka_executioner_password.txt
   kafka_action_taker_password:
     file: ./secrets/kafka_action_taker_password.txt
   postgres_password:
