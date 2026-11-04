@@ -9,7 +9,7 @@ paused, so nothing is lost; repeated actions are harmless (see mcp_client).
 import threading
 from types import FrameType
 
-from confluent_kafka import Consumer, Message, TopicPartition
+from confluent_kafka import Consumer, KafkaException, Message, TopicPartition
 from pydantic import ValidationError
 
 from guardian_layer.consumer_producer.action_taker.exceptions import (
@@ -19,6 +19,7 @@ from guardian_layer.consumer_producer.action_taker.exceptions import (
 from guardian_layer.consumer_producer.action_taker.mcp_client import ActionExecutor
 from guardian_layer.consumer_producer.action_taker.rules import Rules
 from guardian_layer.consumer_producer.action_taker.schema import (
+    Action,
     AnomalyRecord,
     DlqRecord,
 )
@@ -47,6 +48,10 @@ class ActionTaker:
         self._group_id = group_id
         self._pause_seconds = pause_seconds
         self._stop_event = stop_event
+        # (topic, partition, offset) of messages rewound during an MCP outage
+        self._rewound: dict[
+            tuple[str | None, int | None, int | None], list[Action]
+        ] = {}
 
     def run(self) -> None:
         """Consume until stop() is called, then close the consumer."""
@@ -71,8 +76,14 @@ class ActionTaker:
             logger.warning("skipping invalid message %s: %s", position(message), error)
             self._commit(message)
             return
+        where = (message.topic(), message.partition(), message.offset())
+        # a message rewound after an outage reuses its first decision: deciding again
+        # would add repeat hits and could reach a threshold on a single message
+        actions = self._rewound.pop(where, None)
+        if actions is None:
+            actions = self._rules.decide(record)
         try:
-            for action in self._rules.decide(record):
+            for action in actions:
                 outcome = self._executor.execute(action)
                 logger.info(
                     "action tool=%s target=%s %s result=%s detail=%s",
@@ -83,6 +94,7 @@ class ActionTaker:
                     outcome.detail,
                 )
         except McpUnavailable as error:
+            self._rewound[where] = actions
             self._wait_for_mcp(message, error)
             return
         self._commit(message)
@@ -137,7 +149,16 @@ class ActionTaker:
         self._consumer.resume(assigned)
 
     def _commit(self, message: Message) -> None:
-        self._consumer.commit(message=message, asynchronous=False)
+        try:
+            self._consumer.commit(message=message, asynchronous=False)
+        except KafkaException as error:
+            # e.g. a rebalance: the message is redelivered later, and its actions
+            # are safe to repeat, so this is not worth stopping the service for
+            logger.warning(
+                "commit failed at %s, it will be redelivered: %s",
+                position(message),
+                error,
+            )
 
 
 def position(message: Message) -> str:

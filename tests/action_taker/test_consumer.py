@@ -5,7 +5,7 @@ import threading
 from typing import Any
 
 import pytest
-from confluent_kafka import TopicPartition
+from confluent_kafka import KafkaError, KafkaException, TopicPartition
 
 from guardian_layer.consumer_producer.action_taker.consumer import ActionTaker
 from guardian_layer.consumer_producer.action_taker.exceptions import McpUnavailable
@@ -76,6 +76,7 @@ class FakeConsumer:
         self.resumed: list[list[TopicPartition]] = []
         self.subscribed: list[str] = []
         self.closed = False
+        self.commit_errors: list[Exception] = []
         self.partitions = [TopicPartition(DLQ, 0), TopicPartition(ANOMALY, 0)]
 
     def subscribe(self, topics: list[str], on_assign: Any = None) -> None:
@@ -91,6 +92,8 @@ class FakeConsumer:
 
     def commit(self, message: FakeMessage, asynchronous: bool) -> None:
         assert asynchronous is False
+        if self.commit_errors:
+            raise self.commit_errors.pop(0)
         self.commits.append(message)
 
     def seek(self, partition: TopicPartition) -> None:
@@ -246,6 +249,30 @@ def test_message_after_outage_is_processed_and_committed():
     taker.run()
     assert consumer.commits == [message]
     assert executor.executed == [ISOLATE, ISOLATE, ROLLBACK]
+
+
+def test_rewound_message_is_decided_once():
+    # a rewind after an MCP outage must not add repeat hits: one spoofed record
+    # would otherwise reach the isolate threshold on its own
+    message = FakeMessage(dlq_value(), offset=5)
+    rules = FakeRules(ISOLATE)
+    executor = FakeExecutor(McpUnavailable("down"), McpUnavailable("down"))
+    taker, consumer = make_taker(message, rules=rules, executor=executor)
+    taker.run()
+    assert len(rules.records) == 1
+    assert executor.executed == [ISOLATE, ISOLATE, ISOLATE]
+    assert consumer.commits == [message]
+
+
+def test_failed_commit_does_not_stop_the_consumer(consumer_log):
+    first, second = FakeMessage(dlq_value(), 1), FakeMessage(dlq_value(), 2)
+    taker, consumer = make_taker(first, second)
+    consumer.commit_errors = [
+        KafkaException(KafkaError(KafkaError.REBALANCE_IN_PROGRESS))
+    ]
+    taker.run()
+    assert consumer.commits == [second]
+    assert "commit failed" in consumer_log.text
 
 
 def test_redelivered_message_runs_again_without_error():

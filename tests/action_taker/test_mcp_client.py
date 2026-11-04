@@ -1,4 +1,5 @@
 import threading
+import time
 from typing import Any
 
 import pytest
@@ -100,6 +101,24 @@ def test_stop_event_ends_retries():
     with pytest.raises(McpUnavailable):
         executor(client, retry_attempts=5, stop_event=stop_event).execute(ISOLATE)
     assert len(client.calls) == 1
+
+
+def test_stop_event_cuts_the_backoff_sleep():
+    # SIGTERM during a long backoff must not hold shutdown past the grace period
+    stop_event = threading.Event()
+    client = FakeClient(McpError("down"))
+    slow = ActionExecutor(
+        client,
+        retry_attempts=5,
+        backoff_seconds=30,
+        dry_run=False,
+        stop_event=stop_event,
+    )
+    threading.Timer(0.2, stop_event.set).start()
+    started = time.monotonic()
+    with pytest.raises(McpUnavailable):
+        slow.execute(ISOLATE)
+    assert time.monotonic() - started < 5
 
 
 @pytest.mark.parametrize("action", [ISOLATE, REINSTATE])

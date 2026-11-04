@@ -49,6 +49,7 @@ class ActionExecutor:
     ):
         self._client = client
         self._dry_run = dry_run
+        self._stop_event = stop_event
         # McpError = unreachable or timed out: worth retrying. A twin "error" reply
         # is an answer, not an exception, so it is never retried. The stop event
         # (SIGTERM) ends the retries so shutdown stays within the grace period.
@@ -56,6 +57,8 @@ class ActionExecutor:
             stop=stop_after_attempt(retry_attempts) | stop_when_event_set(stop_event),
             wait=wait_exponential(multiplier=backoff_seconds),
             retry=retry_if_exception_type(McpError),
+            # the backoff sleeps on the stop event, so SIGTERM also cuts a sleep short
+            sleep=self._sleep,
             reraise=True,
         )
 
@@ -73,6 +76,9 @@ class ActionExecutor:
                     OutcomeStatus.SKIPPED, f"device status is {status!r}, not contained"
                 )
         return self._outcome(self._call(action.tool, action.arguments))
+
+    def _sleep(self, seconds: float) -> None:
+        self._stop_event.wait(seconds)
 
     def _call(self, tool: ToolName, arguments: dict[str, str]) -> Any:
         try:
