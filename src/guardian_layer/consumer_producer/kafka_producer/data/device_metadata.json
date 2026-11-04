@@ -1,0 +1,432 @@
+{
+  "zones": [
+    "zone-1",
+    "zone-2",
+    "zone-3",
+    "zone-4",
+    "zone-5",
+    "zone-6"
+  ],
+  "devices": {
+    "z1-tc1": {
+      "device_id": "z1-tc1",
+      "zone_id": "zone-1",
+      "device_type": "traffic_camera",
+      "unit": "veh/min",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 200.0
+    },
+    "z1-tc2": {
+      "device_id": "z1-tc2",
+      "zone_id": "zone-1",
+      "device_type": "traffic_camera",
+      "unit": "veh/min",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 200.0
+    },
+    "z1-wl1": {
+      "device_id": "z1-wl1",
+      "zone_id": "zone-1",
+      "device_type": "water_level",
+      "unit": "meters",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 12.0
+    },
+    "z1-wl2": {
+      "device_id": "z1-wl2",
+      "zone_id": "zone-1",
+      "device_type": "water_level",
+      "unit": "meters",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 12.0
+    },
+    "z1-pl1": {
+      "device_id": "z1-pl1",
+      "zone_id": "zone-1",
+      "device_type": "power_load",
+      "unit": "MW",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 5.0,
+      "max_val": 120.0
+    },
+    "z1-aq1": {
+      "device_id": "z1-aq1",
+      "zone_id": "zone-1",
+      "device_type": "air_quality",
+      "unit": "AQI",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 10.0,
+      "max_val": 350.0
+    },
+    "z1-ec1": {
+      "device_id": "z1-ec1",
+      "zone_id": "zone-1",
+      "device_type": "emergency_call",
+      "unit": "call/min",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 30.0
+    },
+    "z2-tc1": {
+      "device_id": "z2-tc1",
+      "zone_id": "zone-2",
+      "device_type": "traffic_camera",
+      "unit": "veh/min",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 200.0
+    },
+    "z2-tc2": {
+      "device_id": "z2-tc2",
+      "zone_id": "zone-2",
+      "device_type": "traffic_camera",
+      "unit": "veh/min",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 200.0
+    },
+    "z2-wl1": {
+      "device_id": "z2-wl1",
+      "zone_id": "zone-2",
+      "device_type": "water_level",
+      "unit": "meters",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 12.0
+    },
+    "z2-wl2": {
+      "device_id": "z2-wl2",
+      "zone_id": "zone-2",
+      "device_type": "water_level",
+      "unit": "meters",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 12.0
+    },
+    "z2-pl1": {
+      "device_id": "z2-pl1",
+      "zone_id": "zone-2",
+      "device_type": "power_load",
+      "unit": "MW",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 5.0,
+      "max_val": 120.0
+    },
+    "z2-aq1": {
+      "device_id": "z2-aq1",
+      "zone_id": "zone-2",
+      "device_type": "air_quality",
+      "unit": "AQI",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 10.0,
+      "max_val": 350.0
+    },
+    "z2-ec1": {
+      "device_id": "z2-ec1",
+      "zone_id": "zone-2",
+      "device_type": "emergency_call",
+      "unit": "call/min",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 30.0
+    },
+    "z3-tc1": {
+      "device_id": "z3-tc1",
+      "zone_id": "zone-3",
+      "device_type": "traffic_camera",
+      "unit": "veh/min",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 200.0
+    },
+    "z3-tc2": {
+      "device_id": "z3-tc2",
+      "zone_id": "zone-3",
+      "device_type": "traffic_camera",
+      "unit": "veh/min",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 200.0
+    },
+    "z3-wl1": {
+      "device_id": "z3-wl1",
+      "zone_id": "zone-3",
+      "device_type": "water_level",
+      "unit": "meters",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 12.0
+    },
+    "z3-wl2": {
+      "device_id": "z3-wl2",
+      "zone_id": "zone-3",
+      "device_type": "water_level",
+      "unit": "meters",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 12.0
+    },
+    "z3-pl1": {
+      "device_id": "z3-pl1",
+      "zone_id": "zone-3",
+      "device_type": "power_load",
+      "unit": "MW",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 5.0,
+      "max_val": 120.0
+    },
+    "z3-aq1": {
+      "device_id": "z3-aq1",
+      "zone_id": "zone-3",
+      "device_type": "air_quality",
+      "unit": "AQI",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 10.0,
+      "max_val": 350.0
+    },
+    "z3-ec1": {
+      "device_id": "z3-ec1",
+      "zone_id": "zone-3",
+      "device_type": "emergency_call",
+      "unit": "call/min",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 30.0
+    },
+    "z4-tc1": {
+      "device_id": "z4-tc1",
+      "zone_id": "zone-4",
+      "device_type": "traffic_camera",
+      "unit": "veh/min",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 200.0
+    },
+    "z4-tc2": {
+      "device_id": "z4-tc2",
+      "zone_id": "zone-4",
+      "device_type": "traffic_camera",
+      "unit": "veh/min",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 200.0
+    },
+    "z4-wl1": {
+      "device_id": "z4-wl1",
+      "zone_id": "zone-4",
+      "device_type": "water_level",
+      "unit": "meters",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 12.0
+    },
+    "z4-wl2": {
+      "device_id": "z4-wl2",
+      "zone_id": "zone-4",
+      "device_type": "water_level",
+      "unit": "meters",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 12.0
+    },
+    "z4-pl1": {
+      "device_id": "z4-pl1",
+      "zone_id": "zone-4",
+      "device_type": "power_load",
+      "unit": "MW",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 5.0,
+      "max_val": 120.0
+    },
+    "z4-aq1": {
+      "device_id": "z4-aq1",
+      "zone_id": "zone-4",
+      "device_type": "air_quality",
+      "unit": "AQI",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 10.0,
+      "max_val": 350.0
+    },
+    "z4-ec1": {
+      "device_id": "z4-ec1",
+      "zone_id": "zone-4",
+      "device_type": "emergency_call",
+      "unit": "call/min",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 30.0
+    },
+    "z5-tc1": {
+      "device_id": "z5-tc1",
+      "zone_id": "zone-5",
+      "device_type": "traffic_camera",
+      "unit": "veh/min",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 200.0
+    },
+    "z5-tc2": {
+      "device_id": "z5-tc2",
+      "zone_id": "zone-5",
+      "device_type": "traffic_camera",
+      "unit": "veh/min",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 200.0
+    },
+    "z5-wl1": {
+      "device_id": "z5-wl1",
+      "zone_id": "zone-5",
+      "device_type": "water_level",
+      "unit": "meters",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 12.0
+    },
+    "z5-wl2": {
+      "device_id": "z5-wl2",
+      "zone_id": "zone-5",
+      "device_type": "water_level",
+      "unit": "meters",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 12.0
+    },
+    "z5-pl1": {
+      "device_id": "z5-pl1",
+      "zone_id": "zone-5",
+      "device_type": "power_load",
+      "unit": "MW",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 5.0,
+      "max_val": 120.0
+    },
+    "z5-aq1": {
+      "device_id": "z5-aq1",
+      "zone_id": "zone-5",
+      "device_type": "air_quality",
+      "unit": "AQI",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 10.0,
+      "max_val": 350.0
+    },
+    "z5-ec1": {
+      "device_id": "z5-ec1",
+      "zone_id": "zone-5",
+      "device_type": "emergency_call",
+      "unit": "call/min",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 30.0
+    },
+    "z6-tc1": {
+      "device_id": "z6-tc1",
+      "zone_id": "zone-6",
+      "device_type": "traffic_camera",
+      "unit": "veh/min",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 200.0
+    },
+    "z6-tc2": {
+      "device_id": "z6-tc2",
+      "zone_id": "zone-6",
+      "device_type": "traffic_camera",
+      "unit": "veh/min",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 200.0
+    },
+    "z6-wl1": {
+      "device_id": "z6-wl1",
+      "zone_id": "zone-6",
+      "device_type": "water_level",
+      "unit": "meters",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 12.0
+    },
+    "z6-wl2": {
+      "device_id": "z6-wl2",
+      "zone_id": "zone-6",
+      "device_type": "water_level",
+      "unit": "meters",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 12.0
+    },
+    "z6-pl1": {
+      "device_id": "z6-pl1",
+      "zone_id": "zone-6",
+      "device_type": "power_load",
+      "unit": "MW",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 5.0,
+      "max_val": 120.0
+    },
+    "z6-aq1": {
+      "device_id": "z6-aq1",
+      "zone_id": "zone-6",
+      "device_type": "air_quality",
+      "unit": "AQI",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 10.0,
+      "max_val": 350.0
+    },
+    "z6-ec1": {
+      "device_id": "z6-ec1",
+      "zone_id": "zone-6",
+      "device_type": "emergency_call",
+      "unit": "call/min",
+      "lat": 36.8,
+      "lon": 10.18,
+      "min_val": 0.0,
+      "max_val": 30.0
+    }
+  }
+}
