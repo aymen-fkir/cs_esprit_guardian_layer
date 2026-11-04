@@ -1,5 +1,10 @@
 # Short-window model: anomalies inside one 20 s window (#96, part 1)
 
+> **Since #66** the saved short-window model cleans each sensor's series with a
+> tuned Kalman before the features, in training and live. Its numbers are in
+> `research/cleaning/results.md` section 7; the tables below are from before the
+> cleaning.
+
 ## 1. Question
 
 #13 split anomaly detection into a short-window model (20-60 s, the live stream) and a
