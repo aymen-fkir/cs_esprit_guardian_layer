@@ -243,6 +243,10 @@ LONG_KALMAN = LongWindowSettings(
 )
 
 
+# the raw grid, now that the shipped long setup cleans it
+NO_CLEANING = LongWindowSettings(clean_method="none")
+
+
 def long_cleaning(settings: LongWindowSettings) -> LongPreProcess:
     return LongPreProcess(PreProcess(), Decompose(), settings)
 
@@ -254,16 +258,17 @@ def test_clean_reads_the_long_window_settings():
         settings=cfg.model_copy(update={"clean_method": "kalman"})
     )
     # the short model's cleaning does not reach the long grid
-    raw = LongPreProcess(short_kalman, Decompose(), LongWindowSettings()).clean(grid)
+    raw = LongPreProcess(short_kalman, Decompose(), NO_CLEANING).clean(grid)
     assert np.array_equal(raw, grid) and raw is not grid
-    cleaned = long_cleaning(LongWindowSettings(clean_method="kalman")).clean(grid)
-    expected = kalman(CleanContext(grid, KalmanSettings(), cfg.min_samples))
+    shipped = LongWindowSettings()
+    cleaned = long_cleaning(shipped).clean(grid)
+    expected = kalman(CleanContext(grid, shipped.kalman, cfg.min_samples))
     assert np.array_equal(cleaned, expected)
 
 
 def test_cleaning_changes_a_noisy_grid():
     values = 20.0 + noise(len(ONE_DAY))
-    raw, _ = long_cleaning(LongWindowSettings()).long_features(ONE_DAY, values)
+    raw, _ = long_cleaning(NO_CLEANING).long_features(ONE_DAY, values)
     cleaned, _ = long_cleaning(LONG_KALMAN).long_features(ONE_DAY, values)
     assert any(raw[key] != cleaned[key] for key in raw)
     assert raw["lw_grid_points"] == cleaned["lw_grid_points"]
@@ -276,7 +281,7 @@ def test_cleaning_keeps_a_stuck_day_flat():
     times[::7] += 17.0
     values = np.full(len(times), 0.1)
     values[:720] += 0.01 * noise(720)
-    raw, _ = long_cleaning(LongWindowSettings()).long_features(times, values)
+    raw, _ = long_cleaning(NO_CLEANING).long_features(times, values)
     cleaned, _ = long_cleaning(LONG_KALMAN).long_features(times, values)
     assert raw["lw_flat_run_share"] >= 0.49
     assert cleaned["lw_flat_run_share"] == raw["lw_flat_run_share"]

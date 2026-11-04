@@ -256,9 +256,12 @@ class LongWindowSettings(BaseModel):
     # filled buckets a sensor needs for a verdict; interpolated gaps do not count
     min_grid_points: int = 6
     # the cleaning of each sensor's grid before the features (#66): the long model's
-    # own setup, as a 5-minute mean holds far less noise than one reading
-    clean_method: str = "none"
-    kalman: KalmanSettings = KalmanSettings()
+    # own setup, as a 5-minute mean holds far less noise than one reading; the one
+    # research section 12 picked (best mean PR-AUC on unseen sources)
+    clean_method: str = "kalman"
+    kalman: KalmanSettings = KalmanSettings(
+        mode="smoother", process_ratio=0.9, jump_sigmas=4.0
+    )
 
     @model_validator(mode="after")
     def check_windows(self) -> Self:
