@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic_settings import (
@@ -10,10 +11,18 @@ from pydantic_settings import (
 
 
 class MCPSettings(BaseModel):
-    url: str = Field(default="http://twin_layer:8000/sse", description="MCP server URL")
+    url: str = Field(default="", description="MCP URL for SSE connection")
     timeout: float = Field(
         default=3.0, description="Timeout for MCP requests in seconds"
     )
+
+    def model_post_init(self, context: Any, /) -> None:
+        self.url = os.environ.get("MCP_URL", self.url)
+        if not self.url:
+            raise ValueError(
+                "MCP URL must be provided via environment variable "
+                + "MCP_URL or settings.yaml"
+            )
 
 
 class KafkaSettings(BaseModel):
@@ -31,16 +40,27 @@ class KafkaSettings(BaseModel):
     username: str = Field(
         default="broadcast", description="Username for Kafka SASL authentication"
     )
-    password: str | None = Field(
-        default=None, description="Password for Kafka SASL authentication"
+    password: str = Field(
+        default="", description="Password for Kafka SASL authentication"
     )
+
+    def model_post_init(self, context: Any, /) -> None:
+        password_path = Path(os.environ.get("KAFKA_PASSWORD", self.password))
+        self.password = (
+            password_path.read_text().strip()
+            if password_path.is_file() and password_path.exists()
+            else self.password
+        )
+
+        if not self.password:
+            raise ValueError("Kafka password must be provided via settings.yaml")
 
 
 class Settings(BaseSettings):
     kafka: KafkaSettings = Field(default_factory=KafkaSettings)
     mcp: MCPSettings = Field(default_factory=MCPSettings)
     data_path: str = Field(
-        default="data/device_metadata.json",
+        default="./data/device_metadata.json",
         description="Path to the device metadata cache",
     )
 
