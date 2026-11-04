@@ -17,7 +17,9 @@ from guardian_layer.consumer_producer.action_taker.utils.settings import get_set
 from guardian_layer.mcp_client.client import McpToolClient
 from guardian_layer.utils.logger import get_logger
 
-logger = get_logger(__name__)
+# not __name__: run with "python -m" it is "__main__", outside the guardian_layer
+# logger tree, and every line logged here would be dropped
+logger = get_logger("guardian_layer.consumer_producer.action_taker.main")
 
 
 def main() -> None:

@@ -133,16 +133,23 @@ printf "%s\n" "tool=\$1; shift; exec /opt/kafka/bin/\$tool --bootstrap-server ka
 
    ```bash
    docker compose exec kafka-1 sh /tmp/admin.sh kafka-acls.sh --list --principal User:action_taker
-   echo '{}' | docker compose exec -T kafka-1 /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka-1:19094 --producer.config /tmp/action_taker.properties --topic telemetry-dlq
+   echo '{}' | docker compose exec -T kafka-1 /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka-1:19094 --producer.config /tmp/action_taker.properties --producer-property enable.idempotence=false --topic telemetry-dlq
    ```
 
    Expected: Read/Describe on both topics and Read on the group only; the write fails
-   with a topic authorization error.
+   with `TopicAuthorizationException`.
+
+   `--producer-property enable.idempotence=false` is needed for every console producer
+   here: the idempotent default asks for a cluster-level permission no client user
+   has, and fails with `ClusterAuthorizationException` before the topic ACL is checked.
+
+   In Git Bash, run these with `MSYS_NO_PATHCONV=1` set, or it rewrites `/tmp/...`
+   into a Windows path.
 
 2. An anomaly published as `guardian`:
 
    ```bash
-   echo '{"device_id": "z1-tc1", "reading_id": null, "label": "out_of_range", "detected_at": "2026-11-04T10:00:00+00:00"}' | docker compose exec -T kafka-1 /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka-1:19094 --producer.config /tmp/guardian.properties --topic telemetry-anomaly
+   echo '{"device_id": "z1-tc1", "reading_id": null, "label": "out_of_range", "detected_at": "2026-11-04T10:00:00+00:00"}' | docker compose exec -T kafka-1 /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka-1:19094 --producer.config /tmp/guardian.properties --producer-property enable.idempotence=false --topic telemetry-anomaly
    ```
 
    Expected log: `action tool=quarantine_device target=z1-tc1 ... result=dry_run` in dry
