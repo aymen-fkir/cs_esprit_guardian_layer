@@ -262,6 +262,26 @@ services:
 
     networks:
       - shared-backend
+  action-taker:
+    build:
+      # ./src, not the package folder: action_taker imports guardian_layer.mcp_client
+      context: ./src
+      dockerfile: guardian_layer/consumer_producer/Dockerfile.action_taker
+    container_name: action-taker
+    restart: unless-stopped
+    stop_grace_period: 15s
+    environment:
+      ACTION_TAKER_CONFIG: /app/src/guardian_layer/consumer_producer/action_taker/utils/settings.yaml
+      GUARDIAN_LAYER_LOG: INFO
+    secrets:
+      - kafka_action_taker_password
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    networks:
+      - shared-backend
 
 networks:
   shared-backend:
