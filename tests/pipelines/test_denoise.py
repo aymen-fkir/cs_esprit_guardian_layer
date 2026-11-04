@@ -141,6 +141,16 @@ def test_estimated_noise_handles_degenerate_windows(values, mode):
     assert len(out) == len(values) and np.isfinite(out).all()
 
 
+@pytest.mark.parametrize("settings", [*SETUPS, KalmanSettings(process_ratio=10.0)])
+@pytest.mark.parametrize("scale", [1e154, 1e160])
+def test_huge_finite_readings_neither_raise_nor_turn_non_finite(settings, scale):
+    # finite, so they pass the readings check, but their variance (1e160) or its
+    # process noise (1e154 at ratio 10) overflows a float
+    values = scale * (1 + np.random.default_rng(0).standard_normal(50))
+    out = clean(values, settings)
+    assert len(out) == len(values) and np.isfinite(out).all()
+
+
 def test_estimated_noise_with_more_process_scale_smooths_less():
     gentle = clean(NOISY, KalmanSettings(noise="estimated", process_scale=100.0))
     strong = clean(NOISY, KalmanSettings(noise="estimated", process_scale=0.01))

@@ -33,7 +33,8 @@ def no_clean(ctx: CleanContext) -> FloatArray:
 def robust_variance(values: FloatArray) -> float:
     """(1.4826 x the median absolute deviation) squared: a variance a few outliers
     (a spike) do not inflate."""
-    return (1.4826 * float(np.median(np.abs(values - np.median(values))))) ** 2
+    deviation = 1.4826 * float(np.median(np.abs(values - np.median(values))))
+    return deviation * deviation  # not **: a huge value gives inf, not OverflowError
 
 
 def fixed_noise(values: FloatArray, kalman: KalmanSettings) -> tuple[float, float]:
@@ -41,7 +42,7 @@ def fixed_noise(values: FloatArray, kalman: KalmanSettings) -> tuple[float, floa
     the steps, median(|step|) / (0.6745 x sqrt 2), which ignores slow trends and
     single spikes; the process noise is process_ratio times it."""
     sigma = float(np.median(np.abs(np.diff(values)))) / (0.6745 * math.sqrt(2))
-    measurement = sigma**2
+    measurement = sigma * sigma  # not **: a huge value gives inf, not OverflowError
     return kalman.process_ratio * measurement, measurement
 
 
@@ -134,11 +135,11 @@ def kalman(ctx: CleanContext) -> FloatArray:
     if not filterable(ctx):
         return ctx.values.copy()
     process, measurement = NOISE_ESTIMATORS[cfg.noise](ctx.values, cfg)
-    if not measurement > 0:  # no measurement noise (or it underflowed): nothing to do
+    process *= cfg.process_scale
+    # no measurement noise (or it underflowed), or readings too large to square
+    if not (math.isfinite(process) and math.isfinite(measurement) and measurement > 0):
         return ctx.values.copy()
-    forward = forward_pass(
-        ctx.values, process * cfg.process_scale, measurement, cfg.jump_sigmas
-    )
+    forward = forward_pass(ctx.values, process, measurement, cfg.jump_sigmas)
     out = PASS_OUTPUTS[cfg.mode](forward)
     if cfg.keep_repeats:
         repeats = repeat_runs(ctx.values)
