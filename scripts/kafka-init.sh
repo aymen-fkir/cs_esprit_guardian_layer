@@ -90,6 +90,7 @@ create_topic spatial-anomalies 3
 create_topic telemetry-validated 6
 create_topic telemetry-dlq 3
 create_topic devices.metadata 3
+create_topic telemetry-anomaly 3
 
 echo "Applying topic configurations..."
 set_topic_config telemetry-ingest \
@@ -110,6 +111,9 @@ set_topic_config telemetry-dlq \
 set_topic_config devices.metadata \
   "cleanup.policy=compact,min.insync.replicas=2"
 
+set_topic_config telemetry-anomaly \
+  "min.insync.replicas=2"
+
 echo "Granting Guardian input-topic permissions..."
 for topic in telemetry-ingest video-frames-ingest devices.metadata; do
   /opt/kafka/bin/kafka-acls.sh \
@@ -123,7 +127,7 @@ for topic in telemetry-ingest video-frames-ingest devices.metadata; do
 done
 
 echo "Granting Guardian output-topic permissions..."
-for topic in spatial-anomalies telemetry-validated telemetry-dlq; do
+for topic in spatial-anomalies telemetry-validated telemetry-dlq telemetry-anomaly; do
   /opt/kafka/bin/kafka-acls.sh \
     --bootstrap-server "$BOOTSTRAP" \
     --command-config "$ADMIN_CONFIG" \
@@ -145,6 +149,27 @@ for topic in spatial-anomalies telemetry-validated telemetry-dlq; do
     --operation Describe \
     --topic "$topic"
 done
+
+# action_taker only reads: it must never get Write on any topic
+echo "Granting action_taker read permissions..."
+for topic in telemetry-dlq telemetry-anomaly; do
+  /opt/kafka/bin/kafka-acls.sh \
+    --bootstrap-server "$BOOTSTRAP" \
+    --command-config "$ADMIN_CONFIG" \
+    --add \
+    --allow-principal User:action_taker \
+    --operation Read \
+    --operation Describe \
+    --topic "$topic"
+done
+
+/opt/kafka/bin/kafka-acls.sh \
+  --bootstrap-server "$BOOTSTRAP" \
+  --command-config "$ADMIN_CONFIG" \
+  --add \
+  --allow-principal User:action_taker \
+  --operation Read \
+  --group action-taker-processor
 
 echo "Granting Guardian consumer-group permissions..."
 /opt/kafka/bin/kafka-acls.sh \
