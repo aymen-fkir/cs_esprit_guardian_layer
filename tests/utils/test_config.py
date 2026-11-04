@@ -5,6 +5,7 @@ from guardian_layer.utils.config import (
     EXPECTED_KEYS,
     ElasticsearchSettings,
     InferenceSettings,
+    KalmanSettings,
     LongWindowSettings,
     PreprocessSettings,
     Settings,
@@ -168,6 +169,22 @@ def test_native_keys_must_follow_the_native_method():
     assert PreprocessSettings(native_method="haar").native_keys[0] == "n_haar_d1_energy"
     with pytest.raises(ValidationError):
         PreprocessSettings(native_method="fft")  # the keys still say haar
+
+
+def test_unknown_clean_method_raises():
+    with pytest.raises(ValidationError, match="clean_method"):
+        PreprocessSettings(clean_method="wiener")
+
+
+def test_unknown_long_clean_method_raises():
+    with pytest.raises(ValidationError, match="clean_method"):
+        LongWindowSettings(clean_method="wiener")
+
+
+@pytest.mark.parametrize("field", ["mode", "noise"])
+def test_unknown_kalman_mode_or_noise_raises(field):
+    with pytest.raises(ValidationError, match=field):
+        KalmanSettings(**{field: "unknown"})
 
 
 def test_short_window_min_rate_must_be_positive():

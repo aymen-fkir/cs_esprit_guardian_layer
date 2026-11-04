@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -105,10 +105,54 @@ EXPECTED_KEYS: dict[str, Any] = {
 }
 
 
+# the noise-cleaning choices (#66); pipelines/denoise.py's registry holds the same
+# method names (a test checks it)
+CLEAN_METHODS = ("none", "kalman")
+KALMAN_MODES = ("filter", "smoother")
+KALMAN_NOISES = ("fixed", "estimated")
+
+
+class KalmanSettings(BaseModel):
+    """The Kalman cleaning of one sensor's series (pipelines/denoise.py)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # filter: forward only; smoother: also uses the readings after each point
+    mode: str = "filter"
+    # fixed: measurement noise from the window, process noise = process_ratio x it;
+    # estimated: both noises from the window's one- and two-step changes
+    noise: str = "fixed"
+    process_ratio: FiniteFloat = Field(default=0.1, gt=0)
+    # process noise multiplied by this: smaller smooths more
+    process_scale: FiniteFloat = Field(default=1.0, gt=0)
+    # least process noise, as a share of the measurement noise (estimated noise):
+    # white noise gives a process noise of about 0, which would flatten the window
+    process_floor: FiniteFloat = Field(default=1e-3, gt=0)
+    # a reading this many prediction sds away is taken as it is (spikes and steps pass
+    # through); None: every reading is smoothed
+    jump_sigmas: FiniteFloat | None = Field(default=None, gt=0)
+    # a run of equal readings is a stuck value or a quantised sensor, never noise:
+    # it comes out as it is, so a stuck stretch does not become a slow curve
+    keep_repeats: bool = True
+
+    @model_validator(mode="after")
+    def check_names(self) -> Self:
+        if self.mode not in KALMAN_MODES:
+            raise ValueError(f"mode {self.mode!r} is unknown")
+        if self.noise not in KALMAN_NOISES:
+            raise ValueError(f"noise {self.noise!r} is unknown")
+        return self
+
+
 class PreprocessSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")  # a misspelled key must not be ignored
 
     default_method: str = "none"
+
+    # noise cleaning of each sensor's series before the short-window features (#66):
+    # the setup research section 11 picked (best mean PR-AUC on unseen sources)
+    clean_method: str = "kalman"
+    kalman: KalmanSettings = KalmanSettings(mode="smoother", jump_sigmas=4.0)
 
     # decoupling
     min_samples: int = 4  # fewer readings than this give all-zero decoupling features
@@ -158,6 +202,8 @@ class PreprocessSettings(BaseModel):
                 raise ValueError(f"{field} must equal the keys PreProcess writes")
         if self.default_method not in self.method_keys:
             raise ValueError(f"default_method {self.default_method!r} is unknown")
+        if self.clean_method not in CLEAN_METHODS:
+            raise ValueError(f"clean_method {self.clean_method!r} is unknown")
         native = self.method_keys.get(self.native_method)
         if native is None or self.native_keys != tuple(f"n_{k}" for k in native):
             raise ValueError("native_keys must be n_ + the native_method's keys")
@@ -209,9 +255,18 @@ class LongWindowSettings(BaseModel):
     window_seconds: tuple[float, ...] = (86400.0,)
     # filled buckets a sensor needs for a verdict; interpolated gaps do not count
     min_grid_points: int = 6
+    # the cleaning of each sensor's grid before the features (#66): the long model's
+    # own setup, as a 5-minute mean holds far less noise than one reading; the one
+    # research section 12 picked (best mean PR-AUC on unseen sources)
+    clean_method: str = "kalman"
+    kalman: KalmanSettings = KalmanSettings(
+        mode="smoother", process_ratio=0.9, jump_sigmas=4.0
+    )
 
     @model_validator(mode="after")
     def check_windows(self) -> Self:
+        if self.clean_method not in CLEAN_METHODS:
+            raise ValueError(f"clean_method {self.clean_method!r} is unknown")
         if not self.window_seconds:
             raise ValueError("window_seconds must list at least one length")
         if any(window <= self.grid_seconds for window in self.window_seconds):

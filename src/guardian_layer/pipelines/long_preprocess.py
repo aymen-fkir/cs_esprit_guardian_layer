@@ -14,10 +14,11 @@ import numpy as np
 import numpy.typing as npt
 
 from guardian_layer.pipelines.decompose import Decompose
+from guardian_layer.pipelines.denoise import CLEAN_REGISTRY
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.config import LongWindowSettings
 from guardian_layer.utils.logger import get_logger
-from guardian_layer.utils.schema import Sensor
+from guardian_layer.utils.schema import CleanContext, Sensor
 
 logger = get_logger(__name__)
 
@@ -121,6 +122,14 @@ class LongPreProcess:
         longest = int(np.diff(breaks).max()) - 1  # equal steps in the longest run
         return (longest + 1) / len(grid_values)
 
+    def clean(self, grid: Array) -> Array:
+        """The grid cleaned by the long window's own setup
+        (``long_window.clean_method``), not the short model's ``preprocess`` one."""
+        cfg = self.settings
+        return CLEAN_REGISTRY[cfg.clean_method](
+            CleanContext(grid, cfg.kalman, self.preprocessor.settings.min_samples)
+        )
+
     def long_features(self, times: Array, raw: Array) -> tuple[dict[str, float], float]:
         """One sensor's ``lw_`` features (all but the neighbour keys) and its slope.
 
@@ -128,6 +137,8 @@ class LongPreProcess:
         """
         cfg = self.preprocessor.settings
         grid_times, grid, filled = self.time_grid(times, raw)
+        # every feature and the slope read the cleaned grid, as training did (#66)
+        grid = self.clean(grid)
         features = dict.fromkeys(self.own_keys, 0.0)
         features["lw_grid_points"] = float(filled)
         if filled < cfg.min_samples:
