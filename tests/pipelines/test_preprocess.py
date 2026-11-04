@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from message_factory import make_message_dict, make_reading, make_unvalidated_reading
 
+from guardian_layer.ai.datasets.windows import process_window
 from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.config import get_settings
@@ -617,6 +618,46 @@ def test_short_features_of_a_flat_window_only_show_the_flatline():
     assert tuple(features) == PreProcess().short_keys()
     assert features.pop("rz_flatline_ratio") == 1.0
     assert all(value == 0.0 for value in features.values())
+
+
+NO_CLEANING = CONFIG.model_copy(update={"clean_method": "none"})
+KALMAN = CONFIG.model_copy(update={"clean_method": "kalman"})
+NOISY_TIMES = np.arange(40, dtype=np.float64)
+NOISY = 20.0 + np.sin(NOISY_TIMES / 4) + 0.3 * np.random.default_rng(5).normal(size=40)
+
+
+def test_short_features_read_the_cleaned_series():
+    cleaning = PreProcess(settings=KALMAN)
+    expected = PreProcess(settings=NO_CLEANING).short_features(
+        Decompose(), NOISY_TIMES, cleaning.clean(NOISY)
+    )
+    assert cleaning.short_features(Decompose(), NOISY_TIMES, NOISY) == expected
+    raw = PreProcess(settings=NO_CLEANING).short_features(
+        Decompose(), NOISY_TIMES, NOISY
+    )
+    assert expected != raw  # the cleaning changes them
+
+
+def test_without_cleaning_clean_returns_an_equal_copy():
+    out = PreProcess(settings=NO_CLEANING).clean(NOISY)
+    assert np.array_equal(out, NOISY) and out is not NOISY
+
+
+def test_section_4_features_stay_raw_under_cleaning():
+    window = [
+        make_reading(value=float(value), second=second)
+        for second, value in enumerate(NOISY[:20])
+    ]
+    raw, cleaned = (
+        process_window(PreProcess(settings=s), Decompose(), "none", window)
+        for s in (NO_CLEANING, KALMAN)
+    )
+    sensor = next(iter(raw))
+    for key in PreProcess().feature_keys("none"):
+        assert cleaned[sensor][key] == raw[sensor][key], key
+    assert any(
+        cleaned[sensor][key] != raw[sensor][key] for key in PreProcess().short_keys()
+    )
 
 
 def test_known_keys_cover_every_method_and_the_short_keys():

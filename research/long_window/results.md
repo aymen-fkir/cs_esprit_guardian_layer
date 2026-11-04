@@ -1,5 +1,10 @@
 # Long-window model: anomalies that build up over hours (#96, part 2)
 
+> **Since #66** the saved long-window model cleans each sensor's 5-minute grid with
+> its own tuned Kalman before the features, in training and live. Its numbers are
+> in `research/cleaning/results.md` section 8; the tables below are from before the
+> cleaning.
+
 ## 1. Question
 
 #13 split anomaly detection into a short-window model (20 s, the live stream; part 1,
