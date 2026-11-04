@@ -9,6 +9,5 @@ kafka:
   topic: "devices.metadata"
   bootstrap_servers: "kafka-1:19094,kafka-2:19094,kafka-3:19094"
   connector_jar: "flink-sql-connector-kafka-2.3.0.jar"
-  password: "c21d4811de5bc091debe001c8155ca7658a503613de3cad7"
 
 data_path: "data/device_metadata.json"
