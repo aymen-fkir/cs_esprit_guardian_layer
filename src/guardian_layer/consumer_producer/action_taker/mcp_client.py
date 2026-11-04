@@ -82,9 +82,12 @@ class ActionExecutor:
 
     def _call(self, tool: ToolName, arguments: dict[str, str]) -> Any:
         try:
-            return self._retrying(self._client.call_tool, tool.value, arguments)
+            reply = self._retrying(self._client.call_tool, tool.value, arguments)
         except McpError as error:
             raise McpUnavailable(f"{tool} unreachable: {error}") from error
+        # fastmcp hands back the twin's dict wrapped in a generated
+        # "<tool>Output(result=...)" object (checked against the live server)
+        return reply if isinstance(reply, dict) else getattr(reply, "result", reply)
 
     def _outcome(self, reply: Any) -> ActionOutcome:
         if isinstance(reply, dict) and reply.get("status") == "ok":

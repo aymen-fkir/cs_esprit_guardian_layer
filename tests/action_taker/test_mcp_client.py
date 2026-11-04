@@ -1,5 +1,6 @@
 import threading
 import time
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
@@ -47,6 +48,14 @@ def executor(
     )
 
 
+@dataclass
+class WrappedReply:
+    """What fastmcp's ``result.data`` really is for the twin's tools: the dict is
+    wrapped in a generated ``<tool>Output(result=...)`` object."""
+
+    result: Any
+
+
 ISOLATE = Action(ToolName.ISOLATE_DEVICE, DEVICE)
 REINSTATE = Action(ToolName.REINSTATE_DEVICE, DEVICE)
 
@@ -56,6 +65,31 @@ def test_ok_reply_is_done():
     outcome = executor(client).execute(ISOLATE)
     assert outcome.status is OutcomeStatus.DONE
     assert client.calls == [("isolate_device", {"device_id": DEVICE})]
+
+
+def test_wrapped_ok_reply_is_done():
+    client = FakeClient(WrappedReply(OK))
+    assert executor(client).execute(ISOLATE).status is OutcomeStatus.DONE
+
+
+def test_wrapped_error_reply_is_refused_with_message():
+    reply = WrappedReply({"status": "error", "message": "Device rogue-01 not found"})
+    outcome = executor(FakeClient(reply)).execute(ISOLATE)
+    assert outcome.status is OutcomeStatus.REFUSED
+    assert outcome.detail == "Device rogue-01 not found"
+
+
+def test_reinstate_reads_wrapped_device_state():
+    client = FakeClient(
+        WrappedReply({"device_id": DEVICE, "status": "quarantined"}), WrappedReply(OK)
+    )
+    assert executor(client).execute(REINSTATE).status is OutcomeStatus.DONE
+    assert len(client.calls) == 2
+
+
+def test_reinstate_skips_wrapped_unknown_device():
+    client = FakeClient(WrappedReply(None))
+    assert executor(client).execute(REINSTATE).status is OutcomeStatus.SKIPPED
 
 
 def test_rollback_passes_reading_id():
