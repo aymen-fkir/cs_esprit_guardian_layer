@@ -1,4 +1,4 @@
-# Build context: ./src (see docker-compose.yml). Every COPY path is relative to it.
+# Build context: ./src, the folder this file is in (CI and docker-compose.yml both build from it).
 
 # ==========================================
 # Stage 1: Builder

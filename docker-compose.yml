@@ -268,7 +268,7 @@ services:
     build:
       # ./src, not the package folder: action_taker imports guardian_layer.mcp_client
       context: ./src
-      dockerfile: guardian_layer/consumer_producer/Dockerfile.action_taker
+      dockerfile: Dockerfile.action_taker
     container_name: action-taker
     restart: unless-stopped
     stop_grace_period: 15s
