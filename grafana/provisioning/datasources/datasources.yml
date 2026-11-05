@@ -24,7 +24,7 @@ datasources:
     access: proxy
     uid: guardian-postgres
     url: postgres:5432
-    user: $POSTGRES_USER
+    user: $POSTGRES_GRAFANA_USER
     isDefault: true
     editable: false
     jsonData:
@@ -33,4 +33,4 @@ datasources:
       postgresVersion: 1600
       timescaledb: false
     secureJsonData:
-      password: $POSTGRES_PASSWORD
+      password: $POSTGRES_GRAFANA_PASSWORD

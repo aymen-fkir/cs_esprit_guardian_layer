@@ -11,10 +11,13 @@ Issue **#108**: one Grafana dashboard over Elasticsearch (app logs) and PostgreS
 | `grafana/dashboards/guardian-monitoring.json` | Provisioned dashboard |
 | `.env` | `GF_SECURITY_ADMIN_PASSWORD`, `ELASTIC_PASSWORD` |
 | `secrets/postgres_password.txt` | Postgres password (Compose secret) |
+| `secrets/postgres_grafana_password.txt` | Dedicated Grafana reader password |
 
 Optional (so **Server logs** panels leave zero): run library code with `GUARDIAN_ELASTICSEARCH_URL` and `ELASTICSEARCH_PASSWORD` set. There is no always-on log writer in this repo yet.
 
 ## Start
+
+Create `secrets/postgres_password.txt` and `secrets/postgres_grafana_password.txt` with distinct, non-empty passwords.
 
 ```powershell
 docker compose up -d postgres elasticsearch grafana
@@ -29,7 +32,7 @@ docker compose up -d postgres elasticsearch grafana
 | Plugin | URL (Compose network) | Data |
 |---|---|---|
 | Elasticsearch | `http://elasticsearch:9200` | Index `guardian-logs` (`@timestamp`, `level`, `logger`, `message`) |
-| PostgreSQL | `postgres:5432` | `processed_readings`, `model_outputs` |
+| PostgreSQL | `postgres:5432` | `processed_readings`, `model_outputs` (dedicated read-only role) |
 
 ## Dashboard sections
 

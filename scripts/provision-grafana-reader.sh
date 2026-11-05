@@ -1,0 +1,41 @@
+#!/bin/sh
+set -eu
+
+read_secret() {
+  secret_file="$1"
+  if [ ! -f "$secret_file" ]; then
+    echo "ERROR: missing Docker secret $secret_file" >&2
+    exit 1
+  fi
+
+  secret_value="$(tr -d '\r\n' < "$secret_file")"
+  if [ -z "$secret_value" ]; then
+    echo "ERROR: $secret_file must contain a non-empty password." >&2
+    exit 1
+  fi
+  printf '%s' "$secret_value"
+}
+
+POSTGRES_PASSWORD="$(read_secret /run/secrets/postgres_password)"
+POSTGRES_GRAFANA_PASSWORD="$(read_secret /run/secrets/postgres_grafana_password)"
+export PGPASSWORD="$POSTGRES_PASSWORD"
+export POSTGRES_GRAFANA_PASSWORD
+
+psql --host postgres --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
+  --set=reader_user="$POSTGRES_GRAFANA_USER" \
+  --set=database="$POSTGRES_DB" \
+  --set=owner="$POSTGRES_USER" <<'SQL'
+\getenv reader_password POSTGRES_GRAFANA_PASSWORD
+SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'reader_user', :'reader_password')
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'reader_user')
+\gexec
+
+ALTER ROLE :"reader_user" WITH LOGIN PASSWORD :'reader_password'
+  NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+ALTER ROLE :"reader_user" SET default_transaction_read_only = on;
+GRANT CONNECT ON DATABASE :"database" TO :"reader_user";
+GRANT USAGE ON SCHEMA public TO :"reader_user";
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO :"reader_user";
+ALTER DEFAULT PRIVILEGES FOR ROLE :"owner" IN SCHEMA public
+  GRANT SELECT ON TABLES TO :"reader_user";
+SQL

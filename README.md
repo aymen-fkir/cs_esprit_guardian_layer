@@ -47,6 +47,7 @@ The following secret files are required:
 | File | Purpose |
 |---|---|
 | `secrets/postgres_password.txt` | PostgreSQL password |
+| `secrets/postgres_grafana_password.txt` | PostgreSQL password for Grafana's read-only role |
 | `secrets/kafka_broker_password.txt` | Kafka broker-to-broker authentication |
 | `secrets/kafka_admin_password.txt` | Kafka administration and initialization |
 | `secrets/kafka_client_password.txt` | Guardian application client authentication |
@@ -78,6 +79,8 @@ PostgreSQL listens on `127.0.0.1:5432` on the host and stores its data in the pe
 ### Password configuration
 
 PostgreSQL uses the password stored in `secrets/postgres_password.txt`. The Compose configuration reads it through the Docker secret `postgres_password`.
+
+Grafana uses the separate password in `secrets/postgres_grafana_password.txt`; Compose provisions the `grafana_reader` role with read-only access for the dashboard. The provisioning service also runs against existing PostgreSQL volumes.
 
 Do not set `POSTGRES_PASSWORD` in `.env` for this configuration. The PostgreSQL password is supplied through the secret file.
 
@@ -268,7 +271,7 @@ Grafana uses the built-in **Elasticsearch** and **PostgreSQL** datasource plugin
 3. Open `http://localhost:3000` → **Guardian monitoring** (or `/d/guardian-monitoring`).
 4. **Connections → Data sources** → Test **Elasticsearch** and **PostgreSQL**.
 
-Plugins only *read* Compose backends. Postgres panels use `processed_readings` / `model_outputs`. Log panels use `guardian-logs` and stay empty until library code writes with `GUARDIAN_ELASTICSEARCH_URL` set (no always-on log producer in-repo yet). Layout, filters, and empty-state notes: [`docs/dashboard.md`](docs/dashboard.md).
+Plugins only *read* Compose backends. PostgreSQL panels use `processed_readings` / `model_outputs` through a dedicated reader role; create `secrets/postgres_grafana_password.txt` with a separate non-empty password. Log panels use `guardian-logs` and stay empty until library code writes with `GUARDIAN_ELASTICSEARCH_URL` set (no always-on log producer in-repo yet). Layout, filters, and empty-state notes: [`docs/dashboard.md`](docs/dashboard.md).
 
 ## 7. Tests and Validation
 

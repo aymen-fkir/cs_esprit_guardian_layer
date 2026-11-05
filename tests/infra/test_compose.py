@@ -1,6 +1,7 @@
 """The Postgres service in docker-compose.yml: no secrets committed, data persisted,
 healthcheck present, and the anchor future services use to wait for it."""
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ DATA_DIR = "/var/lib/postgresql/data"
 POSTGRES_ENV_VARS = ("POSTGRES_USER", "POSTGRES_DB")
 SECRET_FILES = (
     "postgres_password",
+    "postgres_grafana_password",
     "kafka_broker_password",
     "kafka_admin_password",
     "kafka_client_password",
@@ -199,8 +201,70 @@ def test_grafana_is_local_only_and_waits_for_data_backends(compose: dict[str, An
     assert grafana["environment"]["GF_SECURITY_ADMIN_PASSWORD"].startswith(
         "${GF_SECURITY_ADMIN_PASSWORD:?"
     )
-    assert "postgres_password" in grafana["secrets"]
+    assert "postgres_grafana_password" in grafana["secrets"]
+    assert "postgres_password" not in grafana["secrets"]
     depends_on = grafana["depends_on"]
     assert depends_on["postgres"]["condition"] == "service_healthy"
+    assert depends_on["grafana-postgres-init"]["condition"] == (
+        "service_completed_successfully"
+    )
     assert depends_on["elasticsearch"]["condition"] == "service_healthy"
     assert "grafana_data" in compose["volumes"]
+
+
+def test_grafana_postgres_role_is_provisioned_with_separate_credentials(
+    root: Path, compose: dict[str, Any]
+):
+    service = compose["services"]["grafana-postgres-init"]
+    assert service["environment"]["POSTGRES_GRAFANA_USER"] == "grafana_reader"
+    assert set(service["secrets"]) == {
+        "postgres_password",
+        "postgres_grafana_password",
+    }
+
+    datasource = yaml.safe_load(
+        (root / "grafana/provisioning/datasources/datasources.yml").read_text(
+            encoding="utf-8"
+        )
+    )["datasources"][1]
+    assert datasource["user"] == "$POSTGRES_GRAFANA_USER"
+    assert datasource["secureJsonData"]["password"] == "$POSTGRES_GRAFANA_PASSWORD"
+
+    provisioner = (root / "scripts/provision-grafana-reader.sh").read_text(
+        encoding="utf-8"
+    )
+    assert "NOSUPERUSER NOCREATEDB NOCREATEROLE" in provisioner
+    assert "GRANT SELECT ON ALL TABLES IN SCHEMA public" in provisioner
+    assert "ALTER DEFAULT PRIVILEGES" in provisioner
+
+
+def test_dashboard_review_fixes(root: Path):
+    dashboard = json.loads(
+        (root / "grafana/dashboards/guardian-monitoring.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    panels = {panel.get("title"): panel for panel in dashboard["panels"]}
+    log_volume = panels["Log volume by level"]["targets"][0]
+    assert log_volume["bucketAggs"][0]["field"] == "level.keyword"
+    assert log_volume["alias"] == "{{term level.keyword}}"
+    top_loggers = panels["Top loggers"]["targets"][0]
+    assert top_loggers["bucketAggs"][0]["field"] == "logger.keyword"
+    assert top_loggers["alias"] == "{{term logger.keyword}}"
+
+    scores = panels["Scores and anomalies"]["targets"][0]["rawSql"]
+    assert "sensor_id::text AS sensor_id" in scores
+    assert "model_version::text AS model_version" in scores
+    assert panels["Anomalies by sensor"]["options"]["reduceOptions"]["values"]
+
+    cluster = next(
+        variable
+        for variable in dashboard["templating"]["list"]
+        if variable["name"] == "cluster_id"
+    )
+    assert cluster["allValue"] == "__all_clusters__"
+    for panel in dashboard["panels"]:
+        for target in panel.get("targets", []):
+            query = target.get("rawSql", "")
+            if "cluster_id IN (${cluster_id:sqlstring})" in query:
+                assert "'__all_clusters__' IN (${cluster_id:sqlstring})" in query
