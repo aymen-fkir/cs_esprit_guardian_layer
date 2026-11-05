@@ -292,7 +292,7 @@ def test_dashboard_review_fixes(root: Path):
         for variable in dashboard["templating"]["list"]
         if variable["name"] == "cluster_id"
     )
-    assert cluster["allValue"] == "__all_clusters__"
+    assert cluster["allValue"] == "'__all_clusters__'"
     for panel in dashboard["panels"]:
         for target in panel.get("targets", []):
             query = target.get("rawSql", "")

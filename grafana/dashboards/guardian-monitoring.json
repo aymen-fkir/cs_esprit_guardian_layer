@@ -1011,7 +1011,7 @@
         "type": "query"
       },
       {
-        "allValue": "__all_clusters__",
+        "allValue": "'__all_clusters__'",
         "current": {},
         "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
         "definition": "SELECT DISTINCT cluster_id FROM processed_readings WHERE cluster_id IS NOT NULL ORDER BY 1;",
