@@ -21,7 +21,7 @@ Optional (so **Server logs** panels leave zero): run library code with `GUARDIAN
 Create `secrets/postgres_password.txt`, `secrets/postgres_grafana_password.txt`, and `secrets/elastic_grafana_password.txt` with distinct, non-empty passwords.
 
 ```bash
-docker compose up -d postgres elasticsearch
+docker compose up -d --wait postgres elasticsearch
 ```
 
 On a fresh PostgreSQL volume, initialize the application tables as the database owner before starting Grafana. Set `POSTGRES_USER` and `POSTGRES_DB` in the shell if they differ from the defaults in `.env`, then run:
