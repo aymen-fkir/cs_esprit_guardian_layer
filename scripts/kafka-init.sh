@@ -86,10 +86,10 @@ set_topic_config() {
 echo "Creating topics if needed..."
 create_topic telemetry-ingest 6
 create_topic video-frames-ingest 4
-create_topic spatial-anomalies 3
 create_topic telemetry-validated 6
 create_topic telemetry-dlq 3
 create_topic devices.metadata 3
+create_topic telemetry-anomaly 3
 
 echo "Applying topic configurations..."
 set_topic_config telemetry-ingest \
@@ -97,9 +97,6 @@ set_topic_config telemetry-ingest \
 
 set_topic_config video-frames-ingest \
   "max.message.bytes=5242880,retention.ms=3600000,min.insync.replicas=2"
-
-set_topic_config spatial-anomalies \
-  "retention.ms=604800000,min.insync.replicas=2"
 
 set_topic_config telemetry-validated \
   "retention.ms=604800000,min.insync.replicas=2"
@@ -109,6 +106,9 @@ set_topic_config telemetry-dlq \
 
 set_topic_config devices.metadata \
   "cleanup.policy=compact,min.insync.replicas=2"
+
+set_topic_config telemetry-anomaly \
+  "min.insync.replicas=2"
 
 echo "Granting Guardian input-topic permissions..."
 for topic in telemetry-ingest video-frames-ingest devices.metadata; do
@@ -123,7 +123,7 @@ for topic in telemetry-ingest video-frames-ingest devices.metadata; do
 done
 
 echo "Granting Guardian output-topic permissions..."
-for topic in spatial-anomalies telemetry-validated telemetry-dlq; do
+for topic in telemetry-validated telemetry-dlq telemetry-anomaly; do
   /opt/kafka/bin/kafka-acls.sh \
     --bootstrap-server "$BOOTSTRAP" \
     --command-config "$ADMIN_CONFIG" \
@@ -134,17 +134,26 @@ for topic in spatial-anomalies telemetry-validated telemetry-dlq; do
     --topic "$topic"
 done
 
-echo "Granting executioner  Read Access..."
-for topic in spatial-anomalies telemetry-validated telemetry-dlq; do
+# action_taker only reads: it must never get Write on any topic
+echo "Granting action_taker read permissions..."
+for topic in telemetry-dlq telemetry-anomaly; do
   /opt/kafka/bin/kafka-acls.sh \
     --bootstrap-server "$BOOTSTRAP" \
     --command-config "$ADMIN_CONFIG" \
     --add \
-    --allow-principal User:executioner \
+    --allow-principal User:action_taker \
     --operation Read \
     --operation Describe \
     --topic "$topic"
 done
+
+/opt/kafka/bin/kafka-acls.sh \
+  --bootstrap-server "$BOOTSTRAP" \
+  --command-config "$ADMIN_CONFIG" \
+  --add \
+  --allow-principal User:action_taker \
+  --operation Read \
+  --group action-taker-processor
 
 echo "Granting Guardian consumer-group permissions..."
 /opt/kafka/bin/kafka-acls.sh \

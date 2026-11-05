@@ -90,7 +90,7 @@ services:
       - kafka_twin_password
       - kafka_brain_password
       - kafka_broadcast_password
-      - kafka_executioner_password
+      - kafka_action_taker_password
       
     volumes:
       - ./scripts/kafka-entrypoint.sh:/scripts/kafka-entrypoint.sh:ro
@@ -114,7 +114,7 @@ services:
       - kafka_twin_password
       - kafka_brain_password
       - kafka_broadcast_password
-      - kafka_executioner_password
+      - kafka_action_taker_password
     volumes:
       - ./scripts/kafka-entrypoint.sh:/scripts/kafka-entrypoint.sh:ro
       - kafka2_data:/var/lib/kafka/data
@@ -137,7 +137,7 @@ services:
       - kafka_twin_password
       - kafka_brain_password
       - kafka_broadcast_password
-      - kafka_executioner_password
+      - kafka_action_taker_password
     volumes:
       - ./scripts/kafka-entrypoint.sh:/scripts/kafka-entrypoint.sh:ro
       - kafka3_data:/var/lib/kafka/data
@@ -264,6 +264,26 @@ services:
 
     networks:
       - shared-backend
+  action-taker:
+    build:
+      # ./src, not the package folder: action_taker imports guardian_layer.mcp_client
+      context: ./src
+      dockerfile: Dockerfile.action_taker
+    container_name: action-taker
+    restart: unless-stopped
+    stop_grace_period: 15s
+    environment:
+      ACTION_TAKER_CONFIG: /app/src/guardian_layer/consumer_producer/action_taker/utils/settings.yaml
+      GUARDIAN_LAYER_LOG: INFO
+    secrets:
+      - kafka_action_taker_password
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    networks:
+      - shared-backend
   twin-mcp:
     build:
       context: ./mocks/twin/
@@ -323,7 +343,7 @@ secrets:
     file: ./secrets/kafka_brain_password.txt
   kafka_broadcast_password:
     file: ./secrets/kafka_broadcast_password.txt
-  kafka_executioner_password:
-    file: ./secrets/kafka_executioner_password.txt
+  kafka_action_taker_password:
+    file: ./secrets/kafka_action_taker_password.txt
   postgres_password:
     file: ./secrets/postgres_password.txt
