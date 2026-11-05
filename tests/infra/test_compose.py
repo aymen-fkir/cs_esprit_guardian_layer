@@ -22,9 +22,11 @@ SECRET_FILES = (
 ALL_ENV_VARS = (
     "POSTGRES_USER",
     "POSTGRES_DB",
-    "GUARDIAN_ELASTICSEARCH_URL",
     "ELASTIC_PASSWORD",
     "ELASTICSEARCH_PASSWORD",
+    "GUARDIAN_ELASTICSEARCH_URL",
+    "GUARDIAN_LAYER_LOG",
+    "GF_SECURITY_ADMIN_PASSWORD",
 )
 
 
@@ -127,6 +129,7 @@ def test_env_example_documents_settings_and_secret_files(root: Path):
     assert values.keys() == set(ALL_ENV_VARS)
     assert values["ELASTIC_PASSWORD"] == ""
     assert values["ELASTICSEARCH_PASSWORD"] == ""
+    assert values["GF_SECURITY_ADMIN_PASSWORD"] == ""
 
     content = "\n".join(lines)
     for name in SECRET_FILES:
@@ -185,3 +188,16 @@ def test_each_kafka_node_has_its_own_volume(compose):
 
 def test_kafka_init_service_exists(compose):
     assert "kafka-init" in compose["services"]
+
+
+def test_grafana_is_local_only_and_waits_for_data_backends(compose: dict[str, Any]):
+    grafana = compose["services"]["grafana"]
+    assert grafana["ports"] == ["127.0.0.1:3000:3000"]
+    assert grafana["environment"]["GF_SECURITY_ADMIN_PASSWORD"].startswith(
+        "${GF_SECURITY_ADMIN_PASSWORD:?"
+    )
+    assert "postgres_password" in grafana["secrets"]
+    depends_on = grafana["depends_on"]
+    assert depends_on["postgres"]["condition"] == "service_healthy"
+    assert depends_on["elasticsearch"]["condition"] == "service_healthy"
+    assert "grafana_data" in compose["volumes"]
