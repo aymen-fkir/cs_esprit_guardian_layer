@@ -196,6 +196,21 @@ services:
       postgres:
         condition: service_healthy
 
+  grafana-elasticsearch-init:
+    image: python:3.12-alpine
+    restart: "no"
+    environment:
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?required}
+      ELASTIC_GRAFANA_USER: grafana_reader
+    secrets:
+      - elastic_grafana_password
+    volumes:
+      - ./scripts/provision-grafana-elasticsearch-reader.py:/scripts/provision-grafana-elasticsearch-reader.py:ro
+    command: ["python", "/scripts/provision-grafana-elasticsearch-reader.py"]
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.15.0
     container_name: elasticsearch
@@ -291,11 +306,12 @@ services:
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_PATHS_PROVISIONING: /etc/grafana/provisioning
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/guardian-monitoring.json
-      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?required}
+      ELASTIC_GRAFANA_USER: grafana_reader
       POSTGRES_GRAFANA_USER: grafana_reader
       POSTGRES_DB: ${POSTGRES_DB:-guardian}
     secrets:
       - postgres_grafana_password
+      - elastic_grafana_password
     volumes:
       - ./grafana/entrypoint.sh:/grafana-entrypoint.sh:ro
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
@@ -305,6 +321,8 @@ services:
       postgres:
         condition: service_healthy
       grafana-postgres-init:
+        condition: service_completed_successfully
+      grafana-elasticsearch-init:
         condition: service_completed_successfully
       elasticsearch:
         condition: service_healthy
@@ -396,3 +414,5 @@ secrets:
     file: ./secrets/postgres_password.txt
   postgres_grafana_password:
     file: ./secrets/postgres_grafana_password.txt
+  elastic_grafana_password:
+    file: ./secrets/elastic_grafana_password.txt

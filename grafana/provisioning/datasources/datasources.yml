@@ -7,7 +7,7 @@ datasources:
     uid: guardian-elasticsearch
     url: http://elasticsearch:9200
     basicAuth: true
-    basicAuthUser: elastic
+    basicAuthUser: $ELASTIC_GRAFANA_USER
     isDefault: false
     editable: false
     jsonData:
@@ -17,7 +17,7 @@ datasources:
       logMessageField: message
       logLevelField: level
     secureJsonData:
-      basicAuthPassword: $ELASTIC_PASSWORD
+      basicAuthPassword: $ELASTIC_GRAFANA_PASSWORD
 
   - name: PostgreSQL
     type: grafana-postgresql-datasource

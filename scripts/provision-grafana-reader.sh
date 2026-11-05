@@ -22,6 +22,7 @@ export PGPASSWORD="$POSTGRES_PASSWORD"
 export POSTGRES_GRAFANA_PASSWORD
 
 psql --host postgres --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
+  --set=ON_ERROR_STOP=1 \
   --set=reader_user="$POSTGRES_GRAFANA_USER" \
   --set=database="$POSTGRES_DB" \
   --set=owner="$POSTGRES_USER" <<'SQL'

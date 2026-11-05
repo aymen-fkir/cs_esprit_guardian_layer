@@ -12,16 +12,44 @@ Issue **#108**: one Grafana dashboard over Elasticsearch (app logs) and PostgreS
 | `.env` | `GF_SECURITY_ADMIN_PASSWORD`, `ELASTIC_PASSWORD` |
 | `secrets/postgres_password.txt` | Postgres password (Compose secret) |
 | `secrets/postgres_grafana_password.txt` | Dedicated Grafana reader password |
+| `secrets/elastic_grafana_password.txt` | Dedicated Elasticsearch reader password |
 
 Optional (so **Server logs** panels leave zero): run library code with `GUARDIAN_ELASTICSEARCH_URL` and `ELASTICSEARCH_PASSWORD` set. There is no always-on log writer in this repo yet.
 
 ## Start
 
-Create `secrets/postgres_password.txt` and `secrets/postgres_grafana_password.txt` with distinct, non-empty passwords.
+Create `secrets/postgres_password.txt`, `secrets/postgres_grafana_password.txt`, and `secrets/elastic_grafana_password.txt` with distinct, non-empty passwords.
 
-```powershell
-docker compose up -d postgres elasticsearch grafana
+```bash
+docker compose up -d postgres elasticsearch
 ```
+
+On a fresh PostgreSQL volume, initialize the application tables as the database owner before starting Grafana. Set `POSTGRES_USER` and `POSTGRES_DB` in the shell if they differ from the defaults in `.env`, then run:
+
+```bash
+uv run python - <<'PY'
+import os
+from pathlib import Path
+
+from sqlalchemy import URL
+
+from guardian_layer.storage import create_schema, make_engine
+
+secret = Path("secrets/postgres_password.txt").read_text().rstrip("\r\n")
+url = URL.create(
+    "postgresql+psycopg",
+    os.getenv("POSTGRES_USER", "guardian"),
+    secret,
+    "127.0.0.1",
+    5432,
+    os.getenv("POSTGRES_DB", "guardian"),
+)
+create_schema(make_engine(url.render_as_string(hide_password=False)))
+PY
+docker compose up -d grafana
+```
+
+`create_schema` only creates missing tables, so it is safe to rerun against an existing volume.
 
 1. Open http://localhost:3000 (`admin` / value of `GF_SECURITY_ADMIN_PASSWORD`).
 2. Open **Guardian monitoring** (or `/d/guardian-monitoring`).
@@ -31,7 +59,7 @@ docker compose up -d postgres elasticsearch grafana
 
 | Plugin | URL (Compose network) | Data |
 |---|---|---|
-| Elasticsearch | `http://elasticsearch:9200` | Index `guardian-logs` (`@timestamp`, `level`, `logger`, `message`) |
+| Elasticsearch | `http://elasticsearch:9200` | Index `guardian-logs` (`@timestamp`, `level`, `logger`, `message`) through a dedicated reader |
 | PostgreSQL | `postgres:5432` | `processed_readings`, `model_outputs` (dedicated read-only role) |
 
 ## Dashboard sections

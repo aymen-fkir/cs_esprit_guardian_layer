@@ -16,6 +16,7 @@ POSTGRES_ENV_VARS = ("POSTGRES_USER", "POSTGRES_DB")
 SECRET_FILES = (
     "postgres_password",
     "postgres_grafana_password",
+    "elastic_grafana_password",
     "kafka_broker_password",
     "kafka_admin_password",
     "kafka_client_password",
@@ -208,6 +209,9 @@ def test_grafana_is_local_only_and_waits_for_data_backends(compose: dict[str, An
     assert depends_on["grafana-postgres-init"]["condition"] == (
         "service_completed_successfully"
     )
+    assert depends_on["grafana-elasticsearch-init"]["condition"] == (
+        "service_completed_successfully"
+    )
     assert depends_on["elasticsearch"]["condition"] == "service_healthy"
     assert "grafana_data" in compose["volumes"]
 
@@ -236,6 +240,31 @@ def test_grafana_postgres_role_is_provisioned_with_separate_credentials(
     assert "NOSUPERUSER NOCREATEDB NOCREATEROLE" in provisioner
     assert "GRANT SELECT ON ALL TABLES IN SCHEMA public" in provisioner
     assert "ALTER DEFAULT PRIVILEGES" in provisioner
+    assert "--set=ON_ERROR_STOP=1" in provisioner
+
+
+def test_grafana_elasticsearch_role_is_index_scoped(
+    root: Path, compose: dict[str, Any]
+):
+    service = compose["services"]["grafana-elasticsearch-init"]
+    assert "elastic_grafana_password" in service["secrets"]
+    assert "ELASTIC_PASSWORD" not in compose["services"]["grafana"]["environment"]
+
+    datasources = yaml.safe_load(
+        (root / "grafana/provisioning/datasources/datasources.yml").read_text(
+            encoding="utf-8"
+        )
+    )["datasources"]
+    assert datasources[0]["basicAuthUser"] == "$ELASTIC_GRAFANA_USER"
+    assert (
+        datasources[0]["secureJsonData"]["basicAuthPassword"]
+        == "$ELASTIC_GRAFANA_PASSWORD"
+    )
+    provisioner = (
+        root / "scripts/provision-grafana-elasticsearch-reader.py"
+    ).read_text(encoding="utf-8")
+    assert '"names": ["guardian-logs"]' in provisioner
+    assert '"privileges": ["read", "view_index_metadata"]' in provisioner
 
 
 def test_dashboard_review_fixes(root: Path):
@@ -251,6 +280,7 @@ def test_dashboard_review_fixes(root: Path):
     top_loggers = panels["Top loggers"]["targets"][0]
     assert top_loggers["bucketAggs"][0]["field"] == "logger.keyword"
     assert top_loggers["alias"] == "{{term logger.keyword}}"
+    assert panels["Top loggers"]["options"]["reduceOptions"]["values"]
 
     scores = panels["Scores and anomalies"]["targets"][0]["rawSql"]
     assert "sensor_id::text AS sensor_id" in scores
@@ -263,6 +293,18 @@ def test_dashboard_review_fixes(root: Path):
         if variable["name"] == "cluster_id"
     )
     assert cluster["allValue"] == "__all_clusters__"
+    for panel in dashboard["panels"]:
+        for target in panel.get("targets", []):
+            query = target.get("rawSql", "")
+            assert "sensor_id IN (${sensor_id:sqlstring})" not in query
+            assert "model_version IN (${model_version:sqlstring})" not in query
+            if panel.get("title") in {"Needs attention", "Attention detail"}:
+                assert (
+                    "cluster_reading.cluster_id IN (${cluster_id:sqlstring})" in query
+                )
+
+    dashboard_docs = (root / "docs/dashboard.md").read_text(encoding="utf-8")
+    assert "guardian_layer.storage import create_schema, make_engine" in dashboard_docs
     for panel in dashboard["panels"]:
         for target in panel.get("targets", []):
             query = target.get("rawSql", "")

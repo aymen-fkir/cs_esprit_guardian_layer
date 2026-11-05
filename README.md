@@ -48,6 +48,7 @@ The following secret files are required:
 |---|---|
 | `secrets/postgres_password.txt` | PostgreSQL password |
 | `secrets/postgres_grafana_password.txt` | PostgreSQL password for Grafana's read-only role |
+| `secrets/elastic_grafana_password.txt` | Elasticsearch password for Grafana's index-scoped reader |
 | `secrets/kafka_broker_password.txt` | Kafka broker-to-broker authentication |
 | `secrets/kafka_admin_password.txt` | Kafka administration and initialization |
 | `secrets/kafka_client_password.txt` | Guardian application client authentication |
@@ -267,11 +268,11 @@ logger.info("service started", component="guardian")
 Grafana uses the built-in **Elasticsearch** and **PostgreSQL** datasource plugins (see `grafana/provisioning/datasources/datasources.yml`).
 
 1. Set `GF_SECURITY_ADMIN_PASSWORD` (and ES passwords) in `.env`.
-2. `docker compose up -d postgres elasticsearch grafana`
+2. Start PostgreSQL and Elasticsearch, initialize application tables on a fresh PostgreSQL volume, then start Grafana as described in [`docs/dashboard.md`](docs/dashboard.md).
 3. Open `http://localhost:3000` → **Guardian monitoring** (or `/d/guardian-monitoring`).
 4. **Connections → Data sources** → Test **Elasticsearch** and **PostgreSQL**.
 
-Plugins only *read* Compose backends. PostgreSQL panels use `processed_readings` / `model_outputs` through a dedicated reader role; create `secrets/postgres_grafana_password.txt` with a separate non-empty password. Log panels use `guardian-logs` and stay empty until library code writes with `GUARDIAN_ELASTICSEARCH_URL` set (no always-on log producer in-repo yet). Layout, filters, and empty-state notes: [`docs/dashboard.md`](docs/dashboard.md).
+Plugins only *read* Compose backends. PostgreSQL panels use `processed_readings` / `model_outputs` through a dedicated reader role; Elasticsearch panels use an index-scoped reader for `guardian-logs`. Create distinct, non-empty passwords in `secrets/postgres_grafana_password.txt` and `secrets/elastic_grafana_password.txt`. Log panels stay empty until library code writes with `GUARDIAN_ELASTICSEARCH_URL` set (no always-on log producer in-repo yet). Layout, filters, and empty-state notes: [`docs/dashboard.md`](docs/dashboard.md).
 
 ## 7. Tests and Validation
 
