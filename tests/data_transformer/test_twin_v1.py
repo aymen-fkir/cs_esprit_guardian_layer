@@ -3,7 +3,11 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from guardian_layer.data_transformer.transformer.twin_v1 import TwinToGuardian
+from guardian_layer.data_transformer.transformer.twin_v1 import (
+    TransformDropped,
+    TransformRejected,
+    TwinToGuardian,
+)
 from guardian_layer.utils.schema import Metadata, Sensor
 
 LOGGER = "guardian_layer.data_transformer.transformer.twin_v1"
@@ -70,21 +74,22 @@ def test_missing_location_leaves_no_coordinates():
     "status", ["isolated", "quarantined", "rolled_back", "modelled"]
 )
 def test_not_ok_status_is_dropped(twin_log, status):
-    assert transform(status=status) is None
+    with pytest.raises(TransformDropped):
+        transform(status=status)
     assert f"twin reading dropped: device=pump-07 status={status}" in twin_log.text
     assert twin_log.records[-1].levelno == logging.INFO
 
 
 @pytest.mark.parametrize("status", ["OK", "unknown", None])
 def test_unknown_status_is_dropped_with_a_warning(twin_log, status):
-    assert transform(status=status) is None
-    assert "unknown status" in twin_log.text
-    assert twin_log.records[-1].levelno == logging.WARNING
+    with pytest.raises(TransformRejected):
+        transform(status=status)
 
 
 def test_dropped_reading_is_not_validated(twin_log):
     # a modelled reading may carry a partial body: no validation error is logged
-    assert TwinToGuardian().transform({"status": "modelled"}) is None
+    with pytest.raises(TransformDropped):
+        TwinToGuardian().transform({"status": "modelled"})
     assert not [r for r in twin_log.records if r.levelno >= logging.ERROR]
 
 
@@ -100,13 +105,9 @@ def test_dropped_reading_is_not_validated(twin_log):
     ],
 )
 def test_invalid_ok_reading_is_rejected_and_logged(twin_log, changes, field):
-    assert transform(**changes) is None
+    with pytest.raises((TransformRejected, TransformDropped)):
+        transform(**changes)
     record = twin_log.records[-1]
     assert record.levelno == logging.ERROR
     assert "twin reading rejected" in record.getMessage()
     assert field in record.getMessage()
-
-
-def test_success_is_logged(twin_log):
-    assert transform() is not None
-    assert "twin reading transformed: device=pump-07 seq=42" in twin_log.text

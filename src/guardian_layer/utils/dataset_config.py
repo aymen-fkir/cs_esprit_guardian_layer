@@ -9,8 +9,9 @@ utils/config.py (lead's review on #87): the datasets are a large, separate group
 import os
 from functools import cache
 from pathlib import Path
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, PositiveInt
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -625,6 +626,10 @@ class InjectionSettings(BaseModel):
 
     # time slots per window (a sensor can have fewer readings in a window)
     window_slots: int = 20
+    # window length in seconds; set, it replaces window_slots (max(1, round(
+    # window_seconds / period)) slots) and readings keep their real spacing; unset
+    # keeps window_slots one-second slots (#95)
+    window_seconds: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None
     # share of the eligible (window, station) pairs, earliest first, that train (one
     # time cut for the whole source, not per sensor)
     train_share: float = 0.7
@@ -698,6 +703,22 @@ class InjectionSettings(BaseModel):
     fast_sensor_share: float = 0.5
 
 
+class LongInjectionSettings(BaseModel):
+    """What the long-window model (#96) changes in ``injection``; the rest is shared."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # the grid's bucket means smooth spike, noise and oscillation away; drift and stuck
+    # build up over hours
+    fault_kinds: tuple[str, ...] = ("stuck", "drift")
+    fabricated_kinds: tuple[str, ...] = ("sine", "ramp", "pattern", "uniform")
+    # a block must hold a whole 6 h or 24 h window
+    block_hours: int = 24
+    # merged into injection's: 1,801 shares no factor with 24 and is no multiple of
+    # 168, so the blocks fall on every hour and weekday (about 10 days of the source)
+    sample_every_hours: dict[str, PositiveInt] = {"array_of_things": 1801}
+
+
 class DatasetSettings(BaseSettings):
     model_config = SettingsConfigDict(extra="forbid")
 
@@ -729,6 +750,26 @@ class DatasetSettings(BaseSettings):
     melbourne: MelbourneSettings = MelbourneSettings()
     emergency_calls: EmergencyCallsSettings = EmergencyCallsSettings()
     injection: InjectionSettings = InjectionSettings()
+    long_injection: LongInjectionSettings = LongInjectionSettings()
+
+    def long_window(self, window_seconds: float) -> "DatasetSettings":
+        """A copy for the long-window model: ``long_injection`` applied to
+        ``injection``, windows of ``window_seconds``."""
+        override = self.long_injection
+        injection = InjectionSettings.model_validate(
+            {
+                **self.injection.model_dump(),
+                "window_seconds": window_seconds,
+                "fault_kinds": override.fault_kinds,
+                "fabricated_kinds": override.fabricated_kinds,
+                "block_hours": override.block_hours,
+                "sample_every_hours": {
+                    **self.injection.sample_every_hours,
+                    **override.sample_every_hours,
+                },
+            }
+        )
+        return self.model_copy(update={"injection": injection})
 
     @classmethod
     def settings_customise_sources(

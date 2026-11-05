@@ -6,7 +6,7 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "numpy>=2.5.3",
+    "numpy<2.2.0",
     "cryptography>=50.0.2",
     "httpx>=0.27,<1",
     "psycopg[binary,pool]>=3.2,<4",
@@ -15,6 +15,11 @@ dependencies = [
     "sqlalchemy>=2.0,<3",
     "xgboost-cpu>=3.4.1",
     "pydantic-settings[yaml]>=2.15.0",
+    "hvac>=2.4.0",
+    "apache-flink==2.3.0",
+    "fastmcp>=4.1.4",
+    "confluent-kafka>=2.16.1",
+    "tenacity>=9.2.1",
 ]
 
 [project.scripts]

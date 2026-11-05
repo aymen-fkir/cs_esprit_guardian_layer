@@ -13,39 +13,51 @@ from guardian_layer.utils.schema import Metadata, Sensor, TwinSensorReading, Twi
 logger = get_logger(__name__)
 
 
+class TransformDropped(Exception):
+    """Reading skipped on purpose (e.g. device isolated). Not an error."""
+
+
+class TransformRejected(Exception):
+    def __init__(self, code: str, detail: str):
+        super().__init__(detail)
+        self.code, self.detail = code, detail
+
+
 @TransformerFactory.register("twin_v1")
 class TwinToGuardian(TransformerInterface):
-    def transform(self, payload: Mapping[str, Any]) -> Sensor | None:
-
+    def transform(self, payload: Mapping[str, Any]) -> Sensor:
         try:
             status = TwinStatus(payload.get("status"))
-        except ValueError:
+        except ValueError as exc:
             logger.warning(
                 "twin reading dropped: device=%s unknown status=%r",
                 payload.get("device_id"),
                 payload.get("status"),
             )
-            return None
+            raise TransformRejected(
+                "E320_UNKNOWN_STATUS", repr(payload.get("status"))
+            ) from exc
         if status is not TwinStatus.OK:
             logger.info(
                 "twin reading dropped: device=%s status=%s",
                 payload.get("device_id"),
                 status,
             )
-            return None
+            raise TransformDropped(str(status))
 
         try:
             reading = TwinSensorReading.model_validate(payload)
             location = reading.location if isinstance(reading.location, dict) else {}
-            sensor = Sensor(
+
+            return Sensor(  # SensorValidator ValueError still propagates
                 sensor_id=reading.device_id,
                 cluster_id=reading.device_type,
                 value=reading.value,
                 unit=reading.unit,
                 timestamp=reading.ts,
                 metadata=Metadata(
-                    lat=location.get("lat"),
-                    lon=location.get("lon"),
+                    lat=location.get("lat", None),
+                    lon=location.get("lon", None),
                     packet_order=reading.seq,
                     type=reading.device_type,
                 ),
@@ -57,11 +69,6 @@ class TwinToGuardian(TransformerInterface):
                 error.error_count(),
                 error.errors(include_url=False),
             )
-            return None
-
-        logger.info(
-            "twin reading transformed: device=%s seq=%d",
-            sensor.sensor_id,
-            reading.seq,
-        )
-        return sensor
+            raise TransformRejected(
+                "E300_SCHEMA", error.json(include_url=False)
+            ) from error

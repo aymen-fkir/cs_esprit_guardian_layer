@@ -13,10 +13,12 @@ from typing import Any, cast
 import numpy as np
 import numpy.typing as npt
 
+from guardian_layer.pipelines.decompose import Decompose
+from guardian_layer.pipelines.denoise import CLEAN_REGISTRY
 from guardian_layer.utils.config import PreprocessSettings, get_settings
 from guardian_layer.utils.helpers import epoch_seconds
 from guardian_layer.utils.logger import get_logger
-from guardian_layer.utils.schema import Sensor, SensorSummary
+from guardian_layer.utils.schema import CleanContext, Sensor, SensorSummary
 
 logger = get_logger(__name__)
 
@@ -55,6 +57,21 @@ class PreProcess:
             *cfg.method_keys[method],
             *cfg.spatial_keys,
         )
+
+    def short_keys(self) -> tuple[str, ...]:
+        """The keys short_features writes, in its order."""
+        cfg = self.settings
+        return (*cfg.robust_keys, *cfg.shape_keys, *cfg.native_keys)
+
+    def known_keys(self) -> frozenset[str]:
+        """Every key a feature row can hold: all methods' keys, the short and the long
+        ones."""
+        keys = {
+            key
+            for method in self.settings.method_keys
+            for key in self.feature_keys(method)
+        }
+        return frozenset(keys | set(self.short_keys()) | set(self.settings.long_keys))
 
     # --- readings: fields of the Sensor readings a Buffer holds ---------------
     # ``metadata`` is optional and may be None, so every metadata read guards it.
@@ -185,11 +202,17 @@ class PreProcess:
 
     # --- value features: one sensor's readings as a normalized series ---------
 
+    def series_key(self, reading: Reading) -> tuple[float, int]:
+        """Sort key: time, then sending order (readings can share a timestamp)."""
+        order = reading.metadata.packet_order if reading.metadata is not None else 0
+        return self.timestamp_seconds(reading), order
+
     def sensor_series(self, readings: list[Reading]) -> tuple[Array, Array]:
-        """Timestamps (seconds) and raw values of one sensor, sorted by time."""
-        pairs = sorted((self.timestamp_seconds(r), r.value) for r in readings)
-        times = np.array([time for time, _ in pairs], dtype=np.float64)
-        values = np.array([value for _, value in pairs], dtype=np.float64)
+        """Timestamps (seconds) and raw values of one sensor, sorted by time; ties in
+        sending order (the sort is stable: ties without metadata keep arrival order)."""
+        ordered = sorted(readings, key=self.series_key)
+        times = np.array([self.timestamp_seconds(r) for r in ordered], dtype=np.float64)
+        values = np.array([r.value for r in ordered], dtype=np.float64)
         return times, values
 
     def find_range(
@@ -270,6 +293,128 @@ class PreProcess:
                 features["rate_of_change_max_abs"] = float(rates.max())
             features["flatline_ratio"] = float(np.mean(changes == 0))
         return features
+
+    # --- short-window features: the same at any scale and sampling rate --------
+    # The short-window model's columns (research/short_window/results.md 4.2): they
+    # describe the fault, not the source, so the model holds up on unseen sources.
+
+    def robust_z(self, values: Array) -> Array:
+        """(values - median) / (1.4826 x MAD); with a MAD of 0, z-scored by the std
+        (zeros when flat), as normalize does without a range."""
+        median = np.median(values)
+        mad = 1.4826 * float(np.median(np.abs(values - median)))
+        if mad > 0:
+            return (values - median) / mad
+        return self.normalize(values, None)
+
+    def lag_one_correlation(self, steps: Array) -> float:
+        """Correlation of each step with the next (0 when either side is flat)."""
+        first, second = steps[:-1] - steps[:-1].mean(), steps[1:] - steps[1:].mean()
+        scale = float(np.sqrt((first @ first) * (second @ second)))
+        return float(first @ second) / scale if scale > 0 else 0.0
+
+    def shape_features(self, values: Array) -> dict[str, float]:
+        """Shape of one sensor's raw window, the same at any scale: steps and levels in
+        the window's own robust spread, how the steps alternate, how peaked the
+        spectrum is. Per reading; zeros when too short or flat."""
+        cfg = self.settings
+        features = dict.fromkeys(cfg.shape_keys, 0.0)
+        if len(values) < cfg.min_samples or np.ptp(values) == 0:
+            return features
+        scaled, steps = self.robust_z(values), np.diff(values)
+        features["max_abs_step"] = float(np.abs(np.diff(scaled)).max())
+        features["max_abs_level"] = float(np.abs(scaled).max())
+        signs = np.sign(steps[steps != 0])
+        if len(signs) > 1:
+            features["sign_flip_share"] = float(np.mean(signs[1:] != signs[:-1]))
+        if len(steps) > 2:
+            features["diff_autocorr"] = self.lag_one_correlation(steps)
+        power = np.abs(np.fft.rfft(values - values.mean()))[1:] ** 2  # DC dropped
+        if power.sum() > 0:
+            features["spectral_peak_share"] = float(power.max() / power.sum())
+        if len(steps) >= 4 and steps.std() > 0:
+            standard = (steps - steps.mean()) / steps.std()
+            features["diff_kurtosis"] = float(np.mean(standard**4) - 3.0)
+        if len(values) >= cfg.rolling_samples:
+            variances = np.lib.stride_tricks.sliding_window_view(
+                values, cfg.rolling_samples
+            ).var(axis=1)
+            top, middle = float(variances.max()), float(np.median(variances))
+            if middle > 0:
+                features["rolling_variance_ratio"] = top / middle
+            elif top > 0:  # flat most of the time, then a burst
+                features["rolling_variance_ratio"] = cfg.ratio_cap
+        return features
+
+    def native_grid(self, times: Array, values: Array) -> Array:
+        """The values resampled on the sensor's own median step (resample's 1 s grid
+        keeps 21 of a 100 ms window's 200 readings), over the last max_span_seconds
+        as resample does (an old timestamp must not stretch the grid), and with at most
+        native_grid_per_reading points a reading."""
+        steps = np.diff(times)
+        steps = steps[steps > 0]
+        if len(values) < 2 or not len(steps):
+            return values.copy()
+        start = max(times[0], times[-1] - self.settings.max_span_seconds)
+        # the median step, but no finer than native_grid_per_reading points a reading
+        most = self.settings.native_grid_per_reading * len(values)  # points
+        step = max(float(np.median(steps)), (times[-1] - start) / (most - 1))
+        grid = np.arange(start, times[-1] + step / 2, step)
+        return np.interp(grid, times, values)
+
+    def native_decoupling(
+        self, decompose: Decompose, method: str, times: Array, values: Array
+    ) -> dict[str, float]:
+        """``method`` on the robust z of the raw ``values`` at the sensor's own rate,
+        keys prefixed n_."""
+        grid = self.native_grid(times, self.robust_z(values))
+        return {
+            f"n_{key}": value
+            for key, value in self.scale_free_decoupling(
+                decompose, method, grid
+            ).items()
+        }
+
+    def scale_free_decoupling(
+        self, decompose: Decompose, method: str, grid: Array
+    ) -> dict[str, float]:
+        """``method`` on an evenly spaced series, free of its scale (the long-window
+        features reuse it on their time grid). haar and db4 give raw energies, which
+        carry the window's scale: each level's energy becomes its share of the total,
+        the largest level-1 detail a multiple of the grid's spread (fft and ssa are
+        shares)."""
+        raw = decompose.caller(method, grid)
+        if method in ("haar", "db4"):
+            spread = float(grid.std())
+            total = sum(v for k, v in raw.items() if k.endswith("_energy"))
+            for key, value in raw.items():
+                if key.endswith("_energy"):
+                    raw[key] = value / total if total > 0 else 0.0
+                else:
+                    raw[key] = value / spread if spread > 0 else 0.0
+        return raw
+
+    def clean(self, values: Array) -> Array:
+        """One sensor's series with the settings' noise cleaning (#66), a new array."""
+        cfg = self.settings
+        return CLEAN_REGISTRY[cfg.clean_method](
+            CleanContext(values, cfg.kalman, cfg.min_samples)
+        )
+
+    def short_features(
+        self, decompose: Decompose, times: Array, raw: Array
+    ) -> dict[str, float]:
+        """The short-window features of one sensor's raw series (keys: short_keys)."""
+        cfg = self.settings
+        # cleaned for the short-window model only: the section 4 model's live inputs
+        # are slow sensors, about one reading a window, which a filter leaves as is
+        raw = self.clean(raw)
+        robust = self.value_features(times, self.robust_z(raw), False)
+        return {
+            **{key: robust[key.removeprefix("rz_")] for key in cfg.robust_keys},
+            **self.shape_features(raw),
+            **self.native_decoupling(decompose, cfg.native_method, times, raw),
+        }
 
     # --- spatial deltas: distance to the same-cluster neighbours --------------
 

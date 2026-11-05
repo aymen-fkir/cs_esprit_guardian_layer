@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from message_factory import make_message_dict, make_reading, make_unvalidated_reading
 
+from guardian_layer.ai.datasets.windows import process_window
 from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.config import get_settings
@@ -97,6 +98,24 @@ def test_series_is_sorted_by_time():
     times, values = PreProcess().sensor_series([late, early])
     assert times[1] - times[0] == 4
     assert values.tolist() == [1.0, 2.0]
+
+
+def test_readings_sharing_a_timestamp_keep_their_packet_order():
+    readings = [
+        make_reading(value=value, second=3, packet_order=order)
+        for value, order in ((5.0, 2), (1.0, 3), (9.0, 1))
+    ]
+    times, values = PreProcess().sensor_series(readings)
+    assert values.tolist() == [9.0, 5.0, 1.0]
+    assert len(set(times.tolist())) == 1  # timestamps untouched: nothing is spread
+
+
+def test_tied_readings_without_metadata_keep_their_arrival_order():
+    readings = [
+        make_reading(value=value, second=3, with_metadata=False)
+        for value in (5.0, 1.0, 9.0)
+    ]
+    assert PreProcess().sensor_series(readings)[1].tolist() == [5.0, 1.0, 9.0]
 
 
 def test_own_range_wins():
@@ -539,3 +558,122 @@ def test_dropped_non_finite_readings_name_their_sensors(preprocess_log):
     records = {id(r): r for r in preprocess_log.records}.values()
     (record,) = [r for r in records if r.getMessage() == "Dropped non-finite readings"]
     assert record.sensor_ids == ["a", "b"]
+
+
+# --- short-window features (#96) -------------------------------------------------
+
+
+def test_robust_z_uses_median_and_mad():
+    z = PreProcess().robust_z(np.array([1.0, 2.0, 3.0, 4.0, 100.0]))
+    assert z[2] == 0.0
+    assert z[3] == pytest.approx(1 / 1.4826)
+
+
+def test_robust_z_falls_back_to_z_score_then_zeros():
+    preprocessor = PreProcess()
+    assert preprocessor.robust_z(np.array([5.0, 5.0, 5.0, 9.0])).std() == (
+        pytest.approx(1.0)
+    )
+    assert not preprocessor.robust_z(np.full(4, 7.0)).any()
+
+
+def test_a_spike_gives_a_large_step_and_level():
+    values = np.random.default_rng(0).normal(0.0, 0.1, 20)
+    values[10] = 5.0
+    features = PreProcess().shape_features(values)
+    assert features["max_abs_step"] > 10
+    assert features["max_abs_level"] > 10
+
+
+def test_native_grid_keeps_a_100ms_spacing():
+    times = np.arange(200) * 0.1
+    assert len(PreProcess().native_grid(times, np.sin(times))) == 200
+
+
+def test_native_grid_is_bounded_by_an_old_timestamp():
+    times = np.array([0.0, 1e9, 1e9 + 1, 1e9 + 2])
+    assert len(PreProcess().native_grid(times, np.arange(4.0))) <= 21
+
+
+def test_native_haar_energies_are_shares():
+    times = np.arange(64) * 0.1
+    features = PreProcess().native_decoupling(
+        Decompose(), "haar", times, np.sin(times * 7)
+    )
+    shares = [features[f"n_haar_d{level}_energy"] for level in (1, 2, 3)]
+    assert sum(shares) == pytest.approx(1.0)
+
+
+def test_short_features_of_a_single_reading_are_zeros():
+    features = PreProcess().short_features(
+        Decompose(), np.array([0.0]), np.array([3.0])
+    )
+    assert tuple(features) == PreProcess().short_keys()
+    assert all(value == 0.0 for value in features.values())
+
+
+def test_short_features_of_a_flat_window_only_show_the_flatline():
+    times = np.arange(20, dtype=np.float64)
+    features = PreProcess().short_features(Decompose(), times, np.full(20, 3.0))
+    assert tuple(features) == PreProcess().short_keys()
+    assert features.pop("rz_flatline_ratio") == 1.0
+    assert all(value == 0.0 for value in features.values())
+
+
+NO_CLEANING = CONFIG.model_copy(update={"clean_method": "none"})
+KALMAN = CONFIG.model_copy(update={"clean_method": "kalman"})
+NOISY_TIMES = np.arange(40, dtype=np.float64)
+NOISY = 20.0 + np.sin(NOISY_TIMES / 4) + 0.3 * np.random.default_rng(5).normal(size=40)
+
+
+def test_short_features_read_the_cleaned_series():
+    cleaning = PreProcess(settings=KALMAN)
+    expected = PreProcess(settings=NO_CLEANING).short_features(
+        Decompose(), NOISY_TIMES, cleaning.clean(NOISY)
+    )
+    assert cleaning.short_features(Decompose(), NOISY_TIMES, NOISY) == expected
+    raw = PreProcess(settings=NO_CLEANING).short_features(
+        Decompose(), NOISY_TIMES, NOISY
+    )
+    assert expected != raw  # the cleaning changes them
+
+
+def test_without_cleaning_clean_returns_an_equal_copy():
+    out = PreProcess(settings=NO_CLEANING).clean(NOISY)
+    assert np.array_equal(out, NOISY) and out is not NOISY
+
+
+def test_section_4_features_stay_raw_under_cleaning():
+    window = [
+        make_reading(value=float(value), second=second)
+        for second, value in enumerate(NOISY[:20])
+    ]
+    raw, cleaned = (
+        process_window(PreProcess(settings=s), Decompose(), "none", window)
+        for s in (NO_CLEANING, KALMAN)
+    )
+    sensor = next(iter(raw))
+    for key in PreProcess().feature_keys("none"):
+        assert cleaned[sensor][key] == raw[sensor][key], key
+    assert any(
+        cleaned[sensor][key] != raw[sensor][key] for key in PreProcess().short_keys()
+    )
+
+
+def test_known_keys_cover_every_method_and_the_short_keys():
+    preprocessor = PreProcess()
+    assert (
+        set(preprocessor.feature_keys("ssa")) | set(preprocessor.short_keys())
+        <= preprocessor.known_keys()
+    )
+
+
+def test_native_grid_is_bounded_by_a_burst_of_close_timestamps():
+    # a device that flushes a batch microseconds apart must not give a huge grid
+    times = 1.7e9 + np.array([0.0, 1e-6, 2e-6, 3e-6, 4e-6, 20.0])
+    grid = PreProcess().native_grid(times, np.arange(6.0))
+    assert len(grid) <= CONFIG.native_grid_per_reading * 6
+
+
+def test_known_keys_include_the_long_keys():
+    assert set(get_settings().preprocess.long_keys) <= PreProcess().known_keys()

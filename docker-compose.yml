@@ -31,11 +31,47 @@ x-kafka-environment: &kafka-environment
 x-kafka-common: &kafka-common
   image: apache/kafka:4.3.1
   restart: unless-stopped
+  stop_grace_period: 30s
   entrypoint: ["/bin/sh", "/scripts/kafka-entrypoint.sh"]
   environment:
     <<: *kafka-environment
   volumes:
     - ./scripts/kafka-entrypoint.sh:/scripts/kafka-entrypoint.sh
+
+
+x-flink-common: &flink-common
+  build:
+    context: .
+    dockerfile: Dockerfile.flink        # same Dockerfile as before
+  image: sensor-flink:1.20
+  restart: unless-stopped
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  environment: &flink-env
+    KAFKA_BOOTSTRAP: kafka-1:19094,kafka-2:19094,kafka-3:19094
+    KAFKA_INPUT_TOPIC: telemetry-ingest
+    KAFKA_VALIDATED_TOPIC: telemetry-validated
+    KAFKA_DLQ_TOPIC: telemetry-dlq
+    KAFKA_GROUP_ID: guardian-processor
+    MCP_URL: http://host.docker.internal:8000/sse
+    ENV: dev
+    FLINK_PROPERTIES: |
+      jobmanager.rpc.address: jobmanager
+      jobmanager.memory.process.size: 1024m
+      taskmanager.memory.process.size: 2048m
+      taskmanager.numberOfTaskSlots: 3
+      parallelism.default: 6
+      python.executable: /usr/bin/python3
+      python.client.executable: /usr/bin/python3
+      state.backend.type: hashmap
+      state.checkpoints.dir: file:///opt/flink/checkpoints
+      state.savepoints.dir: file:///opt/flink/savepoints
+      restart-strategy.type: exponential-delay
+      restart-strategy.exponential-delay.initial-backoff: 1s
+      restart-strategy.exponential-delay.max-backoff: 1min
+  volumes:
+    - flink_checkpoints:/opt/flink/checkpoints
+    - flink_savepoints:/opt/flink/savepoints
 
 services:
   kafka-1:
@@ -51,9 +87,16 @@ services:
       - kafka_broker_password
       - kafka_admin_password
       - kafka_client_password
+      - kafka_twin_password
+      - kafka_brain_password
+      - kafka_broadcast_password
+      - kafka_action_taker_password
+
     volumes:
       - ./scripts/kafka-entrypoint.sh:/scripts/kafka-entrypoint.sh:ro
       - kafka1_data:/var/lib/kafka/data
+    networks:
+      - shared-backend
 
   kafka-2:
     <<: *kafka-common
@@ -68,9 +111,15 @@ services:
       - kafka_broker_password
       - kafka_admin_password
       - kafka_client_password
+      - kafka_twin_password
+      - kafka_brain_password
+      - kafka_broadcast_password
+      - kafka_action_taker_password
     volumes:
       - ./scripts/kafka-entrypoint.sh:/scripts/kafka-entrypoint.sh:ro
       - kafka2_data:/var/lib/kafka/data
+    networks:
+      - shared-backend
 
   kafka-3:
     <<: *kafka-common
@@ -85,9 +134,15 @@ services:
       - kafka_broker_password
       - kafka_admin_password
       - kafka_client_password
+      - kafka_twin_password
+      - kafka_brain_password
+      - kafka_broadcast_password
+      - kafka_action_taker_password
     volumes:
       - ./scripts/kafka-entrypoint.sh:/scripts/kafka-entrypoint.sh:ro
       - kafka3_data:/var/lib/kafka/data
+    networks:
+      - shared-backend
 
   kafka-init:
     image: apache/kafka:4.3.1
@@ -101,6 +156,8 @@ services:
     volumes:
       - ./scripts/kafka-init.sh:/scripts/kafka-init.sh:ro
     entrypoint: ["/bin/sh", "/scripts/kafka-init.sh"]
+    networks:
+      - shared-backend
 
   postgres:
     image: postgres:16-alpine
@@ -145,25 +202,65 @@ services:
       timeout: 5s
       retries: 20
       start_period: 20s
-  vault:
-    image: hashicorp/vault:1.17
-    container_name: vault
-    command: server
+  jobmanager:
+    <<: *flink-common
+    container_name: flink-jobmanager
+    command: jobmanager
     ports:
-      - "127.0.0.1:8200:8200"
-    cap_add:
-      - IPC_LOCK
-    environment:
-      VAULT_ADDR: http://127.0.0.1:8200
-      VAULT_LOCAL_CONFIG: '{"ui": true, "storage": {"file": {"path": "/vault/file"}}, "listener": {"tcp": {"address": "0.0.0.0:8200", "tls_disable": 1}}}'
-    volumes:
-      - vault_data:/vault/file
+      - "127.0.0.1:8081:8081"
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null 'http://127.0.0.1:8200/v1/sys/health?sealedcode=200&uninitcode=200' || exit 1"]
-      interval: 5s
+      test: ["CMD", "curl", "-fsS", "http://localhost:8081/overview"]
+      interval: 10s
       timeout: 5s
-      retries: 10
+      retries: 12
+      start_period: 15s
+
+  taskmanager:
+    <<: *flink-common
+    command: taskmanager
+    depends_on:
+      jobmanager:
+        condition: service_healthy
+    deploy:
+      replicas: 2        # 2 x 3 slots = 6 slots = env.set_parallelism(6)
+  job-submitter:
+    <<: *flink-common
+    restart: "no"
+    command: >
+      flink run -d -m jobmanager:8081
+      -py /opt/flink/usrlib/sensor_pipeline/job.py
+    environment:
+      <<: *flink-env
+      KAFKA_USERNAME: guardian
+      KAFKA_PASSWORD_FILE: /run/secrets/kafka_client_password
+    secrets:
+      - kafka_client_password
+    depends_on:
+      jobmanager:
+        condition: service_healthy
+      taskmanager:
+        condition: service_started
+      kafka-init:
+        condition: service_completed_successfully
+
+  device-metadata-producer:
+    build:
+      context: ./src/guardian_layer/consumer_producer/
+      dockerfile: Dockerfile.producer
+
+    container_name: device-metadata-producer
     restart: unless-stopped
+    environment:
+      Sync_confgig: /app/src/guardian_layer/consumer_producer/kafka_producer/utils/settings.yaml
+      LOG_LEVEL: INFO
+      KAFKA_PASSWORD: /run/secrets/kafka_broadcast_password
+      MCP_URL: http://twin-mcp:8000/sse
+    secrets:
+      - kafka_broadcast_password
+    volumes:
+      - ./src/guardian_layer/consumer_producer/kafka_producer/data:/app/src/guardian_layer/consumer_producer/kafka_producer/data
+    networks:
+      - shared-backend
 
   grafana:
     image: grafana/grafana:11.5.2
@@ -194,6 +291,62 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  action-taker:
+    build:
+      # ./src, not the package folder: action_taker imports guardian_layer.mcp_client
+      context: ./src
+      dockerfile: Dockerfile.action_taker
+    container_name: action-taker
+    restart: unless-stopped
+    stop_grace_period: 15s
+    environment:
+      ACTION_TAKER_CONFIG: /app/src/guardian_layer/consumer_producer/action_taker/utils/settings.yaml
+      GUARDIAN_LAYER_LOG: INFO
+    secrets:
+      - kafka_action_taker_password
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    networks:
+      - shared-backend
+  twin-mcp:
+    build:
+      context: ./mocks/twin/
+      dockerfile: Dockerfile.mcp
+      target: runtime
+    image: twin-mcp:latest
+    container_name: twin-mcp
+    restart: unless-stopped
+    environment:
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: "8000"
+    ports:
+      - "${MCP_PORT:-8000}:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import socket; socket.create_connection(('127.0.0.1', 8000), 2).close()"
+      interval: 30s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+    # Hardening (the mock needs no writes or extra privileges)
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - shared-backend
+
+
+networks:
+  shared-backend:
+    external: true
 volumes:
   postgres_data:
   kafka1_data:
@@ -202,6 +355,9 @@ volumes:
   elasticsearch_data:
   vault_data:
   grafana_data:
+  producer_data:
+  flink_checkpoints:
+  flink_savepoints:
 secrets:
   kafka_broker_password:
     file: ./secrets/kafka_broker_password.txt
@@ -209,5 +365,13 @@ secrets:
     file: ./secrets/kafka_admin_password.txt
   kafka_client_password:
     file: ./secrets/kafka_client_password.txt
+  kafka_twin_password:
+    file: ./secrets/kafka_twin_password.txt
+  kafka_brain_password:
+    file: ./secrets/kafka_brain_password.txt
+  kafka_broadcast_password:
+    file: ./secrets/kafka_broadcast_password.txt
+  kafka_action_taker_password:
+    file: ./secrets/kafka_action_taker_password.txt
   postgres_password:
     file: ./secrets/postgres_password.txt
