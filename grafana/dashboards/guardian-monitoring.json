@@ -15,7 +15,7 @@
       }
     ]
   },
-  "description": "Guardian Layer monitoring: Elasticsearch logs, model predictions, and sensor readings from PostgreSQL.",
+  "description": "Guardian Layer monitoring: Elasticsearch logs, stored model verdicts, and sensor readings from PostgreSQL.",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
@@ -352,7 +352,7 @@
       "gridPos": { "h": 1, "w": 24, "x": 0, "y": 22 },
       "id": 101,
       "panels": [],
-      "title": "2 · Predictions",
+      "title": "2 · Model verdicts",
       "type": "row"
     },
     {
@@ -385,11 +385,11 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT COUNT(*) AS predictions\nFROM model_outputs\nWHERE (('${time_basis}' = 'event' AND $__timeFilter(window_end)) OR ('${time_basis}' = 'ingest' AND $__timeFilter(created_at)))\n  AND model_version = ANY(ARRAY[${model_version:sqlstring}]::text[])\n  AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND (('${anomaly}' = 'all') OR ('${anomaly}' = 'yes' AND is_anomaly = TRUE) OR ('${anomaly}' = 'no' AND is_anomaly = FALSE));",
+          "rawSql": "SELECT COUNT(*) AS predictions\nFROM public.verdicts\nWHERE data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND (('${anomaly}' = 'all') OR ('${anomaly}' = 'yes' AND data->>'label' IS NOT NULL) OR ('${anomaly}' = 'no' AND data->>'label' IS NULL));",
           "refId": "A"
         }
       ],
-      "title": "Predictions",
+      "title": "Stored verdicts",
       "type": "stat"
     },
     {
@@ -425,11 +425,11 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT COUNT(*) AS anomalies\nFROM model_outputs\nWHERE is_anomaly = TRUE\n  AND (('${time_basis}' = 'event' AND $__timeFilter(window_end)) OR ('${time_basis}' = 'ingest' AND $__timeFilter(created_at)))\n  AND model_version = ANY(ARRAY[${model_version:sqlstring}]::text[])\n  AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[]);",
+          "rawSql": "SELECT COUNT(*) AS anomalies\nFROM public.verdicts\nWHERE data->>'label' IS NOT NULL\n  AND data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[]);",
           "refId": "A"
         }
       ],
-      "title": "Anomalies",
+      "title": "Stored anomalies",
       "type": "stat"
     },
     {
@@ -466,7 +466,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT CASE WHEN COUNT(*) = 0 THEN 0\n            ELSE ROUND(100.0 * COUNT(*) FILTER (WHERE is_anomaly) / COUNT(*), 1)\n       END AS anomaly_rate\nFROM model_outputs\nWHERE (('${time_basis}' = 'event' AND $__timeFilter(window_end)) OR ('${time_basis}' = 'ingest' AND $__timeFilter(created_at)))\n  AND model_version = ANY(ARRAY[${model_version:sqlstring}]::text[])\n  AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[]);",
+          "rawSql": "SELECT CASE WHEN COUNT(*) = 0 THEN 0\n            ELSE ROUND(100.0 * COUNT(*) FILTER (WHERE data->>'label' IS NOT NULL) / COUNT(*), 1)\n       END AS anomaly_rate\nFROM public.verdicts\nWHERE data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[]);",
           "refId": "A"
         }
       ],
@@ -504,7 +504,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT AVG(score) AS mean_score\nFROM model_outputs\nWHERE (('${time_basis}' = 'event' AND $__timeFilter(window_end)) OR ('${time_basis}' = 'ingest' AND $__timeFilter(created_at)))\n  AND model_version = ANY(ARRAY[${model_version:sqlstring}]::text[])\n  AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[]);",
+          "rawSql": "SELECT AVG((data->>'score')::double precision) AS mean_score\nFROM public.verdicts\nWHERE data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[]);",
           "refId": "A"
         }
       ],
@@ -513,49 +513,32 @@
     },
     {
       "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
-      "description": "Score over time with anomaly markers (1 = anomaly).",
+      "description": "Stored sensor scores and labels; verdict records have no timestamp.",
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "palette-classic" },
-          "custom": {
-            "drawStyle": "line",
-            "fillOpacity": 10,
-            "lineWidth": 2,
-            "spanNulls": false
-          }
+          "custom": { "align": "auto", "filterable": true }
         },
-        "overrides": [
-          {
-            "matcher": { "id": "byName", "options": "is_anomaly" },
-            "properties": [
-              { "id": "custom.drawStyle", "value": "bars" },
-              { "id": "custom.fillOpacity", "value": 40 },
-              {
-                "id": "color",
-                "value": { "fixedColor": "red", "mode": "fixed" }
-              }
-            ]
-          }
-        ]
+        "overrides": []
       },
       "gridPos": { "h": 8, "w": 16, "x": 0, "y": 27 },
       "id": 14,
       "options": {
-        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
-        "tooltip": { "mode": "multi", "sort": "none" }
+        "cellHeight": "sm",
+        "footer": { "countRows": true, "reducer": ["count"], "show": true },
+        "showHeader": true
       },
       "targets": [
         {
           "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
           "editorMode": "code",
-          "format": "time_series",
+          "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n  CASE WHEN '${time_basis}' = 'ingest' THEN created_at ELSE window_end END AS time,\n  sensor_id::text AS sensor_id,\n  model_version::text AS model_version,\n  score,\n  CASE WHEN is_anomaly THEN 1 ELSE 0 END AS is_anomaly\nFROM model_outputs\nWHERE (('${time_basis}' = 'event' AND $__timeFilter(window_end)) OR ('${time_basis}' = 'ingest' AND $__timeFilter(created_at)))\n  AND model_version = ANY(ARRAY[${model_version:sqlstring}]::text[])\n  AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND (('${anomaly}' = 'all') OR ('${anomaly}' = 'yes' AND is_anomaly = TRUE) OR ('${anomaly}' = 'no' AND is_anomaly = FALSE))\nORDER BY 1;",
+          "rawSql": "SELECT\n  data->>'sensor_id' AS sensor_id,\n  (data->>'score')::double precision AS score,\n  data->>'label' AS label,\n  data->>'label' IS NOT NULL AS is_anomaly\nFROM public.verdicts\nWHERE data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND (('${anomaly}' = 'all') OR ('${anomaly}' = 'yes' AND data->>'label' IS NOT NULL) OR ('${anomaly}' = 'no' AND data->>'label' IS NULL))\nORDER BY sensor_id;",
           "refId": "A"
         }
       ],
-      "title": "Scores and anomalies",
-      "type": "timeseries"
+      "title": "Verdict scores",
+      "type": "table"
     },
     {
       "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
@@ -589,7 +572,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n  sensor_id AS metric,\n  COUNT(*) FILTER (WHERE is_anomaly) AS anomalies\nFROM model_outputs\nWHERE (('${time_basis}' = 'event' AND $__timeFilter(window_end)) OR ('${time_basis}' = 'ingest' AND $__timeFilter(created_at)))\n  AND model_version = ANY(ARRAY[${model_version:sqlstring}]::text[])\n  AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\nGROUP BY sensor_id\nORDER BY anomalies DESC, sensor_id;",
+          "rawSql": "SELECT\n  data->>'sensor_id' AS metric,\n  COUNT(*) FILTER (WHERE data->>'label' IS NOT NULL) AS anomalies\nFROM public.verdicts\nWHERE data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\nGROUP BY data->>'sensor_id'\nORDER BY anomalies DESC, metric;",
           "refId": "A"
         }
       ],
@@ -640,11 +623,11 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n  sensor_id,\n  window_end,\n  created_at,\n  ROUND(score::numeric, 6) AS score,\n  is_anomaly,\n  model_version\nFROM model_outputs\nWHERE (('${time_basis}' = 'event' AND $__timeFilter(window_end)) OR ('${time_basis}' = 'ingest' AND $__timeFilter(created_at)))\n  AND model_version = ANY(ARRAY[${model_version:sqlstring}]::text[])\n  AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND (('${anomaly}' = 'all') OR ('${anomaly}' = 'yes' AND is_anomaly = TRUE) OR ('${anomaly}' = 'no' AND is_anomaly = FALSE))\nORDER BY created_at DESC, window_end DESC\nLIMIT 100;",
+          "rawSql": "SELECT\n  id,\n  data->>'sensor_id' AS sensor_id,\n  (data->>'score')::double precision AS score,\n  data->>'label' AS label,\n  data->>'label' IS NOT NULL AS is_anomaly\nFROM public.verdicts\nWHERE data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND (('${anomaly}' = 'all') OR ('${anomaly}' = 'yes' AND data->>'label' IS NOT NULL) OR ('${anomaly}' = 'no' AND data->>'label' IS NULL))\nORDER BY id DESC\nLIMIT 100;",
           "refId": "A"
         }
       ],
-      "title": "Prediction history",
+      "title": "Stored verdict details",
       "type": "table"
     },
     {
@@ -685,7 +668,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT COUNT(*) AS readings\nFROM processed_readings\nWHERE (('${time_basis}' = 'event' AND $__timeFilter(timestamp)) OR ('${time_basis}' = 'ingest' AND $__timeFilter(processed_at)))\n            AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR cluster_id IN (${cluster_id:sqlstring}));",
+          "rawSql": "SELECT COUNT(*) AS readings\nFROM public.sensors\nWHERE $__timeFilter((data->>'timestamp')::timestamptz)\n  AND data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR data->>'cluster_id' IN (${cluster_id:sqlstring}));",
           "refId": "A"
         }
       ],
@@ -722,7 +705,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT COUNT(DISTINCT sensor_id) AS sensors\nFROM processed_readings\nWHERE (('${time_basis}' = 'event' AND $__timeFilter(timestamp)) OR ('${time_basis}' = 'ingest' AND $__timeFilter(processed_at)))\n            AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR cluster_id IN (${cluster_id:sqlstring}));",
+          "rawSql": "SELECT COUNT(DISTINCT data->>'sensor_id') AS sensors\nFROM public.sensors\nWHERE $__timeFilter((data->>'timestamp')::timestamptz)\n  AND data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR data->>'cluster_id' IN (${cluster_id:sqlstring}));",
           "refId": "A"
         }
       ],
@@ -759,7 +742,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT COUNT(DISTINCT cluster_id) AS clusters\nFROM processed_readings\nWHERE cluster_id IS NOT NULL\n  AND (('${time_basis}' = 'event' AND $__timeFilter(timestamp)) OR ('${time_basis}' = 'ingest' AND $__timeFilter(processed_at)))\n  AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR cluster_id IN (${cluster_id:sqlstring}));",
+          "rawSql": "SELECT COUNT(DISTINCT data->>'cluster_id') AS clusters\nFROM public.sensors\nWHERE data->>'cluster_id' IS NOT NULL\n  AND $__timeFilter((data->>'timestamp')::timestamptz)\n  AND data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR data->>'cluster_id' IN (${cluster_id:sqlstring}));",
           "refId": "A"
         }
       ],
@@ -768,7 +751,7 @@
     },
     {
       "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
-      "description": "Quality-flagged readings when present; otherwise model anomalies in range.",
+      "description": "Quality-flagged sensor readings plus stored model verdicts.",
       "fieldConfig": {
         "defaults": {
           "color": { "mode": "thresholds" },
@@ -800,7 +783,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n  (SELECT COUNT(*)\n   FROM processed_readings\n   WHERE (('${time_basis}' = 'event' AND $__timeFilter(timestamp)) OR ('${time_basis}' = 'ingest' AND $__timeFilter(processed_at)))\n     AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n     AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR cluster_id IN (${cluster_id:sqlstring}))\n     AND quality_flags IS NOT NULL\n     AND jsonb_typeof(quality_flags) = 'array'\n     AND jsonb_array_length(quality_flags) > 0)\n  +\n  (SELECT COUNT(*)\n   FROM model_outputs\n   WHERE is_anomaly = TRUE\n     AND (('${time_basis}' = 'event' AND $__timeFilter(window_end)) OR ('${time_basis}' = 'ingest' AND $__timeFilter(created_at)))\n     AND model_version = ANY(ARRAY[${model_version:sqlstring}]::text[])\n     AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n     AND (\n       '__all_clusters__' IN (${cluster_id:sqlstring})\n       OR EXISTS (\n         SELECT 1\n         FROM processed_readings cluster_reading\n         WHERE cluster_reading.sensor_id = model_outputs.sensor_id\n           AND cluster_reading.cluster_id IN (${cluster_id:sqlstring})\n       )\n     )\n  ) AS needs_attention;",
+          "rawSql": "SELECT\n  (SELECT COUNT(*)\n   FROM public.sensors AS sensor_reading\n   WHERE $__timeFilter((sensor_reading.data->>'timestamp')::timestamptz)\n     AND sensor_reading.data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n     AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR sensor_reading.data->>'cluster_id' IN (${cluster_id:sqlstring}))\n     AND jsonb_typeof(sensor_reading.data->'quality_flags') = 'array'\n     AND jsonb_array_length(sensor_reading.data->'quality_flags') > 0)\n  +\n  (SELECT COUNT(*)\n   FROM public.verdicts AS model_verdict\n   WHERE model_verdict.data->>'label' IS NOT NULL\n     AND model_verdict.data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n     AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR EXISTS (\n       SELECT 1\n       FROM public.sensors AS cluster_reading\n       WHERE cluster_reading.data->>'sensor_id' = model_verdict.data->>'sensor_id'\n         AND cluster_reading.data->>'cluster_id' IN (${cluster_id:sqlstring})\n     ))\n  ) AS needs_attention;",
           "refId": "A"
         }
       ],
@@ -833,7 +816,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n  sensor_id,\n  cluster_id,\n  unit,\n  COUNT(*) AS readings,\n  ROUND(AVG(value)::numeric, 3) AS avg_value,\n  ROUND(MIN(value)::numeric, 3) AS min_value,\n  ROUND(MAX(value)::numeric, 3) AS max_value,\n  ROUND(STDDEV_SAMP(value)::numeric, 3) AS stddev,\n  MAX(timestamp) AS latest_event,\n  MAX(processed_at) AS latest_ingest\nFROM processed_readings\nWHERE (('${time_basis}' = 'event' AND $__timeFilter(timestamp)) OR ('${time_basis}' = 'ingest' AND $__timeFilter(processed_at)))\n  AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR cluster_id IN (${cluster_id:sqlstring}))\nGROUP BY sensor_id, cluster_id, unit\nORDER BY sensor_id;",
+          "rawSql": "SELECT\n  data->>'sensor_id' AS sensor_id,\n  data->>'cluster_id' AS cluster_id,\n  data->>'unit' AS unit,\n  COUNT(*) AS readings,\n  ROUND(AVG((data->>'value')::numeric), 3) AS avg_value,\n  ROUND(MIN((data->>'value')::numeric), 3) AS min_value,\n  ROUND(MAX((data->>'value')::numeric), 3) AS max_value,\n  ROUND(STDDEV_SAMP((data->>'value')::numeric), 3) AS stddev,\n  MAX((data->>'timestamp')::timestamptz) AS latest_event\nFROM public.sensors\nWHERE $__timeFilter((data->>'timestamp')::timestamptz)\n  AND data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR data->>'cluster_id' IN (${cluster_id:sqlstring}))\nGROUP BY data->>'sensor_id', data->>'cluster_id', data->>'unit'\nORDER BY sensor_id;",
           "refId": "A"
         }
       ],
@@ -876,7 +859,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n  sensor_id,\n  event_time,\n  attention,\n  detail,\n  value\nFROM (\n  SELECT\n    sensor_id,\n    timestamp AS event_time,\n    'quality_flag' AS attention,\n    quality_flags::text AS detail,\n    value\n  FROM processed_readings\n  WHERE (('${time_basis}' = 'event' AND $__timeFilter(timestamp)) OR ('${time_basis}' = 'ingest' AND $__timeFilter(processed_at)))\n              AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n    AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR cluster_id IN (${cluster_id:sqlstring}))\n    AND quality_flags IS NOT NULL\n    AND jsonb_typeof(quality_flags) = 'array'\n    AND jsonb_array_length(quality_flags) > 0\n  UNION ALL\n  SELECT\n    sensor_id,\n    window_end AS event_time,\n    'model_anomaly' AS attention,\n    CONCAT('score=', ROUND(score::numeric, 4), ' · ', model_version) AS detail,\n    score AS value\n  FROM model_outputs\n  WHERE is_anomaly = TRUE\n    AND (('${time_basis}' = 'event' AND $__timeFilter(window_end)) OR ('${time_basis}' = 'ingest' AND $__timeFilter(created_at)))\n    AND model_version = ANY(ARRAY[${model_version:sqlstring}]::text[])\n    AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n     AND (\n       '__all_clusters__' IN (${cluster_id:sqlstring})\n       OR EXISTS (\n         SELECT 1\n         FROM processed_readings cluster_reading\n         WHERE cluster_reading.sensor_id = model_outputs.sensor_id\n           AND cluster_reading.cluster_id IN (${cluster_id:sqlstring})\n       )\n     )\n) AS attention_rows\nORDER BY event_time DESC\nLIMIT 50;",
+          "rawSql": "SELECT\n  sensor_id,\n  event_time,\n  attention,\n  detail,\n  value\nFROM (\n  SELECT\n    data->>'sensor_id' AS sensor_id,\n    (data->>'timestamp')::timestamptz AS event_time,\n    'quality_flag' AS attention,\n    data->'quality_flags' AS detail,\n    (data->>'value')::double precision AS value\n  FROM public.sensors\n  WHERE $__timeFilter((data->>'timestamp')::timestamptz)\n    AND data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n    AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR data->>'cluster_id' IN (${cluster_id:sqlstring}))\n    AND jsonb_typeof(data->'quality_flags') = 'array'\n    AND jsonb_array_length(data->'quality_flags') > 0\n  UNION ALL\n  SELECT\n    model_verdict.data->>'sensor_id' AS sensor_id,\n    NULL::timestamptz AS event_time,\n    'model_anomaly' AS attention,\n    to_jsonb(CONCAT('score=', ROUND((model_verdict.data->>'score')::numeric, 4), ' · ', model_verdict.data->>'label')) AS detail,\n    (model_verdict.data->>'score')::double precision AS value\n  FROM public.verdicts AS model_verdict\n  WHERE model_verdict.data->>'label' IS NOT NULL\n    AND model_verdict.data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n    AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR EXISTS (\n      SELECT 1\n      FROM public.sensors AS cluster_reading\n      WHERE cluster_reading.data->>'sensor_id' = model_verdict.data->>'sensor_id'\n        AND cluster_reading.data->>'cluster_id' IN (${cluster_id:sqlstring})\n    ))\n) AS attention_rows\nORDER BY event_time DESC NULLS LAST\nLIMIT 50;",
           "refId": "A"
         }
       ],
@@ -910,7 +893,7 @@
           "editorMode": "code",
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT\n  date_trunc('minute',\n    CASE WHEN '${time_basis}' = 'ingest' THEN processed_at ELSE timestamp END\n  ) AS time,\n  COALESCE(cluster_id, 'unknown') AS metric,\n  AVG(value) AS avg_value\nFROM processed_readings\nWHERE (('${time_basis}' = 'event' AND $__timeFilter(timestamp)) OR ('${time_basis}' = 'ingest' AND $__timeFilter(processed_at)))\n  AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR cluster_id IN (${cluster_id:sqlstring}))\nGROUP BY 1, 2\nORDER BY 1;",
+          "rawSql": "SELECT\n  date_trunc('minute', (data->>'timestamp')::timestamptz) AS time,\n  COALESCE(data->>'cluster_id', 'unknown') AS metric,\n  AVG((data->>'value')::double precision) AS avg_value\nFROM public.sensors\nWHERE $__timeFilter((data->>'timestamp')::timestamptz)\n  AND data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR data->>'cluster_id' IN (${cluster_id:sqlstring}))\nGROUP BY 1, 2\nORDER BY 1;",
           "refId": "A"
         }
       ],
@@ -944,7 +927,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n  sensor_id,\n  cluster_id,\n  timestamp AS event_time,\n  processed_at AS ingest_time,\n  ROUND(value::numeric, 3) AS value,\n  unit\nFROM processed_readings\nWHERE (('${time_basis}' = 'event' AND $__timeFilter(timestamp)) OR ('${time_basis}' = 'ingest' AND $__timeFilter(processed_at)))\n  AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR cluster_id IN (${cluster_id:sqlstring}))\nORDER BY processed_at DESC, timestamp DESC\nLIMIT 100;",
+          "rawSql": "SELECT\n  data->>'sensor_id' AS sensor_id,\n  data->>'cluster_id' AS cluster_id,\n  (data->>'timestamp')::timestamptz AS event_time,\n  ROUND((data->>'value')::numeric, 3) AS value,\n  data->>'unit' AS unit\nFROM public.sensors\nWHERE $__timeFilter((data->>'timestamp')::timestamptz)\n  AND data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR data->>'cluster_id' IN (${cluster_id:sqlstring}))\nORDER BY (data->>'timestamp')::timestamptz DESC\nLIMIT 100;",
           "refId": "A"
         }
       ],
@@ -957,21 +940,6 @@
   "tags": ["guardian", "monitoring"],
   "templating": {
     "list": [
-      {
-        "current": { "selected": true, "text": "Ingest time", "value": "ingest" },
-        "hide": 0,
-        "includeAll": false,
-        "label": "Time basis",
-        "multi": false,
-        "name": "time_basis",
-        "options": [
-          { "selected": true, "text": "Ingest time", "value": "ingest" },
-          { "selected": false, "text": "Event time", "value": "event" }
-        ],
-        "query": "ingest,event",
-        "skipUrlSync": false,
-        "type": "custom"
-      },
       {
         "allValue": "*",
         "current": { "selected": true, "text": "All", "value": "$__all" },
@@ -996,14 +964,14 @@
         "allValue": null,
         "current": {},
         "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
-        "definition": "SELECT DISTINCT sensor_id FROM (SELECT sensor_id FROM processed_readings UNION SELECT sensor_id FROM model_outputs) s ORDER BY 1;",
+        "definition": "SELECT DISTINCT sensor_id FROM (SELECT data->>'sensor_id' AS sensor_id FROM public.sensors UNION SELECT data->>'sensor_id' AS sensor_id FROM public.verdicts) s WHERE sensor_id IS NOT NULL ORDER BY 1;",
         "hide": 0,
         "includeAll": true,
         "label": "Sensor",
         "multi": true,
         "name": "sensor_id",
         "options": [],
-        "query": "SELECT DISTINCT sensor_id FROM (SELECT sensor_id FROM processed_readings UNION SELECT sensor_id FROM model_outputs) s ORDER BY 1;",
+        "query": "SELECT DISTINCT sensor_id FROM (SELECT data->>'sensor_id' AS sensor_id FROM public.sensors UNION SELECT data->>'sensor_id' AS sensor_id FROM public.verdicts) s WHERE sensor_id IS NOT NULL ORDER BY 1;",
         "refresh": 2,
         "regex": "",
         "skipUrlSync": false,
@@ -1014,32 +982,14 @@
         "allValue": "'__all_clusters__'",
         "current": {},
         "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
-        "definition": "SELECT DISTINCT cluster_id FROM processed_readings WHERE cluster_id IS NOT NULL ORDER BY 1;",
+        "definition": "SELECT DISTINCT data->>'cluster_id' AS cluster_id FROM public.sensors WHERE data->>'cluster_id' IS NOT NULL ORDER BY 1;",
         "hide": 0,
         "includeAll": true,
         "label": "Cluster",
         "multi": true,
         "name": "cluster_id",
         "options": [],
-        "query": "SELECT DISTINCT cluster_id FROM processed_readings WHERE cluster_id IS NOT NULL ORDER BY 1;",
-        "refresh": 2,
-        "regex": "",
-        "skipUrlSync": false,
-        "sort": 1,
-        "type": "query"
-      },
-      {
-        "allValue": null,
-        "current": {},
-        "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
-        "definition": "SELECT DISTINCT model_version FROM model_outputs ORDER BY 1;",
-        "hide": 0,
-        "includeAll": true,
-        "label": "Model version",
-        "multi": true,
-        "name": "model_version",
-        "options": [],
-        "query": "SELECT DISTINCT model_version FROM model_outputs ORDER BY 1;",
+        "query": "SELECT DISTINCT data->>'cluster_id' AS cluster_id FROM public.sensors WHERE data->>'cluster_id' IS NOT NULL ORDER BY 1;",
         "refresh": 2,
         "regex": "",
         "skipUrlSync": false,
@@ -1072,5 +1022,5 @@
   "timezone": "browser",
   "title": "Guardian monitoring",
   "uid": "guardian-monitoring",
-  "version": 8
+  "version": 9
 }

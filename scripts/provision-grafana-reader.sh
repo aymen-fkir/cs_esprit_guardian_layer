@@ -18,6 +18,10 @@ read_secret() {
 
 POSTGRES_PASSWORD="$(read_secret /run/secrets/postgres_password)"
 POSTGRES_GRAFANA_PASSWORD="$(read_secret /run/secrets/postgres_grafana_password)"
+if [ "$POSTGRES_USER" = "$POSTGRES_GRAFANA_USER" ]; then
+  echo "ERROR: POSTGRES_GRAFANA_USER must differ from POSTGRES_USER." >&2
+  exit 1
+fi
 export PGPASSWORD="$POSTGRES_PASSWORD"
 export POSTGRES_GRAFANA_PASSWORD
 
@@ -36,7 +40,8 @@ ALTER ROLE :"reader_user" WITH LOGIN PASSWORD :'reader_password'
 ALTER ROLE :"reader_user" SET default_transaction_read_only = on;
 GRANT CONNECT ON DATABASE :"database" TO :"reader_user";
 GRANT USAGE ON SCHEMA public TO :"reader_user";
-GRANT SELECT ON ALL TABLES IN SCHEMA public TO :"reader_user";
+REVOKE SELECT ON ALL TABLES IN SCHEMA public FROM :"reader_user";
 ALTER DEFAULT PRIVILEGES FOR ROLE :"owner" IN SCHEMA public
-  GRANT SELECT ON TABLES TO :"reader_user";
+  REVOKE SELECT ON TABLES FROM :"reader_user";
+GRANT SELECT ON TABLE public.sensors, public.verdicts TO :"reader_user";
 SQL

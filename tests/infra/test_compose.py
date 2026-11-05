@@ -135,6 +135,7 @@ def test_env_example_documents_settings_and_secret_files(root: Path):
     assert values.keys() == set(ALL_ENV_VARS)
     assert values["ELASTIC_PASSWORD"] == ""
     assert values["ELASTICSEARCH_PASSWORD"] == ""
+    assert values["GUARDIAN_ELASTICSEARCH_URL"] == ""
     assert values["GF_SECURITY_ADMIN_PASSWORD"] == ""
 
     content = "\n".join(lines)
@@ -238,9 +239,22 @@ def test_grafana_postgres_role_is_provisioned_with_separate_credentials(
         encoding="utf-8"
     )
     assert "NOSUPERUSER NOCREATEDB NOCREATEROLE" in provisioner
-    assert "GRANT SELECT ON ALL TABLES IN SCHEMA public" in provisioner
-    assert "ALTER DEFAULT PRIVILEGES" in provisioner
+    assert 'if [ "$POSTGRES_USER" = "$POSTGRES_GRAFANA_USER" ]' in provisioner
+    assert (
+        "GRANT SELECT ON TABLE public.sensors, public.verdicts TO"
+        in provisioner
+    )
+    assert "GRANT SELECT ON ALL TABLES" not in provisioner
+    assert "ALTER DEFAULT PRIVILEGES FOR ROLE" in provisioner
+    assert "REVOKE SELECT ON TABLES FROM" in provisioner
     assert "--set=ON_ERROR_STOP=1" in provisioner
+
+    runtime_schema = (root / "scripts/create-runtime-schema.sql").read_text(
+        encoding="utf-8"
+    )
+    for table in ("sensors", "sensor_summaries", "verdicts"):
+        assert f"public.{table}" in runtime_schema
+    assert "data JSONB NOT NULL" in runtime_schema
 
 
 def test_grafana_elasticsearch_role_is_index_scoped(
@@ -282,10 +296,14 @@ def test_dashboard_review_fixes(root: Path):
     assert top_loggers["alias"] == "{{term logger.keyword}}"
     assert panels["Top loggers"]["options"]["reduceOptions"]["values"]
 
-    scores = panels["Scores and anomalies"]["targets"][0]["rawSql"]
-    assert "sensor_id::text AS sensor_id" in scores
-    assert "model_version::text AS model_version" in scores
+    scores = panels["Verdict scores"]["targets"][0]["rawSql"]
+    assert "data->>'sensor_id' AS sensor_id" in scores
+    assert "(data->>'score')::double precision AS score" in scores
+    assert panels["Verdict scores"]["type"] == "table"
     assert panels["Anomalies by sensor"]["options"]["reduceOptions"]["values"]
+    assert panels["Stored verdict details"]["targets"][0]["rawSql"].startswith(
+        "SELECT\n  id,"
+    )
 
     cluster = next(
         variable
@@ -297,16 +315,24 @@ def test_dashboard_review_fixes(root: Path):
         for target in panel.get("targets", []):
             query = target.get("rawSql", "")
             assert "sensor_id IN (${sensor_id:sqlstring})" not in query
-            assert "model_version IN (${model_version:sqlstring})" not in query
+            assert "processed_readings" not in query
+            assert "model_outputs" not in query
+            if query:
+                assert "public.sensors" in query or "public.verdicts" in query
             if panel.get("title") in {"Needs attention", "Attention detail"}:
                 assert (
-                    "cluster_reading.cluster_id IN (${cluster_id:sqlstring})" in query
+                    "cluster_reading.data->>'cluster_id' IN (${cluster_id:sqlstring})"
+                    in query
                 )
 
     dashboard_docs = (root / "docs/dashboard.md").read_text(encoding="utf-8")
-    assert "guardian_layer.storage import create_schema, make_engine" in dashboard_docs
+    assert "scripts/create-runtime-schema.sql" in dashboard_docs
+    assert "runtime `Postgress` storage writes JSONB records" in dashboard_docs
+    variables = {variable["name"] for variable in dashboard["templating"]["list"]}
+    assert "time_basis" not in variables
+    assert "model_version" not in variables
     for panel in dashboard["panels"]:
         for target in panel.get("targets", []):
             query = target.get("rawSql", "")
-            if "cluster_id IN (${cluster_id:sqlstring})" in query:
+            if "cluster_id' IN (${cluster_id:sqlstring})" in query:
                 assert "'__all_clusters__' IN (${cluster_id:sqlstring})" in query

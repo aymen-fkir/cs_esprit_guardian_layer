@@ -24,32 +24,16 @@ Create `secrets/postgres_password.txt`, `secrets/postgres_grafana_password.txt`,
 docker compose up -d --wait postgres elasticsearch
 ```
 
-On a fresh PostgreSQL volume, initialize the application tables as the database owner before starting Grafana. Set `POSTGRES_USER` and `POSTGRES_DB` in the shell if they differ from the defaults in `.env`, then run:
+On a fresh PostgreSQL volume, initialize the runtime tables as the database owner before starting Grafana. Set `POSTGRES_USER` and `POSTGRES_DB` in the shell if they differ from the defaults in `.env`, then run:
 
 ```bash
-uv run python - <<'PY'
-import os
-from pathlib import Path
-
-from sqlalchemy import URL
-
-from guardian_layer.storage import create_schema, make_engine
-
-secret = Path("secrets/postgres_password.txt").read_text().rstrip("\r\n")
-url = URL.create(
-    "postgresql+psycopg",
-    os.getenv("POSTGRES_USER", "guardian"),
-    secret,
-    "127.0.0.1",
-    5432,
-    os.getenv("POSTGRES_DB", "guardian"),
-)
-create_schema(make_engine(url.render_as_string(hide_password=False)))
-PY
+docker compose exec -T postgres psql \
+  -U "${POSTGRES_USER:-guardian}" -d "${POSTGRES_DB:-guardian}" \
+  < scripts/create-runtime-schema.sql
 docker compose up -d grafana
 ```
 
-`create_schema` only creates missing tables, so it is safe to rerun against an existing volume.
+The runtime `Postgress` storage writes JSONB records to `sensors`, `sensor_summaries`, and `verdicts`. The ORM stage tables created by `create_schema` are separate and are not used by this dashboard.
 
 1. Open http://localhost:3000 (`admin` / value of `GF_SECURITY_ADMIN_PASSWORD`).
 2. Open **Guardian monitoring** (or `/d/guardian-monitoring`).
@@ -60,30 +44,29 @@ docker compose up -d grafana
 | Plugin | URL (Compose network) | Data |
 |---|---|---|
 | Elasticsearch | `http://elasticsearch:9200` | Index `guardian-logs` (`@timestamp`, `level`, `logger`, `message`) through a dedicated reader |
-| PostgreSQL | `postgres:5432` | `processed_readings`, `model_outputs` (dedicated read-only role) |
+| PostgreSQL | `postgres:5432` | `sensors`, `verdicts` (dedicated read-only role) |
 
 ## Dashboard sections
 
 | Section | Panels |
 |---|---|
 | **1 · Server logs** | Total / Warnings / Errors / Critical · Log volume by level · Top loggers · Log explorer |
-| **2 · Predictions** | Predictions / Anomalies / Anomaly rate / Mean score · Scores and anomalies · Anomalies by sensor · Prediction history |
+| **2 · Model verdicts** | Stored verdicts / Stored anomalies / Anomaly rate / Mean score · Verdict scores · Anomalies by sensor · Stored verdict details |
 | **3 · Sensors** | Readings / Sensors / Clusters / Needs attention · Inventory · Attention detail · Avg value by cluster · Recent readings |
 
 ## Filters
 
 | Variable | Use |
 |---|---|
-| **Time range** | Default **Last 30 days** (covers older ingest timestamps) |
-| **Time basis** | `ingest` → `processed_at` / `created_at`; `event` → `timestamp` / `window_end` |
+| **Time range** | Default **Last 30 days** for sensor readings and Elasticsearch logs |
 | **Log level** | Elasticsearch panels only |
-| **Sensor** / **Cluster** | Sensor + prediction panels |
-| **Model version** / **Anomaly** | Prediction panels |
+| **Sensor** / **Cluster** | Sensor + verdict panels |
+| **Anomaly** | Verdict panels |
 
-Prefer **Time basis = Ingest time**. Event times may be historical (e.g. dataset dates).
+Sensor panels use the event timestamp stored in each sensor JSONB record. Verdict records have no timestamp or model-version field, so verdict panels cover all stored verdicts and are not constrained by the dashboard time range.
 
 ## Expected empty states
 
 - **Server logs** stay empty until something writes to `guardian-logs` via `get_logger` + `GUARDIAN_ELASTICSEARCH_URL`. An empty index with a healthy ES datasource is normal.
-- **Predictions / Sensors** stay empty until rows exist in Postgres. Telemetry mocks (`mocks/telemetry_generator.py`) are sensor data files, not ES logs.
-- **Attention detail** shows quality-flagged readings when present; otherwise model anomalies.
+- **Model verdicts / Sensors** stay empty until rows exist in Postgres. Telemetry mocks (`mocks/telemetry_generator.py`) are sensor data files, not ES logs.
+- **Attention detail** shows quality-flagged readings and stored model anomalies when present.
