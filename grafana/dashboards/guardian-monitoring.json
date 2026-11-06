@@ -25,35 +25,61 @@
   "panels": [
     {
       "collapsed": false,
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
       "id": 100,
       "panels": [],
       "title": "1 · Server logs",
       "type": "row"
     },
     {
-      "datasource": { "type": "elasticsearch", "uid": "guardian-elasticsearch" },
+      "datasource": {
+        "type": "elasticsearch",
+        "uid": "guardian-elasticsearch"
+      },
       "description": "Documents in guardian-logs for the selected time range and log level.",
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "thresholds" },
+          "color": {
+            "mode": "thresholds"
+          },
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
-            "steps": [{ "color": "blue", "value": null }]
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
           },
           "unit": "none"
         },
         "overrides": []
       },
-      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 1 },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 1
+      },
       "id": 1,
       "options": {
         "colorMode": "value",
         "graphMode": "area",
         "justifyMode": "auto",
         "orientation": "auto",
-        "reduceOptions": { "calcs": ["sum"], "fields": "", "values": false },
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": false
+        },
         "textMode": "auto"
       },
       "targets": [
@@ -62,12 +88,23 @@
             {
               "field": "@timestamp",
               "id": "2",
-              "settings": { "interval": "1d", "min_doc_count": 0 },
+              "settings": {
+                "interval": "1d",
+                "min_doc_count": 0
+              },
               "type": "date_histogram"
             }
           ],
-          "datasource": { "type": "elasticsearch", "uid": "guardian-elasticsearch" },
-          "metrics": [{ "id": "1", "type": "count" }],
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "guardian-elasticsearch"
+          },
+          "metrics": [
+            {
+              "id": "1",
+              "type": "count"
+            }
+          ],
           "query": "level:$level",
           "refId": "A",
           "timeField": "@timestamp"
@@ -77,30 +114,52 @@
       "type": "stat"
     },
     {
-      "datasource": { "type": "elasticsearch", "uid": "guardian-elasticsearch" },
+      "datasource": {
+        "type": "elasticsearch",
+        "uid": "guardian-elasticsearch"
+      },
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "thresholds" },
+          "color": {
+            "mode": "thresholds"
+          },
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              { "color": "green", "value": null },
-              { "color": "orange", "value": 1 }
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
             ]
           },
           "unit": "none"
         },
         "overrides": []
       },
-      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 1 },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 1
+      },
       "id": 2,
       "options": {
         "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
-        "reduceOptions": { "calcs": ["sum"], "fields": "", "values": false },
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": false
+        },
         "textMode": "auto"
       },
       "targets": [
@@ -109,12 +168,23 @@
             {
               "field": "@timestamp",
               "id": "2",
-              "settings": { "interval": "1d", "min_doc_count": 0 },
+              "settings": {
+                "interval": "1d",
+                "min_doc_count": 0
+              },
               "type": "date_histogram"
             }
           ],
-          "datasource": { "type": "elasticsearch", "uid": "guardian-elasticsearch" },
-          "metrics": [{ "id": "1", "type": "count" }],
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "guardian-elasticsearch"
+          },
+          "metrics": [
+            {
+              "id": "1",
+              "type": "count"
+            }
+          ],
           "query": "level:WARNING",
           "refId": "A",
           "timeField": "@timestamp"
@@ -124,30 +194,52 @@
       "type": "stat"
     },
     {
-      "datasource": { "type": "elasticsearch", "uid": "guardian-elasticsearch" },
+      "datasource": {
+        "type": "elasticsearch",
+        "uid": "guardian-elasticsearch"
+      },
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "thresholds" },
+          "color": {
+            "mode": "thresholds"
+          },
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              { "color": "green", "value": null },
-              { "color": "red", "value": 1 }
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
             ]
           },
           "unit": "none"
         },
         "overrides": []
       },
-      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 1 },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 1
+      },
       "id": 3,
       "options": {
         "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
-        "reduceOptions": { "calcs": ["sum"], "fields": "", "values": false },
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": false
+        },
         "textMode": "auto"
       },
       "targets": [
@@ -156,12 +248,23 @@
             {
               "field": "@timestamp",
               "id": "2",
-              "settings": { "interval": "1d", "min_doc_count": 0 },
+              "settings": {
+                "interval": "1d",
+                "min_doc_count": 0
+              },
               "type": "date_histogram"
             }
           ],
-          "datasource": { "type": "elasticsearch", "uid": "guardian-elasticsearch" },
-          "metrics": [{ "id": "1", "type": "count" }],
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "guardian-elasticsearch"
+          },
+          "metrics": [
+            {
+              "id": "1",
+              "type": "count"
+            }
+          ],
           "query": "level:ERROR",
           "refId": "A",
           "timeField": "@timestamp"
@@ -171,30 +274,52 @@
       "type": "stat"
     },
     {
-      "datasource": { "type": "elasticsearch", "uid": "guardian-elasticsearch" },
+      "datasource": {
+        "type": "elasticsearch",
+        "uid": "guardian-elasticsearch"
+      },
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "thresholds" },
+          "color": {
+            "mode": "thresholds"
+          },
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              { "color": "green", "value": null },
-              { "color": "dark-red", "value": 1 }
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "dark-red",
+                "value": 1
+              }
             ]
           },
           "unit": "none"
         },
         "overrides": []
       },
-      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 1 },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 1
+      },
       "id": 4,
       "options": {
         "colorMode": "background",
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
-        "reduceOptions": { "calcs": ["sum"], "fields": "", "values": false },
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": false
+        },
         "textMode": "auto"
       },
       "targets": [
@@ -203,12 +328,23 @@
             {
               "field": "@timestamp",
               "id": "2",
-              "settings": { "interval": "1d", "min_doc_count": 0 },
+              "settings": {
+                "interval": "1d",
+                "min_doc_count": 0
+              },
               "type": "date_histogram"
             }
           ],
-          "datasource": { "type": "elasticsearch", "uid": "guardian-elasticsearch" },
-          "metrics": [{ "id": "1", "type": "count" }],
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "guardian-elasticsearch"
+          },
+          "metrics": [
+            {
+              "id": "1",
+              "type": "count"
+            }
+          ],
           "query": "level:CRITICAL",
           "refId": "A",
           "timeField": "@timestamp"
@@ -218,26 +354,46 @@
       "type": "stat"
     },
     {
-      "datasource": { "type": "elasticsearch", "uid": "guardian-elasticsearch" },
+      "datasource": {
+        "type": "elasticsearch",
+        "uid": "guardian-elasticsearch"
+      },
       "description": "Log volume over time, stacked by level.",
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "palette-classic" },
+          "color": {
+            "mode": "palette-classic"
+          },
           "custom": {
             "drawStyle": "bars",
             "fillOpacity": 70,
             "lineWidth": 1,
-            "stacking": { "group": "A", "mode": "normal" }
+            "stacking": {
+              "group": "A",
+              "mode": "normal"
+            }
           },
           "unit": "short"
         },
         "overrides": []
       },
-      "gridPos": { "h": 8, "w": 16, "x": 0, "y": 5 },
+      "gridPos": {
+        "h": 8,
+        "w": 16,
+        "x": 0,
+        "y": 5
+      },
       "id": 5,
       "options": {
-        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
-        "tooltip": { "mode": "multi", "sort": "desc" }
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       },
       "targets": [
         {
@@ -257,12 +413,23 @@
             {
               "field": "@timestamp",
               "id": "2",
-              "settings": { "interval": "1h", "min_doc_count": 0 },
+              "settings": {
+                "interval": "1h",
+                "min_doc_count": 0
+              },
               "type": "date_histogram"
             }
           ],
-          "datasource": { "type": "elasticsearch", "uid": "guardian-elasticsearch" },
-          "metrics": [{ "id": "1", "type": "count" }],
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "guardian-elasticsearch"
+          },
+          "metrics": [
+            {
+              "id": "1",
+              "type": "count"
+            }
+          ],
           "query": "level:$level",
           "refId": "A",
           "timeField": "@timestamp"
@@ -272,26 +439,51 @@
       "type": "timeseries"
     },
     {
-      "datasource": { "type": "elasticsearch", "uid": "guardian-elasticsearch" },
+      "datasource": {
+        "type": "elasticsearch",
+        "uid": "guardian-elasticsearch"
+      },
       "description": "Which loggers produced the most events.",
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "palette-classic" },
+          "color": {
+            "mode": "palette-classic"
+          },
           "thresholds": {
             "mode": "absolute",
-            "steps": [{ "color": "blue", "value": null }]
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
           },
           "unit": "short"
         },
         "overrides": []
       },
-      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 5 },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 5
+      },
       "id": 6,
       "options": {
         "displayMode": "gradient",
-        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": false },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
         "orientation": "horizontal",
-        "reduceOptions": { "calcs": ["sum"], "fields": "", "values": true },
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": true
+        },
         "showUnfilled": true
       },
       "targets": [
@@ -310,8 +502,16 @@
               "type": "terms"
             }
           ],
-          "datasource": { "type": "elasticsearch", "uid": "guardian-elasticsearch" },
-          "metrics": [{ "id": "1", "type": "count" }],
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "guardian-elasticsearch"
+          },
+          "metrics": [
+            {
+              "id": "1",
+              "type": "count"
+            }
+          ],
           "query": "level:$level",
           "refId": "A",
           "timeField": "@timestamp"
@@ -321,9 +521,17 @@
       "type": "bargauge"
     },
     {
-      "datasource": { "type": "elasticsearch", "uid": "guardian-elasticsearch" },
+      "datasource": {
+        "type": "elasticsearch",
+        "uid": "guardian-elasticsearch"
+      },
       "description": "Recent log lines from guardian-logs. Empty until the app writes with GUARDIAN_ELASTICSEARCH_URL set.",
-      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 13 },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 13
+      },
       "id": 7,
       "options": {
         "dedupStrategy": "none",
@@ -337,8 +545,16 @@
       },
       "targets": [
         {
-          "datasource": { "type": "elasticsearch", "uid": "guardian-elasticsearch" },
-          "metrics": [{ "id": "1", "type": "logs" }],
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "guardian-elasticsearch"
+          },
+          "metrics": [
+            {
+              "id": "1",
+              "type": "logs"
+            }
+          ],
           "query": "level:$level",
           "refId": "A",
           "timeField": "@timestamp"
@@ -349,43 +565,72 @@
     },
     {
       "collapsed": false,
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 22 },
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 22
+      },
       "id": 101,
       "panels": [],
       "title": "2 · Model verdicts",
       "type": "row"
     },
     {
-      "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "guardian-postgres"
+      },
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "thresholds" },
+          "color": {
+            "mode": "thresholds"
+          },
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
-            "steps": [{ "color": "blue", "value": null }]
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
           },
           "unit": "none"
         },
         "overrides": []
       },
-      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 23 },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 23
+      },
       "id": 10,
       "options": {
         "colorMode": "value",
         "graphMode": "area",
         "justifyMode": "auto",
         "orientation": "auto",
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
         "textMode": "auto"
       },
       "targets": [
         {
-          "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "guardian-postgres"
+          },
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT COUNT(*) AS predictions\nFROM public.verdicts\nWHERE data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND (('${anomaly}' = 'all') OR ('${anomaly}' = 'yes' AND data->>'label' IS NOT NULL) OR ('${anomaly}' = 'no' AND data->>'label' IS NULL));",
+          "rawSql": "SELECT COUNT(*) AS predictions\nFROM public.model_outputs\nWHERE sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND (('${anomaly}' = 'all') OR ('${anomaly}' = 'yes' AND is_anomaly) OR ('${anomaly}' = 'no' AND NOT is_anomaly));",
           "refId": "A"
         }
       ],
@@ -393,39 +638,64 @@
       "type": "stat"
     },
     {
-      "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "guardian-postgres"
+      },
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "thresholds" },
+          "color": {
+            "mode": "thresholds"
+          },
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              { "color": "green", "value": null },
-              { "color": "red", "value": 1 }
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
             ]
           },
           "unit": "none"
         },
         "overrides": []
       },
-      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 23 },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 23
+      },
       "id": 11,
       "options": {
         "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
         "textMode": "auto"
       },
       "targets": [
         {
-          "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "guardian-postgres"
+          },
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT COUNT(*) AS anomalies\nFROM public.verdicts\nWHERE data->>'label' IS NOT NULL\n  AND data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[]);",
+          "rawSql": "SELECT COUNT(*) AS anomalies\nFROM public.model_outputs\nWHERE is_anomaly\n  AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[]);",
           "refId": "A"
         }
       ],
@@ -433,40 +703,68 @@
       "type": "stat"
     },
     {
-      "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "guardian-postgres"
+      },
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "thresholds" },
+          "color": {
+            "mode": "thresholds"
+          },
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              { "color": "green", "value": null },
-              { "color": "orange", "value": 5 },
-              { "color": "red", "value": 20 }
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 5
+              },
+              {
+                "color": "red",
+                "value": 20
+              }
             ]
           },
           "unit": "percent"
         },
         "overrides": []
       },
-      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 23 },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 23
+      },
       "id": 12,
       "options": {
         "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
         "textMode": "auto"
       },
       "targets": [
         {
-          "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "guardian-postgres"
+          },
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT CASE WHEN COUNT(*) = 0 THEN 0\n            ELSE ROUND(100.0 * COUNT(*) FILTER (WHERE data->>'label' IS NOT NULL) / COUNT(*), 1)\n       END AS anomaly_rate\nFROM public.verdicts\nWHERE data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[]);",
+          "rawSql": "SELECT CASE WHEN COUNT(*) = 0 THEN 0\n            ELSE ROUND(100.0 * COUNT(*) FILTER (WHERE is_anomaly) / COUNT(*), 1)\n       END AS anomaly_rate\nFROM public.model_outputs\nWHERE sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[]);",
           "refId": "A"
         }
       ],
@@ -474,37 +772,61 @@
       "type": "stat"
     },
     {
-      "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "guardian-postgres"
+      },
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "thresholds" },
+          "color": {
+            "mode": "thresholds"
+          },
           "decimals": 4,
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
-            "steps": [{ "color": "purple", "value": null }]
+            "steps": [
+              {
+                "color": "purple",
+                "value": null
+              }
+            ]
           },
           "unit": "none"
         },
         "overrides": []
       },
-      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 23 },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 23
+      },
       "id": 13,
       "options": {
         "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
         "textMode": "auto"
       },
       "targets": [
         {
-          "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "guardian-postgres"
+          },
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT AVG((data->>'score')::double precision) AS mean_score\nFROM public.verdicts\nWHERE data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[]);",
+          "rawSql": "SELECT AVG(score) AS mean_score\nFROM public.model_outputs\nWHERE sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[]);",
           "refId": "A"
         }
       ],
@@ -512,28 +834,48 @@
       "type": "stat"
     },
     {
-      "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "guardian-postgres"
+      },
       "description": "Stored sensor scores and labels; verdict records have no timestamp.",
       "fieldConfig": {
         "defaults": {
-          "custom": { "align": "auto", "filterable": true }
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          }
         },
         "overrides": []
       },
-      "gridPos": { "h": 8, "w": 16, "x": 0, "y": 27 },
+      "gridPos": {
+        "h": 8,
+        "w": 16,
+        "x": 0,
+        "y": 27
+      },
       "id": 14,
       "options": {
         "cellHeight": "sm",
-        "footer": { "countRows": true, "reducer": ["count"], "show": true },
+        "footer": {
+          "countRows": true,
+          "reducer": [
+            "count"
+          ],
+          "show": true
+        },
         "showHeader": true
       },
       "targets": [
         {
-          "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "guardian-postgres"
+          },
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n  data->>'sensor_id' AS sensor_id,\n  (data->>'score')::double precision AS score,\n  data->>'label' AS label,\n  data->>'label' IS NOT NULL AS is_anomaly\nFROM public.verdicts\nWHERE data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND (('${anomaly}' = 'all') OR ('${anomaly}' = 'yes' AND data->>'label' IS NOT NULL) OR ('${anomaly}' = 'no' AND data->>'label' IS NULL))\nORDER BY sensor_id;",
+          "rawSql": "SELECT\n  sensor_id,\n  score,\n  CASE WHEN is_anomaly THEN 'anomaly' ELSE NULL END AS label,\n  is_anomaly\nFROM public.model_outputs\nWHERE sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND (('${anomaly}' = 'all') OR ('${anomaly}' = 'yes' AND is_anomaly) OR ('${anomaly}' = 'no' AND NOT is_anomaly))\nORDER BY id DESC\nLIMIT 100;",
           "refId": "A"
         }
       ],
@@ -541,38 +883,70 @@
       "type": "table"
     },
     {
-      "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "guardian-postgres"
+      },
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "thresholds" },
+          "color": {
+            "mode": "thresholds"
+          },
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              { "color": "green", "value": null },
-              { "color": "orange", "value": 1 },
-              { "color": "red", "value": 2 }
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 2
+              }
             ]
           },
           "unit": "short"
         },
         "overrides": []
       },
-      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 27 },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 27
+      },
       "id": 15,
       "options": {
         "displayMode": "gradient",
-        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": false },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
         "orientation": "horizontal",
-        "reduceOptions": { "calcs": ["sum"], "fields": "", "values": true },
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": true
+        },
         "showUnfilled": true
       },
       "targets": [
         {
-          "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "guardian-postgres"
+          },
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n  data->>'sensor_id' AS metric,\n  COUNT(*) FILTER (WHERE data->>'label' IS NOT NULL) AS anomalies\nFROM public.verdicts\nWHERE data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\nGROUP BY data->>'sensor_id'\nORDER BY anomalies DESC, metric;",
+          "rawSql": "SELECT\n  sensor_id AS metric,\n  COUNT(*) FILTER (WHERE is_anomaly) AS anomalies\nFROM public.model_outputs\nWHERE sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\nGROUP BY sensor_id\nORDER BY anomalies DESC, metric;",
           "refId": "A"
         }
       ],
@@ -580,31 +954,66 @@
       "type": "bargauge"
     },
     {
-      "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "guardian-postgres"
+      },
       "fieldConfig": {
         "defaults": {
-          "custom": { "align": "auto", "filterable": true }
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          }
         },
         "overrides": [
           {
-            "matcher": { "id": "byName", "options": "is_anomaly" },
+            "matcher": {
+              "id": "byName",
+              "options": "is_anomaly"
+            },
             "properties": [
               {
                 "id": "custom.cellOptions",
-                "value": { "mode": "color-background", "type": "color-background" }
+                "value": {
+                  "mode": "color-background",
+                  "type": "color-background"
+                }
               },
               {
                 "id": "mappings",
                 "value": [
-                  { "type": "value", "options": { "true": { "color": "red", "index": 0, "text": "yes" } } },
-                  { "type": "value", "options": { "false": { "color": "green", "index": 1, "text": "no" } } }
+                  {
+                    "type": "value",
+                    "options": {
+                      "true": {
+                        "color": "red",
+                        "index": 0,
+                        "text": "yes"
+                      }
+                    }
+                  },
+                  {
+                    "type": "value",
+                    "options": {
+                      "false": {
+                        "color": "green",
+                        "index": 1,
+                        "text": "no"
+                      }
+                    }
+                  }
                 ]
               }
             ]
           }
         ]
       },
-      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 35 },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 35
+      },
       "id": 16,
       "options": {
         "cellHeight": "sm",
@@ -612,18 +1021,23 @@
           "countRows": true,
           "enablePagination": true,
           "fields": "",
-          "reducer": ["count"],
+          "reducer": [
+            "count"
+          ],
           "show": true
         },
         "showHeader": true
       },
       "targets": [
         {
-          "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "guardian-postgres"
+          },
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n  id,\n  data->>'sensor_id' AS sensor_id,\n  (data->>'score')::double precision AS score,\n  data->>'label' AS label,\n  data->>'label' IS NOT NULL AS is_anomaly\nFROM public.verdicts\nWHERE data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND (('${anomaly}' = 'all') OR ('${anomaly}' = 'yes' AND data->>'label' IS NOT NULL) OR ('${anomaly}' = 'no' AND data->>'label' IS NULL))\nORDER BY id DESC\nLIMIT 100;",
+          "rawSql": "SELECT\n  id,\n  sensor_id,\n  score,\n  CASE WHEN is_anomaly THEN 'anomaly' ELSE NULL END AS label,\n  is_anomaly,\n  model_version,\n  window_end\nFROM public.model_outputs\nWHERE sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND (('${anomaly}' = 'all') OR ('${anomaly}' = 'yes' AND is_anomaly) OR ('${anomaly}' = 'no' AND NOT is_anomaly))\nORDER BY id DESC\nLIMIT 100;",
           "refId": "A"
         }
       ],
@@ -632,43 +1046,72 @@
     },
     {
       "collapsed": false,
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 43 },
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 43
+      },
       "id": 102,
       "panels": [],
       "title": "3 · Sensors",
       "type": "row"
     },
     {
-      "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "guardian-postgres"
+      },
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "thresholds" },
+          "color": {
+            "mode": "thresholds"
+          },
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
-            "steps": [{ "color": "blue", "value": null }]
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
           },
           "unit": "none"
         },
         "overrides": []
       },
-      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 44 },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 44
+      },
       "id": 20,
       "options": {
         "colorMode": "value",
         "graphMode": "area",
         "justifyMode": "auto",
         "orientation": "auto",
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
         "textMode": "auto"
       },
       "targets": [
         {
-          "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "guardian-postgres"
+          },
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT COUNT(*) AS readings\nFROM public.sensors\nWHERE $__timeFilter((data->>'timestamp')::timestamptz)\n  AND data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR data->>'cluster_id' IN (${cluster_id:sqlstring}));",
+          "rawSql": "SELECT COUNT(*) AS readings\nFROM public.processed_readings\nWHERE \"timestamp\" BETWEEN $__timeFrom() AND $__timeTo()\n  AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR cluster_id IN (${cluster_id:sqlstring}));",
           "refId": "A"
         }
       ],
@@ -676,36 +1119,60 @@
       "type": "stat"
     },
     {
-      "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "guardian-postgres"
+      },
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "thresholds" },
+          "color": {
+            "mode": "thresholds"
+          },
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
-            "steps": [{ "color": "semi-dark-blue", "value": null }]
+            "steps": [
+              {
+                "color": "semi-dark-blue",
+                "value": null
+              }
+            ]
           },
           "unit": "none"
         },
         "overrides": []
       },
-      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 44 },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 44
+      },
       "id": 21,
       "options": {
         "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
         "textMode": "auto"
       },
       "targets": [
         {
-          "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "guardian-postgres"
+          },
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT COUNT(DISTINCT data->>'sensor_id') AS sensors\nFROM public.sensors\nWHERE $__timeFilter((data->>'timestamp')::timestamptz)\n  AND data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR data->>'cluster_id' IN (${cluster_id:sqlstring}));",
+          "rawSql": "SELECT COUNT(DISTINCT sensor_id) AS sensors\nFROM public.processed_readings\nWHERE \"timestamp\" BETWEEN $__timeFrom() AND $__timeTo()\n  AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR cluster_id IN (${cluster_id:sqlstring}));",
           "refId": "A"
         }
       ],
@@ -713,36 +1180,60 @@
       "type": "stat"
     },
     {
-      "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "guardian-postgres"
+      },
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "thresholds" },
+          "color": {
+            "mode": "thresholds"
+          },
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
-            "steps": [{ "color": "semi-dark-green", "value": null }]
+            "steps": [
+              {
+                "color": "semi-dark-green",
+                "value": null
+              }
+            ]
           },
           "unit": "none"
         },
         "overrides": []
       },
-      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 44 },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 44
+      },
       "id": 22,
       "options": {
         "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
         "textMode": "auto"
       },
       "targets": [
         {
-          "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "guardian-postgres"
+          },
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT COUNT(DISTINCT data->>'cluster_id') AS clusters\nFROM public.sensors\nWHERE data->>'cluster_id' IS NOT NULL\n  AND $__timeFilter((data->>'timestamp')::timestamptz)\n  AND data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR data->>'cluster_id' IN (${cluster_id:sqlstring}));",
+          "rawSql": "SELECT COUNT(DISTINCT cluster_id) AS clusters\nFROM public.processed_readings\nWHERE cluster_id IS NOT NULL\n  AND \"timestamp\" BETWEEN $__timeFrom() AND $__timeTo()\n  AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR cluster_id IN (${cluster_id:sqlstring}));",
           "refId": "A"
         }
       ],
@@ -750,40 +1241,65 @@
       "type": "stat"
     },
     {
-      "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "guardian-postgres"
+      },
       "description": "Quality-flagged sensor readings plus stored model verdicts.",
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "thresholds" },
+          "color": {
+            "mode": "thresholds"
+          },
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              { "color": "green", "value": null },
-              { "color": "orange", "value": 1 }
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
             ]
           },
           "unit": "none"
         },
         "overrides": []
       },
-      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 44 },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 44
+      },
       "id": 23,
       "options": {
         "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
         "textMode": "auto"
       },
       "targets": [
         {
-          "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "guardian-postgres"
+          },
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n  (SELECT COUNT(*)\n   FROM public.sensors AS sensor_reading\n   WHERE $__timeFilter((sensor_reading.data->>'timestamp')::timestamptz)\n     AND sensor_reading.data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n     AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR sensor_reading.data->>'cluster_id' IN (${cluster_id:sqlstring}))\n     AND jsonb_typeof(sensor_reading.data->'quality_flags') = 'array'\n     AND jsonb_array_length(sensor_reading.data->'quality_flags') > 0)\n  +\n  (SELECT COUNT(*)\n   FROM public.verdicts AS model_verdict\n   WHERE model_verdict.data->>'label' IS NOT NULL\n     AND model_verdict.data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n     AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR EXISTS (\n       SELECT 1\n       FROM public.sensors AS cluster_reading\n       WHERE cluster_reading.data->>'sensor_id' = model_verdict.data->>'sensor_id'\n         AND cluster_reading.data->>'cluster_id' IN (${cluster_id:sqlstring})\n     ))\n  ) AS needs_attention;",
+          "rawSql": "SELECT\n  (SELECT COUNT(*)\n   FROM public.processed_readings AS sensor_reading\n   WHERE sensor_reading.\"timestamp\" BETWEEN $__timeFrom() AND $__timeTo()\n     AND sensor_reading.sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n     AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR sensor_reading.cluster_id IN (${cluster_id:sqlstring}))\n     AND jsonb_typeof(sensor_reading.quality_flags) = 'array'\n     AND jsonb_array_length(sensor_reading.quality_flags) > 0)\n  +\n  (SELECT COUNT(*)\n   FROM public.model_outputs AS model_verdict\n   WHERE model_verdict.is_anomaly\n     AND model_verdict.sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n     AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR EXISTS (\n       SELECT 1\n       FROM public.processed_readings AS cluster_reading\n       WHERE cluster_reading.sensor_id = model_verdict.sensor_id\n         AND cluster_reading.cluster_id IN (${cluster_id:sqlstring})\n     ))\n  ) AS needs_attention;",
           "refId": "A"
         }
       ],
@@ -791,32 +1307,48 @@
       "type": "stat"
     },
     {
-      "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "guardian-postgres"
+      },
       "fieldConfig": {
         "defaults": {
-          "custom": { "align": "auto", "filterable": true }
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          }
         },
         "overrides": []
       },
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 48 },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 48
+      },
       "id": 24,
       "options": {
         "cellHeight": "sm",
         "footer": {
           "countRows": false,
           "fields": "",
-          "reducer": ["sum"],
+          "reducer": [
+            "sum"
+          ],
           "show": false
         },
         "showHeader": true
       },
       "targets": [
         {
-          "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "guardian-postgres"
+          },
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n  data->>'sensor_id' AS sensor_id,\n  data->>'cluster_id' AS cluster_id,\n  data->>'unit' AS unit,\n  COUNT(*) AS readings,\n  ROUND(AVG((data->>'value')::numeric), 3) AS avg_value,\n  ROUND(MIN((data->>'value')::numeric), 3) AS min_value,\n  ROUND(MAX((data->>'value')::numeric), 3) AS max_value,\n  ROUND(STDDEV_SAMP((data->>'value')::numeric), 3) AS stddev,\n  MAX((data->>'timestamp')::timestamptz) AS latest_event\nFROM public.sensors\nWHERE $__timeFilter((data->>'timestamp')::timestamptz)\n  AND data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR data->>'cluster_id' IN (${cluster_id:sqlstring}))\nGROUP BY data->>'sensor_id', data->>'cluster_id', data->>'unit'\nORDER BY sensor_id;",
+          "rawSql": "SELECT\n  sensor_id,\n  cluster_id,\n  unit,\n  COUNT(*) AS readings,\n  ROUND(AVG(value)::numeric, 3) AS avg_value,\n  ROUND(MIN(value)::numeric, 3) AS min_value,\n  ROUND(MAX(value)::numeric, 3) AS max_value,\n  ROUND(STDDEV_SAMP(value)::numeric, 3) AS stddev,\n  MAX(\"timestamp\") AS latest_event\nFROM public.processed_readings\nWHERE \"timestamp\" BETWEEN $__timeFrom() AND $__timeTo()\n  AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR cluster_id IN (${cluster_id:sqlstring}))\nGROUP BY sensor_id, cluster_id, unit\nORDER BY sensor_id;",
           "refId": "A"
         }
       ],
@@ -824,42 +1356,64 @@
       "type": "table"
     },
     {
-      "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "guardian-postgres"
+      },
       "fieldConfig": {
         "defaults": {
-          "custom": { "align": "auto", "filterable": true }
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          }
         },
         "overrides": [
           {
-            "matcher": { "id": "byName", "options": "attention" },
+            "matcher": {
+              "id": "byName",
+              "options": "attention"
+            },
             "properties": [
               {
                 "id": "custom.cellOptions",
-                "value": { "mode": "color-background", "type": "color-background" }
+                "value": {
+                  "mode": "color-background",
+                  "type": "color-background"
+                }
               }
             ]
           }
         ]
       },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 48 },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 48
+      },
       "id": 25,
       "options": {
         "cellHeight": "sm",
         "footer": {
           "countRows": false,
           "fields": "",
-          "reducer": ["sum"],
+          "reducer": [
+            "sum"
+          ],
           "show": false
         },
         "showHeader": true
       },
       "targets": [
         {
-          "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "guardian-postgres"
+          },
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n  sensor_id,\n  event_time,\n  attention,\n  detail,\n  value\nFROM (\n  SELECT\n    data->>'sensor_id' AS sensor_id,\n    (data->>'timestamp')::timestamptz AS event_time,\n    'quality_flag' AS attention,\n    data->'quality_flags' AS detail,\n    (data->>'value')::double precision AS value\n  FROM public.sensors\n  WHERE $__timeFilter((data->>'timestamp')::timestamptz)\n    AND data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n    AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR data->>'cluster_id' IN (${cluster_id:sqlstring}))\n    AND jsonb_typeof(data->'quality_flags') = 'array'\n    AND jsonb_array_length(data->'quality_flags') > 0\n  UNION ALL\n  SELECT\n    model_verdict.data->>'sensor_id' AS sensor_id,\n    NULL::timestamptz AS event_time,\n    'model_anomaly' AS attention,\n    to_jsonb(CONCAT('score=', ROUND((model_verdict.data->>'score')::numeric, 4), ' · ', model_verdict.data->>'label')) AS detail,\n    (model_verdict.data->>'score')::double precision AS value\n  FROM public.verdicts AS model_verdict\n  WHERE model_verdict.data->>'label' IS NOT NULL\n    AND model_verdict.data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n    AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR EXISTS (\n      SELECT 1\n      FROM public.sensors AS cluster_reading\n      WHERE cluster_reading.data->>'sensor_id' = model_verdict.data->>'sensor_id'\n        AND cluster_reading.data->>'cluster_id' IN (${cluster_id:sqlstring})\n    ))\n) AS attention_rows\nORDER BY event_time DESC NULLS LAST\nLIMIT 50;",
+          "rawSql": "SELECT\n  sensor_id,\n  event_time,\n  attention,\n  detail,\n  value\nFROM (\n  (SELECT\n    sensor_id,\n    \"timestamp\" AS event_time,\n    'quality_flag' AS attention,\n    quality_flags AS detail,\n    value\n  FROM public.processed_readings\n  WHERE \"timestamp\" BETWEEN $__timeFrom() AND $__timeTo()\n    AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n    AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR cluster_id IN (${cluster_id:sqlstring}))\n    AND jsonb_typeof(quality_flags) = 'array'\n    AND jsonb_array_length(quality_flags) > 0\n  ORDER BY event_time DESC, id DESC\n  LIMIT 25)\n  UNION ALL\n  (SELECT\n    model_verdict.sensor_id,\n    model_verdict.window_end AS event_time,\n    'model_anomaly' AS attention,\n    to_jsonb(CONCAT('score=', ROUND(model_verdict.score::numeric, 4), ' · ', model_verdict.model_version)) AS detail,\n    model_verdict.score AS value\n  FROM public.model_outputs AS model_verdict\n  WHERE model_verdict.is_anomaly\n    AND model_verdict.sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n    AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR EXISTS (\n      SELECT 1\n      FROM public.processed_readings AS cluster_reading\n      WHERE cluster_reading.sensor_id = model_verdict.sensor_id\n        AND cluster_reading.cluster_id IN (${cluster_id:sqlstring})\n    ))\n  ORDER BY model_verdict.id DESC\n  LIMIT 25)\n) AS attention_rows\nORDER BY event_time DESC NULLS LAST;",
           "refId": "A"
         }
       ],
@@ -867,10 +1421,15 @@
       "type": "table"
     },
     {
-      "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "guardian-postgres"
+      },
       "fieldConfig": {
         "defaults": {
-          "color": { "mode": "palette-classic" },
+          "color": {
+            "mode": "palette-classic"
+          },
           "custom": {
             "drawStyle": "line",
             "fillOpacity": 20,
@@ -881,19 +1440,34 @@
         },
         "overrides": []
       },
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 56 },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 56
+      },
       "id": 26,
       "options": {
-        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
-        "tooltip": { "mode": "multi", "sort": "desc" }
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       },
       "targets": [
         {
-          "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "guardian-postgres"
+          },
           "editorMode": "code",
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT\n  date_trunc('minute', (data->>'timestamp')::timestamptz) AS time,\n  COALESCE(data->>'cluster_id', 'unknown') AS metric,\n  AVG((data->>'value')::double precision) AS avg_value\nFROM public.sensors\nWHERE $__timeFilter((data->>'timestamp')::timestamptz)\n  AND data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR data->>'cluster_id' IN (${cluster_id:sqlstring}))\nGROUP BY 1, 2\nORDER BY 1;",
+          "rawSql": "SELECT\n  date_trunc('minute', \"timestamp\") AS time,\n  COALESCE(cluster_id, 'unknown') AS metric,\n  AVG(value) AS avg_value\nFROM public.processed_readings\nWHERE \"timestamp\" BETWEEN $__timeFrom() AND $__timeTo()\n  AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR cluster_id IN (${cluster_id:sqlstring}))\nGROUP BY 1, 2\nORDER BY 1;",
           "refId": "A"
         }
       ],
@@ -901,14 +1475,25 @@
       "type": "timeseries"
     },
     {
-      "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "guardian-postgres"
+      },
       "fieldConfig": {
         "defaults": {
-          "custom": { "align": "auto", "filterable": true }
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          }
         },
         "overrides": []
       },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 56 },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 56
+      },
       "id": 27,
       "options": {
         "cellHeight": "sm",
@@ -916,18 +1501,23 @@
           "countRows": true,
           "enablePagination": true,
           "fields": "",
-          "reducer": ["count"],
+          "reducer": [
+            "count"
+          ],
           "show": true
         },
         "showHeader": true
       },
       "targets": [
         {
-          "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "guardian-postgres"
+          },
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n  data->>'sensor_id' AS sensor_id,\n  data->>'cluster_id' AS cluster_id,\n  (data->>'timestamp')::timestamptz AS event_time,\n  ROUND((data->>'value')::numeric, 3) AS value,\n  data->>'unit' AS unit\nFROM public.sensors\nWHERE $__timeFilter((data->>'timestamp')::timestamptz)\n  AND data->>'sensor_id' = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR data->>'cluster_id' IN (${cluster_id:sqlstring}))\nORDER BY (data->>'timestamp')::timestamptz DESC\nLIMIT 100;",
+          "rawSql": "SELECT\n  sensor_id,\n  cluster_id,\n  \"timestamp\" AS event_time,\n  ROUND(value::numeric, 3) AS value,\n  unit\nFROM public.processed_readings\nWHERE \"timestamp\" BETWEEN $__timeFrom() AND $__timeTo()\n  AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR cluster_id IN (${cluster_id:sqlstring}))\nORDER BY \"timestamp\" DESC\nLIMIT 100;",
           "refId": "A"
         }
       ],
@@ -937,24 +1527,55 @@
   ],
   "refresh": "30s",
   "schemaVersion": 39,
-  "tags": ["guardian", "monitoring"],
+  "tags": [
+    "guardian",
+    "monitoring"
+  ],
   "templating": {
     "list": [
       {
         "allValue": "*",
-        "current": { "selected": true, "text": "All", "value": "$__all" },
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        },
         "hide": 0,
         "includeAll": true,
         "label": "Log level",
         "multi": false,
         "name": "level",
         "options": [
-          { "selected": true, "text": "All", "value": "$__all" },
-          { "selected": false, "text": "DEBUG", "value": "DEBUG" },
-          { "selected": false, "text": "INFO", "value": "INFO" },
-          { "selected": false, "text": "WARNING", "value": "WARNING" },
-          { "selected": false, "text": "ERROR", "value": "ERROR" },
-          { "selected": false, "text": "CRITICAL", "value": "CRITICAL" }
+          {
+            "selected": true,
+            "text": "All",
+            "value": "$__all"
+          },
+          {
+            "selected": false,
+            "text": "DEBUG",
+            "value": "DEBUG"
+          },
+          {
+            "selected": false,
+            "text": "INFO",
+            "value": "INFO"
+          },
+          {
+            "selected": false,
+            "text": "WARNING",
+            "value": "WARNING"
+          },
+          {
+            "selected": false,
+            "text": "ERROR",
+            "value": "ERROR"
+          },
+          {
+            "selected": false,
+            "text": "CRITICAL",
+            "value": "CRITICAL"
+          }
         ],
         "query": "DEBUG,INFO,WARNING,ERROR,CRITICAL",
         "skipUrlSync": false,
@@ -963,15 +1584,18 @@
       {
         "allValue": null,
         "current": {},
-        "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
-        "definition": "SELECT DISTINCT sensor_id FROM (SELECT data->>'sensor_id' AS sensor_id FROM public.sensors UNION SELECT data->>'sensor_id' AS sensor_id FROM public.verdicts) s WHERE sensor_id IS NOT NULL ORDER BY 1;",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "guardian-postgres"
+        },
+        "definition": "SELECT DISTINCT sensor_id FROM (\n  SELECT sensor_id FROM public.processed_readings\n  UNION\n  SELECT sensor_id FROM public.model_outputs\n) s WHERE sensor_id IS NOT NULL ORDER BY 1;",
         "hide": 0,
         "includeAll": true,
         "label": "Sensor",
         "multi": true,
         "name": "sensor_id",
         "options": [],
-        "query": "SELECT DISTINCT sensor_id FROM (SELECT data->>'sensor_id' AS sensor_id FROM public.sensors UNION SELECT data->>'sensor_id' AS sensor_id FROM public.verdicts) s WHERE sensor_id IS NOT NULL ORDER BY 1;",
+        "query": "SELECT DISTINCT sensor_id FROM (\n  SELECT sensor_id FROM public.processed_readings\n  UNION\n  SELECT sensor_id FROM public.model_outputs\n) s WHERE sensor_id IS NOT NULL ORDER BY 1;",
         "refresh": 2,
         "regex": "",
         "skipUrlSync": false,
@@ -981,15 +1605,18 @@
       {
         "allValue": "'__all_clusters__'",
         "current": {},
-        "datasource": { "type": "grafana-postgresql-datasource", "uid": "guardian-postgres" },
-        "definition": "SELECT DISTINCT data->>'cluster_id' AS cluster_id FROM public.sensors WHERE data->>'cluster_id' IS NOT NULL ORDER BY 1;",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "guardian-postgres"
+        },
+        "definition": "SELECT DISTINCT cluster_id FROM public.processed_readings\nWHERE cluster_id IS NOT NULL ORDER BY 1;",
         "hide": 0,
         "includeAll": true,
         "label": "Cluster",
         "multi": true,
         "name": "cluster_id",
         "options": [],
-        "query": "SELECT DISTINCT data->>'cluster_id' AS cluster_id FROM public.sensors WHERE data->>'cluster_id' IS NOT NULL ORDER BY 1;",
+        "query": "SELECT DISTINCT cluster_id FROM public.processed_readings\nWHERE cluster_id IS NOT NULL ORDER BY 1;",
         "refresh": 2,
         "regex": "",
         "skipUrlSync": false,
@@ -997,16 +1624,32 @@
         "type": "query"
       },
       {
-        "current": { "selected": true, "text": "All", "value": "all" },
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "all"
+        },
         "hide": 0,
         "includeAll": false,
         "label": "Anomaly",
         "multi": false,
         "name": "anomaly",
         "options": [
-          { "selected": true, "text": "All", "value": "all" },
-          { "selected": false, "text": "Anomalies only", "value": "yes" },
-          { "selected": false, "text": "Normal only", "value": "no" }
+          {
+            "selected": true,
+            "text": "All",
+            "value": "all"
+          },
+          {
+            "selected": false,
+            "text": "Anomalies only",
+            "value": "yes"
+          },
+          {
+            "selected": false,
+            "text": "Normal only",
+            "value": "no"
+          }
         ],
         "query": "all,yes,no",
         "skipUrlSync": false,
@@ -1015,12 +1658,12 @@
     ]
   },
   "time": {
-    "from": "now-30d",
+    "from": "2004-02-01T00:00:00.000Z",
     "to": "now"
   },
   "timepicker": {},
   "timezone": "browser",
   "title": "Guardian monitoring",
   "uid": "guardian-monitoring",
-  "version": 9
+  "version": 10
 }

@@ -22,18 +22,10 @@ Create `secrets/postgres_password.txt`, `secrets/postgres_grafana_password.txt`,
 
 ```bash
 docker compose up -d --wait postgres elasticsearch
-```
-
-On a fresh PostgreSQL volume, initialize the runtime tables as the database owner before starting Grafana. Set `POSTGRES_USER` and `POSTGRES_DB` in the shell if they differ from the defaults in `.env`, then run:
-
-```bash
-docker compose exec -T postgres psql \
-  -U "${POSTGRES_USER:-guardian}" -d "${POSTGRES_DB:-guardian}" \
-  < scripts/create-runtime-schema.sql
 docker compose up -d grafana
 ```
 
-The runtime `Postgress` storage writes JSONB records to `sensors`, `sensor_summaries`, and `verdicts`. The ORM stage tables created by `create_schema` are separate and are not used by this dashboard.
+PostgreSQL panels read the ORM stage tables (`processed_readings`, `model_outputs`) created by the storage schema (`create_schema`). Ensure those tables exist and contain rows before expecting non-empty sensor/verdict panels.
 
 1. Open http://localhost:3000 (`admin` / value of `GF_SECURITY_ADMIN_PASSWORD`).
 2. Open **Guardian monitoring** (or `/d/guardian-monitoring`).
@@ -44,7 +36,7 @@ The runtime `Postgress` storage writes JSONB records to `sensors`, `sensor_summa
 | Plugin | URL (Compose network) | Data |
 |---|---|---|
 | Elasticsearch | `http://elasticsearch:9200` | Index `guardian-logs` (`@timestamp`, `level`, `logger`, `message`) through a dedicated reader |
-| PostgreSQL | `postgres:5432` | `sensors`, `verdicts` (dedicated read-only role) |
+| PostgreSQL | `postgres:5432` | `processed_readings`, `model_outputs` (dedicated read-only role) |
 
 ## Dashboard sections
 
@@ -58,15 +50,15 @@ The runtime `Postgress` storage writes JSONB records to `sensors`, `sensor_summa
 
 | Variable | Use |
 |---|---|
-| **Time range** | Default **Last 30 days** for sensor readings and Elasticsearch logs |
+| **Time range** | Filters sensor readings on `processed_readings.timestamp` (and log `@timestamp`). Default covers the 2004 Intel Lab sample window through now |
 | **Log level** | Elasticsearch panels only |
 | **Sensor** / **Cluster** | Sensor + verdict panels |
-| **Anomaly** | Verdict panels |
+| **Anomaly** | Verdict panels (`model_outputs.is_anomaly`) |
 
-Sensor panels use the event timestamp stored in each sensor JSONB record. Verdict records have no timestamp or model-version field, so verdict panels cover all stored verdicts and are not constrained by the dashboard time range.
+Sensor panels use `processed_readings.timestamp`. Verdict panels read `model_outputs` (`score`, `is_anomaly`, `model_version`, `window_end`).
 
 ## Expected empty states
 
-- **Server logs** stay empty until something writes to `guardian-logs` via `get_logger` + `GUARDIAN_ELASTICSEARCH_URL`. An empty index with a healthy ES datasource is normal.
-- **Model verdicts / Sensors** stay empty until rows exist in Postgres. Telemetry mocks (`mocks/telemetry_generator.py`) are sensor data files, not ES logs.
+- **Server logs** stay empty until something writes to `guardian-logs` via `get_logger` + `GUARDIAN_ELASTICSEARCH_URL`. The index and its `@timestamp` mapping are created on the first write, so before then the Elasticsearch datasource test can report a missing index or date field; retry it after logs have been indexed.
+- **Model verdicts / Sensors** stay empty until rows exist in `model_outputs` / `processed_readings`.
 - **Attention detail** shows quality-flagged readings and stored model anomalies when present.

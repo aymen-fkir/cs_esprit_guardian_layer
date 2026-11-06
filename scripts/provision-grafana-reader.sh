@@ -43,5 +43,5 @@ GRANT USAGE ON SCHEMA public TO :"reader_user";
 REVOKE SELECT ON ALL TABLES IN SCHEMA public FROM :"reader_user";
 ALTER DEFAULT PRIVILEGES FOR ROLE :"owner" IN SCHEMA public
   REVOKE SELECT ON TABLES FROM :"reader_user";
-GRANT SELECT ON TABLE public.sensors, public.verdicts TO :"reader_user";
+GRANT SELECT ON TABLE public.processed_readings, public.model_outputs TO :"reader_user";
 SQL

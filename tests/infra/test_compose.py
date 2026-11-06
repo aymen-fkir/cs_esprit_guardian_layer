@@ -241,7 +241,7 @@ def test_grafana_postgres_role_is_provisioned_with_separate_credentials(
     assert "NOSUPERUSER NOCREATEDB NOCREATEROLE" in provisioner
     assert 'if [ "$POSTGRES_USER" = "$POSTGRES_GRAFANA_USER" ]' in provisioner
     assert (
-        "GRANT SELECT ON TABLE public.sensors, public.verdicts TO"
+        "GRANT SELECT ON TABLE public.processed_readings, public.model_outputs TO"
         in provisioner
     )
     assert "GRANT SELECT ON ALL TABLES" not in provisioner
@@ -297,8 +297,9 @@ def test_dashboard_review_fixes(root: Path):
     assert panels["Top loggers"]["options"]["reduceOptions"]["values"]
 
     scores = panels["Verdict scores"]["targets"][0]["rawSql"]
-    assert "data->>'sensor_id' AS sensor_id" in scores
-    assert "(data->>'score')::double precision AS score" in scores
+    assert "sensor_id" in scores
+    assert "score" in scores
+    assert "public.model_outputs" in scores
     assert panels["Verdict scores"]["type"] == "table"
     assert panels["Anomalies by sensor"]["options"]["reduceOptions"]["values"]
     assert panels["Stored verdict details"]["targets"][0]["rawSql"].startswith(
@@ -315,24 +316,26 @@ def test_dashboard_review_fixes(root: Path):
         for target in panel.get("targets", []):
             query = target.get("rawSql", "")
             assert "sensor_id IN (${sensor_id:sqlstring})" not in query
-            assert "processed_readings" not in query
-            assert "model_outputs" not in query
+            assert "public.sensors" not in query
+            assert "public.verdicts" not in query
             if query:
-                assert "public.sensors" in query or "public.verdicts" in query
+                assert (
+                    "public.processed_readings" in query
+                    or "public.model_outputs" in query
+                )
             if panel.get("title") in {"Needs attention", "Attention detail"}:
                 assert (
-                    "cluster_reading.data->>'cluster_id' IN (${cluster_id:sqlstring})"
+                    "cluster_reading.cluster_id IN (${cluster_id:sqlstring})"
                     in query
                 )
 
     dashboard_docs = (root / "docs/dashboard.md").read_text(encoding="utf-8")
-    assert "scripts/create-runtime-schema.sql" in dashboard_docs
-    assert "runtime `Postgress` storage writes JSONB records" in dashboard_docs
+    assert "processed_readings" in dashboard_docs
+    assert "model_outputs" in dashboard_docs
     variables = {variable["name"] for variable in dashboard["templating"]["list"]}
     assert "time_basis" not in variables
-    assert "model_version" not in variables
     for panel in dashboard["panels"]:
         for target in panel.get("targets", []):
             query = target.get("rawSql", "")
-            if "cluster_id' IN (${cluster_id:sqlstring})" in query:
+            if "cluster_id IN (${cluster_id:sqlstring})" in query:
                 assert "'__all_clusters__' IN (${cluster_id:sqlstring})" in query
