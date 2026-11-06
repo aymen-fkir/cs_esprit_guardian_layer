@@ -456,9 +456,12 @@ The test suite incorporates comprehensive micro-benchmarking using `pytest-bench
    - Calculating distances between $N$ sensors naively takes $O(N^2)$ scalar math operations.
    - Guardian Layer chunks candidate rows (`spatial_chunk_rows = 256`) and computes Haversine distances using 2D NumPy broadcasting:
      ```python
-     h = (np.sin((lat[cand][None, :] - lat[rows][:, None]) / 2) ** 2
-          + np.cos(lat[rows])[:, None] * np.cos(lat[cand])[None, :]
-          * np.sin((lon[cand][None, :] - lon[rows][:, None]) / 2) ** 2)
+     h = (
+         np.sin((lat[cand][None, :] - lat[rows][:, None]) / 2) ** 2
+         + np.cos(lat[rows])[:, None]
+         * np.cos(lat[cand])[None, :]
+         * np.sin((lon[cand][None, :] - lon[rows][:, None]) / 2) ** 2
+     )
      dist = 2 * R * np.arcsin(np.sqrt(np.clip(h, 0.0, 1.0)))
      ```
    - Diagonal elements are set to `np.inf`, followed by stable `np.argsort(dist, axis=1, kind="stable")[:, :k]`.

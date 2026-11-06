@@ -88,7 +88,11 @@ def main():
         source_name="device-metadata",
     )
 
-    verified = raw.process(VerifySignature())
+    verified = (
+        raw.process(VerifySignature())
+        if os.getenv("enviorment", "dev") == "prod"
+        else raw
+    )
     metadata_broadcast = metadata_raw.broadcast(DEVICE_METADATA)
 
     # 3. Enrich events

@@ -1,6 +1,6 @@
 import json
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from pydantic import ValidationError
@@ -9,13 +9,18 @@ from pyflink.datastream.functions import KeyedBroadcastProcessFunction, ProcessF
 from pyflink.datastream.output_tag import OutputTag
 from pyflink.datastream.state import MapStateDescriptor
 
+from guardian_layer.consumer_producer.kafka_consumer.mcp_client.client import (
+    McpToolClient,
+)
+from guardian_layer.consumer_producer.kafka_consumer.utils.schema import (
+    Metadata,
+    Sensor,
+)
 from guardian_layer.data_transformer.factory_transformer import TransformerFactory
 from guardian_layer.data_transformer.transformer.twin_v1 import (
     TransformDropped,
     TransformRejected,
 )
-from guardian_layer.mcp_client.client import McpToolClient
-from guardian_layer.utils.schema import Metadata, Sensor
 
 from .enrichment import CachedMetadataProvider, fetch_metadata
 from .signature import DeviceKeyProvider, Ed25519SignatureVerifier
@@ -35,7 +40,7 @@ def reject(code: str, detail: str, raw) -> str:
             "error_code": code,
             "detail": detail,
             "raw": raw,
-            "failed_at": datetime.now(UTC).isoformat(),
+            "failed_at": datetime.now(timezone.utc).isoformat(),  # noqa: UP017
         },
         default=str,
     )
@@ -53,7 +58,7 @@ class VerifySignature(ProcessFunction):
         self._verifier = None
         if self._skip:
             return
-        self._client = McpToolClient(url="http://localhost:8000/sse", timeout_s=15.0)
+        self._client = McpToolClient(url="http://twin_layer:8000/sse", timeout_s=15.0)
         self._verifier = Ed25519SignatureVerifier(DeviceKeyProvider(self._client))
 
     def close(self):

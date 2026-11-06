@@ -41,8 +41,8 @@ x-kafka-common: &kafka-common
 
 x-flink-common: &flink-common
   build:
-    context: .
-    dockerfile: Dockerfile.flink        # same Dockerfile as before
+    context: ./src/
+    dockerfile: guardian_layer/consumer_producer/kafka_consumer/Dockerfile.flink     # same Dockerfile as before
   image: sensor-flink:1.20
   restart: unless-stopped
   extra_hosts:
@@ -53,7 +53,7 @@ x-flink-common: &flink-common
     KAFKA_VALIDATED_TOPIC: telemetry-validated
     KAFKA_DLQ_TOPIC: telemetry-dlq
     KAFKA_GROUP_ID: guardian-processor
-    MCP_URL: http://host.docker.internal:8000/sse
+    MCP_URL: http://twin_layer:8000/sse
     ENV: dev
     FLINK_PROPERTIES: |
       jobmanager.rpc.address: jobmanager
@@ -228,7 +228,7 @@ services:
     restart: "no"
     command: >
       flink run -d -m jobmanager:8081
-      -py /opt/flink/usrlib/sensor_pipeline/job.py
+      -py /opt/flink/usrlib/guardian_layer/consumer_producer/kafka_consumer/job.py
     environment:
       <<: *flink-env
       KAFKA_USERNAME: guardian
@@ -255,7 +255,7 @@ services:
       Sync_confgig: /app/src/guardian_layer/consumer_producer/kafka_producer/utils/settings.yaml
       LOG_LEVEL: INFO
       KAFKA_PASSWORD: /run/secrets/kafka_broadcast_password
-      MCP_URL: http://twin-mcp:8000/sse
+      MCP_URL: http://twin_layer:8000/sse
     secrets:
       - kafka_broadcast_password
 

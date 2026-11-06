@@ -1,11 +1,5 @@
-from . import utils
+"""Guardian Layer core package."""
 
-_logger = utils.get_logger(__name__)
+from guardian_layer.orchestrator import GuardianOrchestrator, Orchestrator
 
-
-def main() -> None:
-    _logger.info("Guardian service started")
-    print("Hello from cs-esprit-guardian-layer!")
-
-
-__all__ = ["utils", "main"]
+__all__ = ["GuardianOrchestrator", "Orchestrator"]
