@@ -15,7 +15,7 @@
       }
     ]
   },
-  "description": "Guardian Layer monitoring: Elasticsearch logs, stored model verdicts, and sensor readings from PostgreSQL.",
+  "description": "Guardian Layer monitoring: Elasticsearch logs plus PostgreSQL processed_readings and model_outputs.",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
@@ -33,7 +33,7 @@
       },
       "id": 100,
       "panels": [],
-      "title": "1 · Server logs",
+      "title": "1 \u00b7 Server logs",
       "type": "row"
     },
     {
@@ -573,7 +573,7 @@
       },
       "id": 101,
       "panels": [],
-      "title": "2 · Model verdicts",
+      "title": "2 \u00b7 Model verdicts",
       "type": "row"
     },
     {
@@ -630,7 +630,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT COUNT(*) AS predictions\nFROM public.model_outputs\nWHERE sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND (('${anomaly}' = 'all') OR ('${anomaly}' = 'yes' AND is_anomaly) OR ('${anomaly}' = 'no' AND NOT is_anomaly));",
+          "rawSql": "SELECT COUNT(*) AS predictions\nFROM public.model_outputs\nWHERE sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND window_end BETWEEN $__timeFrom() AND $__timeTo()\n  AND (('${anomaly}' = 'all') OR ('${anomaly}' = 'yes' AND is_anomaly) OR ('${anomaly}' = 'no' AND NOT is_anomaly));",
           "refId": "A"
         }
       ],
@@ -695,7 +695,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT COUNT(*) AS anomalies\nFROM public.model_outputs\nWHERE is_anomaly\n  AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[]);",
+          "rawSql": "SELECT COUNT(*) AS anomalies\nFROM public.model_outputs\nWHERE is_anomaly\n  AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND window_end BETWEEN $__timeFrom() AND $__timeTo();",
           "refId": "A"
         }
       ],
@@ -764,7 +764,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT CASE WHEN COUNT(*) = 0 THEN 0\n            ELSE ROUND(100.0 * COUNT(*) FILTER (WHERE is_anomaly) / COUNT(*), 1)\n       END AS anomaly_rate\nFROM public.model_outputs\nWHERE sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[]);",
+          "rawSql": "SELECT CASE WHEN COUNT(*) = 0 THEN 0\n            ELSE ROUND(100.0 * COUNT(*) FILTER (WHERE is_anomaly) / COUNT(*), 1)\n       END AS anomaly_rate\nFROM public.model_outputs\nWHERE sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND window_end BETWEEN $__timeFrom() AND $__timeTo();",
           "refId": "A"
         }
       ],
@@ -826,7 +826,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT AVG(score) AS mean_score\nFROM public.model_outputs\nWHERE sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[]);",
+          "rawSql": "SELECT AVG(score) AS mean_score\nFROM public.model_outputs\nWHERE sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND window_end BETWEEN $__timeFrom() AND $__timeTo();",
           "refId": "A"
         }
       ],
@@ -838,7 +838,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "guardian-postgres"
       },
-      "description": "Stored sensor scores and labels; verdict records have no timestamp.",
+      "description": "Scores and labels from public.model_outputs filtered by window_end.",
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -875,7 +875,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n  sensor_id,\n  score,\n  CASE WHEN is_anomaly THEN 'anomaly' ELSE NULL END AS label,\n  is_anomaly\nFROM public.model_outputs\nWHERE sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND (('${anomaly}' = 'all') OR ('${anomaly}' = 'yes' AND is_anomaly) OR ('${anomaly}' = 'no' AND NOT is_anomaly))\nORDER BY id DESC\nLIMIT 100;",
+          "rawSql": "SELECT\n  sensor_id,\n  score,\n  CASE WHEN is_anomaly THEN 'anomaly' ELSE NULL END AS label,\n  is_anomaly\nFROM public.model_outputs\nWHERE sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND window_end BETWEEN $__timeFrom() AND $__timeTo()\n  AND (('${anomaly}' = 'all') OR ('${anomaly}' = 'yes' AND is_anomaly) OR ('${anomaly}' = 'no' AND NOT is_anomaly))\nORDER BY id DESC\nLIMIT 100;",
           "refId": "A"
         }
       ],
@@ -946,7 +946,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n  sensor_id AS metric,\n  COUNT(*) FILTER (WHERE is_anomaly) AS anomalies\nFROM public.model_outputs\nWHERE sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\nGROUP BY sensor_id\nORDER BY anomalies DESC, metric;",
+          "rawSql": "SELECT\n  sensor_id AS metric,\n  COUNT(*) FILTER (WHERE is_anomaly) AS anomalies\nFROM public.model_outputs\nWHERE sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND window_end BETWEEN $__timeFrom() AND $__timeTo()\nGROUP BY sensor_id\nORDER BY anomalies DESC, metric;",
           "refId": "A"
         }
       ],
@@ -1037,7 +1037,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT\n  id,\n  sensor_id,\n  score,\n  CASE WHEN is_anomaly THEN 'anomaly' ELSE NULL END AS label,\n  is_anomaly,\n  model_version,\n  window_end\nFROM public.model_outputs\nWHERE sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND (('${anomaly}' = 'all') OR ('${anomaly}' = 'yes' AND is_anomaly) OR ('${anomaly}' = 'no' AND NOT is_anomaly))\nORDER BY id DESC\nLIMIT 100;",
+          "rawSql": "SELECT\n  id,\n  sensor_id,\n  score,\n  CASE WHEN is_anomaly THEN 'anomaly' ELSE NULL END AS label,\n  is_anomaly,\n  model_version,\n  window_end\nFROM public.model_outputs\nWHERE sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n  AND window_end BETWEEN $__timeFrom() AND $__timeTo()\n  AND (('${anomaly}' = 'all') OR ('${anomaly}' = 'yes' AND is_anomaly) OR ('${anomaly}' = 'no' AND NOT is_anomaly))\nORDER BY id DESC\nLIMIT 100;",
           "refId": "A"
         }
       ],
@@ -1054,7 +1054,7 @@
       },
       "id": 102,
       "panels": [],
-      "title": "3 · Sensors",
+      "title": "3 \u00b7 Sensors",
       "type": "row"
     },
     {
@@ -1083,7 +1083,7 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
+        "w": 8,
         "x": 0,
         "y": 44
       },
@@ -1144,8 +1144,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 6,
+        "w": 8,
+        "x": 8,
         "y": 44
       },
       "id": 21,
@@ -1205,8 +1205,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 12,
+        "w": 8,
+        "x": 16,
         "y": 44
       },
       "id": 22,
@@ -1245,72 +1245,6 @@
         "type": "grafana-postgresql-datasource",
         "uid": "guardian-postgres"
       },
-      "description": "Quality-flagged sensor readings plus stored model verdicts.",
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 1
-              }
-            ]
-          },
-          "unit": "none"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 6,
-        "x": 18,
-        "y": 44
-      },
-      "id": 23,
-      "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "textMode": "auto"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "guardian-postgres"
-          },
-          "editorMode": "code",
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "SELECT\n  (SELECT COUNT(*)\n   FROM public.processed_readings AS sensor_reading\n   WHERE sensor_reading.\"timestamp\" BETWEEN $__timeFrom() AND $__timeTo()\n     AND sensor_reading.sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n     AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR sensor_reading.cluster_id IN (${cluster_id:sqlstring}))\n     AND jsonb_typeof(sensor_reading.quality_flags) = 'array'\n     AND jsonb_array_length(sensor_reading.quality_flags) > 0)\n  +\n  (SELECT COUNT(*)\n   FROM public.model_outputs AS model_verdict\n   WHERE model_verdict.is_anomaly\n     AND model_verdict.sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n     AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR EXISTS (\n       SELECT 1\n       FROM public.processed_readings AS cluster_reading\n       WHERE cluster_reading.sensor_id = model_verdict.sensor_id\n         AND cluster_reading.cluster_id IN (${cluster_id:sqlstring})\n     ))\n  ) AS needs_attention;",
-          "refId": "A"
-        }
-      ],
-      "title": "Needs attention",
-      "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "guardian-postgres"
-      },
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -1322,7 +1256,7 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 12,
+        "w": 24,
         "x": 0,
         "y": 48
       },
@@ -1353,71 +1287,6 @@
         }
       ],
       "title": "Inventory",
-      "type": "table"
-    },
-    {
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "guardian-postgres"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "align": "auto",
-            "filterable": true
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "attention"
-            },
-            "properties": [
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "mode": "color-background",
-                  "type": "color-background"
-                }
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 48
-      },
-      "id": 25,
-      "options": {
-        "cellHeight": "sm",
-        "footer": {
-          "countRows": false,
-          "fields": "",
-          "reducer": [
-            "sum"
-          ],
-          "show": false
-        },
-        "showHeader": true
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "guardian-postgres"
-          },
-          "editorMode": "code",
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "SELECT\n  sensor_id,\n  event_time,\n  attention,\n  detail,\n  value\nFROM (\n  (SELECT\n    sensor_id,\n    \"timestamp\" AS event_time,\n    'quality_flag' AS attention,\n    quality_flags AS detail,\n    value\n  FROM public.processed_readings\n  WHERE \"timestamp\" BETWEEN $__timeFrom() AND $__timeTo()\n    AND sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n    AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR cluster_id IN (${cluster_id:sqlstring}))\n    AND jsonb_typeof(quality_flags) = 'array'\n    AND jsonb_array_length(quality_flags) > 0\n  ORDER BY event_time DESC, id DESC\n  LIMIT 25)\n  UNION ALL\n  (SELECT\n    model_verdict.sensor_id,\n    model_verdict.window_end AS event_time,\n    'model_anomaly' AS attention,\n    to_jsonb(CONCAT('score=', ROUND(model_verdict.score::numeric, 4), ' · ', model_verdict.model_version)) AS detail,\n    model_verdict.score AS value\n  FROM public.model_outputs AS model_verdict\n  WHERE model_verdict.is_anomaly\n    AND model_verdict.sensor_id = ANY(ARRAY[${sensor_id:sqlstring}]::text[])\n    AND ('__all_clusters__' IN (${cluster_id:sqlstring}) OR EXISTS (\n      SELECT 1\n      FROM public.processed_readings AS cluster_reading\n      WHERE cluster_reading.sensor_id = model_verdict.sensor_id\n        AND cluster_reading.cluster_id IN (${cluster_id:sqlstring})\n    ))\n  ORDER BY model_verdict.id DESC\n  LIMIT 25)\n) AS attention_rows\nORDER BY event_time DESC NULLS LAST;",
-          "refId": "A"
-        }
-      ],
-      "title": "Attention detail",
       "type": "table"
     },
     {
@@ -1583,7 +1452,11 @@
       },
       {
         "allValue": null,
-        "current": {},
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        },
         "datasource": {
           "type": "grafana-postgresql-datasource",
           "uid": "guardian-postgres"
@@ -1604,7 +1477,11 @@
       },
       {
         "allValue": "'__all_clusters__'",
-        "current": {},
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        },
         "datasource": {
           "type": "grafana-postgresql-datasource",
           "uid": "guardian-postgres"
@@ -1665,5 +1542,5 @@
   "timezone": "browser",
   "title": "Guardian monitoring",
   "uid": "guardian-monitoring",
-  "version": 10
+  "version": 11
 }

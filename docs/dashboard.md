@@ -44,21 +44,20 @@ PostgreSQL panels read the ORM stage tables (`processed_readings`, `model_output
 |---|---|
 | **1 · Server logs** | Total / Warnings / Errors / Critical · Log volume by level · Top loggers · Log explorer |
 | **2 · Model verdicts** | Stored verdicts / Stored anomalies / Anomaly rate / Mean score · Verdict scores · Anomalies by sensor · Stored verdict details |
-| **3 · Sensors** | Readings / Sensors / Clusters / Needs attention · Inventory · Attention detail · Avg value by cluster · Recent readings |
+| **3 · Sensors** | Readings / Sensors / Clusters · Inventory · Avg value by cluster · Recent readings |
 
 ## Filters
 
 | Variable | Use |
 |---|---|
-| **Time range** | Filters sensor readings on `processed_readings.timestamp` (and log `@timestamp`). Default covers the 2004 Intel Lab sample window through now |
+| **Time range** | Filters sensor readings on `processed_readings.timestamp`, verdicts on `model_outputs.window_end`, and logs on `@timestamp`. Default covers the 2004 Intel Lab sample window through now |
 | **Log level** | Elasticsearch panels only |
 | **Sensor** / **Cluster** | Sensor + verdict panels |
 | **Anomaly** | Verdict panels (`model_outputs.is_anomaly`) |
 
-Sensor panels use `processed_readings.timestamp`. Verdict panels read `model_outputs` (`score`, `is_anomaly`, `model_version`, `window_end`).
+Sensor panels use `processed_readings`. Verdict panels use `model_outputs` (`score`, `is_anomaly`, `model_version`, `window_end`). Other Postgres tables are intentionally not queried.
 
 ## Expected empty states
 
 - **Server logs** stay empty until something writes to `guardian-logs` via `get_logger` + `GUARDIAN_ELASTICSEARCH_URL`. The index and its `@timestamp` mapping are created on the first write, so before then the Elasticsearch datasource test can report a missing index or date field; retry it after logs have been indexed.
 - **Model verdicts / Sensors** stay empty until rows exist in `model_outputs` / `processed_readings`.
-- **Attention detail** shows quality-flagged readings and stored model anomalies when present.

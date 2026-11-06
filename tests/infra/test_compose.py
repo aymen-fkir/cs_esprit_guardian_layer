@@ -300,11 +300,16 @@ def test_dashboard_review_fixes(root: Path):
     assert "sensor_id" in scores
     assert "score" in scores
     assert "public.model_outputs" in scores
+    assert "window_end BETWEEN $__timeFrom()" in scores
     assert panels["Verdict scores"]["type"] == "table"
     assert panels["Anomalies by sensor"]["options"]["reduceOptions"]["values"]
     assert panels["Stored verdict details"]["targets"][0]["rawSql"].startswith(
         "SELECT\n  id,"
     )
+    assert "Needs attention" not in panels
+    assert "Attention detail" not in panels
+    assert "Log explorer" in panels
+    assert "Inventory" in panels
 
     cluster = next(
         variable
@@ -318,20 +323,20 @@ def test_dashboard_review_fixes(root: Path):
             assert "sensor_id IN (${sensor_id:sqlstring})" not in query
             assert "public.sensors" not in query
             assert "public.verdicts" not in query
+            assert "quality_flags" not in query
             if query:
                 assert (
                     "public.processed_readings" in query
                     or "public.model_outputs" in query
                 )
-            if panel.get("title") in {"Needs attention", "Attention detail"}:
-                assert (
-                    "cluster_reading.cluster_id IN (${cluster_id:sqlstring})"
-                    in query
-                )
+            if "public.model_outputs" in query:
+                assert "window_end BETWEEN $__timeFrom()" in query
 
     dashboard_docs = (root / "docs/dashboard.md").read_text(encoding="utf-8")
     assert "processed_readings" in dashboard_docs
     assert "model_outputs" in dashboard_docs
+    assert "Needs attention" not in dashboard_docs
+    assert "Attention detail" not in dashboard_docs
     variables = {variable["name"] for variable in dashboard["templating"]["list"]}
     assert "time_basis" not in variables
     for panel in dashboard["panels"]:
