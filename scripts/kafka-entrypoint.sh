@@ -4,7 +4,8 @@ umask 077
 
 read_secret() {
   secret_file="$1"
-  secret_value="$(cat "$secret_file")"
+  # Strip CR/LF so Windows-created secret files still validate as hex.
+  secret_value="$(tr -d '\r\n' < "$secret_file")"
 
   # Hexadecimal passwords avoid JAAS quoting and backslash problems.
   case "$secret_value" in

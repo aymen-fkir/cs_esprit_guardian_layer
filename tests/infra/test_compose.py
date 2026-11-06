@@ -104,6 +104,28 @@ def test_elasticsearch_requires_authentication_and_is_local_only(
     assert "curl -fsS -u elastic:$${ELASTIC_PASSWORD}" in healthcheck
 
 
+def test_fluent_bit_ships_container_logs_to_elasticsearch(
+    root: Path, compose: dict[str, Any]
+):
+    fluent_bit = compose["services"]["fluent-bit"]
+    assert fluent_bit["image"].startswith("cr.fluentbit.io/fluent/fluent-bit:")
+    assert fluent_bit["environment"]["ELASTICSEARCH_PASSWORD"].startswith(
+        "${ELASTICSEARCH_PASSWORD:?"
+    )
+    assert fluent_bit["depends_on"]["elasticsearch"]["condition"] == "service_healthy"
+    assert any(
+        str(volume).startswith("./fluent-bit/fluent-bit.conf:")
+        for volume in fluent_bit["volumes"]
+    )
+    assert (root / "fluent-bit/fluent-bit.conf").is_file()
+    assert (root / "fluent-bit/rewrite.lua").is_file()
+    assert compose["x-logging"]["driver"] == "fluentd"
+    assert compose["services"]["action-taker"]["logging"]["driver"] == "fluentd"
+    assert "GUARDIAN_ELASTICSEARCH_URL" not in compose["services"]["action-taker"][
+        "environment"
+    ]
+
+
 def test_anchor_makes_a_service_wait_for_a_healthy_postgres(compose: dict[str, Any]):
     wait = compose["x-wait-for-postgres"]
     assert wait["depends_on"]["postgres"]["condition"] == "service_healthy"
@@ -288,13 +310,25 @@ def test_dashboard_review_fixes(root: Path):
         )
     )
     panels = {panel.get("title"): panel for panel in dashboard["panels"]}
-    log_volume = panels["Log volume by level"]["targets"][0]
-    assert log_volume["bucketAggs"][0]["field"] == "level.keyword"
-    assert log_volume["alias"] == "{{term level.keyword}}"
+    logs_by_level = panels["Logs by level"]
+    assert logs_by_level["type"] == "piechart"
+    level_target = logs_by_level["targets"][0]
+    assert level_target["bucketAggs"][0]["field"] == "level"
+    assert level_target["alias"] == "{{term level}}"
+    assert all(agg["type"] != "date_histogram" for agg in level_target["bucketAggs"])
     top_loggers = panels["Top loggers"]["targets"][0]
-    assert top_loggers["bucketAggs"][0]["field"] == "logger.keyword"
-    assert top_loggers["alias"] == "{{term logger.keyword}}"
+    assert top_loggers["bucketAggs"][0]["field"] == "logger"
+    assert top_loggers["alias"] == "{{term logger}}"
     assert panels["Top loggers"]["options"]["reduceOptions"]["values"]
+
+    assert dashboard["time"] == {
+        "from": "2004-02-01T00:00:00.000Z",
+        "to": "now",
+    }
+    assert dashboard["refresh"] == "30s"
+    for panel in dashboard["panels"]:
+        assert "timeFrom" not in panel
+        assert "timeTo" not in panel
 
     scores = panels["Verdict scores"]["targets"][0]["rawSql"]
     assert "sensor_id" in scores

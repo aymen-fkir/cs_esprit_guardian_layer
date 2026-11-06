@@ -358,20 +358,11 @@
         "type": "elasticsearch",
         "uid": "guardian-elasticsearch"
       },
-      "description": "Log volume over time, stacked by level.",
+      "description": "How many log lines per level (INFO / WARNING / ERROR / CRITICAL) in the selected time range.",
       "fieldConfig": {
         "defaults": {
           "color": {
             "mode": "palette-classic"
-          },
-          "custom": {
-            "drawStyle": "bars",
-            "fillOpacity": 70,
-            "lineWidth": 1,
-            "stacking": {
-              "group": "A",
-              "mode": "normal"
-            }
           },
           "unit": "short"
         },
@@ -385,23 +376,39 @@
       },
       "id": 5,
       "options": {
+        "displayLabels": [
+          "name",
+          "percent"
+        ],
         "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "values": [
+            "value",
+            "percent"
+          ]
+        },
+        "pieType": "donut",
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": true
         },
         "tooltip": {
-          "mode": "multi",
+          "mode": "single",
           "sort": "desc"
         }
       },
       "targets": [
         {
-          "alias": "{{term level.keyword}}",
+          "alias": "{{term level}}",
           "bucketAggs": [
             {
-              "field": "level.keyword",
-              "id": "3",
+              "field": "level",
+              "id": "2",
               "settings": {
                 "min_doc_count": 1,
                 "order": "desc",
@@ -409,15 +416,6 @@
                 "size": "10"
               },
               "type": "terms"
-            },
-            {
-              "field": "@timestamp",
-              "id": "2",
-              "settings": {
-                "interval": "1h",
-                "min_doc_count": 0
-              },
-              "type": "date_histogram"
             }
           ],
           "datasource": {
@@ -435,8 +433,8 @@
           "timeField": "@timestamp"
         }
       ],
-      "title": "Log volume by level",
-      "type": "timeseries"
+      "title": "Logs by level",
+      "type": "piechart"
     },
     {
       "datasource": {
@@ -488,10 +486,10 @@
       },
       "targets": [
         {
-          "alias": "{{term logger.keyword}}",
+          "alias": "{{term logger}}",
           "bucketAggs": [
             {
-              "field": "logger.keyword",
+              "field": "logger",
               "id": "2",
               "settings": {
                 "min_doc_count": 1,
@@ -525,7 +523,7 @@
         "type": "elasticsearch",
         "uid": "guardian-elasticsearch"
       },
-      "description": "Recent log lines from guardian-logs. Empty until the app writes with GUARDIAN_ELASTICSEARCH_URL set.",
+      "description": "Recent log lines from guardian-logs. Empty until Fluent Bit is shipping container stdout.",
       "gridPos": {
         "h": 9,
         "w": 24,

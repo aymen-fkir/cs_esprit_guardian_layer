@@ -3,6 +3,14 @@ x-wait-for-postgres: &wait-for-postgres
     postgres:
       condition: service_healthy
 
+# Docker daemon ships container stdout to Fluent Bit on the host (published 24224).
+x-logging: &default-logging
+  driver: fluentd
+  options:
+    fluentd-address: "127.0.0.1:24224"
+    fluentd-async: "true"
+    tag: "{{.Name}}"
+
 x-kafka-environment: &kafka-environment
   CLUSTER_ID: "4L6g3nShT-eMCtK--X86sw"
   KAFKA_PROCESS_ROLES: broker,controller
@@ -37,6 +45,7 @@ x-kafka-common: &kafka-common
     <<: *kafka-environment
   volumes:
     - ./scripts/kafka-entrypoint.sh:/scripts/kafka-entrypoint.sh
+  logging: *default-logging
 
 
 x-flink-common: &flink-common
@@ -47,6 +56,7 @@ x-flink-common: &flink-common
   restart: unless-stopped
   extra_hosts:
     - "host.docker.internal:host-gateway"
+  logging: *default-logging
   environment: &flink-env
     KAFKA_BOOTSTRAP: kafka-1:19094,kafka-2:19094,kafka-3:19094
     KAFKA_INPUT_TOPIC: telemetry-ingest
@@ -158,6 +168,7 @@ services:
     entrypoint: ["/bin/sh", "/scripts/kafka-init.sh"]
     networks:
       - shared-backend
+    logging: *default-logging
 
   postgres:
     image: postgres:16-alpine
@@ -178,6 +189,7 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
+    logging: *default-logging
 
   grafana-postgres-init:
     image: postgres:16-alpine
@@ -195,6 +207,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    logging: *default-logging
 
   grafana-elasticsearch-init:
     image: python:3.12-alpine
@@ -210,6 +223,7 @@ services:
     depends_on:
       elasticsearch:
         condition: service_healthy
+    logging: *default-logging
 
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.15.0
@@ -234,6 +248,24 @@ services:
       timeout: 5s
       retries: 20
       start_period: 20s
+    logging: *default-logging
+
+  fluent-bit:
+    image: cr.fluentbit.io/fluent/fluent-bit:3.2
+    container_name: fluent-bit
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:24224:24224"
+      - "127.0.0.1:24224:24224/udp"
+    environment:
+      ELASTICSEARCH_PASSWORD: ${ELASTICSEARCH_PASSWORD:?required}
+    volumes:
+      - ./fluent-bit/fluent-bit.conf:/fluent-bit/etc/fluent-bit.conf:ro
+      - ./fluent-bit/rewrite.lua:/fluent-bit/etc/rewrite.lua:ro
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    # Default json-file logging to avoid a shipper feedback loop.
   jobmanager:
     <<: *flink-common
     container_name: flink-jobmanager
@@ -293,6 +325,7 @@ services:
       - ./src/guardian_layer/consumer_producer/kafka_producer/data:/app/src/guardian_layer/consumer_producer/kafka_producer/data
     networks:
       - shared-backend
+    logging: *default-logging
 
   grafana:
     image: grafana/grafana:11.5.2
@@ -327,6 +360,7 @@ services:
       elasticsearch:
         condition: service_healthy
     restart: unless-stopped
+    logging: *default-logging
 
   action-taker:
     build:
@@ -348,6 +382,8 @@ services:
         condition: service_completed_successfully
     networks:
       - shared-backend
+    logging: *default-logging
+
   twin-mcp:
     build:
       context: ./mocks/twin/
@@ -379,6 +415,7 @@ services:
       - no-new-privileges:true
     networks:
       - shared-backend
+    logging: *default-logging
 
 
 networks:
