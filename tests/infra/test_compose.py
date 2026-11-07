@@ -92,11 +92,19 @@ def test_elasticsearch_requires_authentication_and_is_local_only(
 ):
     elasticsearch = compose["services"]["elasticsearch"]
     environment = elasticsearch["environment"]
+
     assert environment["xpack.security.enabled"] == "true"
-    assert environment["ELASTIC_PASSWORD"].startswith("${ELASTIC_PASSWORD:?")
+    assert environment["ELASTIC_PASSWORD_FILE"] == "/run/secrets/elasticsearch_password"
+    assert environment["xpack.security.http.ssl.enabled"] == "true"
     assert elasticsearch["ports"] == ["127.0.0.1:9200:9200"]
+
     healthcheck = " ".join(elasticsearch["healthcheck"]["test"])
-    assert "curl -fsS -u elastic:$${ELASTIC_PASSWORD}" in healthcheck
+    assert "curl" in healthcheck
+    assert "--cacert" in healthcheck
+    assert "--header @/run/secrets/elasticsearch_healthcheck_header" in healthcheck
+    assert "_cluster/health" in healthcheck
+    assert "ELASTIC_PASSWORD" not in healthcheck
+    assert "-u elastic:" not in healthcheck
 
 
 def test_anchor_makes_a_service_wait_for_a_healthy_postgres(compose: dict[str, Any]):

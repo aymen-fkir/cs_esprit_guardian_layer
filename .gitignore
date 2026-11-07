@@ -12,3 +12,10 @@ vault/secrets/
 vault/data/
 vault/tls/*.pem
 vault/init-output.json
+# Elasticsearch TLS certificates and private CA
+/certs/
+/private-ca/
+/cert-work/
+/scripts/elasticsearch-disk-check.log
+
+/scripts/elasticsearch-disk-check.log

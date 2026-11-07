@@ -9,6 +9,7 @@ import threading
 import time
 import traceback
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -30,13 +31,40 @@ class AsyncElasticSearchHandler(logging.Handler):
         self.endpoint = (
             endpoint or os.getenv("GUARDIAN_ELASTICSEARCH_URL", self.settings.url)
         ).rstrip("/")
-        self.username = os.getenv("ELASTICSEARCH_USERNAME", self.settings.username)
-        self.password = os.getenv("ELASTICSEARCH_PASSWORD", "")
-        if self.endpoint and not self.password:
-            raise ValueError(
-                "ELASTICSEARCH_PASSWORD is required when Elasticsearch "
-                "logging is enabled"
-            )
+        self.api_key_file = os.getenv("ELASTICSEARCH_API_KEY_FILE", "")
+        self.ca_cert = os.getenv("ELASTICSEARCH_CA_CERT", "")
+        self.api_key = ""
+
+        if self.endpoint:
+            if not self.api_key_file:
+                raise ValueError(
+                    "ELASTICSEARCH_API_KEY_FILE is required when "
+                    "Elasticsearch logging is enabled"
+                )
+
+            if not self.ca_cert:
+                raise ValueError(
+                    "ELASTICSEARCH_CA_CERT is required when "
+                    "Elasticsearch logging is enabled"
+                )
+
+            api_key_path = Path(self.api_key_file)
+            ca_cert_path = Path(self.ca_cert)
+
+            if not api_key_path.is_file():
+                raise FileNotFoundError(
+                    f"Elasticsearch API key file not found: {api_key_path}"
+                )
+
+            if not ca_cert_path.is_file():
+                raise FileNotFoundError(
+                    f"Elasticsearch CA certificate not found: {ca_cert_path}"
+                )
+
+            self.api_key = api_key_path.read_text(encoding="utf-8").strip()
+
+            if not self.api_key:
+                raise ValueError("Elasticsearch API key file is empty")
 
         self._queue: queue.Queue[tuple[str, str]] = queue.Queue(
             maxsize=self.settings.queue_size
@@ -162,8 +190,11 @@ class AsyncElasticSearchHandler(logging.Handler):
                 response = httpx.post(
                     f"{self.endpoint}/_bulk",
                     content=self._encode_bulk(pending),
-                    headers={"Content-Type": "application/x-ndjson"},
-                    auth=(self.username, self.password),
+                    headers={
+                        "Content-Type": "application/x-ndjson",
+                        "Authorization": f"ApiKey {self.api_key}",
+                    },
+                    verify=self.ca_cert,
                     timeout=self.settings.request_timeout_seconds,
                 )
                 if response.status_code == 429 or response.status_code >= 500:

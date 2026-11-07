@@ -8,8 +8,27 @@ Requirements:
 
 - Docker Engine or Docker Desktop running.
 - Docker Compose.
-- Python and `uv` to run the project and its tests.
+- Python 3.12 or later and `uv` to run the project and its tests.
 - OpenSSL to generate secure Kafka passwords.
+- Sufficient host memory and disk space for the containers and persistent volumes.
+
+### Elasticsearch host requirement
+
+Elasticsearch requires the Linux kernel setting `vm.max_map_count` to be at least `262144`.
+
+For Docker Desktop, verify the setting inside its Linux environment:
+
+```bash
+sysctl vm.max_map_count
+```
+
+Expected value:
+
+```text
+vm.max_map_count = 262144
+```
+
+If the value is lower, configure the Docker host or Linux environment before starting Elasticsearch.
 
 ## 2. Environment Configuration
 
@@ -21,7 +40,7 @@ Create a local `.env` file from the example:
 cp .env.example .env
 ```
 
-The `.env.example` file documents the environment variables used by the project. Configure the Elasticsearch password values when needed.
+The `.env.example` file documents the environment variables used by the project.
 
 The following variables are documented:
 
@@ -29,13 +48,12 @@ The following variables are documented:
 |---|---|
 | `POSTGRES_USER` | PostgreSQL username |
 | `POSTGRES_DB` | PostgreSQL database name |
-| `ELASTIC_PASSWORD` | Password for Elasticsearch's built-in `elastic` user in Compose |
-| `ELASTICSEARCH_PASSWORD` | Password used by the Python Elasticsearch logger |
+| `GUARDIAN_DATABASE_URL` | Database connection URL used by the application |
 | `GUARDIAN_ELASTICSEARCH_URL` | Elasticsearch endpoint for application logs; an empty value disables Elasticsearch logging |
 
-Set `ELASTICSEARCH_PASSWORD` to the same value as `ELASTIC_PASSWORD` when the Python logger connects to the Elasticsearch service.
+Elasticsearch credentials are not configured through `ELASTIC_PASSWORD` or `ELASTICSEARCH_PASSWORD` environment variables in the current setup. Elasticsearch uses a Docker-managed secret for its superuser password, while the Python application uses a dedicated API key.
 
-**Important:** The Compose configuration requires `ELASTIC_PASSWORD`. Because Compose validates the configuration as a whole, commands that start other services may also require this variable to be set.
+**Important:** Compose configuration validation may require other variables referenced by the Compose file to be set. Use the actual variables required by the current Compose configuration.
 
 ### Required secret files
 
@@ -50,7 +68,9 @@ The following secret files are required:
 | `secrets/kafka_admin_password.txt` | Kafka administration and initialization |
 | `secrets/kafka_client_password.txt` | Guardian application client authentication |
 
-Create these files locally if they do not already exist. Generate a hexadecimal password with:
+Create these files locally if they do not already exist.
+
+Generate a hexadecimal password with:
 
 ```bash
 openssl rand -hex 32
@@ -61,6 +81,42 @@ Use a different password for each Kafka account. Kafka passwords must contain on
 Never commit the `secrets/` directory or share its contents. The directory must be excluded by `.gitignore`.
 
 **Important:** If PostgreSQL has already initialized its data volume, changing `secrets/postgres_password.txt` does not automatically change the password stored in PostgreSQL. Keep the existing password unless you intentionally update the database credentials too.
+
+### Elasticsearch secret and certificate files
+
+The Elasticsearch setup also uses the following local files:
+
+| File | Purpose |
+|---|---|
+| `secrets/elasticsearch_password.txt` | Elasticsearch built-in `elastic` user password |
+| `secrets/elasticsearch_healthcheck_header.txt` | API-key authorization header for the healthcheck |
+| `secrets/elasticsearch_guardian_logs_api_key.txt` | Dedicated API key used by the Python application |
+| `certs/http/ca.crt` | CA certificate used by the Python application to verify Elasticsearch TLS |
+
+The Elasticsearch HTTP certificate and private key are stored under `certs/http/`. The private CA material is stored separately under `private-ca/`.
+
+These files must be generated or provisioned locally. Do not commit passwords, API keys, private keys, or certificates to Git.
+
+The Docker secret initialization service copies the Elasticsearch password and healthcheck authorization header into a Docker-managed volume. It does not generate the application API key or TLS certificates.
+
+### Git protection
+
+The following paths must remain excluded from Git:
+
+- `.env`
+- `secrets/`
+- `certs/`
+- `private-ca/`
+- `cert-work/`
+
+Verify ignored files before committing:
+
+```powershell
+git check-ignore .env
+git check-ignore secrets/elasticsearch_password.txt
+git check-ignore secrets/elasticsearch_guardian_logs_api_key.txt
+git check-ignore certs/http/ca.crt
+```
 
 ## 3. PostgreSQL
 
@@ -213,54 +269,158 @@ Replace `<KAFKA_CLIENT_PASSWORD>` with the value stored locally in `secrets/kafk
 
 ## 5. Log Storage (Elasticsearch)
 
-The stack includes an Elasticsearch service for application logs. The logging integration is designed to run in the background so application logging does not block normal application work during ordinary operation.
+The project uses Elasticsearch `8.19.24` to store application logs.
 
-### Start Elasticsearch
+### Security configuration
 
-```bash
+- Elasticsearch HTTP communication uses TLS.
+- The HTTP certificate is signed by a local Certificate Authority (CA).
+- The `elastic` superuser password is stored in a Docker-managed secret volume.
+- A dedicated API key is used by the Python application instead of the `elastic` superuser.
+- The application API key has only the `index` privilege on the `guardian-logs` index.
+- A separate API key with the `monitor` privilege is used by the Elasticsearch healthcheck.
+- The Elasticsearch healthcheck verifies cluster health and accepts `yellow` status, which is appropriate for a single-node cluster.
+- Elasticsearch is attached to an explicit internal Docker network.
+- The Elasticsearch host port is bound to `127.0.0.1:9200`.
+- Elasticsearch data is stored in the persistent `elasticsearch_data` volume.
+
+Secret files, certificates, and private CA files must never be committed to Git.
+
+### Initial secret setup
+
+Create the required local Elasticsearch secret files:
+
+- `secrets/elasticsearch_password.txt`
+- `secrets/elasticsearch_healthcheck_header.txt`
+
+Initialize the Docker-managed secret volume:
+
+```powershell
+docker compose --profile setup run --rm elasticsearch-secrets-init
+```
+
+Start Elasticsearch:
+
+```powershell
 docker compose up -d elasticsearch
 ```
 
-Set `ELASTIC_PASSWORD` in `.env` to a strong password. Pass the same value to the Python process as `ELASTICSEARCH_PASSWORD`; the logger authenticates as the `elastic` user by default.
+Check its status:
 
-Elasticsearch security is enabled, and its HTTP port is published on localhost only. HTTP TLS is disabled for this local Compose setup, so do not expose the service beyond a trusted development machine.
-
-### Logger configuration
-
-The logger sends records only when `GUARDIAN_ELASTICSEARCH_URL` is set to a non-empty endpoint.
-
-Use:
-
-- `http://localhost:9200` when Python runs on the host.
-- `http://elasticsearch:9200` from a container on the Compose network.
-
-Endpoint, batching, retry, and shutdown settings live in the `elasticsearch` section of `config/settings.yaml`. The endpoint can be overridden by environment variables, while credentials remain in environment variables.
-
-Python does not load `.env` files automatically. Export the required environment variables when running the application directly from the host.
-
-Set `GUARDIAN_LAYER_LOG=INFO` to include informational events; warnings and errors are logged by default.
-
-### Logging behavior
-
-Records are serialized before entering a bounded in-memory queue and sent by a lazily started background worker in short batches.
-
-- Transient connection errors, HTTP 429, and HTTP 5xx responses are retried using exponential backoff.
-- During an outage, errors written to stderr are rate-limited.
-- Dropped records are counted by the handler.
-- `flush()` and `logging.shutdown()` wait for queued events up to the configured shutdown timeout.
-- Each event receives a stable ID so a retried batch does not create duplicate documents.
-- Context is stored as JSON text to avoid Elasticsearch mapping conflicts when callers use the same context key with different value types.
-
-The documents are indexed in the `guardian-logs` index.
-
-Example:
-
-```python
-from guardian_layer.utils import get_logger
-
-logger = get_logger(__name__)
-logger.info("service started", component="guardian")
+```powershell
+docker compose ps elasticsearch
 ```
+
+The container should report as healthy.
+
+### TLS certificates
+
+The Elasticsearch HTTP certificate is signed by a local CA.
+
+The certificate includes the required DNS and IP Subject Alternative Names:
+
+- `elasticsearch`
+- `localhost`
+- `127.0.0.1`
+
+The Python application uses `certs/http/ca.crt` to verify the Elasticsearch server certificate.
+
+Do not disable TLS certificate verification or use `--insecure` in normal application communication.
+
+Certificates have an expiration date and must be renewed before they expire. After certificate renewal, restart Elasticsearch and verify the connection again.
+
+Keep the private CA key and Elasticsearch HTTP private key protected and outside Git.
+
+### Python application configuration
+
+The Python application currently runs directly from the host rather than as a Compose service.
+
+When running it from the project directory in PowerShell, configure these environment variables:
+
+```powershell
+$env:GUARDIAN_ELASTICSEARCH_URL = "https://localhost:9200"
+$env:ELASTICSEARCH_API_KEY_FILE = (Resolve-Path ".\secrets\elasticsearch_guardian_logs_api_key.txt").Path
+$env:ELASTICSEARCH_CA_CERT = (Resolve-Path ".\certs\http\ca.crt").Path
+```
+
+The application uses the dedicated API key stored in the specified file. It does not need the Elasticsearch superuser password.
+
+The CA certificate is used to verify the Elasticsearch server certificate. Do not disable certificate verification.
+
+Set the logging level when testing log delivery:
+
+```powershell
+$env:GUARDIAN_LAYER_LOG = "INFO"
+```
+
+These environment variables are scoped to the current PowerShell session. Configure them again in a new terminal session before running the application.
+
+### Index permissions
+
+The application API key has permission to index documents in `guardian-logs`.
+
+The index must therefore be created by an administrator before the application sends its first log event. The application API key does not have index-creation or cluster-management privileges.
+
+The API key is restricted to the `index` privilege on `guardian-logs`. It cannot perform cluster-health checks or use the Elasticsearch superuser permissions.
+
+### Connection addresses
+
+- **Python application running on the host:** `https://localhost:9200`
+- **A service running inside the Elasticsearch Docker network:** `https://elasticsearch:9200`, provided it is attached to that network and configured to trust the CA certificate.
+
+The Python application must use the host address while it runs outside Docker. Do not attach unrelated Compose services to the Elasticsearch network.
+
+### Verification
+
+Check the Elasticsearch container:
+
+```powershell
+docker compose ps elasticsearch
+```
+
+Check cluster health using the authenticated administrator account and trusted CA certificate:
+
+```powershell
+curl.exe --ssl-no-revoke --cacert ".\certs\http\ca.crt" --user elastic "https://localhost:9200/_cluster/health?pretty"
+```
+
+Enter the password when prompted.
+
+The application logger can be tested using a logger under the `guardian_layer` namespace:
+
+```powershell
+uv run python -c "import logging; from guardian_layer.utils import get_logger; logger = get_logger('guardian_layer.integration_test'); logger.info('Guardian Elasticsearch TLS integration test'); logging.shutdown(); print('Logger test finished.')"
+```
+
+Search for the test event in the `guardian-logs` index to verify that the application log was stored successfully.
+
+Logs are sent asynchronously to Elasticsearch. The application uses its dedicated API key and verifies the server certificate using the configured CA file.
+
+### Elasticsearch resource and reliability configuration
+
+The Elasticsearch Compose service includes:
+
+- A container memory limit of `6g`.
+- A Java heap configuration of `-Xms3g -Xmx3g`.
+- A `nofile` ulimit of `65535`.
+- Restart policy `unless-stopped`.
+- Docker JSON log rotation with a maximum size of `10m` and three retained files.
+- A pinned Elasticsearch image version.
+
+The current configuration does not enable `bootstrap.memory_lock`, so a `memlock` ulimit is not required. If memory locking is enabled later, configure the appropriate host and container limits.
+
+The 3 GB Java heap must be reviewed against application profiling and workload testing. Do not change it arbitrarily.
+
+Monitor Elasticsearch disk usage and container memory. Set up an operational alert before available disk capacity becomes critical.
+
+### Important notes
+
+- Python does not automatically load `.env` files; export the required environment variables before launching the application.
+- Never commit passwords, API keys, private keys, or generated certificates.
+- Keep the Elasticsearch version explicitly pinned in Docker Compose.
+- Review Elastic security advisories and supported release information before updating the pinned version.
+- Renew TLS certificates before expiration.
+- Monitor persistent data volume capacity and Elasticsearch health.
 
 ## 6. Tests and Validation
 
@@ -278,39 +438,21 @@ uv run pytest tests -v
 
 ### Incoming sensor verification
 
-`BufferManager.add` and `BufferManager.create` verify readings before they enter a
-buffer. Rejected readings return all validation failures and are logged with the
-sensor ID, type, and reason; repeated log messages for the same sensor are rate-limited.
-Readings outside their physical or declared sensor range are buffered with an
-`out_of_range` quality flag for downstream anomaly handling.
+`BufferManager.add` and `BufferManager.create` verify readings before they enter a buffer. Rejected readings return all validation failures and are logged with the sensor ID, type, and reason; repeated log messages for the same sensor are rate-limited.
 
-General checks require finite values and supplied ranges, increasing bounds when both
-are present, non-blank sensor/cluster/unit fields, a non-future timestamp, a
-non-negative packet order, and valid paired coordinates. A single declared range
-bound is allowed. Incoming types are `water_level`, `power_load`, and `air_quality`;
-unknown types are rejected. `water_level` uses unit `cm` and physical bounds 0–300.
-Type-specific rules for `power_load` and `air_quality` are not configured yet.
+Readings outside their physical or declared sensor range are buffered with an `out_of_range` quality flag for downstream anomaly handling.
 
-To add or update a rule, add the type to `SensorType` in
-`src/guardian_layer/utils/schema.py` and add its unit and physical bounds to
-`SENSOR_RULES` in `src/guardian_layer/utils/sensor_verification.py`.
+General checks require finite values and supplied ranges, increasing bounds when both are present, non-blank sensor/cluster/unit fields, a non-future timestamp, a non-negative packet order, and valid paired coordinates. A single declared range bound is allowed.
+
+Incoming types are `water_level`, `power_load`, and `air_quality`; unknown types are rejected. `water_level` uses unit `cm` and physical bounds 0–300. Type-specific rules for `power_load` and `air_quality` are not configured yet.
+
+To add or update a rule, add the type to `SensorType` in `src/guardian_layer/utils/schema.py` and add its unit and physical bounds to `SENSOR_RULES` in `src/guardian_layer/utils/sensor_verification.py`.
 
 ### Validate the Docker Compose configuration
 
 ```bash
-docker compose config
+docker compose config --quiet
 ```
-
-Compose configuration validation requires the variables referenced by the Compose file to be set. For a local syntax check, if `ELASTIC_PASSWORD` is otherwise unset, you can use a temporary value:
-
-```bash
-ELASTIC_PASSWORD=temporary-validation-value docker compose config -q
-```
-
-This command validates the Compose configuration; it does not start containers or verify that the supplied password is suitable for a real deployment.
-
-Python tests validate configuration structure and expected settings. They do not prove that Kafka starts successfully, authentication works at runtime, Elasticsearch accepts logs, or broker failover succeeds. These checks require a working Docker environment.
-
 ## 7. Data and Security Notes
 
 - Never commit `.env` or files containing real credentials.
@@ -318,5 +460,9 @@ Python tests validate configuration structure and expected settings. They do not
 - Keep separate credentials for Kafka broker, administrator, and application accounts.
 - Remember that `SASL_PLAINTEXT` does not encrypt Kafka traffic.
 - Do not expose local Elasticsearch or PostgreSQL ports to untrusted networks.
+- Protect the Elasticsearch CA private key and HTTP private key.
+- Use the dedicated Elasticsearch application API key instead of the `elastic` superuser for application logging.
+- Monitor Elasticsearch disk usage, memory, and cluster health.
+- Renew certificates before they expire.
 - Do not use `docker compose down -v` unless you intentionally want to delete persistent data.
 - Verify authentication, topic permissions, log delivery, and broker failover in a running environment before treating the stack as production-ready.
