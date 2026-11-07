@@ -7,7 +7,9 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import load_der_public_key
 
-from guardian_layer.mcp_client.client import McpToolClient
+from guardian_layer.consumer_producer.kafka_consumer.mcp_client.client import (
+    McpToolClient,
+)
 
 
 class DeviceKeyProvider:

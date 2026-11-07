@@ -1,11 +1,11 @@
-# Technical Audit Report: Guardian Layer (`cs_esprit_guardian_layer`)
+# Technical Audit Report: Guardian Layer (`guardian_layer`)
 
 ## 1. Cover page and document control
 
 | Field | Value |
 |---|---|
 | Title | Technical audit of the Guardian layer of the 3-layer urban IoT monitoring platform |
-| Repository | `cs_esprit_guardian_layer` (HEAD `74bcedc`, "Feature/kafka consumer (#115)", 2026-11-03) |
+| Repository | `guardian_layer` (HEAD `74bcedc`, "Feature/kafka consumer (#115)", 2026-11-03) |
 | Version | 1.0 (draft for team review) |
 | Date | 2026-11-04 |
 | Auditor | Independent technical audit, AI-assisted (read-only repository access) |

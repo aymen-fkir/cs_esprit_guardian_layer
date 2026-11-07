@@ -86,12 +86,14 @@ class ClusterManager(ManagerInterface):
 
     def delete(self, id: str) -> Ack:
         """Delete a cluster and all its buffers."""
+        with self._lock:
+            validation = self.validate(id)
 
-        validation = self.validate(id)
-        if not validation.ok:
-            return validation
+            if not validation.ok:
+                return validation
 
-        del self.clusters[id]
+            del self.clusters[id]
+
         return Ack(
             id=str(uuid4()),
             detail=f"Cluster {id} deleted successfully",
