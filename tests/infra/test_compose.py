@@ -274,9 +274,18 @@ def test_grafana_postgres_role_is_provisioned_with_separate_credentials(
     runtime_schema = (root / "scripts/create-runtime-schema.sql").read_text(
         encoding="utf-8"
     )
-    for table in ("sensors", "sensor_summaries", "verdicts"):
+    for table in (
+        "raw_readings",
+        "processed_readings",
+        "transformed_windows",
+        "model_outputs",
+    ):
         assert f"public.{table}" in runtime_schema
-    assert "data JSONB NOT NULL" in runtime_schema
+    assert "TIMESTAMP WITH TIME ZONE" in runtime_schema
+    assert "is_anomaly BOOLEAN NOT NULL" in runtime_schema
+    assert "data JSONB NOT NULL" not in runtime_schema
+    assert "public.sensors" not in runtime_schema
+    assert "public.verdicts" not in runtime_schema
 
 
 def test_grafana_elasticsearch_role_is_index_scoped(
