@@ -42,7 +42,13 @@ jobs:
           fi
 
           for dockerfile in "${dockerfiles[@]}"; do
+            echo "========================================"
             echo "Building ${dockerfile}"
-            context="$(dirname "$dockerfile")"
-            docker build --file "$dockerfile" --tag guardian-layer-ci "$context"
+            echo "Context: repository root"
+            echo "========================================"
+
+            docker build \
+              --file "$dockerfile" \
+              --tag guardian-layer-ci \
+              .
           done
