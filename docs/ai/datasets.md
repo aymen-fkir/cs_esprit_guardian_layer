@@ -23,7 +23,7 @@ Every loader yields `LabeledReading` objects (`utils/schema.py`):
 - `cluster_id` is `"<source>:<kind>"`, so one source's sensors of one kind share a cluster.
 - `metadata.type` is the kind, `metadata.packet_order` counts from 1 per sensor, and `metadata.lat` / `metadata.lon` are set when the source has coordinates.
 
-Building a `Sensor` runs `SensorValidator`, so a loader can't yield a reading that live telemetry would reject.
+Building a `Sensor` runs `SensorValidator`. A row that live telemetry would reject raises `ValueError` in the loader too, so loaders filter bad values (with `parse_float`) before building readings.
 
 ## DatasetInterface
 
