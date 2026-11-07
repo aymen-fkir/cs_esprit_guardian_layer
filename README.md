@@ -32,10 +32,11 @@ The following variables are documented:
 | `ELASTIC_PASSWORD` | Password for Elasticsearch's built-in `elastic` user in Compose |
 | `ELASTICSEARCH_PASSWORD` | Password used by the Python Elasticsearch logger |
 | `GUARDIAN_ELASTICSEARCH_URL` | Elasticsearch endpoint for application logs; an empty value disables Elasticsearch logging |
+| `GF_SECURITY_ADMIN_PASSWORD` | Grafana admin password for the monitoring dashboard Compose service |
 
 Set `ELASTICSEARCH_PASSWORD` to the same value as `ELASTIC_PASSWORD` when the Python logger connects to the Elasticsearch service.
 
-**Important:** The Compose configuration requires `ELASTIC_PASSWORD`. Because Compose validates the configuration as a whole, commands that start other services may also require this variable to be set.
+**Important:** The Compose configuration requires `ELASTIC_PASSWORD` and `GF_SECURITY_ADMIN_PASSWORD`. Because Compose validates the configuration as a whole, commands that start other services may also require these variables to be set.
 
 ### Required secret files
 
@@ -46,6 +47,8 @@ The following secret files are required:
 | File | Purpose |
 |---|---|
 | `secrets/postgres_password.txt` | PostgreSQL password |
+| `secrets/postgres_grafana_password.txt` | PostgreSQL password for Grafana's read-only role |
+| `secrets/elastic_grafana_password.txt` | Elasticsearch password for Grafana's index-scoped reader |
 | `secrets/kafka_broker_password.txt` | Kafka broker-to-broker authentication |
 | `secrets/kafka_admin_password.txt` | Kafka administration and initialization |
 | `secrets/kafka_client_password.txt` | Guardian application client authentication |
@@ -77,6 +80,8 @@ PostgreSQL listens on `127.0.0.1:5432` on the host and stores its data in the pe
 ### Password configuration
 
 PostgreSQL uses the password stored in `secrets/postgres_password.txt`. The Compose configuration reads it through the Docker secret `postgres_password`.
+
+Grafana uses the separate password in `secrets/postgres_grafana_password.txt`; Compose provisions the `grafana_reader` role with read-only access for the dashboard. The provisioning service also runs against existing PostgreSQL volumes.
 
 Do not set `POSTGRES_PASSWORD` in `.env` for this configuration. The PostgreSQL password is supplied through the secret file.
 
@@ -219,7 +224,7 @@ The stack includes an Elasticsearch service for application logs. The logging in
 docker compose up -d elasticsearch
 ```
 
-Set `ELASTIC_PASSWORD` in `.env` to a strong password. Pass the same value to the Python process as `ELASTICSEARCH_PASSWORD`; the logger authenticates as the `elastic` user by default.
+Set `ELASTIC_PASSWORD` in `.env` to a strong password (and optionally the same value as `ELASTICSEARCH_PASSWORD`). Grafana’s Elasticsearch plugin uses `ELASTIC_PASSWORD` via Compose; host Python that *writes* logs also needs `ELASTICSEARCH_PASSWORD` and usually `GUARDIAN_ELASTICSEARCH_URL=http://localhost:9200`.
 
 Elasticsearch security is enabled, and its HTTP port is published on localhost only. HTTP TLS is disabled for this local Compose setup, so do not expose the service beyond a trusted development machine.
 
@@ -233,8 +238,6 @@ Use:
 - `http://elasticsearch:9200` from a container on the Compose network.
 
 Endpoint, batching, retry, and shutdown settings live in the `elasticsearch` section of `config/settings.yaml`. The endpoint can be overridden by environment variables, while credentials remain in environment variables.
-
-Python does not load `.env` files automatically. Export the required environment variables when running the application directly from the host.
 
 Set `GUARDIAN_LAYER_LOG=INFO` to include informational events; warnings and errors are logged by default.
 
@@ -260,7 +263,18 @@ logger = get_logger(__name__)
 logger.info("service started", component="guardian")
 ```
 
-## 6. Tests and Validation
+## 6. Monitoring dashboard (Grafana)
+
+Grafana uses the built-in **Elasticsearch** and **PostgreSQL** datasource plugins (see `grafana/provisioning/datasources/datasources.yml`).
+
+1. Set `GF_SECURITY_ADMIN_PASSWORD` (and ES passwords) in `.env`.
+2. Start PostgreSQL and Elasticsearch, initialize application tables on a fresh PostgreSQL volume, then start Grafana as described in [`docs/dashboard.md`](docs/dashboard.md).
+3. Open `http://localhost:3000` → **Guardian monitoring** (or `/d/guardian-monitoring`).
+4. **Connections → Data sources** → Test **Elasticsearch** and **PostgreSQL**.
+
+Plugins only *read* Compose backends. PostgreSQL panels use `processed_readings` / `model_outputs` through a dedicated reader role; Elasticsearch panels use an index-scoped reader for `guardian-logs`. Create distinct, non-empty passwords in `secrets/postgres_grafana_password.txt` and `secrets/elastic_grafana_password.txt`. Log panels stay empty until library code writes with `GUARDIAN_ELASTICSEARCH_URL` set (no always-on log producer in-repo yet). Layout, filters, and empty-state notes: [`docs/dashboard.md`](docs/dashboard.md).
+
+## 7. Tests and Validation
 
 ### Run the infrastructure tests
 
@@ -299,17 +313,17 @@ To add or update a rule, add the type to `SensorType` in
 docker compose config
 ```
 
-Compose configuration validation requires the variables referenced by the Compose file to be set. For a local syntax check, if `ELASTIC_PASSWORD` is otherwise unset, you can use a temporary value:
+Compose configuration validation requires the variables referenced by the Compose file to be set. For a local syntax check, if required passwords are otherwise unset, you can use temporary values:
 
 ```bash
-ELASTIC_PASSWORD=temporary-validation-value docker compose config -q
+ELASTIC_PASSWORD=temporary-validation-value GF_SECURITY_ADMIN_PASSWORD=temporary-validation-value docker compose config -q
 ```
 
 This command validates the Compose configuration; it does not start containers or verify that the supplied password is suitable for a real deployment.
 
 Python tests validate configuration structure and expected settings. They do not prove that Kafka starts successfully, authentication works at runtime, Elasticsearch accepts logs, or broker failover succeeds. These checks require a working Docker environment.
 
-## 7. Data and Security Notes
+## 8. Data and Security Notes
 
 - Never commit `.env` or files containing real credentials.
 - Keep the existing PostgreSQL password consistent with the password stored in its initialized database.

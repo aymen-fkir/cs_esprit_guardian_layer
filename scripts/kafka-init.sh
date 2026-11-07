@@ -2,7 +2,8 @@
 set -eu
 umask 077
 
-ADMIN_PASSWORD="$(cat /run/secrets/kafka_admin_password)"
+# Strip CR/LF so Windows-created secret files still validate as hex.
+ADMIN_PASSWORD="$(tr -d '\r\n' < /run/secrets/kafka_admin_password)"
 
 case "$ADMIN_PASSWORD" in
   ''|*[!0123456789abcdefABCDEF]*)

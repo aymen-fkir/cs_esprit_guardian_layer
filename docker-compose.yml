@@ -3,6 +3,14 @@ x-wait-for-postgres: &wait-for-postgres
     postgres:
       condition: service_healthy
 
+# Docker daemon ships container stdout to Fluent Bit on the host (published 24224).
+x-logging: &default-logging
+  driver: fluentd
+  options:
+    fluentd-address: "127.0.0.1:24224"
+    fluentd-async: "true"
+    tag: "{{.Name}}"
+
 x-kafka-environment: &kafka-environment
   CLUSTER_ID: "4L6g3nShT-eMCtK--X86sw"
   KAFKA_PROCESS_ROLES: broker,controller
@@ -37,6 +45,7 @@ x-kafka-common: &kafka-common
     <<: *kafka-environment
   volumes:
     - ./scripts/kafka-entrypoint.sh:/scripts/kafka-entrypoint.sh
+  logging: *default-logging
 
 
 x-flink-common: &flink-common
@@ -47,6 +56,7 @@ x-flink-common: &flink-common
   restart: unless-stopped
   extra_hosts:
     - "host.docker.internal:host-gateway"
+  logging: *default-logging
   environment: &flink-env
     KAFKA_BOOTSTRAP: kafka-1:19094,kafka-2:19094,kafka-3:19094
     KAFKA_INPUT_TOPIC: telemetry-ingest
@@ -91,7 +101,7 @@ services:
       - kafka_brain_password
       - kafka_broadcast_password
       - kafka_action_taker_password
-      
+
     volumes:
       - ./scripts/kafka-entrypoint.sh:/scripts/kafka-entrypoint.sh:ro
       - kafka1_data:/var/lib/kafka/data
@@ -158,6 +168,7 @@ services:
     entrypoint: ["/bin/sh", "/scripts/kafka-init.sh"]
     networks:
       - shared-backend
+    logging: *default-logging
 
   postgres:
     image: postgres:16-alpine
@@ -178,6 +189,41 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
+    logging: *default-logging
+
+  grafana-postgres-init:
+    image: postgres:16-alpine
+    restart: "no"
+    entrypoint: ["/bin/sh", "/scripts/provision-grafana-reader.sh"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-guardian}
+      POSTGRES_DB: ${POSTGRES_DB:-guardian}
+      POSTGRES_GRAFANA_USER: grafana_reader
+    secrets:
+      - postgres_password
+      - postgres_grafana_password
+    volumes:
+      - ./scripts/provision-grafana-reader.sh:/scripts/provision-grafana-reader.sh:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging: *default-logging
+
+  grafana-elasticsearch-init:
+    image: python:3.12-alpine
+    restart: "no"
+    environment:
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?required}
+      ELASTIC_GRAFANA_USER: grafana_reader
+    secrets:
+      - elastic_grafana_password
+    volumes:
+      - ./scripts/provision-grafana-elasticsearch-reader.py:/scripts/provision-grafana-elasticsearch-reader.py:ro
+    command: ["python", "/scripts/provision-grafana-elasticsearch-reader.py"]
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    logging: *default-logging
 
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.15.0
@@ -202,6 +248,24 @@ services:
       timeout: 5s
       retries: 20
       start_period: 20s
+    logging: *default-logging
+
+  fluent-bit:
+    image: cr.fluentbit.io/fluent/fluent-bit:3.2
+    container_name: fluent-bit
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:24224:24224"
+      - "127.0.0.1:24224:24224/udp"
+    environment:
+      ELASTICSEARCH_PASSWORD: ${ELASTICSEARCH_PASSWORD:?required}
+    volumes:
+      - ./fluent-bit/fluent-bit.conf:/fluent-bit/etc/fluent-bit.conf:ro
+      - ./fluent-bit/rewrite.lua:/fluent-bit/etc/rewrite.lua:ro
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    # Default json-file logging to avoid a shipper feedback loop.
   jobmanager:
     <<: *flink-common
     container_name: flink-jobmanager
@@ -242,7 +306,7 @@ services:
         condition: service_started
       kafka-init:
         condition: service_completed_successfully
-  
+
   device-metadata-producer:
     build:
       context: ./src/guardian_layer/consumer_producer/
@@ -250,7 +314,6 @@ services:
 
     container_name: device-metadata-producer
     restart: unless-stopped
-
     environment:
       Sync_confgig: /app/src/guardian_layer/consumer_producer/kafka_producer/utils/settings.yaml
       LOG_LEVEL: INFO
@@ -258,12 +321,47 @@ services:
       MCP_URL: http://twin-mcp:8000/sse
     secrets:
       - kafka_broadcast_password
-
     volumes:
       - ./src/guardian_layer/consumer_producer/kafka_producer/data:/app/src/guardian_layer/consumer_producer/kafka_producer/data
-
     networks:
       - shared-backend
+    logging: *default-logging
+
+  grafana:
+    image: grafana/grafana:11.5.2
+    container_name: grafana
+    entrypoint: ["/bin/sh", "/grafana-entrypoint.sh"]
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD:?required}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_PATHS_PROVISIONING: /etc/grafana/provisioning
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/guardian-monitoring.json
+      ELASTIC_GRAFANA_USER: grafana_reader
+      POSTGRES_GRAFANA_USER: grafana_reader
+      POSTGRES_DB: ${POSTGRES_DB:-guardian}
+    secrets:
+      - postgres_grafana_password
+      - elastic_grafana_password
+    volumes:
+      - ./grafana/entrypoint.sh:/grafana-entrypoint.sh:ro
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      grafana-postgres-init:
+        condition: service_completed_successfully
+      grafana-elasticsearch-init:
+        condition: service_completed_successfully
+      elasticsearch:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *default-logging
+
   action-taker:
     build:
       # ./src, not the package folder: action_taker imports guardian_layer.mcp_client
@@ -284,6 +382,8 @@ services:
         condition: service_completed_successfully
     networks:
       - shared-backend
+    logging: *default-logging
+
   twin-mcp:
     build:
       context: ./mocks/twin/
@@ -315,6 +415,7 @@ services:
       - no-new-privileges:true
     networks:
       - shared-backend
+    logging: *default-logging
 
 
 networks:
@@ -327,6 +428,7 @@ volumes:
   kafka3_data:
   elasticsearch_data:
   vault_data:
+  grafana_data:
   producer_data:
   flink_checkpoints:
   flink_savepoints:
@@ -347,3 +449,7 @@ secrets:
     file: ./secrets/kafka_action_taker_password.txt
   postgres_password:
     file: ./secrets/postgres_password.txt
+  postgres_grafana_password:
+    file: ./secrets/postgres_grafana_password.txt
+  elastic_grafana_password:
+    file: ./secrets/elastic_grafana_password.txt
