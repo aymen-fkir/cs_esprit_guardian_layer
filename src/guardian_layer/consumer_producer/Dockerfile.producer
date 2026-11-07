@@ -10,8 +10,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     && rm -rf /var/lib/apt/lists/*
 
+# Build context: repository root (CI and docker-compose.yml).
 # Install Python dependencies into wheel files
-COPY kafka_producer/requirements.txt .
+COPY src/guardian_layer/consumer_producer/kafka_producer/requirements.txt .
 
 RUN pip wheel \
     --no-cache-dir \
@@ -32,7 +33,7 @@ WORKDIR /app
 
 # Install dependencies from the builder stage
 COPY --from=builder /wheels /wheels
-COPY kafka_producer/requirements.txt .
+COPY src/guardian_layer/consumer_producer/kafka_producer/requirements.txt .
 
 RUN pip install \
     --no-cache-dir \
@@ -42,7 +43,7 @@ RUN pip install \
     && rm -rf /wheels
 
 # Preserve the complete src package structure
-COPY kafka_producer/ /app/src/guardian_layer/consumer_producer/kafka_producer/
+COPY src/guardian_layer/consumer_producer/kafka_producer/ /app/src/guardian_layer/consumer_producer/kafka_producer/
 
 # Run from the producer directory so relative data paths resolve correctly
 WORKDIR /app/src/guardian_layer/consumer_producer/kafka_producer
