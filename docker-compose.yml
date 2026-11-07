@@ -386,8 +386,8 @@ services:
 
   twin-mcp:
     build:
-      context: ./mocks/twin/
-      dockerfile: Dockerfile.mcp
+      context: .
+      dockerfile: mocks/twin/Dockerfile.mcp
       target: runtime
     image: twin-mcp:latest
     container_name: twin-mcp
