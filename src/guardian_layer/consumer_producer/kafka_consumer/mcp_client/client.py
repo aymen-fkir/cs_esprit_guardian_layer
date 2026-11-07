@@ -4,7 +4,7 @@ from typing import Any
 
 from fastmcp import Client
 
-from guardian_layer.consumer_producer.kafka_consumer.utils.logger import get_logger
+from guardian_layer.utils.logger import get_logger
 
 logger = get_logger(module_name=__name__)
 

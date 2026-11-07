@@ -1,7 +1,6 @@
 import json
 from collections.abc import Iterator
 from datetime import datetime, timezone
-from typing import Any
 
 from pydantic import ValidationError
 from pyflink.common import Types
@@ -12,18 +11,24 @@ from pyflink.datastream.state import MapStateDescriptor
 from guardian_layer.consumer_producer.kafka_consumer.mcp_client.client import (
     McpToolClient,
 )
-from guardian_layer.consumer_producer.kafka_consumer.utils.schema import (
-    Metadata,
-    Sensor,
-)
 from guardian_layer.data_transformer.factory_transformer import TransformerFactory
 from guardian_layer.data_transformer.transformer.twin_v1 import (
     TransformDropped,
     TransformRejected,
 )
+from guardian_layer.utils.schema import (
+    Metadata,
+    Sensor,
+)
 
-from .enrichment import CachedMetadataProvider, fetch_metadata
 from .signature import DeviceKeyProvider, Ed25519SignatureVerifier
+
+# ----------------------------------------------------------------------
+# Convention: every operator receives and emits a JSON *string*
+# (Types.STRING()). Each function json.loads() on entry and
+# json.dumps() / model_dump_json() on exit. Never pass dicts or
+# Sensor objects between operators.
+# ----------------------------------------------------------------------
 
 DEVICE_METADATA = MapStateDescriptor(
     "device_metadata",
@@ -44,6 +49,44 @@ def reject(code: str, detail: str, raw) -> str:
         },
         default=str,
     )
+
+
+class ParseJson(ProcessFunction):
+    """
+    First operator, always runs (dev and prod).
+    Guarantees that everything downstream is a JSON object with a
+    string device_id, so key_by can never crash on a bad record.
+    """
+
+    def process_element(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self, value: str, ctx: ProcessFunction.Context
+    ) -> Iterator[tuple[OutputTag, str] | str]:
+        try:
+            payload = json.loads(value)
+        except json.JSONDecodeError as e:
+            yield REJECTED, reject("E100_DESERIALIZE", str(e), value)
+            return
+
+        if not isinstance(payload, dict):
+            yield (
+                REJECTED,
+                reject("E100_DESERIALIZE", "payload is not an object", value),
+            )
+            return
+
+        device_id = payload.get("device_id")
+        if not isinstance(device_id, str) or not device_id:
+            yield (
+                REJECTED,
+                reject(
+                    "E101_MISSING_DEVICE_ID",
+                    "device_id missing or not a string",
+                    payload,
+                ),
+            )
+            return
+
+        yield value
 
 
 class VerifySignature(ProcessFunction):
@@ -67,64 +110,97 @@ class VerifySignature(ProcessFunction):
 
     def process_element(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, value: str, ctx: ProcessFunction.Context
-    ) -> Iterator[tuple[OutputTag, str] | dict[str, Any]]:
-        try:
-            payload = json.loads(value)
-        except json.JSONDecodeError as e:
-            yield REJECTED, reject("E100_DESERIALIZE", str(e), value)
+    ) -> Iterator[tuple[OutputTag, str] | str]:
+        if self._skip or self._verifier is None:
+            yield value
             return
 
-        if not isinstance(payload, dict):
+        payload = json.loads(value)  # already validated by ParseJson
+
+        # NOTE: McpError from the key lookup is deliberately NOT caught.
+        # An MCP outage fails the task and Flink restarts from the last
+        # checkpoint instead of sending valid messages to the DLQ.
+        if not self._verifier.has_key(payload):
             yield (
                 REJECTED,
-                reject("E100_DESERIALIZE", "payload is not an object", value),
+                reject("E201_UNKNOWN_DEVICE", "no public key for device", payload),
             )
             return
-        if not self._skip and self._verifier is not None:
-            if not self._verifier.has_key(payload):
-                yield (
-                    REJECTED,
-                    reject("E201_UNKNOWN_DEVICE", "no public key for device", payload),
-                )
-                return
 
-            if not self._verifier.verify(payload):
-                yield (
-                    REJECTED,
-                    reject("E200_BAD_SIGNATURE", "signature mismatch", payload),
-                )
-                return
+        if not self._verifier.verify(payload):
+            yield (
+                REJECTED,
+                reject("E200_BAD_SIGNATURE", "signature mismatch", payload),
+            )
+            return
 
-            payload.pop("sig", None)
-        yield payload
+        payload.pop("sig", None)
+        yield json.dumps(payload)
+
+
+class DeviceEnrichment(KeyedBroadcastProcessFunction):
+    def process_broadcast_element(self, value, ctx) -> None:
+        """Receive metadata updates and update the broadcast state."""
+        try:
+            metadata = json.loads(value)
+            device_id = metadata["device_id"]
+        except (json.JSONDecodeError, KeyError, TypeError):
+            # A bad record on the metadata topic must not kill the job.
+            return
+
+        state = ctx.get_broadcast_state(DEVICE_METADATA)
+
+        if metadata.get("operation") == "delete":
+            state.remove(device_id)
+            return
+
+        state.put(device_id, value)
+
+    def process_element(self, value, ctx) -> Iterator[str]:  # type: ignore[override]
+        """Attach broadcast metadata (if any) under 'device_metadata'."""
+        event = json.loads(value)  # validated by ParseJson
+        device_id = event["device_id"]
+
+        state = ctx.get_broadcast_state(DEVICE_METADATA)
+        metadata = state.get(device_id)
+
+        if metadata is None:
+            # Metadata not available yet: pass the event through unenriched.
+            yield value
+            return
+
+        yield json.dumps({**event, "device_metadata": json.loads(metadata)})
 
 
 class EnrichAndTransform(ProcessFunction):
-    def open(self, runtime_context):
-        self._meta = CachedMetadataProvider(fetch_metadata, ttl_s=300)
+    """Build and validate the Sensor model. Emits sensor JSON."""
 
     def process_element(  # pyright: ignore[reportIncompatibleMethodOverride]
-        self, payload: dict, ctx: ProcessFunction.Context
-    ) -> Iterator[tuple[OutputTag, str] | Sensor]:
+        self, value: str, ctx: ProcessFunction.Context
+    ) -> Iterator[tuple[OutputTag, str] | str]:
+        payload = json.loads(value)
+
         try:
-            meta = self._meta.get(payload.get("sensor_id", ""))
+            device_meta = payload.pop("device_metadata", None) or {}
+            event_meta = payload.pop("metadata", None) or {}
+            merged = {**device_meta, **event_meta}  # event values win
+
             sensor = Sensor(
                 **payload,
-                metadata=Metadata(**meta) if meta else None,
+                metadata=Metadata(**merged) if merged else None,
             )
-        except (
-            ValidationError
-        ) as e:  # schema errors (subclass of ValueError, so catch first)
+        except ValidationError as e:
+            # Must come first: ValidationError is a subclass of ValueError
             yield REJECTED, reject("E300_SCHEMA", e.json(), payload)
             return
         except ValueError as e:  # raised by SensorValidator in model_post_init
             yield REJECTED, reject("E400_SENSOR_VALIDATION", str(e), payload)
             return
-        except Exception as e:  # enrichment backend failure, etc.
+        except Exception as e:
             yield REJECTED, reject("E500_ENRICHMENT", repr(e), payload)
             return
 
-        yield sensor  # main output: JSON string
+        yield sensor.model_dump_json()
 
 
 class TransformTwin(ProcessFunction):
@@ -136,8 +212,10 @@ class TransformTwin(ProcessFunction):
         self._transformer = TransformerFactory.create(self._name)
 
     def process_element(  # pyright: ignore[reportIncompatibleMethodOverride]
-        self, payload: dict, ctx: ProcessFunction.Context
+        self, value: str, ctx: ProcessFunction.Context
     ) -> Iterator[tuple[OutputTag, str] | str]:
+        payload = json.loads(value)
+
         try:
             sensor = self._transformer.transform(payload)
         except TransformDropped:
@@ -150,48 +228,3 @@ class TransformTwin(ProcessFunction):
             return
 
         yield sensor.model_dump_json()
-
-
-class DeviceEnrichment(KeyedBroadcastProcessFunction):
-    def process_broadcast_element(self, value, ctx) -> None:
-        """
-        Receive metadata updates and update the broadcast state.
-        """
-        metadata = json.loads(value)
-
-        state = ctx.get_broadcast_state(DEVICE_METADATA)
-
-        device_id = metadata["device_id"]
-
-        if metadata.get("operation") == "delete":
-            state.remove(device_id)
-            return
-
-        state.put(device_id, value)
-
-    def process_element(self, value, ctx) -> Iterator[str]:  # type: ignore[override]
-        """
-        Enrich sensor events using device_id.
-        """
-        event = json.loads(value)
-
-        device_id = event["device_id"]
-
-        state = ctx.get_broadcast_state(DEVICE_METADATA)
-
-        metadata = state.get(device_id)
-
-        if metadata is None:
-            # Metadata not available yet.
-            # Handle this through a retry mechanism or side output.
-            yield value
-            return
-
-        metadata = json.loads(metadata)
-
-        enriched = {
-            **event,
-            "device_metadata": metadata,
-        }
-
-        yield json.dumps(enriched)
