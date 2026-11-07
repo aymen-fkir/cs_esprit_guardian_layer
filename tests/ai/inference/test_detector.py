@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from guardian_layer.ai.inference import AnomalyDetector, BaselineModel
+from guardian_layer.ai.inference.detector import model_verdicts
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.schema import Anomalies, Verdict
@@ -47,13 +48,19 @@ def feature_row(
     return row
 
 
-def test_predict_features_names_each_label(model):
-    verdicts = AnomalyDetector(model).predict_features(
+def one_model(model, rows):
+    """Every row scored by this one model, whatever its rate."""
+    return model_verdicts(model, rows, list(rows))
+
+
+def test_model_verdicts_name_each_label(model):
+    verdicts = one_model(
+        model,
         {
             "fine": feature_row(),
             "broken": feature_row(variance=5.0),
             "fake": feature_row(flatline=5.0),
-        }
+        },
     )
     assert verdicts["fine"].label is None
     assert verdicts["broken"].label == Anomalies.SENSOR_MALFUNCTION
@@ -72,28 +79,21 @@ def test_a_score_above_the_threshold_always_gets_a_label(model):
     lenient = BaselineModel(
         model.classifier, model.method, 0.0, model.keys, model.classes
     )
-    verdict = AnomalyDetector(lenient).predict_features({"fine": feature_row()})["fine"]
+    verdict = one_model(lenient, {"fine": feature_row()})["fine"]
     assert verdict.anomalous
     assert verdict.label in lenient.classes
 
 
-def test_predict_features_empty_window(model):
-    assert AnomalyDetector(model).predict_features({}) == {}
+def test_predict_features_empty_window(short):
+    assert AnomalyDetector(short).predict_features({}) == {}
+    assert one_model(short, {}) == {}
 
 
-def test_from_directory_matches_in_memory_model(model, tmp_path):
-    model.save(tmp_path)
-    features = {"a": feature_row(5.0)}
-    assert AnomalyDetector.from_directory(tmp_path).predict_features(
-        features
-    ) == AnomalyDetector(model).predict_features(features)
-
-
-def test_predict_features_rejects_missing_feature(model):
+def test_model_verdicts_reject_a_missing_feature(model):
     row = feature_row(0.0)
     del row["mean"]
     with pytest.raises(KeyError):
-        AnomalyDetector(model).predict_features({"a": row})
+        one_model(model, {"a": row})
 
 
 def test_each_sensor_is_judged_at_its_rate_threshold(model):
@@ -114,68 +114,54 @@ def test_each_sensor_is_judged_at_its_rate_threshold(model):
 
 
 def score_of(model, row):
-    return AnomalyDetector(model).predict_features({"s": row})["s"].score
+    return one_model(model, {"s": row})["s"].score
 
 
 def test_fast_sensor_uses_the_short_model(model, short):
     fast = feature_row(variance=5.0, sample_count=20.0)  # 1 reading per second
-    verdict = AnomalyDetector(model, short).predict_features({"s": fast})["s"]
+    verdict = AnomalyDetector(short).predict_features({"s": fast})["s"]
     assert verdict.score == pytest.approx(score_of(short, fast))
     assert verdict.score != pytest.approx(score_of(model, fast))
 
 
-def test_slow_sensor_uses_the_default_model(model, short):
-    slow = feature_row(variance=5.0, sample_count=2.0)  # 0.1 per second
-    verdict = AnomalyDetector(model, short).predict_features({"s": slow})["s"]
-    assert verdict.score == pytest.approx(score_of(model, slow))
-    assert verdict.label == Anomalies.SENSOR_MALFUNCTION
+def test_slow_sensors_get_no_verdict(short):
+    rows = {
+        "fast": feature_row(sample_count=20.0),
+        "slow": feature_row(sample_count=2.0),  # 0.1 per second
+    }
+    assert set(AnomalyDetector(short).predict_features(rows)) == {"fast"}
 
 
-def test_the_minimum_rate_itself_goes_short(model, short):
+def test_the_minimum_rate_itself_goes_short(short):
     row = feature_row(variance=5.0, sample_count=10.0)  # exactly 0.5 per second
-    detector = AnomalyDetector(model, short, min_rate=0.5)
+    detector = AnomalyDetector(short, min_rate=0.5)
     assert detector.predict_features({"s": row})["s"].score == pytest.approx(
         score_of(short, row)
     )
 
 
-def test_mixed_window_scores_each_sensor_with_its_model(model, short):
+def test_mixed_window_keeps_the_fast_sensors_in_order(short):
     rows = {
         "fast-1": feature_row(variance=5.0, sample_count=200.0),
         "slow": feature_row(variance=5.0, sample_count=1.0),
         "fast-2": feature_row(flatline=5.0, sample_count=20.0),
     }
-    verdicts = AnomalyDetector(model, short).predict_features(rows)
-    assert list(verdicts) == list(rows)
-    for sensor_id, row in rows.items():
-        expected = model if sensor_id == "slow" else short
-        assert verdicts[sensor_id].score == pytest.approx(score_of(expected, row))
+    verdicts = AnomalyDetector(short).predict_features(rows)
+    assert list(verdicts) == ["fast-1", "fast-2"]
+    for sensor_id in verdicts:
+        assert verdicts[sensor_id].score == pytest.approx(
+            score_of(short, rows[sensor_id])
+        )
 
 
-def test_without_a_short_model_nothing_changes(model):
-    rows = {
-        "fast": feature_row(variance=5.0, sample_count=200.0),
-        "slow": feature_row(variance=5.0, sample_count=1.0),
-    }
-    verdicts = AnomalyDetector(model).predict_features(rows)
-    for sensor_id, row in rows.items():
-        assert verdicts[sensor_id].score == pytest.approx(score_of(model, row))
-
-
-def test_a_short_model_without_window_seconds_is_rejected(model, short):
-    blind = BaselineModel(short.classifier, "none", 0.5, KEYS, CLASSES)
+def test_a_model_without_window_seconds_is_rejected(model):
     with pytest.raises(ValueError, match="window_seconds"):
-        AnomalyDetector(model, blind)
+        AnomalyDetector(model)
 
 
-def test_from_directories_loads_both(model, short, tmp_path):
-    model.save(tmp_path / "default")
-    short.save(tmp_path / "short")
-    rows = {
-        "fast": feature_row(variance=5.0, sample_count=20.0),
-        "slow": feature_row(variance=5.0, sample_count=1.0),
-    }
-    loaded = AnomalyDetector.from_directories(tmp_path / "default", tmp_path / "short")
-    assert loaded.predict_features(rows) == AnomalyDetector(
-        model, short
-    ).predict_features(rows)
+def test_from_directory_loads_the_short_model(short, tmp_path):
+    short.save(tmp_path)
+    rows = {"s": feature_row(flatline=5.0, sample_count=20.0)}
+    assert AnomalyDetector.from_directory(tmp_path).predict_features(
+        rows
+    ) == AnomalyDetector(short).predict_features(rows)

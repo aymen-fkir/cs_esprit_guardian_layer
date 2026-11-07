@@ -1,3 +1,4 @@
+import datetime
 import logging
 
 import pytest
@@ -7,6 +8,7 @@ from guardian_layer.data_transformer.interface.factory_transformer_interface imp
     TransformerInterface,
 )
 from guardian_layer.data_transformer.transformer import TwinToGuardian
+from guardian_layer.utils.schema import Sensor
 
 LOGGER = "guardian_layer.data_transformer.factory_transformer"
 
@@ -54,7 +56,13 @@ def test_register_adds_a_new_transformer(registry):
     @TransformerFactory.register("fake_v1")
     class Fake(TransformerInterface):
         def transform(self, payload):
-            return None
+            return Sensor(
+                sensor_id="fake",
+                cluster_id="fake",
+                value=0,
+                unit="none",
+                timestamp=datetime.datetime.now(datetime.UTC),
+            )
 
     assert registry["fake_v1"] is Fake
     assert isinstance(TransformerFactory.create("fake_v1"), Fake)
@@ -66,7 +74,13 @@ def test_name_taken_by_another_class_raises(registry):
         @TransformerFactory.register("twin_v1")
         class Other(TransformerInterface):
             def transform(self, payload):
-                return None
+                return Sensor(
+                    sensor_id="fake",
+                    cluster_id="fake",
+                    value=0,
+                    unit="none",
+                    timestamp=datetime.datetime.now(datetime.UTC),
+                )
 
 
 def test_same_class_again_replaces_it(registry):

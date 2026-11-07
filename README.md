@@ -219,7 +219,6 @@ The initialization service creates the following topics:
 |---|---:|---:|
 | `telemetry-ingest` | 6 | 3 |
 | `video-frames-ingest` | 4 | 3 |
-| `spatial-anomalies` | 3 | 3 |
 
 A replication factor of 3 means each partition has replicas distributed across the three brokers.
 
@@ -239,7 +238,6 @@ The initialization script configures the following permissions for the `guardian
 
 - `Read` and `Describe` on `telemetry-ingest`.
 - `Read` and `Describe` on `video-frames-ingest`.
-- `Write` and `Describe` on `spatial-anomalies`.
 - `Read` on the `guardian-processor` consumer group.
 
 The `broker` and `admin` accounts are configured as Kafka superusers.
