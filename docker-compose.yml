@@ -41,8 +41,8 @@ x-kafka-common: &kafka-common
 
 x-flink-common: &flink-common
   build:
-    context: ./src/
-    dockerfile: guardian_layer/consumer_producer/kafka_consumer/Dockerfile.flink
+    context: .
+    dockerfile: ./src/guardian_layer/consumer_producer/kafka_consumer/Dockerfile.flink
     args:
       # PyFlink 1.20.x supports Python 3.8-3.11 only
       FLINK_IMAGE: flink:1.20.1-scala_2.12-java17

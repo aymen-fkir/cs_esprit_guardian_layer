@@ -18,16 +18,16 @@ USER root
 # ------------------------------------------
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-        software-properties-common \
-        gnupg \
-        ca-certificates \
+    software-properties-common \
+    gnupg \
+    ca-certificates \
     && add-apt-repository -y ppa:deadsnakes/ppa \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
-        python${PYTHON_VERSION} \
-        python${PYTHON_VERSION}-venv \
-        python${PYTHON_VERSION}-dev \
-        build-essential \
+    python${PYTHON_VERSION} \
+    python${PYTHON_VERSION}-venv \
+    python${PYTHON_VERSION}-dev \
+    build-essential \
     && rm -rf /var/lib/apt/lists/*
 
 # ------------------------------------------
@@ -39,7 +39,7 @@ ENV PATH="/opt/venv/bin:${PATH}"
 
 WORKDIR /opt/flink/usrlib
 
-COPY guardian_layer/consumer_producer/kafka_consumer/requirements.txt /tmp/requirements.txt
+COPY src/guardian_layer/consumer_producer/kafka_consumer/requirements.txt /tmp/requirements.txt
 
 RUN pip install --no-cache-dir --upgrade pip "setuptools<70" wheel && \
     pip install --no-cache-dir -r /tmp/requirements.txt && \
@@ -58,30 +58,30 @@ ADD --chmod=644 https://repo1.maven.org/maven2/org/apache/flink/flink-sql-connec
 RUN mkdir -p guardian_layer && touch guardian_layer/__init__.py
 
 # Consumer-producer package
-COPY guardian_layer/consumer_producer/__init__.py \
-     guardian_layer/consumer_producer/
+COPY src/guardian_layer/consumer_producer/__init__.py \
+    guardian_layer/consumer_producer/
 
 # Kafka consumer: job, jobs, mcp_client
-COPY guardian_layer/consumer_producer/kafka_consumer/ \
-     guardian_layer/consumer_producer/kafka_consumer/
+COPY src/guardian_layer/consumer_producer/kafka_consumer/ \
+    guardian_layer/consumer_producer/kafka_consumer/
 
 # Domain models
-COPY guardian_layer/models/ \
-     guardian_layer/models/
+COPY src/guardian_layer/models/ \
+    guardian_layer/models/
 
 # Data transformers
-COPY guardian_layer/data_transformer/ \
-     guardian_layer/data_transformer/
+COPY src/guardian_layer/data_transformer/ \
+    guardian_layer/data_transformer/
 
 # Minimal utilities required by models, transformers and logging
-COPY guardian_layer/utils/__init__.py \
-     guardian_layer/utils/config.py \
-     guardian_layer/utils/elastic.py \
-     guardian_layer/utils/helpers.py \
-     guardian_layer/utils/logger.py \
-     guardian_layer/utils/schema.py \
-     guardian_layer/utils/sensor_verification.py \
-     guardian_layer/utils/
+COPY src/guardian_layer/utils/__init__.py \
+    src/guardian_layer/utils/config.py \
+    src/guardian_layer/utils/elastic.py \
+    src/guardian_layer/utils/helpers.py \
+    src/guardian_layer/utils/logger.py \
+    src/guardian_layer/utils/schema.py \
+    src/guardian_layer/utils/sensor_verification.py \
+    guardian_layer/utils/
 
 # ------------------------------------------
 # Runtime environment configuration
