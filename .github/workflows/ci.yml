@@ -45,6 +45,10 @@ jobs:
             context="."
             if [ "$dockerfile" = "./mocks/twin/Dockerfile.mcp" ]; then
               context="./mocks/twin"
+            elif [ "$dockerfile" = "./src/Dockerfile.action_taker" ]; then
+              context="./src"
+            elif [ "$dockerfile" = "./src/guardian_layer/consumer_producer/Dockerfile.producer" ]; then
+              context="./src/guardian_layer/consumer_producer"
             fi
 
             echo "========================================"
