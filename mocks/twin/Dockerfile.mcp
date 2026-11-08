@@ -12,10 +12,9 @@ WORKDIR /build
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
-# Build context is the repository root (CI + Compose).
 # Copy only the requirements file first so this layer is cached
 # until the dependencies change. (Filename kept as in the repo tree.)
-COPY mocks/twin/requiremnts.txt ./requirements.txt
+COPY requiremnts.txt ./requirements.txt
 RUN pip install -r requirements.txt
 
 
@@ -39,8 +38,8 @@ COPY --from=builder /opt/venv /opt/venv
 # Package layout: /app/twin/{__init__,city_simulation,mcp_server}.py
 # The mock simulator is installed AS city_simulation.py, replacing the real one.
 RUN mkdir -p /app/twin && touch /app/twin/__init__.py
-COPY mocks/twin/city_simulation.py /app/twin/city_simulation.py
-COPY mocks/twin/mcp_server.py     /app/twin/mcp_server.py
+COPY city_simulation.py /app/twin/city_simulation.py
+COPY mcp_server.py     /app/twin/mcp_server.py
 RUN chown -R appuser:appuser /app
 
 USER appuser
