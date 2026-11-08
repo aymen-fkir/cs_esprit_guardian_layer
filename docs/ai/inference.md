@@ -166,16 +166,24 @@ def reading(sensor_id: str, second: int, value: float, lon: float) -> Sensor:
         unit="m",
         timestamp=datetime(2026, 10, 2, 0, 0, second, tzinfo=UTC),
         metadata=Metadata(
-            lat=36.79, lon=lon, packet_order=second + 1,
-            type="water_level", lower_range=0.0, upper_range=3.0,
+            lat=36.79,
+            lon=lon,
+            packet_order=second + 1,
+            type="water_level",
+            lower_range=0.0,
+            upper_range=3.0,
         ),
     )
 
 
 noise = np.random.default_rng(0).normal(0.0, 0.01, 20)
 window = [
-    *(reading("water_level-01", s, 1.0 + noise[s], 10.18) for s in range(20)),  # noisy, like a real gauge
-    *(reading("water_level-02", s, 1.0 + 0.01 * (s % 3), 10.19) for s in range(20)),  # a repeated motif
+    *(
+        reading("water_level-01", s, 1.0 + noise[s], 10.18) for s in range(20)
+    ),  # noisy, like a real gauge
+    *(
+        reading("water_level-02", s, 1.0 + 0.01 * (s % 3), 10.19) for s in range(20)
+    ),  # a repeated motif
 ]
 
 pre = PreProcess()

@@ -51,7 +51,11 @@ x-kafka-common: &kafka-common
 x-flink-common: &flink-common
   build:
     context: .
-    dockerfile: Dockerfile.flink        # same Dockerfile as before
+    dockerfile: ./src/guardian_layer/consumer_producer/kafka_consumer/Dockerfile.flink
+    args:
+      # PyFlink 1.20.x supports Python 3.8-3.11 only
+      FLINK_IMAGE: flink:1.20.1-scala_2.12-java17
+      PYTHON_VERSION: "3.11"
   image: sensor-flink:1.20
   restart: unless-stopped
   extra_hosts:
@@ -60,19 +64,21 @@ x-flink-common: &flink-common
   environment: &flink-env
     KAFKA_BOOTSTRAP: kafka-1:19094,kafka-2:19094,kafka-3:19094
     KAFKA_INPUT_TOPIC: telemetry-ingest
+    KAFKA_METADATA_TOPIC: devices.metadata
     KAFKA_VALIDATED_TOPIC: telemetry-validated
     KAFKA_DLQ_TOPIC: telemetry-dlq
     KAFKA_GROUP_ID: guardian-processor
-    MCP_URL: http://host.docker.internal:8000/sse
-    ENV: dev
+    MCP_URL: http://twin_layer:8000/sse
+    ENVIRONMENT: dev        # job.py reads ENVIRONMENT (was ENV); anything but "dev" = verify signatures
+    PARALLELISM: "6"
     FLINK_PROPERTIES: |
       jobmanager.rpc.address: jobmanager
       jobmanager.memory.process.size: 1024m
       taskmanager.memory.process.size: 2048m
       taskmanager.numberOfTaskSlots: 3
       parallelism.default: 6
-      python.executable: /usr/bin/python3
-      python.client.executable: /usr/bin/python3
+      python.executable: /opt/venv/bin/python
+      python.client.executable: /opt/venv/bin/python
       state.backend.type: hashmap
       state.checkpoints.dir: file:///opt/flink/checkpoints
       state.savepoints.dir: file:///opt/flink/savepoints
@@ -82,6 +88,9 @@ x-flink-common: &flink-common
   volumes:
     - flink_checkpoints:/opt/flink/checkpoints
     - flink_savepoints:/opt/flink/savepoints
+  networks:
+    - shared-backend
+
 
 services:
   kafka-1:
@@ -292,7 +301,7 @@ services:
     restart: "no"
     command: >
       flink run -d -m jobmanager:8081
-      -py /opt/flink/usrlib/sensor_pipeline/job.py
+      -py /opt/flink/usrlib/guardian_layer/consumer_producer/kafka_consumer/job.py
     environment:
       <<: *flink-env
       KAFKA_USERNAME: guardian
@@ -318,7 +327,7 @@ services:
       Sync_confgig: /app/src/guardian_layer/consumer_producer/kafka_producer/utils/settings.yaml
       LOG_LEVEL: INFO
       KAFKA_PASSWORD: /run/secrets/kafka_broadcast_password
-      MCP_URL: http://twin-mcp:8000/sse
+      MCP_URL: http://twin_layer:8000/sse
     secrets:
       - kafka_broadcast_password
     volumes:

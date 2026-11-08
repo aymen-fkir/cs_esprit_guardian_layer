@@ -279,6 +279,7 @@ This adds a new source `my_source` that `DatasetFactory` can build by name.
        data_file: str = "data.csv"
        unit: str = "m"
 
+
    # inside DatasetSettings
    my_source: MySourceSettings = MySourceSettings()
    ```
@@ -292,7 +293,13 @@ This adds a new source `my_source` that `DatasetFactory` can build by name.
    from collections.abc import Iterator
 
    from guardian_layer.ai.dataset_factory import DatasetFactory
-   from guardian_layer.ai.datasets.common import dataset_path, open_text, parse_float, to_readings, to_utc
+   from guardian_layer.ai.datasets.common import (
+       dataset_path,
+       open_text,
+       parse_float,
+       to_readings,
+       to_utc,
+   )
    from guardian_layer.ai.interface.dataset_interface import DatasetInterface
    from guardian_layer.utils.schema import DatasetRow, LabeledReading
 
@@ -306,7 +313,9 @@ This adds a new source `my_source` that `DatasetFactory` can build by name.
                for row in csv.DictReader(stream):
                    value = parse_float(row["value"])
                    if value is not None:
-                       yield DatasetRow(to_utc(row["time"]), row["station"], "level", config.unit, value)
+                       yield DatasetRow(
+                           to_utc(row["time"]), row["station"], "level", config.unit, value
+                       )
 
        def load(self) -> Iterator[LabeledReading]:
            return to_readings("my_source", self.rows())

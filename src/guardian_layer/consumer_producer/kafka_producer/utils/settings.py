@@ -28,7 +28,9 @@ class MCPSettings(BaseModel):
 class KafkaSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    topic: str = Field(default="sensors.raw", description="Kafka topic for sensor data")
+    topic: str = Field(
+        default="devices.metadata", description="Kafka topic for sensor data"
+    )
     bootstrap_servers: str = Field(
         default="broker:9092", description="Kafka bootstrap servers"
     )

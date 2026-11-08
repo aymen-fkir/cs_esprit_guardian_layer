@@ -360,13 +360,17 @@ The transformation module (`guardian_layer.data_transformer`) decouples internal
 @TransformerFactory.register("twin_v1")
 class TwinToGuardian(TransformerInterface):
     """Translates TwinSensorReading into internal Sensor domain model."""
-    
+
     def transform(self, reading: TwinSensorReading) -> Sensor | None:
         # Filter non-operational devices
         if reading.status in (TwinStatus.ISOLATED, TwinStatus.QUARANTINED):
-            logger.warning("Device is not operational", device_id=reading.device_id, status=reading.status)
+            logger.warning(
+                "Device is not operational",
+                device_id=reading.device_id,
+                status=reading.status,
+            )
             raise TransformDropped("Device non-operational")
-            
+
         # Physical boundary normalization and Pydantic validation
         return Sensor(
             id=reading.device_id,
@@ -376,8 +380,8 @@ class TwinToGuardian(TransformerInterface):
                 type=reading.device_type,
                 unit=reading.unit,
                 packet_order=reading.seq,
-                coordinates=reading.location
-            )
+                coordinates=reading.location,
+            ),
         )
 ```
 
@@ -583,6 +587,7 @@ from guardian_layer.ai.inference.detector import AnomalyDetector
 from guardian_layer.storage.database import insert_batch
 from guardian_layer.utils.schema import Sensor, FlushedBatch
 
+
 class GuardianOrchestrator:
     """Bridges Kafka telemetry-validated stream to in-memory buffers and AI inference."""
 
@@ -605,15 +610,17 @@ class GuardianOrchestrator:
 
     async def _consume_validated_stream(self):
         """Consumes validated sensor readings from Kafka and ingests into ClusterManager."""
-        consumer = Consumer({
-            "bootstrap.servers": self.config.KAFKA_BOOTSTRAP,
-            "group.id": "guardian-processor",
-            "auto.offset.reset": "latest",
-            "security.protocol": "SASL_PLAINTEXT",
-            "sasl.mechanism": "PLAIN",
-            "sasl.username": self.config.KAFKA_USER,
-            "sasl.password": self.config.KAFKA_PASSWORD,
-        })
+        consumer = Consumer(
+            {
+                "bootstrap.servers": self.config.KAFKA_BOOTSTRAP,
+                "group.id": "guardian-processor",
+                "auto.offset.reset": "latest",
+                "security.protocol": "SASL_PLAINTEXT",
+                "sasl.mechanism": "PLAIN",
+                "sasl.username": self.config.KAFKA_USER,
+                "sasl.password": self.config.KAFKA_PASSWORD,
+            }
+        )
         consumer.subscribe(["telemetry-validated"])
 
         while self.running:
@@ -625,7 +632,7 @@ class GuardianOrchestrator:
             self.cluster_manager.add(
                 cluster_id=sensor.cluster_id or "default",
                 sensor=sensor,
-                sink=self.flush_channel
+                sink=self.flush_channel,
             )
 
     async def _process_flushed_batches(self):
@@ -945,9 +952,12 @@ Micro-benchmarking executed via `pytest-benchmark` against the core buffer manag
    - Calculating pairwise distances across $N$ sensors naively scales as $O(N^2)$.
    - Guardian Layer chunks candidate rows (`spatial_chunk_rows = 256`) and evaluates Haversine distances using 2D NumPy broadcasting:
      ```python
-     h = (np.sin((lat[cand][None, :] - lat[rows][:, None]) / 2) ** 2
-          + np.cos(lat[rows])[:, None] * np.cos(lat[cand])[None, :]
-          * np.sin((lon[cand][None, :] - lon[rows][:, None]) / 2) ** 2)
+     h = (
+         np.sin((lat[cand][None, :] - lat[rows][:, None]) / 2) ** 2
+         + np.cos(lat[rows])[:, None]
+         * np.cos(lat[cand])[None, :]
+         * np.sin((lon[cand][None, :] - lon[rows][:, None]) / 2) ** 2
+     )
      dist = 2 * R * np.arcsin(np.sqrt(np.clip(h, 0.0, 1.0)))
      ```
    - Diagonal elements are set to `np.inf`, followed by stable sorting `np.argsort(dist, axis=1, kind="stable")[:, :k]`.

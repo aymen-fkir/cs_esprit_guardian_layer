@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import math
 from datetime import datetime
+from typing import TYPE_CHECKING
 
-from guardian_layer.utils.schema import (
+from guardian_layer.models.sensor import (
     SENSOR_RULES,
     Anomalies,
-    Sensor,
     SensorRule,
     SensorType,
     VerificationResult,
 )
+
+if TYPE_CHECKING:
+    from guardian_layer.models.sensor import Sensor
 
 
 class SensorValidator:

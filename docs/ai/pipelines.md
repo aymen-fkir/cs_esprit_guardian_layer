@@ -251,8 +251,12 @@ window = [
         unit="m",
         timestamp=datetime(2026, 10, 2, 0, 0, second, tzinfo=UTC),
         metadata=Metadata(
-            lat=36.79, lon=10.18, packet_order=second + 1,
-            type="water_level", lower_range=0.0, upper_range=3.0,
+            lat=36.79,
+            lon=10.18,
+            packet_order=second + 1,
+            type="water_level",
+            lower_range=0.0,
+            upper_range=3.0,
         ),
     )
     for second in range(20)
@@ -263,11 +267,11 @@ unique, counters = pre.deduplicate(pre.finite(window))
 value_range = pre.find_range(unique, unique)
 
 print(checks.out_of_range(unique, value_range) is CheckResult.PASS)  # True
-print(checks.sensor_is_down(unique, unique[-1].timestamp))           # pass
+print(checks.sensor_is_down(unique, unique[-1].timestamp))  # pass
 
 times, raw = pre.sensor_series(unique)
 features = pre.short_features(decompose, times, raw)
-print(list(features) == list(pre.short_keys()))                      # True
+print(list(features) == list(pre.short_keys()))  # True
 ```
 
 For a full row with counters, decomposition and spatial features, call `process_window(pre, decompose, pre.method, window)` from `guardian_layer.ai.datasets.windows`.

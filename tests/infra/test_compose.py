@@ -121,9 +121,10 @@ def test_fluent_bit_ships_container_logs_to_elasticsearch(
     assert (root / "fluent-bit/rewrite.lua").is_file()
     assert compose["x-logging"]["driver"] == "fluentd"
     assert compose["services"]["action-taker"]["logging"]["driver"] == "fluentd"
-    assert "GUARDIAN_ELASTICSEARCH_URL" not in compose["services"]["action-taker"][
-        "environment"
-    ]
+    assert (
+        "GUARDIAN_ELASTICSEARCH_URL"
+        not in compose["services"]["action-taker"]["environment"]
+    )
 
 
 def test_anchor_makes_a_service_wait_for_a_healthy_postgres(compose: dict[str, Any]):
