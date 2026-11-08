@@ -42,13 +42,18 @@ jobs:
           fi
 
           for dockerfile in "${dockerfiles[@]}"; do
+            context="."
+            if [ "$dockerfile" = "./mocks/twin/Dockerfile.mcp" ]; then
+              context="./mocks/twin"
+            fi
+
             echo "========================================"
             echo "Building ${dockerfile}"
-            echo "Context: repository root"
+            echo "Context: ${context}"
             echo "========================================"
 
             docker build \
               --file "$dockerfile" \
               --tag guardian-layer-ci \
-              .
+              "$context"
           done
