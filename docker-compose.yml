@@ -309,8 +309,8 @@ services:
 
   device-metadata-producer:
     build:
-      context: .
-      dockerfile: src/guardian_layer/consumer_producer/Dockerfile.producer
+      context: ./src/guardian_layer/consumer_producer/
+      dockerfile: Dockerfile.producer
 
     container_name: device-metadata-producer
     restart: unless-stopped
@@ -364,9 +364,9 @@ services:
 
   action-taker:
     build:
-      # Repository root: action_taker imports guardian_layer.mcp_client (CI uses root too)
-      context: .
-      dockerfile: src/Dockerfile.action_taker
+      # ./src, not the package folder: action_taker imports guardian_layer.mcp_client
+      context: ./src
+      dockerfile: Dockerfile.action_taker
     container_name: action-taker
     restart: unless-stopped
     stop_grace_period: 15s

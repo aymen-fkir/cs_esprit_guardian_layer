@@ -1,4 +1,4 @@
-# Build context: repository root (CI and docker-compose.yml).
+# Build context: ./src, the folder this file is in (CI and docker-compose.yml both build from it).
 
 # ==========================================
 # Stage 1: Builder
@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Exported from uv.lock: uv export --no-dev --no-hashes --no-emit-project
-COPY src/guardian_layer/consumer_producer/action_taker/requirements.txt .
+COPY guardian_layer/consumer_producer/action_taker/requirements.txt .
 
 RUN pip wheel \
     --no-cache-dir \
@@ -33,7 +33,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY --from=builder /wheels /wheels
-COPY src/guardian_layer/consumer_producer/action_taker/requirements.txt .
+COPY guardian_layer/consumer_producer/action_taker/requirements.txt .
 
 RUN pip install \
     --no-cache-dir \
@@ -43,7 +43,7 @@ RUN pip install \
     && rm -rf /wheels requirements.txt
 
 # The whole package: action_taker imports guardian_layer.mcp_client and .utils
-COPY src/guardian_layer/ /app/src/guardian_layer/
+COPY guardian_layer/ /app/src/guardian_layer/
 
 RUN useradd --create-home --shell /usr/sbin/nologin action_taker \
     && chown -R action_taker:action_taker /app
