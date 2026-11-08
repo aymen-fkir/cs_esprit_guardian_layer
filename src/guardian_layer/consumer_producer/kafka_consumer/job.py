@@ -29,7 +29,7 @@ BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP", "broker:9092")
 ENVIRONMENT = os.getenv("ENVIRONMENT", "prod").lower()
 PARALLELISM = int(os.getenv("PARALLELISM", "6"))  # <= partitions of sensors.raw
 INPUT_TOPIC = os.getenv("KAFKA_INPUT_TOPIC", "telemetry-ingest")
-METADATA_TOPIC = os.getenv("KAFKA_METADATA_TOPIC", "devices.metadata")
+METADATA_TOPIC = os.getenv("KAFKA_METADATA_TOPIC", "devices-metadata")
 VALIDATED_TOPIC = os.getenv("KAFKA_VALIDATED_TOPIC", "telemetry-validated")
 DLQ_TOPIC = os.getenv("KAFKA_DLQ_TOPIC", "telemetry-dlq")
 GROUP_ID = os.getenv("KAFKA_GROUP_ID", "guardian-processor")
@@ -91,9 +91,7 @@ def metadata_source() -> KafkaSource:
         .set_bootstrap_servers(BOOTSTRAP)
         .set_topics(METADATA_TOPIC)
         .set_group_id(f"{GROUP_ID}-metadata")
-        .set_starting_offsets(
-            KafkaOffsetsInitializer.committed_offsets(KafkaOffsetResetStrategy.EARLIEST)
-        )
+        .set_starting_offsets(KafkaOffsetsInitializer.earliest())
         .set_value_only_deserializer(SimpleStringSchema())
     )
     for key, value in get_kafka_properties().items():

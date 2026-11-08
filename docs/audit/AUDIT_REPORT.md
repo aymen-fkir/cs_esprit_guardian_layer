@@ -148,7 +148,7 @@ flowchart LR
         FLINK["Flink job<br/>VerifySignature, DeviceEnrichment,<br/>EnrichAndTransform, TransformTwin"]
         VAL[("Kafka validated topic<br/>code: sensors.validated<br/>deployed: telemetry-validated")]
         DLQ[("Kafka DLQ<br/>code: sensors.dlq<br/>deployed: telemetry-dlq")]
-        META[("devices.metadata<br/>compacted")]
+        META[("devices-metadata<br/>compacted")]
         SYNC["DeviceMetadataSynchronizer<br/>user: broadcast, every 30 min"]
         MGR["ClusterManager / BufferManager<br/>FlushChannel (in memory)"]
         PIPE["StaticCheck, PreProcess, LongPreProcess"]
@@ -187,7 +187,7 @@ flowchart LR
 |---|---|---|
 | TB1 | Field device / Twin writer → `raw` topic: payload untrusted until signature verified | `jobs/functions.py` `VerifySignature.process_element` |
 | TB2 | Flink → MCP key service: keys trusted as returned | `jobs/signature.py` `DeviceKeyProvider.get`, `mcp_client/client.py` |
-| TB3 | Metadata synchronizer → Kafka `devices.metadata`: metadata trusted by Flink | `kafka_producer/synchronizer.py`, `jobs/functions.py` `DeviceEnrichment` |
+| TB3 | Metadata synchronizer → Kafka `devices-metadata`: metadata trusted by Flink | `kafka_producer/synchronizer.py`, `jobs/functions.py` `DeviceEnrichment` |
 | TB4 | Services → Vault: AppRole, policies per service | `vault/setup_policies.py`, `vault/policies/*.hcl` |
 | TB5 | Guardian → Elasticsearch / PostgreSQL: logs and results leave the process | `utils/elastic.py`, `storage/connections/postgress.py` |
 | TB6 | Guardian output topics → Brain (`executioner` read ACL) | `scripts/kafka-init.sh` lines 137-147 |
@@ -199,7 +199,7 @@ flowchart LR
 | Purpose | Models the city, produces device telemetry and holds device keys and metadata | Verify, enrich, validate and score telemetry; quarantine bad data | AI control decisions consuming Guardian output |
 | Components | MCP tools `get_device_key`, `get_city_state`, `list_devices` (names from `signature.py`, `synchronizer.py`); Kafka producer `twin` | Flink job (`kafka_consumer/`), metadata synchronizer (`kafka_producer/`), `data_transformer/`, `managers/`, `pipelines/`, `ai/`, `storage/`, `utils/` | Kafka consumer `brain`, group `brain-processor`; Vault role `brain-app` |
 | Technologies and versions | Not evidenced | Python ≥3.12 (`pyproject.toml`); PyFlink `apache-flink==2.3.0` (lock), Flink image tag `1.20` (`docker-compose.yml` line 46); `confluent-kafka` 2.16.1; `fastmcp` 4.1.5, `mcp` 2.3.0; `cryptography` 50.0.2; XGBoost-cpu 3.4.1; `hvac` 2.4.0; `psycopg` 3.3.6; SQLAlchemy 2.1.6; Pydantic 2.14.2 (all from `uv.lock`) | Not evidenced |
-| Interfaces | Writes `raw` topic with `twin` credentials; serves MCP over HTTP/SSE | Reads `raw` and `devices.metadata`; writes `validated`, `dlq`; calls MCP; reads Vault `secret/comm/guardian/*`; writes PostgreSQL and Elasticsearch | Reads Guardian outputs (ACL); reads Vault `secret/comm/brain/*` |
+| Interfaces | Writes `raw` topic with `twin` credentials; serves MCP over HTTP/SSE | Reads `raw` and `devices-metadata`; writes `validated`, `dlq`; calls MCP; reads Vault `secret/comm/guardian/*`; writes PostgreSQL and Elasticsearch | Reads Guardian outputs (ACL); reads Vault `secret/comm/brain/*` |
 | Configuration | Not evidenced | `config/settings.yaml` (Pydantic Settings, `GUARDIAN_CONFIG` override), `config/datasets.yaml`, environment variables, Docker secrets | Not evidenced |
 | Failure modes | Not evidenced | See table below | Not evidenced |
 
@@ -225,7 +225,7 @@ flowchart LR
 | `sensors.raw` | `sensors.raw` (line 61) | `telemetry-ingest` (line 87) | 6 / 3 | 7 d | **Differs**: code reads a topic that is never created |
 | `sensors.validated` | `sensors.validated` (line 114) | `telemetry-validated` (line 90) | 6 / 3 | 7 d | **Differs** |
 | `sensors.dlq` | `sensors.dlq` (line 115) | `telemetry-dlq` (line 91) | 3 / 3 | 30 d | **Differs** |
-| `devices.metadata` | `devices.metadata` (line 47) | `devices.metadata` (line 92) | 3 / 3, `cleanup.policy=compact` | compacted | Matches |
+| `devices-metadata` | `devices-metadata` (line 47) | `devices-metadata` (line 92) | 3 / 3, `cleanup.policy=compact` | compacted | Matches |
 | Not documented | not used | `video-frames-ingest`, `spatial-anomalies` | 4/3, 3/3 | 1 h, 7 d | Extra topics, no consumer in repo |
 
 `docker-compose.yml` lines 52-54 define `KAFKA_INPUT_TOPIC`, `KAFKA_VALIDATED_TOPIC`, `KAFKA_DLQ_TOPIC` environment variables that `job.py` never reads (only `KAFKA_BOOTSTRAP` and `KAFKA_CONNECTOR_JAR` are read).
@@ -235,10 +235,10 @@ flowchart LR
 | Principal | Allowed | Evidence |
 |---|---|---|
 | `broker`, `admin` | Super users | `docker-compose.yml` line 21 |
-| `guardian` | Read/Describe `telemetry-ingest`, `video-frames-ingest`, `devices.metadata`; Write/Describe `spatial-anomalies`, `telemetry-validated`, `telemetry-dlq`; Read on group `guardian-processor` | lines 113-156 |
+| `guardian` | Read/Describe `telemetry-ingest`, `video-frames-ingest`, `devices-metadata`; Write/Describe `spatial-anomalies`, `telemetry-validated`, `telemetry-dlq`; Read on group `guardian-processor` | lines 113-156 |
 | `twin` | Write/Describe `telemetry-ingest`, `video-frames-ingest` | lines 164-174 |
 | `brain` | Read/Describe `telemetry-ingest`, `video-frames-ingest`; Read on group `brain-processor` | lines 176-203 |
-| `broadcast` | Write/Describe `devices.metadata` | lines 188-195 |
+| `broadcast` | Write/Describe `devices-metadata` | lines 188-195 |
 | `executioner` | Read/Describe `spatial-anomalies`, `telemetry-validated`, `telemetry-dlq` | lines 137-147 |
 
 Gap: the Flink job uses consumer groups `sensor-pipeline-v1` and `device-metadata-v1` (`job.py` lines 48, 62), but only group `guardian-processor` has an ACL. With default deny the job would be refused (F-02).
@@ -285,7 +285,7 @@ Six pairs (`guardian`, `twin`, `brain`, each to each other). KV keeps 5 versions
 | Raw telemetry | Kafka `telemetry-ingest` | Replicated ×3, `min.insync.replicas=2` | 7 days | `kafka-init.sh` 87, 95-96 |
 | Validated telemetry | Kafka `telemetry-validated` | Same | 7 days | lines 90, 104-105 |
 | Rejected messages | Kafka `telemetry-dlq` (contains the full raw payload, see `reject()` in `jobs/functions.py` 32-41) | Same | 30 days | lines 91, 107-108 |
-| Device metadata | Kafka `devices.metadata` (compacted); local `cache.json`/`data/device_metadata.json` in the producer | Replicated; local file | Compacted | `synchronizer.py` 58-93 |
+| Device metadata | Kafka `devices-metadata` (compacted); local `cache.json`/`data/device_metadata.json` in the producer | Replicated; local file | Compacted | `synchronizer.py` 58-93 |
 | Flink state | `hashmap` backend; checkpoints every 30 s to `file:///opt/flink/checkpoints` on a Docker volume | Single host volume, single JobManager | Not defined | `docker-compose.yml` 66-67, 73-74; `job.py` 77 |
 | Sliding windows | In-memory `Buffer.readings` (high watermark 200, flush 100) | **Not durable** | Until flushed | `utils/schema.py` 166-233 |
 | Model inputs/outputs | Two designs coexist: (a) SQLAlchemy 4 typed tables `raw_readings`, `processed_readings`, `transformed_windows`, `model_outputs` (`storage/models.py`, `storage/database.py`); (b) psycopg JSONB tables `sensors`, `sensor_summaries`, `verdicts` (`storage/connections/postgress.py`) | PostgreSQL volume `postgres_data` | **No retention, partitioning or archival defined** | NE for retention |
@@ -367,7 +367,7 @@ The documentation describes the four-table design (a) as "the storage layer", bu
 |---|---|---|---|---|---|---|
 | **Device $\rightarrow$ Kafka (`sensors.raw`)** | Prevented by Ed25519 signature checks in `VerifySignature` | Signature covers canonical JSON bytes; plaintext transport creates tampering window | Asymmetric key ensures non-repudiation if device key is secure | **VULNERABLE:** Plaintext payload over `SASL_PLAINTEXT` | Buffer drops oldest on flood; rate limiting absent at broker | None (field sensor has no broker administrative rights) |
 | **Flink $\rightarrow$ FastMCP (`get_device_key`)** | **VULNERABLE:** MCP server unauthenticated; key substitution possible | Plain HTTP transport permits MITM key replacement | No signing on MCP responses | Keys transferred in plaintext over HTTP | Reconnection storms on MCP failure stall stream | None directly, but poisoned keys elevate unauthorized devices |
-| **Synchronizer $\rightarrow$ Kafka (`devices.metadata`)** | User `broadcast` authenticated via SASL | Payload not signed; ACL restricts write to `broadcast` | Logged via Kafka consumer group | **VULNERABLE:** Plaintext metadata over `SASL_PLAINTEXT` | Compromised producer can publish high-volume tombstones | Superusers `admin`/`broker` possess unrestricted rights |
+| **Synchronizer $\rightarrow$ Kafka (`devices-metadata`)** | User `broadcast` authenticated via SASL | Payload not signed; ACL restricts write to `broadcast` | Logged via Kafka consumer group | **VULNERABLE:** Plaintext metadata over `SASL_PLAINTEXT` | Compromised producer can publish high-volume tombstones | Superusers `admin`/`broker` possess unrestricted rights |
 | **Services $\rightarrow$ HashiCorp Vault** | AppRole requires valid `role_id` and secret `secret_id` | TLS recommended in config; KV v2 versioned | Vault audit log records all operations | **VULNERABLE:** If Vault TLS is omitted or disabled | Bounded token TTLs mitigate prolonged unauthorized holds | Strictly constrained by least-privilege path policies |
 | **Guardian $\rightarrow$ PostgreSQL** | Database credentials mounted via Docker secrets | DB transactions guarantee ACID consistency | Database write logs; connection pool audit | **VULNERABLE:** Database connection lacks TLS enforcement | Unbounded query queuing could exhaust async pool | Service user restricted to `guardian` database |
 | **Guardian $\rightarrow$ Elasticsearch** | Basic auth credentials required via `ELASTIC_PASSWORD` | Logs sent as NDJSON bulk payloads | Timestamped audit records | **VULNERABLE:** Plaintext HTTP (`xpack.security.http.ssl: false`) | Buffer queue drops records on network backpressure | Elasticsearch superuser `elastic` utilized by default |

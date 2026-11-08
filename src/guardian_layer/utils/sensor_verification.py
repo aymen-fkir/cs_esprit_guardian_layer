@@ -131,24 +131,22 @@ class SensorValidator:
     ) -> None:
         sensor = self.sensor
         metadata = sensor.metadata
-        if (
-            sensor_rule is not None
-            and not sensor_rule.lower <= sensor.value <= sensor_rule.upper
-        ):
+
+        lower = (
+            metadata.lower_range
+            if metadata is not None and metadata.lower_range is not None
+            else (sensor_rule.lower if sensor_rule is not None else None)
+        )
+        upper = (
+            metadata.upper_range
+            if metadata is not None and metadata.upper_range is not None
+            else (sensor_rule.upper if sensor_rule is not None else None)
+        )
+
+        if lower is not None and _is_finite(lower) and sensor.value < lower:
             anomalies.append(Anomalies.OUT_OF_RANGE)
-        if metadata is not None:
-            if (
-                metadata.lower_range is not None
-                and _is_finite(metadata.lower_range)
-                and sensor.value < metadata.lower_range
-            ):
-                anomalies.append(Anomalies.OUT_OF_RANGE)
-            if (
-                metadata.upper_range is not None
-                and _is_finite(metadata.upper_range)
-                and sensor.value > metadata.upper_range
-            ):
-                anomalies.append(Anomalies.OUT_OF_RANGE)
+        if upper is not None and _is_finite(upper) and sensor.value > upper:
+            anomalies.append(Anomalies.OUT_OF_RANGE)
 
 
 def _is_finite(value: float) -> bool:

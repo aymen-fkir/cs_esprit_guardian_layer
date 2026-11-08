@@ -74,7 +74,7 @@ PostgreSQL panels read the ORM stage tables (`processed_readings`, `model_output
 | Elasticsearch | `http://elasticsearch:9200` | Index `guardian-logs` (`@timestamp`, `level`, `logger`, `message`) via dedicated reader `grafana_reader` |
 | PostgreSQL | `postgres:5432` | `processed_readings`, `model_outputs` (dedicated read-only role) |
 
-`logger` is the Docker container name (e.g. `grafana`, `action-taker`, `cs_esprit_guardian_layer-kafka-1-1`). `level` is inferred from the log line (`INFO` / `WARNING` / `ERROR` / `CRITICAL`).
+`logger` is the Docker container name (e.g. `grafana`, `action-taker`, `guardian_layer-kafka-1-1`). `level` is inferred from the log line (`INFO` / `WARNING` / `ERROR` / `CRITICAL`).
 
 ## Dashboard sections
 

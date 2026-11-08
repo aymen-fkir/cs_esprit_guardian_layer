@@ -2,18 +2,26 @@
 set -eu
 umask 077
 
-# Strip CR/LF so Windows-created secret files still validate as hex.
-ADMIN_PASSWORD="$(tr -d '\r\n' < /run/secrets/kafka_admin_password)"
+read_secret() {
+  secret_file="$1"
+  # Strip CR/LF so Windows-created secret files still validate as hex.
+  secret_value="$(tr -d '\r\n' < "$secret_file")"
 
-case "$ADMIN_PASSWORD" in
-  ''|*[!0123456789abcdefABCDEF]*)
-    echo "ERROR: Admin password must be non-empty hexadecimal." >&2
-    exit 1
-    ;;
-esac
+  # Hexadecimal passwords avoid JAAS quoting and backslash problems.
+  case "$secret_value" in
+    ''|*[!0123456789abcdefABCDEF]*)
+      echo "ERROR: $secret_file must contain a non-empty hexadecimal password." >&2
+      exit 1
+      ;;
+  esac
+
+  printf '%s' "$secret_value"
+}
+
+ADMIN_PASSWORD="$(read_secret /run/secrets/kafka_admin_password)"
 
 ADMIN_CONFIG=/tmp/kafka-admin.properties
-trap 'rm -f "$ADMIN_CONFIG"' EXIT
+#trap 'rm -f "$ADMIN_CONFIG"' EXIT
 trap 'exit 1' HUP INT TERM
 
 cat > "$ADMIN_CONFIG" <<PROPERTIES
@@ -89,8 +97,9 @@ create_topic telemetry-ingest 6
 create_topic video-frames-ingest 4
 create_topic telemetry-validated 6
 create_topic telemetry-dlq 3
-create_topic devices.metadata 3
+create_topic devices-metadata 3
 create_topic telemetry-anomaly 3
+create_topic telemetry-confirmation 6
 
 echo "Applying topic configurations..."
 set_topic_config telemetry-ingest \
@@ -105,14 +114,17 @@ set_topic_config telemetry-validated \
 set_topic_config telemetry-dlq \
   "retention.ms=2592000000,min.insync.replicas=2"
 
-set_topic_config devices.metadata \
+set_topic_config devices-metadata \
   "cleanup.policy=compact,min.insync.replicas=2"
 
 set_topic_config telemetry-anomaly \
   "min.insync.replicas=2"
 
+set_topic_config telemetry-confirmation \
+  "retention.ms=604800000,min.insync.replicas=2"
+
 echo "Granting Guardian input-topic permissions..."
-for topic in telemetry-ingest video-frames-ingest devices.metadata; do
+for topic in telemetry-ingest video-frames-ingest devices-metadata telemetry-validated; do
   /opt/kafka/bin/kafka-acls.sh \
     --bootstrap-server "$BOOTSTRAP" \
     --command-config "$ADMIN_CONFIG" \
@@ -124,7 +136,7 @@ for topic in telemetry-ingest video-frames-ingest devices.metadata; do
 done
 
 echo "Granting Guardian output-topic permissions..."
-for topic in telemetry-validated telemetry-dlq telemetry-anomaly; do
+for topic in telemetry-validated telemetry-dlq telemetry-anomaly telemetry-confirmation; do
   /opt/kafka/bin/kafka-acls.sh \
     --bootstrap-server "$BOOTSTRAP" \
     --command-config "$ADMIN_CONFIG" \
@@ -134,6 +146,16 @@ for topic in telemetry-validated telemetry-dlq telemetry-anomaly; do
     --operation Describe \
     --topic "$topic"
 done
+
+echo "Granting Guardian consumer-group permissions..."
+/opt/kafka/bin/kafka-acls.sh \
+  --bootstrap-server "$BOOTSTRAP" \
+  --command-config "$ADMIN_CONFIG" \
+  --add \
+  --allow-principal User:guardian \
+  --operation Read \
+  --group guardian-processor \
+  --resource-pattern-type PREFIXED
 
 # action_taker only reads: it must never get Write on any topic
 echo "Granting action_taker read permissions..."
@@ -156,14 +178,7 @@ done
   --operation Read \
   --group action-taker-processor
 
-echo "Granting Guardian consumer-group permissions..."
-/opt/kafka/bin/kafka-acls.sh \
-  --bootstrap-server "$BOOTSTRAP" \
-  --command-config "$ADMIN_CONFIG" \
-  --add \
-  --allow-principal User:guardian \
-  --operation Read \
-  --group guardian-processor
+
 
 echo "Verifying topic partition replication..."
 /opt/kafka/bin/kafka-topics.sh \
@@ -184,7 +199,7 @@ for topic in telemetry-ingest video-frames-ingest; do
 done
 
 echo "Granting brain read permissions..."
-for topic in telemetry-ingest video-frames-ingest; do
+for topic in telemetry-ingest video-frames-ingest telemetry-confirmation; do
   /opt/kafka/bin/kafka-acls.sh \
     --bootstrap-server "$BOOTSTRAP" \
     --command-config "$ADMIN_CONFIG" \
@@ -195,6 +210,26 @@ for topic in telemetry-ingest video-frames-ingest; do
     --topic "$topic"
 done
 
+echo "Granting twin read permissions on telemetry-confirmation..."
+for topic in telemetry-confirmation; do
+  /opt/kafka/bin/kafka-acls.sh \
+    --bootstrap-server "$BOOTSTRAP" \
+    --command-config "$ADMIN_CONFIG" \
+    --add \
+    --allow-principal User:twin \
+    --operation Read \
+    --operation Describe \
+    --topic "$topic"
+done
+
+/opt/kafka/bin/kafka-acls.sh \
+  --bootstrap-server "$BOOTSTRAP" \
+  --command-config "$ADMIN_CONFIG" \
+  --add \
+  --allow-principal User:twin \
+  --operation Read \
+  --group twin-processor
+
 /opt/kafka/bin/kafka-acls.sh \
     --bootstrap-server "$BOOTSTRAP" \
     --command-config "$ADMIN_CONFIG" \
@@ -202,7 +237,7 @@ done
     --allow-principal User:broadcast \
     --operation Write \
     --operation Describe \
-    --topic devices.metadata
+    --topic devices-metadata
 
 /opt/kafka/bin/kafka-acls.sh \
   --bootstrap-server "$BOOTSTRAP" \

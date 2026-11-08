@@ -15,7 +15,7 @@ This document represents the audited, reconciled revision of the Guardian Layer 
 
 ### Summary of Audit Reconciliations (D-01 to D-12 & F-01 to F-19)
 - **Runtime Integration Status (F-01, D-01):** Acknowledges that `src/guardian_layer/orchestrator.py` is currently an integration stub (0 bytes). The streaming Flink pipeline and the in-memory/AI/storage subsystems are currently disjoint; the orchestrator design required to bridge Kafka `telemetry-validated` to buffers, pipelines, and persistence is explicitly detailed.
-- **Kafka Topic Reconciliation (F-02, D-02):** Replaces theoretical topic names (`sensors.*`) with the canonical broker topology defined by `scripts/kafka-init.sh` (`telemetry-ingest`, `telemetry-validated`, `telemetry-dlq`, `devices.metadata`, `spatial-anomalies`, `video-frames-ingest`).
+- **Kafka Topic Reconciliation (F-02, D-02):** Replaces theoretical topic names (`sensors.*`) with the canonical broker topology defined by `scripts/kafka-init.sh` (`telemetry-ingest`, `telemetry-validated`, `telemetry-dlq`, `devices-metadata`, `spatial-anomalies`, `video-frames-ingest`).
 - **Transport Security & Plaintext Findings (F-03, F-04, F-05):** Highlights that initial broker environments operate over `SASL_PLAINTEXT`, FastMCP runs over unauthenticated HTTP, and Elasticsearch operates without SSL. Detailed migration blueprints for `SASL_SSL`, HTTPS, and FastMCP bearer/mTLS authentication are incorporated. The legacy plaintext secret in `settings.yaml` (line 9) is marked for immediate revocation and replacement by environment secrets.
 - **Delivery & Durability Realities (F-09, F-10, F-11):** Clarifies that Flink sinks operate under `DeliveryGuarantee.AT_LEAST_ONCE` (not exactly-once); buffers are in-memory volatile ring structures where `restore()` guards against downstream queue backpressure but cannot survive process termination; locks are standard mutual exclusion `threading.Lock` (non-reentrant).
 - **Stream Pipeline Defect Remediation (F-07):** Details the schema mismatch in `jobs/enrichment.py` (`fetch_metadata` stub missing mandatory `packet_order` and `type` fields) and DLQ routing gaps in `TransformTwin`.
@@ -220,7 +220,7 @@ flowchart TD
 
     subgraph SYNC_SUB["Metadata Synchronization"]
         SYNC["DeviceMetadataSynchronizer<br/>User: broadcast (every 30 min)"]
-        META[("Kafka: devices.metadata<br/>3 partitions, compacted")]
+        META[("Kafka: devices-metadata<br/>3 partitions, compacted")]
     end
 
     subgraph CORE["Guardian Core Runtime (In-Memory & AI Engine)"]
@@ -302,7 +302,7 @@ The Flink streaming topology (`guardian_layer.consumer_producer.kafka_consumer.j
         v                                       v
 +------------------------------------+   +--------------------+
 | DeviceEnrichment (BroadcastProcess)|   | Output to Side Tag |
-| - Join with devices.metadata state |   | -> telemetry-dlq   |
+| - Join with devices-metadata state |   | -> telemetry-dlq   |
 +------------------------------------+   +--------------------+
         |
         v
@@ -328,7 +328,7 @@ The Flink streaming topology (`guardian_layer.consumer_producer.kafka_consumer.j
    - Payload rejections route to the `REJECTED` side output tag writing to `telemetry-dlq`.
 2. **`DeviceEnrichment`**:
    - Maintains a distributed broadcast state map (`DEVICE_METADATA`).
-   - Asynchronously consumes `devices.metadata` published by `DeviceMetadataSynchronizer`, keeping device locations, physical unit bounds, and sensor types updated across all Flink TaskManager nodes without requiring external database lookups.
+   - Asynchronously consumes `devices-metadata` published by `DeviceMetadataSynchronizer`, keeping device locations, physical unit bounds, and sensor types updated across all Flink TaskManager nodes without requiring external database lookups.
 3. **`TransformTwin`**:
    - Invokes the registered `TwinToGuardian` adapter (`data_transformer/transformer/twin_v1.py`) to convert proprietary twin payloads into domain `Sensor` objects.
    - Evaluates device operational state: devices flagged as `ISOLATED` or `QUARANTINED` are safely discarded (`TransformDropped`), ensuring compromised devices cannot influence downstream models.
@@ -845,7 +845,7 @@ The table below delineates the STRIDE threat profile across all system interface
 |---|---|---|---|---|---|---|
 | **Device $\rightarrow$ Kafka (`telemetry-ingest`)** | Prevented by Ed25519 signature checks in `VerifySignature` | Signature covers canonical JSON bytes; plaintext transport creates tampering window | Asymmetric key ensures non-repudiation if device key is secure | **VULNERABLE:** Plaintext payload over `SASL_PLAINTEXT` | Buffer drops oldest on flood; rate limiting absent at broker | None (field sensor has no broker administrative rights) |
 | **Flink $\rightarrow$ FastMCP (`get_device_key`)** | **VULNERABLE:** MCP server unauthenticated; key substitution possible | Plain HTTP transport permits MITM key replacement | No signing on MCP responses | Keys transferred in plaintext over HTTP | Reconnection storms on MCP failure stall stream | None directly, but poisoned keys elevate unauthorized devices |
-| **Synchronizer $\rightarrow$ Kafka (`devices.metadata`)** | User `broadcast` authenticated via SASL | Payload not signed; ACL restricts write to `broadcast` | Logged via Kafka consumer group | **VULNERABLE:** Plaintext metadata over `SASL_PLAINTEXT` | Compromised producer can publish high-volume tombstones | Superusers `admin`/`broker` possess unrestricted rights |
+| **Synchronizer $\rightarrow$ Kafka (`devices-metadata`)** | User `broadcast` authenticated via SASL | Payload not signed; ACL restricts write to `broadcast` | Logged via Kafka consumer group | **VULNERABLE:** Plaintext metadata over `SASL_PLAINTEXT` | Compromised producer can publish high-volume tombstones | Superusers `admin`/`broker` possess unrestricted rights |
 | **Services $\rightarrow$ HashiCorp Vault** | AppRole requires valid `role_id` and secret `secret_id` | TLS recommended in config; KV v2 versioned | Vault audit log records all operations | **VULNERABLE:** If Vault TLS is omitted or disabled | Bounded token TTLs mitigate prolonged unauthorized holds | Strictly constrained by least-privilege path policies |
 | **Guardian $\rightarrow$ PostgreSQL** | Database credentials mounted via Docker secrets | DB transactions guarantee ACID consistency | Database write logs; connection pool audit | **VULNERABLE:** Database connection lacks TLS enforcement | Unbounded query queuing could exhaust async pool | Service user restricted to `guardian` database |
 | **Guardian $\rightarrow$ Elasticsearch** | Basic auth credentials required via `ELASTIC_PASSWORD` | Logs sent as NDJSON bulk payloads | Timestamped audit records | **VULNERABLE:** Plaintext HTTP (`xpack.security.http.ssl: false`) | Buffer queue drops records on network backpressure | Elasticsearch superuser `elastic` utilized by default |

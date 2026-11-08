@@ -104,13 +104,17 @@ def configure(level: str | None = None, format: str | None = None) -> None:
 
         elastic_settings = get_settings().elasticsearch
         endpoint = os.getenv("GUARDIAN_ELASTICSEARCH_URL", elastic_settings.url)
-        if endpoint:
-            elastic_handler = AsyncElasticSearchHandler(
-                elastic_settings,
-                endpoint=endpoint,
-            )
-            elastic_handler.setLevel(getattr(logging, log_level))
-            logger.addHandler(elastic_handler)
+        es_password = os.getenv("ELASTICSEARCH_PASSWORD", "")
+        if endpoint and es_password:
+            try:
+                elastic_handler = AsyncElasticSearchHandler(
+                    elastic_settings,
+                    endpoint=endpoint,
+                )
+                elastic_handler.setLevel(getattr(logging, log_level))
+                logger.addHandler(elastic_handler)
+            except Exception as e:
+                logger.warning("Failed to initialize Elasticsearch log handler: %s", e)
 
         logger.setLevel(getattr(logging, log_level))
         _configured = True
@@ -137,4 +141,5 @@ __all__ = [
     "disable",
     "enable",
     "is_enabled",
+    "AsyncElasticSearchHandler",
 ]

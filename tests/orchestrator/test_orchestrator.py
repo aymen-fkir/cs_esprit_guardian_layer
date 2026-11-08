@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from guardian_layer.ai.inference.detector import AnomalyDetector
 from guardian_layer.ai.inference.model import BaselineModel
+from guardian_layer.consumer_producer.action_taker.schema import AnomalyRecord
 from guardian_layer.managers.cluster_manger import ClusterManager
 from guardian_layer.orchestrator import GuardianOrchestrator, Orchestrator
 from guardian_layer.pipelines.preprocess import PreProcess
@@ -28,6 +29,7 @@ from guardian_layer.utils.schema import (
     FlushedBatch,
     Metadata,
     Sensor,
+    Verdict,
 )
 
 
@@ -272,7 +274,7 @@ def test_process_pipeline_static_check_sensor_is_down():
     producer = MockKafkaProducer()
     orch = Orchestrator(producer=producer)
 
-    # Readings ended 60 seconds ago -> sensor_is_down (threshold default is 10s)
+    # Readings ended 120 seconds ago -> sensor_is_down (threshold default is 60s)
     old_start = datetime.now(UTC) - timedelta(seconds=120)
     batch = make_batch(count=10, value=1.5, start_time=old_start)
 
@@ -281,6 +283,119 @@ def test_process_pipeline_static_check_sensor_is_down():
     anomalies = result["anomalies"]
     assert any(a.label == Anomalies.SENSOR_IS_DOWN for a in anomalies)
     assert any(a.label == Anomalies.SENSOR_IS_DOWN for a in orch.emitted_anomalies)
+
+
+def test_process_pipeline_static_check_spoofed_data():
+    producer = MockKafkaProducer()
+    orch = Orchestrator(producer=producer)
+
+    # 4 sensors in the same cluster with range (0.0, 10.0)
+    # s1, s2, s3 have value 1.0; s4 has value 8.0 (huge spatial delta from peers)
+    readings = []
+    now = datetime.now(UTC)
+    for i in range(10):
+        t = now - timedelta(seconds=10 - i)
+        readings.append(
+            make_sensor(
+                "s1",
+                cluster_id="water_level",
+                value=1.0,
+                lower_range=0.0,
+                upper_range=10.0,
+                timestamp=t,
+            )
+        )
+        readings.append(
+            make_sensor(
+                "s2",
+                cluster_id="water_level",
+                value=1.0,
+                lower_range=0.0,
+                upper_range=10.0,
+                timestamp=t,
+            )
+        )
+        readings.append(
+            make_sensor(
+                "s3",
+                cluster_id="water_level",
+                value=1.0,
+                lower_range=0.0,
+                upper_range=10.0,
+                timestamp=t,
+            )
+        )
+        readings.append(
+            make_sensor(
+                "s4",
+                cluster_id="water_level",
+                value=8.0,
+                lower_range=0.0,
+                upper_range=10.0,
+                timestamp=t,
+            )
+        )
+
+    batch = FlushedBatch(
+        id="batch-spoof",
+        sensor_id="water_level",
+        readings=tuple(readings),
+        flushed_at=now,
+    )
+
+    result = orch.process_pipeline(batch)
+    anomalies = result["anomalies"]
+    assert any(
+        a.device_id == "s4" and a.label == Anomalies.SPOOFED_DATA for a in anomalies
+    )
+
+
+def test_evaluate_hourly_database_window(sqlite_engine, trained_detector):
+    producer = MockKafkaProducer()
+    orch = Orchestrator(
+        engine=sqlite_engine,
+        producer=producer,
+        detector=trained_detector,
+    )
+
+    # Insert raw readings into database across the last 30 minutes
+    now = datetime.now(UTC)
+    raw_rows = []
+    for i in range(25):
+        t = now - timedelta(minutes=25 - i)
+        raw_rows.append(
+            {
+                "sensor_id": "water-01",
+                "cluster_id": "water_level",
+                "timestamp": t,
+                "value": 1.5,
+                "unit": "m",
+                "metadata": {
+                    "lat": 36.8,
+                    "lon": 10.2,
+                    "packet_order": i + 1,
+                    "type": "water_level",
+                    "lower_range": 0.0,
+                    "upper_range": 3.0,
+                },
+            }
+        )
+
+    from guardian_layer.storage.database import insert_batch
+
+    insert_batch(sqlite_engine, RawReading, raw_rows)
+
+    # Evaluate the hourly database window
+    result = orch.evaluate_hourly_database_window(lookback_seconds=3600.0, end_time=now)
+    assert result["readings_count"] == 25
+    assert "water-01" in result["long_features"]
+    assert "water-01" in result["verdicts"]
+
+    # Verify ModelOutput was stored in DB
+    with Session(sqlite_engine) as session:
+        outputs = session.scalars(select(ModelOutput)).all()
+        assert len(outputs) == 1
+        assert outputs[0].sensor_id == "water-01"
 
 
 def test_process_pipeline_with_detector_and_model_output_storage(
@@ -304,6 +419,7 @@ def test_process_pipeline_with_detector_and_model_output_storage(
         assert len(outputs) == 1
         assert outputs[0].sensor_id == "water-01"
         assert outputs[0].score >= 0.0
+        assert outputs[0].model_version == "short_window"
 
 
 def test_check_channel_and_process():
@@ -361,3 +477,96 @@ def test_orchestrator_background_watcher_and_consumer():
     assert len(orch.processed_batches) == 1
     assert orch.processed_batches[0].id == "batch-001"
     assert consumer.closed
+
+
+def test_orchestrator_model_version_custom_and_long_detector(sqlite_engine):
+    class CustomDetector:
+        model_name = "custom_xgboost_v2"
+
+        def predict_features(self, features):
+            return {
+                sid: Verdict(sid, 0.95, Anomalies.SENSOR_MALFUNCTION)
+                for sid in features
+            }
+
+    producer = MockKafkaProducer()
+    orch = Orchestrator(
+        engine=sqlite_engine,
+        producer=producer,
+        detector=CustomDetector(),
+    )
+
+    batch = make_batch(count=15, value=1.0)
+    orch.process_pipeline(batch)
+
+    with Session(sqlite_engine) as session:
+        outputs = session.scalars(select(ModelOutput)).all()
+        assert len(outputs) == 1
+        assert outputs[0].model_version == "custom_xgboost_v2"
+
+
+def test_orchestrator_batched_logging_groups_info_messages(caplog):
+    import logging
+
+    producer = MockKafkaProducer()
+    orch = Orchestrator(
+        producer=producer,
+        log_batch_interval_seconds=30.0,
+    )
+
+    with caplog.at_level(logging.INFO, logger="guardian_layer.orchestrator"):
+        # 1. Publish 5 anomalies within the 30s window
+        for i in range(5):
+            rec = AnomalyRecord(
+                device_id=f"sensor-{i}",
+                label=Anomalies.OUT_OF_RANGE,
+                detected_at=datetime.now(UTC),
+            )
+            orch.publish_anomaly(rec)
+
+        # Confirm all 5 messages were sent to the Kafka producer
+        assert len(producer.messages) == 5
+
+        # Check logs: individual "Published anomaly to broker"
+        # info logs should NOT be emitted
+        info_records = [
+            r
+            for r in caplog.records
+            if r.levelno == logging.INFO and "Published anomaly to broker" in r.message
+        ]
+        assert len(info_records) == 0
+
+        # Now simulate 30 seconds passing and flush batch logs
+        orch.flush_batch_logs()
+
+        # A single summary log with total count (5) should be emitted
+        summary_records = [
+            r
+            for r in caplog.records
+            if r.levelno == logging.INFO
+            and "Published 5 anomalies to broker topic" in r.message
+        ]
+        assert len(summary_records) == 1
+
+
+def test_orchestrator_non_info_logs_are_not_batched(caplog):
+    import logging
+
+    # Orchestrator without producer -> should immediately warn
+    orch = Orchestrator(producer=None)
+
+    with caplog.at_level(logging.WARNING, logger="guardian_layer.orchestrator"):
+        rec = AnomalyRecord(
+            device_id="sensor-no-prod",
+            label=Anomalies.SENSOR_IS_DOWN,
+            detected_at=datetime.now(UTC),
+        )
+        orch.publish_anomaly(rec)
+
+        warning_records = [
+            r
+            for r in caplog.records
+            if r.levelno == logging.WARNING
+            and "Anomaly detected but no broker producer configured" in r.message
+        ]
+        assert len(warning_records) == 1

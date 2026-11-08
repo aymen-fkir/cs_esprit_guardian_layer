@@ -71,7 +71,7 @@ This document outlines the Infrastructure as Code (IaC) design for the Guardian 
       \item \texttt{telemetry-ingest} (alias \texttt{sensors.raw}): 12 partitions, replication factor 3.
       \item \texttt{telemetry-validated} (alias \texttt{sensors.validated}): 12 partitions, replication factor 3.
       \item \texttt{telemetry-dlq} (alias \texttt{sensors.dlq}): 6 partitions, 30-day retention for post-incident security forensics.
-      \item \texttt{devices.metadata}: 3 partitions with a compacted log cleanup policy.
+      \item \texttt{devices-metadata}: 3 partitions with a compacted log cleanup policy.
     \end{itemize}
 \end{itemize}
 

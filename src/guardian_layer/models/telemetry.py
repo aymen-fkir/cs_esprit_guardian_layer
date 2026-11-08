@@ -21,5 +21,6 @@ class TwinSensorReading(BaseModel):
     unit: str
     ts: AwareDatetime  # RFC 3339: the offset is required
     seq: int
-    status: TwinStatus
+    status: str | None = None
     location: dict[str, Any] | str | None = None
+    reading_id: str | None = None

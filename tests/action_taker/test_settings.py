@@ -43,11 +43,19 @@ def test_unknown_key_is_rejected(tmp_path, monkeypatch):
 
 def test_repo_settings_yaml_loads(monkeypatch):
     monkeypatch.delenv(ENV, raising=False)
+    monkeypatch.delenv("ACTION_TAKER_DRY_RUN", raising=False)
     settings = get_settings()
-    assert settings.dry_run is True
+    assert settings.dry_run is False
     assert settings.kafka.dlq_topic == "telemetry-dlq"
     assert settings.kafka.anomaly_topic == "telemetry-anomaly"
     assert settings.mcp.timeout == 3.0
+
+
+def test_env_var_overrides_dry_run(monkeypatch):
+    monkeypatch.delenv(ENV, raising=False)
+    monkeypatch.setenv("ACTION_TAKER_DRY_RUN", "false")
+    settings = get_settings()
+    assert settings.dry_run is False
 
 
 def test_client_config_reads_password_file(tmp_path):

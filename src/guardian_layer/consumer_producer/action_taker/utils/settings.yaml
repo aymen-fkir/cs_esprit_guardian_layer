@@ -12,7 +12,7 @@ kafka:
   pause_seconds: 5.0
 
 mcp:
-  url: "http://host.docker.internal:8000/sse"
+  url: "http://twin_layer:8000/sse"
   timeout: 3.0
   retry_attempts: 5
   retry_backoff_seconds: 0.5
@@ -20,8 +20,8 @@ mcp:
 rules:
   # quarantine (DLQ validation errors) / isolate (spoofing) after this many hits
   # for one device within the window
-  repeat_threshold: 3
+  repeat_threshold: 5
   repeat_window_seconds: 60.0
 
 # first run: log the intended actions without calling MCP
-dry_run: true
+dry_run: false

@@ -18,8 +18,8 @@ from pydantic_settings import (
     YamlConfigSettingsSource,
 )
 
+from guardian_layer.models.sensor import Anomalies
 from guardian_layer.utils.helpers import find_project_root
-from guardian_layer.utils.schema import Anomalies
 
 # the keys PreProcess actually writes; the YAML lists must equal these exactly (order
 # too), or the model's feature columns would change silently
@@ -214,7 +214,7 @@ class StaticCheckSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     # silence before the window end that counts as down (half the 20 s window)
-    down_after_seconds: float = 10.0
+    down_after_seconds: float = 60.0
     # distance from the neighbours' mean in range-scaled units (0.2 = 20 % of the range)
     spoof_delta: float = 0.2
     min_neighbors: int = 3  # fewer neighbours than this skip the spoof check
@@ -298,13 +298,18 @@ class MCPSettings(BaseModel):
 
 class KafkaSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
-
-    topic: str = Field(default="sensors.raw", description="Kafka topic for sensor data")
     bootstrap_servers: str = Field(
-        default="broker:9092", description="Kafka bootstrap servers"
+        default="localhost:29094", description="Kafka bootstrap servers"
     )
-
-    connector_jar: str = Field()
+    topic_input: str = Field(
+        default="telemetry-validated", description="Kafka topic for sensor data"
+    )
+    output_topic: str = Field(
+        default="telemetry-dlq", description="Kafka topic for sensor data"
+    )
+    group_id: str = Field(
+        default="guardian-processor", description="Kafka consumer group ID"
+    )
 
 
 class Settings(BaseSettings):
@@ -315,6 +320,7 @@ class Settings(BaseSettings):
     inference: InferenceSettings = InferenceSettings()
     elasticsearch: ElasticsearchSettings = ElasticsearchSettings()
     long_window: LongWindowSettings = LongWindowSettings()
+    kafka: KafkaSettings = Field(default_factory=KafkaSettings)
     mcp: MCPSettings = Field(default_factory=MCPSettings)
 
     @model_validator(mode="after")

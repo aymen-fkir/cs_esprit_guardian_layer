@@ -26,7 +26,7 @@ flowchart TD
     SIG -->|"Valid Key & Sig"| ENR["Stage 1b: DeviceEnrichment<br/>Keyed Broadcast State"]
     SIG -->|"Invalid / Unknown Device"| DLQ[("Kafka: telemetry-dlq<br/>(Structured Error Code)")]
     
-    META[("Kafka: devices.metadata<br/>(Compacted Topic)")] --> ENR
+    META[("Kafka: devices-metadata<br/>(Compacted Topic)")] --> ENR
     ENR --> ACL["Stage 1c: TransformTwin<br/>Anti-Corruption Layer"]
     ACL -->|"Status != OK (Isolated/Quar.)"| DROP["TransformDropped<br/>(Safe Silent Drop)"]
     ACL -->|"Schema Error"| DLQ
@@ -85,9 +85,9 @@ The Guardian communicates with external layers and operational infrastructure th
 |---|---|---|---|---|
 | **Inbound** | Twin | Kafka: `telemetry-ingest` (alias `sensors.raw`) | JSON with Base64 Ed25519 `sig` | SASL PLAIN (user: `twin`), cleartext socket |
 | **Outbound / RPC** | Twin (Key Service) | FastMCP client (`http://localhost:8000/sse`) | JSON-RPC (`get_device_key`, `get_city_state`, `list_devices`) | Plaintext HTTP, unauthenticated [TO CONFIRM WITH TWIN TEAM: production auth & TLS] |
-| **Inbound / Sync** | Twin / Metadata Sync | Kafka: `devices.metadata` (compacted) | Compacted JSON device records (lat, lon, unit, bounds) | SASL PLAIN (user: `broadcast` write, `guardian` read) |
+| **Inbound / Sync** | Twin / Metadata Sync | Kafka: `devices-metadata` (compacted) | Compacted JSON device records (lat, lon, unit, bounds) | SASL PLAIN (user: `broadcast` write, `guardian` read) |
 | **Outbound** | Brain | Kafka: `telemetry-validated` (alias `sensors.validated`) | Validated, standardized JSON `Sensor` records | SASL PLAIN (user: `guardian` write, `executioner`/`brain` read ACL) |
-| **Outbound (Verdicts)** | Brain | [TO CONFIRM WITH BRAIN TEAM: Kafka `spatial-anomalies` vs DB] | Structured `Verdict` (label, anomaly score, sensor ID) | [TO CONFIRM WITH BRAIN TEAM: verdict schema & transport] |
+| **Outbound (Verdicts)** | Brain & Twin | Kafka: `telemetry-confirmation` | Ed25519-signed JSON trust verdict (`state`, `trusted`, `trust`, `reasons`) | SASL PLAIN (user: `guardian` write, `brain`/`twin` read ACL) |
 | **Outbound (Rejects)** | SecOps / Monitoring | Kafka: `telemetry-dlq` (alias `sensors.dlq`) | JSON rejection envelope (error code, reason, raw payload) | SASL PLAIN (user: `guardian` write) |
 | **Bidirectional** | HashiCorp Vault | HTTP REST API (`/v1/secret/data/comm/*`) | JSON secret metadata & RSA-4096 PEM keys | Vault AppRole (`role_id` + `secret_id`, 15 m leased token) |
 | **Inbound (Lifecycle)** | Twin | `status` field in twin message (`TwinStatus`) | String enum: `ok`, `isolated`, `quarantined`, etc. | [TO CONFIRM WITH TWIN TEAM: authority setting quarantine flag] |

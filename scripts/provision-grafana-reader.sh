@@ -43,5 +43,55 @@ GRANT USAGE ON SCHEMA public TO :"reader_user";
 REVOKE SELECT ON ALL TABLES IN SCHEMA public FROM :"reader_user";
 ALTER DEFAULT PRIVILEGES FOR ROLE :"owner" IN SCHEMA public
   REVOKE SELECT ON TABLES FROM :"reader_user";
-GRANT SELECT ON TABLE public.processed_readings, public.model_outputs TO :"reader_user";
+
+CREATE TABLE IF NOT EXISTS public.raw_readings (
+  id BIGSERIAL PRIMARY KEY,
+  sensor_id VARCHAR(255) NOT NULL,
+  cluster_id VARCHAR(255),
+  timestamp TIMESTAMPTZ NOT NULL,
+  value DOUBLE PRECISION NOT NULL,
+  unit VARCHAR(64) NOT NULL,
+  metadata JSONB,
+  ingested_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_raw_readings_sensor_timestamp ON public.raw_readings (sensor_id, timestamp);
+
+CREATE TABLE IF NOT EXISTS public.processed_readings (
+  id BIGSERIAL PRIMARY KEY,
+  sensor_id VARCHAR(255) NOT NULL,
+  cluster_id VARCHAR(255),
+  timestamp TIMESTAMPTZ NOT NULL,
+  value DOUBLE PRECISION NOT NULL,
+  unit VARCHAR(64) NOT NULL,
+  metadata JSONB,
+  quality_flags JSONB,
+  processed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_processed_readings_sensor_timestamp ON public.processed_readings (sensor_id, timestamp);
+
+CREATE TABLE IF NOT EXISTS public.transformed_windows (
+  id BIGSERIAL PRIMARY KEY,
+  sensor_id VARCHAR(255) NOT NULL,
+  window_start TIMESTAMPTZ NOT NULL,
+  window_end TIMESTAMPTZ NOT NULL,
+  features JSONB NOT NULL,
+  transformed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_transformed_windows_sensor_end ON public.transformed_windows (sensor_id, window_end);
+
+CREATE TABLE IF NOT EXISTS public.model_outputs (
+  id BIGSERIAL PRIMARY KEY,
+  sensor_id VARCHAR(255) NOT NULL,
+  window_end TIMESTAMPTZ NOT NULL,
+  score DOUBLE PRECISION NOT NULL,
+  is_anomaly BOOLEAN NOT NULL,
+  model_version VARCHAR(64) NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_model_outputs_sensor_end ON public.model_outputs (sensor_id, window_end);
+
+GRANT SELECT ON TABLE public.raw_readings, public.processed_readings, public.transformed_windows, public.model_outputs TO :"reader_user";
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO :"reader_user";
+ALTER DEFAULT PRIVILEGES FOR ROLE :"owner" IN SCHEMA public
+  GRANT SELECT ON TABLES TO :"reader_user";
 SQL
