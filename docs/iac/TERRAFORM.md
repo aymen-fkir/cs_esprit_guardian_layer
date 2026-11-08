@@ -10,7 +10,7 @@ This document specifies the Infrastructure as Code (IaC) architecture and provis
   - `telemetry-ingest` (alias `sensors.raw`): 12 partitions, replication factor 3.
   - `telemetry-validated` (alias `sensors.validated`): 12 partitions, replication factor 3.
   - `telemetry-dlq` (alias `sensors.dlq`): 6 partitions, 30-day retention for forensics.
-  - `devices.metadata`: 3 partitions, compacted cleanup policy.
+  - `devices-metadata`: 3 partitions, compacted cleanup policy.
 
 ### 2.2 Security Perimeter
 * **HashiCorp Vault Cluster:** 3-node HA deployment utilizing Raft integrated storage with auto-unseal via cloud KMS.

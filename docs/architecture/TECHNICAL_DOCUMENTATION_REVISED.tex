@@ -146,7 +146,7 @@ Following an exhaustive independent technical and security audit conducted again
 \textbf{Item / Domain} & \textbf{Original Documentation Claim} & \textbf{Audited Reality \& Reconciled Specification} \\
 \midrule
 \textbf{System Maturity} & ``Status: Production-Ready Core Layer'' & \textbf{Integration \& Hardening Phase}: \texttt{orchestrator.py} is an empty stub (0 bytes); the streaming pipeline stops at Kafka without feeding buffers or AI models in live runtime. \\
-\textbf{Kafka Topics} & Ingestion via \texttt{sensors.raw}, \texttt{sensors.validated}, \texttt{sensors.dlq} & Reconciled to deployed topology from \texttt{kafka-init.sh}: \texttt{telemetry-ingest}, \texttt{telemetry-validated}, \texttt{telemetry-dlq}, \texttt{devices.metadata}, \texttt{spatial-anomalies}. \\
+\textbf{Kafka Topics} & Ingestion via \texttt{sensors.raw}, \texttt{sensors.validated}, \texttt{sensors.dlq} & Reconciled to deployed topology from \texttt{kafka-init.sh}: \texttt{telemetry-ingest}, \texttt{telemetry-validated}, \texttt{telemetry-dlq}, \texttt{devices-metadata}, \texttt{spatial-anomalies}. \\
 \textbf{Transport Security} & Unbreachable enterprise boundary & \textbf{Cleartext Transport Reality}: Broker runs \texttt{SASL\_PLAINTEXT}, FastMCP runs plain HTTP, Elasticsearch has SSL disabled. Migration to \texttt{SASL\_SSL} and HTTPS scheduled. \\
 \textbf{Credentials} & Fully isolated Docker secrets & Hardcoded Kafka broadcast secret found in \texttt{settings.yaml} (line 9). Marked for revocation, Git history scrubbing, and secret migration. \\
 \textbf{Delivery Guarantee} & ``Exactly-once state semantics'' & Flink Kafka sinks explicitly configure \texttt{DeliveryGuarantee.AT\_LEAST\_ONCE}. Transactional multi-stage commit is not enabled. \\
@@ -304,7 +304,7 @@ The reconciled architectural data flow is illustrated in Figure~\ref{fig:reconci
 % Flink Ingestion
 \node[queue, right=1.2cm of twin_dev] (raw_topic) {\textbf{Kafka Raw Topic}\\\tiny \texttt{telemetry-ingest}\\\tiny 6 partitions, 3 replicas};
 \node[box, right=1.2cm of raw_topic] (flink_sig) {\textbf{VerifySignature}\\\tiny Ed25519 Payload Check\\\tiny Cache: \texttt{DeviceKeyProvider}};
-\node[box, below=0.8cm of flink_sig] (flink_enrich) {\textbf{DeviceEnrichment}\\\tiny Broadcast State Map\\\tiny Ingests \texttt{devices.metadata}};
+\node[box, below=0.8cm of flink_sig] (flink_enrich) {\textbf{DeviceEnrichment}\\\tiny Broadcast State Map\\\tiny Ingests \texttt{devices-metadata}};
 \node[box, below=0.8cm of flink_enrich] (flink_trans) {\textbf{TransformTwin}\\\tiny Anti-Corruption Layer\\\tiny Device Lifecycle Filter};
 
 % Kafka Output Topics
@@ -313,7 +313,7 @@ The reconciled architectural data flow is illustrated in Figure~\ref{fig:reconci
 
 % Metadata Sync
 \node[box, below=1.8cm of fastmcp] (sync_job) {\textbf{Metadata Synchronizer}\\\tiny Periodic 30 min Cron\\\tiny User: \texttt{broadcast}};
-\node[queue, right=1.2cm of sync_job] (meta_topic) {\textbf{Kafka Metadata Topic}\\\tiny \texttt{devices.metadata}\\\tiny Compacted Log};
+\node[queue, right=1.2cm of sync_job] (meta_topic) {\textbf{Kafka Metadata Topic}\\\tiny \texttt{devices-metadata}\\\tiny Compacted Log};
 
 % Core Runtime (Orchestrator)
 \node[box, below=1.5cm of val_topic, draw=purple!80!black, fill=purple!5!white] (orchestrator) {\textbf{Guardian Orchestrator}\\\tiny \texttt{orchestrator.py}\\\tiny (Runtime Bridge)};
@@ -364,7 +364,7 @@ The Flink streaming topology (\texttt{consumer\_producer/kafka\_consumer/job.py}
   \end{itemize}
   \item \textbf{\texttt{DeviceEnrichment} Keyed Broadcast Function:}
   \begin{itemize}
-    \item Concurrently consumes the compacted topic \texttt{devices.metadata}.
+    \item Concurrently consumes the compacted topic \texttt{devices-metadata}.
     \item Updates Flink distributed broadcast state (\lstinline{DEVICE_METADATA}), injecting coordinates, sensor physical tolerances, and unit definitions into incoming telemetry.
   \end{itemize}
   \item \textbf{\texttt{TransformTwin} Anti-Corruption Operator:}

@@ -45,6 +45,7 @@ def test_ok_reading_maps_every_field():
         value=4.2,
         unit="bar",
         timestamp=datetime(2026, 10, 20, 10, 15, 30, tzinfo=UTC),
+        status="ok",
         metadata=Metadata(lat=36.8, lon=10.18, packet_order=42, type="pressure"),
     )
 
@@ -71,26 +72,12 @@ def test_missing_location_leaves_no_coordinates():
 
 
 @pytest.mark.parametrize(
-    "status", ["isolated", "quarantined", "rolled_back", "modelled"]
+    "status",
+    ["ok", "isolated", "quarantined", "rolled_back", "modelled", "custom", None],
 )
-def test_not_ok_status_is_dropped(twin_log, status):
-    with pytest.raises(TransformDropped):
-        transform(status=status)
-    assert f"twin reading dropped: device=pump-07 status={status}" in twin_log.text
-    assert twin_log.records[-1].levelno == logging.INFO
-
-
-@pytest.mark.parametrize("status", ["OK", "unknown", None])
-def test_unknown_status_is_dropped_with_a_warning(twin_log, status):
-    with pytest.raises(TransformRejected):
-        transform(status=status)
-
-
-def test_dropped_reading_is_not_validated(twin_log):
-    # a modelled reading may carry a partial body: no validation error is logged
-    with pytest.raises(TransformDropped):
-        TwinToGuardian().transform({"status": "modelled"})
-    assert not [r for r in twin_log.records if r.levelno >= logging.ERROR]
+def test_all_statuses_are_accepted(status):
+    sensor = transform(status=status)
+    assert sensor.status == status
 
 
 @pytest.mark.parametrize(

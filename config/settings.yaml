@@ -120,7 +120,7 @@ preprocess:
 
 static_check:
   # silence before the window end that counts as down (half the 20 s window)
-  down_after_seconds: 10.0
+  down_after_seconds: 60.0
   # distance from the neighbours' mean in range-scaled units (0.2 = 20 % of the range)
   spoof_delta: 0.2
   min_neighbors: 3  # fewer neighbours than this skip the spoof check

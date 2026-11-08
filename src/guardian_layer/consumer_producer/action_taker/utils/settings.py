@@ -7,6 +7,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from pydantic_settings import (
     BaseSettings,
+    EnvSettingsSource,
     PydanticBaseSettingsSource,
     YamlConfigSettingsSource,
 )
@@ -75,8 +76,8 @@ class Settings(BaseSettings):
         *args: PydanticBaseSettingsSource,
         **kwargs: PydanticBaseSettingsSource,
     ) -> tuple[PydanticBaseSettingsSource, ...]:
-        # YAML only: init arguments, env vars and dotenv are left out on purpose
         return (
+            EnvSettingsSource(settings_cls, env_prefix="ACTION_TAKER_"),
             YamlConfigSettingsSource(
                 settings_cls, yaml_file=config_path(), yaml_file_encoding="utf-8"
             ),

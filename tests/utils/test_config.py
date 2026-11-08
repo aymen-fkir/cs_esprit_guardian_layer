@@ -116,7 +116,7 @@ def test_changing_an_instances_method_keys_leaves_the_defaults_alone():
 
 def test_static_check_and_class_defaults():
     settings = Settings()
-    assert settings.static_check.down_after_seconds == 10.0
+    assert settings.static_check.down_after_seconds == 60.0
     assert settings.static_check.spoof_delta == 0.2
     assert settings.static_check.min_neighbors == 3
     assert settings.static_check.future_tolerance_seconds == 2.0

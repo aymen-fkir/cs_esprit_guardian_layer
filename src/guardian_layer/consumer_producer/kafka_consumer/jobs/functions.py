@@ -16,10 +16,6 @@ from guardian_layer.data_transformer.transformer.twin_v1 import (
     TransformDropped,
     TransformRejected,
 )
-from guardian_layer.utils.schema import (
-    Metadata,
-    Sensor,
-)
 
 from .signature import DeviceKeyProvider, Ed25519SignatureVerifier
 
@@ -175,25 +171,33 @@ class DeviceEnrichment(KeyedBroadcastProcessFunction):
 class EnrichAndTransform(ProcessFunction):
     """Build and validate the Sensor model. Emits sensor JSON."""
 
+    def __init__(self, transformer_name: str = "twin_v1"):
+        super().__init__()
+        self._name = transformer_name
+
+    def open(self, runtime_context):
+        self._transformer = TransformerFactory.create(self._name)
+
     def process_element(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, value: str, ctx: ProcessFunction.Context
     ) -> Iterator[tuple[OutputTag, str] | str]:
-        payload = json.loads(value)
+        try:
+            payload = json.loads(value)
+        except json.JSONDecodeError as e:
+            yield REJECTED, reject("E100_DESERIALIZE", str(e), value)
+            return
 
         try:
-            device_meta = payload.pop("device_metadata", None) or {}
-            event_meta = payload.pop("metadata", None) or {}
-            merged = {**device_meta, **event_meta}  # event values win
-
-            sensor = Sensor(
-                **payload,
-                metadata=Metadata(**merged) if merged else None,
-            )
+            sensor = self._transformer.transform(payload)
+        except TransformDropped:
+            return
+        except TransformRejected as e:
+            yield REJECTED, reject(e.code, e.detail, payload)
+            return
         except ValidationError as e:
-            # Must come first: ValidationError is a subclass of ValueError
             yield REJECTED, reject("E300_SCHEMA", e.json(), payload)
             return
-        except ValueError as e:  # raised by SensorValidator in model_post_init
+        except ValueError as e:
             yield REJECTED, reject("E400_SENSOR_VALIDATION", str(e), payload)
             return
         except Exception as e:
@@ -214,7 +218,11 @@ class TransformTwin(ProcessFunction):
     def process_element(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, value: str, ctx: ProcessFunction.Context
     ) -> Iterator[tuple[OutputTag, str] | str]:
-        payload = json.loads(value)
+        try:
+            payload = json.loads(value)
+        except json.JSONDecodeError as e:
+            yield REJECTED, reject("E100_DESERIALIZE", str(e), value)
+            return
 
         try:
             sensor = self._transformer.transform(payload)

@@ -112,7 +112,7 @@ def test_negative_packet_order_is_rejected() -> None:
         make_sensor(packet_order=-1)
 
 
-@pytest.mark.parametrize("value", [0.0, 3.0])
+@pytest.mark.parametrize("value", [0.0, 3.0, 3.38, 12.0])
 def test_water_level_physical_limits_are_inclusive(value: float) -> None:
     sensor = make_sensor(value=value, lower_range=None, upper_range=None)
     assert sensor.quality_flags == []

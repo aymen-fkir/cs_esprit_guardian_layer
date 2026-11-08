@@ -48,6 +48,9 @@ class AnomalyDetector:
     (``LongAnomalyDetector``, run as a batch job; until then only the static checks).
     """
 
+    model_name: str = "short_window"
+    model_version: str = "short_window"
+
     def __init__(
         self, short_model: BaselineModel, min_rate: float | None = None
     ) -> None:

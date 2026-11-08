@@ -6,7 +6,7 @@ mcp:
 
 kafka:
   username: "broadcast"
-  topic: "devices.metadata"
+  topic: "devices-metadata"
   bootstrap_servers: "kafka-1:19094,kafka-2:19094,kafka-3:19094"
   connector_jar: "flink-sql-connector-kafka-2.3.0.jar"
 
