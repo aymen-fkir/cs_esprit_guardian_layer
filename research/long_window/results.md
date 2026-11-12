@@ -351,11 +351,13 @@ Shipped (#128): the job reads `lw_fft_*` in place of `lw_haar_*`, and the model 
 retrained on them. Its test windows, read once (haar before, fft after), still meet
 the target:
 
-| Target | haar | fft |
-|---|---|---|
-| Clean false alarms per sensor-day (budget 0.04) | 0.013 | 0.011 |
-| PR-AUC minus reuse only | 0.028 | 0.029 |
-| PR-AUC minus Intel-only | 0.821 | 0.822 |
+| What it measures | Pass if | haar | fft |
+|---|---|---|---|
+| Healthy sensors wrongly flagged, per sensor per day | ≤ 0.04 | 0.013 | 0.011 |
+| How much better it finds faults than the same model without its four long-window features (PR-AUC gain over reuse only) | > 0 | +0.028 | +0.029 |
+| How much better it finds faults than the old Intel-only model (PR-AUC gain) | > 0 | +0.821 | +0.822 |
+
+fft lowers false alarms and finds faults just as well.
 
 Output, pasted verbatim:
 

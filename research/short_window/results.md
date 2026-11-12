@@ -593,12 +593,14 @@ larger of either row's sd and 0.01.
 Shipped (#128): `native_method: fft`, and the model retrained on the `n_fft_*` columns.
 Its test windows, read once (haar before, fft after), still meet the #96 target:
 
-| Target | haar | fft |
-|---|---|---|
-| Test 2 clean false alarms (budget 0.04) | 0.028 | 0.026 |
-| Test 3 false alarms (budget 0.04) | 0.031 | 0.026 |
-| grid_frequency PR-AUC, short minus Intel-only | 0.831 | 0.830 |
-| grid_frequency_100ms PR-AUC, short minus Intel-only | 0.906 | 0.908 |
+| What it measures | Pass if | haar | fft |
+|---|---|---|---|
+| Share of healthy simulated windows wrongly flagged (test 2) | ≤ 4 % | 2.8 % | 2.6 % |
+| False alarm rate on the simulated test run (test 3) | ≤ 4 % | 3.1 % | 2.6 % |
+| How much better it finds faults than the old Intel-only model, grid frequency at 1 s (PR-AUC gain) | > 0 | +0.831 | +0.830 |
+| Same, grid frequency at 100 ms | > 0 | +0.906 | +0.908 |
+
+fft lowers both false-alarm rates and finds faults just as well.
 
 Output, pasted verbatim:
 
