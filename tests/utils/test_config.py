@@ -162,13 +162,21 @@ def test_short_window_keys_are_the_expected_ones():
     s = Settings().preprocess
     assert s.robust_keys == EXPECTED_KEYS["robust_keys"]
     assert s.shape_keys[0] == "max_abs_step" and len(s.shape_keys) == 7
-    assert s.native_keys == tuple(f"n_{k}" for k in s.method_keys[s.native_method])
+    assert s.native_method == "fft"  # #128: fft beat haar on cleaned series
+    assert s.native_keys == ("n_fft_low", "n_fft_mid", "n_fft_high", "n_fft_peak")
 
 
 def test_native_keys_must_follow_the_native_method():
-    assert PreprocessSettings(native_method="haar").native_keys[0] == "n_haar_d1_energy"
+    assert PreprocessSettings(native_method="fft").native_keys[0] == "n_fft_low"
     with pytest.raises(ValidationError):
-        PreprocessSettings(native_method="fft")  # the keys still say haar
+        PreprocessSettings(native_method="haar")  # the keys say fft
+
+
+def test_long_keys_decouple_with_fft():
+    keys = PreprocessSettings().long_keys
+    assert keys[12:16] == ("lw_fft_low", "lw_fft_mid", "lw_fft_high", "lw_fft_peak")
+    assert not [key for key in keys if key.startswith("lw_haar_")]
+    assert len(keys) == 21
 
 
 def test_unknown_clean_method_raises():

@@ -71,10 +71,10 @@ EXPECTED_KEYS: dict[str, Any] = {
         "rolling_variance_ratio",
     ),
     "native_keys": (
-        "n_haar_d1_energy",
-        "n_haar_d2_energy",
-        "n_haar_d3_energy",
-        "n_haar_d1_max_abs",
+        "n_fft_low",
+        "n_fft_mid",
+        "n_fft_high",
+        "n_fft_peak",
     ),
     # the long-window model's columns, on the time grid (pipelines/long_preprocess.py):
     # the robust z value features, shape, decoupling, the 3 long-only features and the
@@ -92,10 +92,10 @@ EXPECTED_KEYS: dict[str, Any] = {
         "lw_spectral_peak_share",
         "lw_diff_kurtosis",
         "lw_rolling_variance_ratio",
-        "lw_haar_d1_energy",
-        "lw_haar_d2_energy",
-        "lw_haar_d3_energy",
-        "lw_haar_d1_max_abs",
+        "lw_fft_low",
+        "lw_fft_mid",
+        "lw_fft_high",
+        "lw_fft_peak",
         "lw_trend_scatter_ratio",
         "lw_flat_run_share",
         "lw_neighbour_slope_delta",
@@ -186,7 +186,8 @@ class PreprocessSettings(BaseModel):
     # sensor's own rate
     robust_keys: tuple[str, ...] = EXPECTED_KEYS["robust_keys"]
     shape_keys: tuple[str, ...] = EXPECTED_KEYS["shape_keys"]
-    native_method: str = "haar"  # the generalization winner (results.md 4.2)
+    # fft beat haar once the series are cleaned (#128, short-window results 4.9)
+    native_method: str = "fft"
     native_keys: tuple[str, ...] = EXPECTED_KEYS["native_keys"]
     ratio_cap: float = 1e6  # rolling_variance_ratio when the median variance is 0
     # most native-grid points per reading: timestamps a burst sends microseconds apart
@@ -325,7 +326,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def check_long_window(self) -> Self:
-        # fewer grid points than the decoupling minimum give all-zero haar features
+        # fewer grid points than the decoupling minimum give all-zero decoupling keys
         if self.long_window.min_grid_points < self.preprocess.min_samples:
             raise ValueError("long_window.min_grid_points must be >= min_samples")
         return self
