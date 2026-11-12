@@ -24,7 +24,7 @@ RETRY_DELAY_SECONDS = 3
 
 
 def _extract_error_message(exc: BaseException) -> str:
-    if hasattr(exc, "exceptions"):  # Python 3.11+ ExceptionGroup
+    if isinstance(exc, BaseExceptionGroup):  # Python 3.11+
         sub_msgs = [_extract_error_message(e) for e in exc.exceptions]
         return "; ".join(sub_msgs)
     msg = str(exc).strip()
