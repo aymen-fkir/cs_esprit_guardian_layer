@@ -334,7 +334,7 @@ validation rows lack a class on some seed is left out).
     stuck recall from 0.682 to 0.507;
   - minus `lw_neighbour_slope_delta` 0.841: drift recall falls from 0.757 to 0.676;
   - minus `lw_trend_scatter_ratio` 0.838.
-- **Decoupling: fft beats haar.** 0.861 ± 0.005 against 0.849 ± 0.005: a gain of
+- **Decoupling: fft beats haar on validation (a tie on test, below).** 0.861 ± 0.005 against 0.849 ± 0.005: a gain of
   0.012, above the 0.010 margin. Pooled PR-AUC 0.956 against 0.954; false alarms 0.007
   against 0.010 per sensor-day. none 0.850, db4 0.853, ssa 0.849.
   - Most of the gain is Intel Lab held out (0.731 ± 0.067 against 0.573 ± 0.016).
@@ -357,7 +357,22 @@ the target:
 | How much better it finds faults than the same model without its four long-window features (PR-AUC gain over reuse only) | > 0 | +0.028 | +0.029 |
 | How much better it finds faults than the old Intel-only model (PR-AUC gain) | > 0 | +0.821 | +0.822 |
 
-fft lowers false alarms and finds faults just as well.
+The source each model never saw (test 4, mean over the 19 sources) and the sources the
+validation gain came from:
+
+| Test windows | haar | fft |
+|---|---|---|
+| Unseen-source PR-AUC, mean | 0.822 | 0.823 |
+| Intel Lab held out (unseen) | 0.398 | 0.405 |
+| Intel Lab, its own test windows | 0.653 | 0.604 |
+| `sensor_community`, its own test windows | 0.733 | 0.707 |
+| `nab`, its own test windows | 0.602 | 0.576 |
+
+On test the switch is a tie: the validation gain, mostly Intel Lab held out (+0.158,
+sd 0.067), does not hold (+0.007). fft still ships, for one decoupling in both models
+and slightly fewer false alarms. As in #66 (cleaning results 8), a long-window
+validation gain carried by one source did not hold on test: a later long-window pick
+should also hold with its largest contributing source left out.
 
 Output, pasted verbatim:
 

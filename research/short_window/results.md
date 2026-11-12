@@ -600,7 +600,18 @@ Its test windows, read once (haar before, fft after), still meet the #96 target:
 | How much better it finds faults than the old Intel-only model, grid frequency at 1 s (PR-AUC gain) | > 0 | +0.831 | +0.830 |
 | Same, grid frequency at 100 ms | > 0 | +0.906 | +0.908 |
 
-fft lowers both false-alarm rates and finds faults just as well.
+fft lowers both false-alarm rates and finds faults just as well. On the sources the
+model never saw (the unseen-source test), the validation gain holds:
+
+| Unseen source, test windows | haar | fft |
+|---|---|---|
+| Grid frequency at 1 s, PR-AUC | 0.781 | 0.793 |
+| Grid frequency at 100 ms, PR-AUC | 0.657 | 0.726 |
+| Generator, PR-AUC | 0.303 | 0.309 |
+| Grid frequency at 100 ms, false alarms | 0.023 | 0.006 |
+
+Most of the gain is grid frequency at 100 ms, as on validation; both grid rows are the
+same physical signal, so the evidence comes from one source at two rates.
 
 Output, pasted verbatim:
 
