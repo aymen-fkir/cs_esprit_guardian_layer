@@ -1,6 +1,6 @@
 {
   "method": "none",
-  "threshold": 0.8289948254823685,
+  "threshold": 0.8853591307997704,
   "keys": [
     "duplicate_count",
     "out_of_order_count",
@@ -18,18 +18,18 @@
     "spectral_peak_share",
     "diff_kurtosis",
     "rolling_variance_ratio",
-    "n_haar_d1_energy",
-    "n_haar_d2_energy",
-    "n_haar_d3_energy",
-    "n_haar_d1_max_abs"
+    "n_fft_low",
+    "n_fft_mid",
+    "n_fft_high",
+    "n_fft_peak"
   ],
   "classes": [
     "sensor_malfunction",
     "not_sensor_data"
   ],
   "rate_thresholds": {
-    "1.0": 0.9418477118015289,
-    "10.0": 0.8289948254823685
+    "1.0": 0.9419571571052074,
+    "10.0": 0.8853591307997704
   },
   "window_seconds": 20.0,
   "cleaning": {
