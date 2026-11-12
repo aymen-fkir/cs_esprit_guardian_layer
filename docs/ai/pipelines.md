@@ -78,7 +78,7 @@ Small helpers used by the steps:
 - **`robust_z(values) -> Array`**: `(values - median) / (1.4826 × MAD)`, where MAD is the median absolute deviation. With a MAD of 0, it falls back to `normalize(values, None)`.
 - **The `rz_` keys**: `value_features` run on the robust z.
 - **`shape_features(values) -> dict[str, float]`**: the `shape_keys`. All zeros when the window has fewer than `min_samples` readings or is flat.
-- **`native_decoupling(decompose, method, times, values) -> dict[str, float]`**: `native_method` (default `haar`) on the robust z, resampled on the sensor's own median step (`native_grid`), with keys prefixed `n_`.
+- **`native_decoupling(decompose, method, times, values) -> dict[str, float]`**: `native_method` (default `fft`) on the robust z, resampled on the sensor's own median step (`native_grid`), with keys prefixed `n_`.
 - **`scale_free_decoupling(decompose, method, grid) -> dict[str, float]`**: turns the haar/db4 energies into shares of the total, and the largest level-1 detail into a multiple of the grid's spread. fft and ssa already give shares.
 
 ### Spatial features
@@ -110,8 +110,8 @@ Small helpers used by the steps:
 | `spatial_keys` | `spatial_delta_mean`, `spatial_delta_last`, `neighbor_count` | See [Spatial features](#spatial-features). |
 | `robust_keys` | `rz_variance`, `rz_rolling_variance_max`, `rz_rate_of_change_mean_abs`, `rz_rate_of_change_max_abs`, `rz_flatline_ratio` | The value features on the robust z of the cleaned series. |
 | `shape_keys` | `max_abs_step`, `max_abs_level`, `sign_flip_share`, `diff_autocorr`, `spectral_peak_share`, `diff_kurtosis`, `rolling_variance_ratio` | Largest step and level in robust z, share of steps that flip direction, lag-1 correlation of the steps, the biggest spectral peak's share of power, excess kurtosis of the steps, and the largest rolling variance over the median one (`ratio_cap` when the median is 0). |
-| `native_keys` | `n_haar_d1_energy`, `n_haar_d2_energy`, `n_haar_d3_energy`, `n_haar_d1_max_abs` | `native_method` at the sensor's own rate, made scale-free. |
-| `long_keys` | the 16 keys above with an `lw_` prefix (`lw_rz_*`, `lw_` shape keys, `lw_haar_*`), plus `lw_trend_scatter_ratio`, `lw_flat_run_share`, `lw_neighbour_slope_delta`, `lw_neighbor_count`, `lw_grid_points` | The long-window model's columns. See [LongPreProcess](#longpreprocess). |
+| `native_keys` | `n_fft_low`, `n_fft_mid`, `n_fft_high`, `n_fft_peak` | `native_method` at the sensor's own rate, made scale-free. |
+| `long_keys` | the 16 keys above with an `lw_` prefix (`lw_rz_*`, `lw_` shape keys, `lw_fft_*`), plus `lw_trend_scatter_ratio`, `lw_flat_run_share`, `lw_neighbour_slope_delta`, `lw_neighbor_count`, `lw_grid_points` | The long-window model's columns. See [LongPreProcess](#longpreprocess). |
 
 The key lists are fixed in `EXPECTED_KEYS` (`utils/config.py`). `PreprocessSettings` refuses a config whose lists differ from them, because a saved model expects exactly these columns.
 
@@ -201,7 +201,7 @@ A series shorter than `min_samples` gives all zeros, and so does a constant one.
 | `earth_radius_km` | `6371.0` | for the haversine distance |
 | `spatial_chunk_rows` | `256` | rows of the distance matrix per numpy call |
 | `robust_keys`, `shape_keys`, `native_keys`, `long_keys` | see Feature keys | fixed |
-| `native_method` | `haar` | decomposition at the sensor's own rate. `native_keys` must be `n_` + its keys. |
+| `native_method` | `fft` | decomposition at the sensor's own rate. `native_keys` must be `n_` + its keys. |
 | `ratio_cap` | `1.0e6` | `rolling_variance_ratio` when the median variance is 0 |
 | `native_grid_per_reading` | `4` | most native-grid points per reading |
 
@@ -282,4 +282,4 @@ If you get `ValueError: ... sent no value`, a reading has no value at all, which
 
 - [datasets.md](datasets.md): where training windows come from
 - [inference.md](inference.md): the models that read these features
-- [research/cleaning/results.md](../../research/cleaning/results.md) and [research/decoupling/results.md](../../research/decoupling/results.md): why Kalman smoothing and `haar` were picked
+- [research/cleaning/results.md](../../research/cleaning/results.md) and [research/decoupling/results.md](../../research/decoupling/results.md): why Kalman smoothing was picked; [research/short_window/results.md](../../research/short_window/results.md) 4.9 and [research/long_window/results.md](../../research/long_window/results.md) 4.4: why `fft` replaced `haar` (#128)

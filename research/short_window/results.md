@@ -590,8 +590,15 @@ larger of either row's sd and 0.01.
 - **Kalman: unchanged.** With the fft columns, jumps 4 scores 0.619 ± 0.012 against
   jumps 3 0.596 ± 0.019, jumps 5 0.595 ± 0.011 and no cleaning 0.576 ± 0.019.
 
-Not shipped yet: the detector still uses haar (`native_method`) until the lead decides
-on #128.
+Shipped (#128): `native_method: fft`, and the model retrained on the `n_fft_*` columns.
+Its test windows, read once (haar before, fft after), still meet the #96 target:
+
+| Target | haar | fft |
+|---|---|---|
+| Test 2 clean false alarms (budget 0.04) | 0.028 | 0.026 |
+| Test 3 false alarms (budget 0.04) | 0.031 | 0.026 |
+| grid_frequency PR-AUC, short minus Intel-only | 0.831 | 0.830 |
+| grid_frequency_100ms PR-AUC, short minus Intel-only | 0.906 | 0.908 |
 
 Output, pasted verbatim:
 

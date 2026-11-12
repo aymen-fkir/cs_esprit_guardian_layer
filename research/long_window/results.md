@@ -347,7 +347,15 @@ validation rows lack a class on some seed is left out).
   well inside the 0.01 margin, so 0.9 stays (the printed `long pick:` is section 12's
   plain highest, without the margin).
 
-Not shipped yet: the job still uses `lw_haar_*` until the lead decides on #128.
+Shipped (#128): the job reads `lw_fft_*` in place of `lw_haar_*`, and the model is
+retrained on them. Its test windows, read once (haar before, fft after), still meet
+the target:
+
+| Target | haar | fft |
+|---|---|---|
+| Clean false alarms per sensor-day (budget 0.04) | 0.013 | 0.011 |
+| PR-AUC minus reuse only | 0.028 | 0.029 |
+| PR-AUC minus Intel-only | 0.821 | 0.822 |
 
 Output, pasted verbatim:
 
