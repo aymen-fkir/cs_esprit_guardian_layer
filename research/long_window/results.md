@@ -317,6 +317,88 @@ windows (2,010 warnings in a smoke run of 4 sources).
 The tests `test_a_long_window_keeps_all_its_readings` and
 `test_a_restarted_packet_order_keeps_its_readings` cover it.
 
+### 4.4 Re-check after cleaning (#128)
+
+Section 4.1's features were picked on raw series. Since #66 each sensor's grid is
+cleaned with a Kalman first, so the choices were run again on the cleaned 24 h tables
+(validation rows, injection seeds 0-2, mean ± sd).
+
+Rule, fixed before the run: the mean unseen-source PR-AUC rises by more than the
+noise (the larger of either row's sd and 0.01), the pooled validation PR-AUC drops by
+0.02 at most, and validation false alarms stay within the 0.04 per sensor-day budget.
+Each mean is over the sources scorable in every seed and variant (a source whose
+validation rows lack a class on some seed is left out).
+
+- **Long-only features: all kept.** Today 0.849 ± 0.005; each drop is lower:
+  - minus `lw_flat_run_share` 0.822: Intel Lab held out falls from 0.573 to 0.355 and
+    stuck recall from 0.682 to 0.507;
+  - minus `lw_neighbour_slope_delta` 0.841: drift recall falls from 0.757 to 0.676;
+  - minus `lw_trend_scatter_ratio` 0.838.
+- **Decoupling: fft beats haar.** 0.861 ± 0.005 against 0.849 ± 0.005: a gain of
+  0.012, above the 0.010 margin. Pooled PR-AUC 0.956 against 0.954; false alarms 0.007
+  against 0.010 per sensor-day. none 0.850, db4 0.853, ssa 0.849.
+  - Most of the gain is Intel Lab held out (0.731 ± 0.067 against 0.573 ± 0.016).
+  - haar adds nothing over no decoupling here (0.849 against 0.850).
+- **XGBoost settings: unchanged.** Scored on pooled validation PR-AUC (no unseen fits):
+  the defaults (100 trees, depth 6, rate 0.3: 0.956) are the smallest setting within
+  0.005 of the best (0.957).
+- **Kalman: unchanged.** Seed 0 with the fft columns: ratio 0.9 scores 0.862, ratio 2.7
+  0.863, the filter 0.859, ratio 0.3 0.849, no cleaning 0.830. 2.7 is higher by 0.001,
+  well inside the 0.01 margin, so 0.9 stays (the printed `long pick:` is section 12's
+  plain highest, without the margin).
+
+Not shipped yet: the job still uses `lw_haar_*` until the lead decides on #128.
+
+Output, pasted verbatim:
+
+```
+## Re-check 4a: long-only features
+| | unseen_array_of_things | unseen_beijing | unseen_bellinge | unseen_chicago_beach | unseen_emergency_calls | unseen_ett | unseen_intel_lab | unseen_jena | unseen_melbourne | unseen_noaa_tides | unseen_sensor_community | unseen_traffic_speeds | unseen_uci_air_quality | unseen_uci_household | unseen_uci_load | unseen_uk_flood | unseen_uk_traffic | val_false_alarms_per_sensor_day | val_pr_auc | val_recall_drift | val_recall_stuck | unseen_mean |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| current | 0.462 ± 0.010 | 0.882 ± 0.002 | 0.595 ± 0.020 | 0.864 ± 0.013 | 1.000 ± 0.000 | 0.951 ± 0.004 | 0.573 ± 0.016 | 0.923 ± 0.016 | 0.905 ± 0.004 | 1.000 ± 0.000 | 0.821 ± 0.041 | 0.878 ± 0.028 | 0.893 ± 0.019 | 0.906 ± 0.054 | 0.915 ± 0.008 | 0.904 ± 0.008 | 0.963 ± 0.055 | 0.010 ± 0.002 | 0.954 ± 0.001 | 0.757 ± 0.012 | 0.682 ± 0.024 | 0.849 ± 0.005 |
+| minus lw_flat_run_share | 0.467 ± 0.016 | 0.887 ± 0.002 | 0.609 ± 0.032 | 0.858 ± 0.011 | 0.985 ± 0.026 | 0.929 ± 0.017 | 0.355 ± 0.020 | 0.918 ± 0.012 | 0.873 ± 0.006 | 0.979 ± 0.036 | 0.765 ± 0.057 | 0.931 ± 0.018 | 0.873 ± 0.008 | 0.899 ± 0.049 | 0.858 ± 0.007 | 0.835 ± 0.012 | 0.945 ± 0.031 | 0.011 ± 0.002 | 0.934 ± 0.002 | 0.730 ± 0.021 | 0.507 ± 0.019 | 0.822 ± 0.003 |
+| minus lw_neighbour_slope_delta | 0.464 ± 0.010 | 0.852 ± 0.007 | 0.593 ± 0.017 | 0.863 ± 0.006 | 1.000 ± 0.000 | 0.961 ± 0.003 | 0.527 ± 0.062 | 0.916 ± 0.032 | 0.897 ± 0.009 | 0.987 ± 0.022 | 0.780 ± 0.049 | 0.900 ± 0.023 | 0.905 ± 0.019 | 0.904 ± 0.052 | 0.926 ± 0.007 | 0.908 ± 0.005 | 0.916 ± 0.077 | 0.008 ± 0.002 | 0.949 ± 0.000 | 0.676 ± 0.024 | 0.649 ± 0.019 | 0.841 ± 0.005 |
+| minus lw_trend_scatter_ratio | 0.446 ± 0.035 | 0.878 ± 0.002 | 0.596 ± 0.007 | 0.861 ± 0.005 | 1.000 ± 0.000 | 0.948 ± 0.006 | 0.542 ± 0.040 | 0.920 ± 0.007 | 0.901 ± 0.002 | 0.987 ± 0.022 | 0.785 ± 0.048 | 0.862 ± 0.016 | 0.883 ± 0.014 | 0.880 ± 0.059 | 0.916 ± 0.007 | 0.905 ± 0.010 | 0.941 ± 0.065 | 0.009 ± 0.002 | 0.954 ± 0.001 | 0.737 ± 0.010 | 0.676 ± 0.017 | 0.838 ± 0.008 |
+pick: current
+
+## Re-check 4b: long decoupling
+| | unseen_array_of_things | unseen_beijing | unseen_bellinge | unseen_chicago_beach | unseen_emergency_calls | unseen_ett | unseen_intel_lab | unseen_jena | unseen_melbourne | unseen_noaa_tides | unseen_sensor_community | unseen_traffic_speeds | unseen_uci_air_quality | unseen_uci_household | unseen_uci_load | unseen_uk_flood | unseen_uk_traffic | val_false_alarms_per_sensor_day | val_pr_auc | val_recall_drift | val_recall_stuck | unseen_mean |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| haar | 0.462 ± 0.010 | 0.882 ± 0.002 | 0.595 ± 0.020 | 0.864 ± 0.013 | 1.000 ± 0.000 | 0.951 ± 0.004 | 0.573 ± 0.016 | 0.923 ± 0.016 | 0.905 ± 0.004 | 1.000 ± 0.000 | 0.821 ± 0.041 | 0.878 ± 0.028 | 0.893 ± 0.019 | 0.906 ± 0.054 | 0.915 ± 0.008 | 0.904 ± 0.008 | 0.963 ± 0.055 | 0.010 ± 0.002 | 0.954 ± 0.001 | 0.757 ± 0.012 | 0.682 ± 0.024 | 0.849 ± 0.005 |
+| none | 0.452 ± 0.007 | 0.866 ± 0.011 | 0.649 ± 0.037 | 0.858 ± 0.008 | 1.000 ± 0.000 | 0.945 ± 0.008 | 0.634 ± 0.054 | 0.933 ± 0.019 | 0.903 ± 0.005 | 0.994 ± 0.010 | 0.776 ± 0.084 | 0.870 ± 0.030 | 0.889 ± 0.028 | 0.914 ± 0.048 | 0.923 ± 0.007 | 0.899 ± 0.009 | 0.951 ± 0.080 | 0.008 ± 0.002 | 0.953 ± 0.001 | 0.735 ± 0.011 | 0.633 ± 0.022 | 0.850 ± 0.008 |
+| fft | 0.467 ± 0.005 | 0.875 ± 0.008 | 0.596 ± 0.067 | 0.866 ± 0.009 | 0.996 ± 0.006 | 0.952 ± 0.008 | 0.731 ± 0.067 | 0.938 ± 0.033 | 0.907 ± 0.004 | 1.000 ± 0.000 | 0.823 ± 0.062 | 0.875 ± 0.034 | 0.891 ± 0.023 | 0.928 ± 0.032 | 0.921 ± 0.009 | 0.902 ± 0.007 | 0.970 ± 0.051 | 0.007 ± 0.002 | 0.956 ± 0.001 | 0.741 ± 0.030 | 0.635 ± 0.032 | 0.861 ± 0.005 |
+| db4 | 0.453 ± 0.014 | 0.879 ± 0.007 | 0.626 ± 0.009 | 0.863 ± 0.013 | 1.000 ± 0.000 | 0.954 ± 0.007 | 0.641 ± 0.026 | 0.926 ± 0.009 | 0.904 ± 0.005 | 0.987 ± 0.022 | 0.798 ± 0.081 | 0.894 ± 0.011 | 0.893 ± 0.023 | 0.915 ± 0.044 | 0.915 ± 0.012 | 0.908 ± 0.009 | 0.949 ± 0.060 | 0.009 ± 0.003 | 0.956 ± 0.001 | 0.740 ± 0.023 | 0.665 ± 0.036 | 0.853 ± 0.005 |
+| ssa | 0.459 ± 0.009 | 0.879 ± 0.009 | 0.658 ± 0.025 | 0.858 ± 0.010 | 1.000 ± 0.000 | 0.944 ± 0.012 | 0.502 ± 0.111 | 0.929 ± 0.025 | 0.896 ± 0.003 | 1.000 ± 0.000 | 0.798 ± 0.042 | 0.909 ± 0.032 | 0.879 ± 0.043 | 0.923 ± 0.040 | 0.931 ± 0.010 | 0.899 ± 0.009 | 0.961 ± 0.045 | 0.011 ± 0.001 | 0.955 ± 0.001 | 0.742 ± 0.012 | 0.654 ± 0.021 | 0.849 ± 0.009 |
+pick: fft
+
+## Re-check 5: long-window XGBoost settings
+| | val_pr_auc | val_false_alarms_per_sensor_day |
+|---|---|---|
+| 100 trees, depth 4, rate 0.1 | 0.933 ± 0.001 | 0.013 ± 0.001 |
+| 100 trees, depth 4, rate 0.3 | 0.948 ± 0.002 | 0.013 ± 0.001 |
+| 100 trees, depth 6, rate 0.1 | 0.946 ± 0.002 | 0.011 ± 0.001 |
+| 100 trees, depth 6, rate 0.3 | 0.956 ± 0.001 | 0.007 ± 0.002 |
+| 100 trees, depth 8, rate 0.1 | 0.953 ± 0.001 | 0.011 ± 0.001 |
+| 100 trees, depth 8, rate 0.3 | 0.956 ± 0.001 | 0.007 ± 0.002 |
+| 300 trees, depth 4, rate 0.1 | 0.949 ± 0.001 | 0.013 ± 0.000 |
+| 300 trees, depth 4, rate 0.3 | 0.954 ± 0.000 | 0.011 ± 0.001 |
+| 300 trees, depth 6, rate 0.1 | 0.956 ± 0.001 | 0.010 ± 0.001 |
+| 300 trees, depth 6, rate 0.3 | 0.957 ± 0.001 | 0.009 ± 0.001 |
+| 300 trees, depth 8, rate 0.1 | 0.957 ± 0.000 | 0.007 ± 0.002 |
+| 300 trees, depth 8, rate 0.3 | 0.954 ± 0.001 | 0.007 ± 0.002 |
+long pick: 100 trees, depth 6, rate 0.3 (today: XGBoost defaults)
+
+## Re-check 6: long-window Kalman, seed 0
+| | unseen_array_of_things | unseen_beijing | unseen_bellinge | unseen_chicago_beach | unseen_emergency_calls | unseen_ett | unseen_intel_lab | unseen_jena | unseen_melbourne | unseen_nab | unseen_noaa_tides | unseen_sensor_community | unseen_traffic_speeds | unseen_uci_air_quality | unseen_uci_household | unseen_uci_load | unseen_uk_flood | unseen_uk_traffic | unseen_usgs | val_false_alarms_per_sensor_day | val_pr_auc | val_recall_drift | val_recall_stuck | unseen_mean |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| no cleaning | 0.442 ± 0.000 | 0.899 ± 0.000 | 0.477 ± 0.000 | 0.871 ± 0.000 | 1.000 ± 0.000 | 0.951 ± 0.000 | 0.826 ± 0.000 | 0.959 ± 0.000 | 0.920 ± 0.000 | 0.516 ± 0.000 | 0.982 ± 0.000 | 0.870 ± 0.000 | 0.885 ± 0.000 | 0.884 ± 0.000 | 0.955 ± 0.000 | 0.926 ± 0.000 | 0.900 ± 0.000 | 1.000 ± 0.000 | 0.500 ± 0.000 | 0.008 ± 0.000 | 0.958 ± 0.000 | 0.750 ± 0.000 | 0.661 ± 0.000 | 0.830 ± 0.000 |
+| smoother, fixed ratio 0.9, jumps 4 | 0.471 ± 0.000 | 0.881 ± 0.000 | 0.522 ± 0.000 | 0.868 ± 0.000 | 0.989 ± 0.000 | 0.956 ± 0.000 | 0.765 ± 0.000 | 0.967 ± 0.000 | 0.905 ± 0.000 | 0.646 ± 0.000 | 1.000 ± 0.000 | 0.885 ± 0.000 | 0.856 ± 0.000 | 0.878 ± 0.000 | 0.959 ± 0.000 | 0.928 ± 0.000 | 0.899 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.008 ± 0.000 | 0.955 ± 0.000 | 0.745 ± 0.000 | 0.654 ± 0.000 | 0.862 ± 0.000 |
+| smoother, fixed ratio 0.3, jumps 4 | 0.392 ± 0.000 | 0.867 ± 0.000 | 0.626 ± 0.000 | 0.852 ± 0.000 | 1.000 ± 0.000 | 0.959 ± 0.000 | 0.482 ± 0.000 | 0.965 ± 0.000 | 0.914 ± 0.000 | 0.744 ± 0.000 | 1.000 ± 0.000 | 0.838 ± 0.000 | 0.847 ± 0.000 | 0.874 ± 0.000 | 0.958 ± 0.000 | 0.906 ± 0.000 | 0.909 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.011 ± 0.000 | 0.952 ± 0.000 | 0.748 ± 0.000 | 0.672 ± 0.000 | 0.849 ± 0.000 |
+| smoother, fixed ratio 2.7, jumps 4 | 0.455 ± 0.000 | 0.892 ± 0.000 | 0.611 ± 0.000 | 0.871 ± 0.000 | 1.000 ± 0.000 | 0.954 ± 0.000 | 0.761 ± 0.000 | 0.953 ± 0.000 | 0.918 ± 0.000 | 0.614 ± 0.000 | 1.000 ± 0.000 | 0.856 ± 0.000 | 0.856 ± 0.000 | 0.889 ± 0.000 | 0.948 ± 0.000 | 0.920 ± 0.000 | 0.898 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.008 ± 0.000 | 0.958 ± 0.000 | 0.762 ± 0.000 | 0.654 ± 0.000 | 0.863 ± 0.000 |
+| filter, fixed ratio 0.9, jumps 4 | 0.439 ± 0.000 | 0.891 ± 0.000 | 0.576 ± 0.000 | 0.861 ± 0.000 | 1.000 ± 0.000 | 0.954 ± 0.000 | 0.857 ± 0.000 | 0.948 ± 0.000 | 0.916 ± 0.000 | 0.528 ± 0.000 | 1.000 ± 0.000 | 0.849 ± 0.000 | 0.841 ± 0.000 | 0.891 ± 0.000 | 0.959 ± 0.000 | 0.914 ± 0.000 | 0.903 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.010 ± 0.000 | 0.957 ± 0.000 | 0.754 ± 0.000 | 0.660 ± 0.000 | 0.859 ± 0.000 |
+long pick: smoother, fixed ratio 2.7, jumps 4 (today: smoother, fixed ratio 0.9, jumps 4)
+```
+
 ## 5. Caveats
 
 - **Injected drift is fast.** It builds within one window, while real drift (Intel

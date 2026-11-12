@@ -27,6 +27,9 @@
   - false alarms 0.008 to 0.013 per sensor-day (budget 0.04); #96's target is still
     met;
   - Intel Lab loses most (held out 0.723 to 0.653).
+- **Re-checked after cleaning (#128):** on cleaned series fft beats haar as the
+  decoupling in both models (short-window results 4.9, long-window results 4.4); both
+  Kalman setups, the other features and the XGBoost settings hold.
 - **Recall is a lower bound** for some injected faults (section 9).
 
 ## 1. Question

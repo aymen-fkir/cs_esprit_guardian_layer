@@ -389,9 +389,10 @@ it did count and the winner was base without the source columns + shape + `fft`)
 ### 4.3 XGBoost settings
 
 12 settings (100/300 trees, depth 4/6/8, learning rate 0.1/0.3), in-source validation
-PR-AUC on the base features (not redone on the winner's columns). XGBoost's defaults
-(100 trees, depth 6, rate 0.3: 0.923) are within 0.005 of the best (300 trees, depth 8,
-rate 0.1: 0.924) at a quarter of its size, so they stay (`SHORT_PARAMS = {}`).
+PR-AUC on the base features (redone on the final columns after cleaning: 4.9).
+XGBoost's defaults (100 trees, depth 6, rate 0.3: 0.923) are within 0.005 of the best
+(300 trees, depth 8, rate 0.1: 0.924) at a quarter of its size, so they stay
+(`SHORT_PARAMS = {}`).
 
 ### 4.4 A threshold per sampling rate
 
@@ -563,6 +564,102 @@ winner: base, no source columns + shape + fft
 | 300 trees, depth 8, rate 0.1 | 0.996 ± 0.001 | 0.813 ± 0.003 | 0.964 ± 0.004 | 0.924 ± 0.001 |
 | 300 trees, depth 8, rate 0.3 | 0.996 ± 0.000 | 0.791 ± 0.002 | 0.963 ± 0.005 | 0.917 ± 0.001 |
 pick: 100 trees, depth 6, rate 0.3 -> SHORT_PARAMS = {'n_estimators': 100, 'max_depth': 6, 'learning_rate': 0.3}
+```
+
+### 4.9 Re-check after cleaning (#128)
+
+Sections 4.2 and 4.3 picked the columns and the XGBoost settings on raw series. Since
+#66 every series is cleaned with a Kalman before the features, so each choice was run
+again on the cleaned tables (validation windows, injection seeds 0-2, mean ± sd).
+
+Rule, fixed before the run: a candidate replaces today's choice only if section 4.2's
+rule holds and its mean unseen-source PR-AUC is higher by more than the noise, the
+larger of either row's sd and 0.01.
+
+- **Decoupling: fft beats haar.** Unseen-source PR-AUC 0.619 ± 0.012 against
+  0.592 ± 0.025: a gain of 0.027, above the 0.025 margin, with no in-source PR-AUC
+  drop. db4 0.593, ssa 0.596, none 0.540.
+  - On raw tables fft and haar still tie (0.576 and 0.575, as in 4.2). The cleaning is
+    what separates them, mostly on held-out 100 ms data (0.730 against 0.664).
+- **Shape features: all kept.** Without them 0.455; the best single drop (minus
+  `diff_autocorr` or minus `spectral_peak_share`) 0.612, below 0.619.
+- **Robust z: kept.** z-score 0.553 ± 0.044.
+- **XGBoost settings: unchanged.** The defaults (100 trees, depth 6, rate 0.3: 0.925)
+  are the smallest setting within 0.005 of the best (300 trees, depth 8, rate 0.1:
+  0.930).
+- **Kalman: unchanged.** With the fft columns, jumps 4 scores 0.619 ± 0.012 against
+  jumps 3 0.596 ± 0.019, jumps 5 0.595 ± 0.011 and no cleaning 0.576 ± 0.019.
+
+Not shipped yet: the detector still uses haar (`native_method`) until the lead decides
+on #128.
+
+Output, pasted verbatim:
+
+```
+## Re-check 1: decoupling, cleaned
+| | val_pr_auc_generator | val_pr_auc_grid_frequency | val_pr_auc_grid_frequency_100ms | val_mean | unseen_pr_auc_generator | unseen_pr_auc_grid_frequency | unseen_pr_auc_grid_frequency_100ms | unseen_mean |
+|---|---|---|---|---|---|---|---|---|
+| none | 0.887 ± 0.008 | 0.896 ± 0.002 | 0.980 ± 0.003 | 0.921 ± 0.003 | 0.273 ± 0.014 | 0.816 ± 0.025 | 0.531 ± 0.120 | 0.540 ± 0.044 |
+| fft | 0.894 ± 0.009 | 0.897 ± 0.001 | 0.986 ± 0.004 | 0.925 ± 0.002 | 0.308 ± 0.017 | 0.819 ± 0.026 | 0.730 ± 0.012 | 0.619 ± 0.012 |
+| haar | 0.892 ± 0.011 | 0.895 ± 0.003 | 0.982 ± 0.004 | 0.923 ± 0.004 | 0.299 ± 0.032 | 0.813 ± 0.027 | 0.664 ± 0.053 | 0.592 ± 0.025 |
+| db4 | 0.901 ± 0.011 | 0.895 ± 0.002 | 0.984 ± 0.004 | 0.927 ± 0.003 | 0.280 ± 0.026 | 0.825 ± 0.028 | 0.675 ± 0.032 | 0.593 ± 0.012 |
+| ssa | 0.906 ± 0.009 | 0.899 ± 0.002 | 0.978 ± 0.004 | 0.927 ± 0.002 | 0.319 ± 0.017 | 0.831 ± 0.023 | 0.638 ± 0.045 | 0.596 ± 0.027 |
+## Re-check 1: decoupling, raw
+| | val_pr_auc_generator | val_pr_auc_grid_frequency | val_pr_auc_grid_frequency_100ms | val_mean | unseen_pr_auc_generator | unseen_pr_auc_grid_frequency | unseen_pr_auc_grid_frequency_100ms | unseen_mean |
+|---|---|---|---|---|---|---|---|---|
+| none | 0.880 ± 0.007 | 0.893 ± 0.005 | 0.986 ± 0.001 | 0.920 ± 0.002 | 0.196 ± 0.024 | 0.792 ± 0.004 | 0.677 ± 0.086 | 0.555 ± 0.021 |
+| fft | 0.892 ± 0.006 | 0.893 ± 0.007 | 0.988 ± 0.004 | 0.924 ± 0.001 | 0.226 ± 0.025 | 0.789 ± 0.007 | 0.713 ± 0.083 | 0.576 ± 0.019 |
+| haar | 0.885 ± 0.006 | 0.892 ± 0.008 | 0.988 ± 0.001 | 0.921 ± 0.003 | 0.201 ± 0.006 | 0.786 ± 0.013 | 0.739 ± 0.019 | 0.575 ± 0.003 |
+| db4 | 0.886 ± 0.010 | 0.889 ± 0.006 | 0.988 ± 0.001 | 0.921 ± 0.002 | 0.194 ± 0.014 | 0.786 ± 0.007 | 0.700 ± 0.028 | 0.560 ± 0.007 |
+| ssa | 0.887 ± 0.009 | 0.896 ± 0.006 | 0.989 ± 0.002 | 0.924 ± 0.002 | 0.210 ± 0.019 | 0.795 ± 0.008 | 0.639 ± 0.079 | 0.548 ± 0.024 |
+pick: fft
+
+## Re-check 2: shape features
+| | val_pr_auc_generator | val_pr_auc_grid_frequency | val_pr_auc_grid_frequency_100ms | val_mean | unseen_pr_auc_generator | unseen_pr_auc_grid_frequency | unseen_pr_auc_grid_frequency_100ms | unseen_mean |
+|---|---|---|---|---|---|---|---|---|
+| current | 0.894 ± 0.009 | 0.897 ± 0.001 | 0.986 ± 0.004 | 0.925 ± 0.002 | 0.308 ± 0.017 | 0.819 ± 0.026 | 0.730 ± 0.012 | 0.619 ± 0.012 |
+| no shape | 0.848 ± 0.015 | 0.875 ± 0.003 | 0.963 ± 0.006 | 0.895 ± 0.006 | 0.199 ± 0.015 | 0.731 ± 0.022 | 0.435 ± 0.058 | 0.455 ± 0.021 |
+| minus max_abs_step | 0.891 ± 0.009 | 0.895 ± 0.001 | 0.985 ± 0.003 | 0.924 ± 0.003 | 0.295 ± 0.011 | 0.815 ± 0.032 | 0.707 ± 0.025 | 0.606 ± 0.008 |
+| minus max_abs_level | 0.893 ± 0.008 | 0.897 ± 0.001 | 0.983 ± 0.005 | 0.924 ± 0.002 | 0.311 ± 0.015 | 0.818 ± 0.026 | 0.669 ± 0.060 | 0.599 ± 0.013 |
+| minus sign_flip_share | 0.883 ± 0.014 | 0.889 ± 0.002 | 0.984 ± 0.006 | 0.919 ± 0.005 | 0.314 ± 0.021 | 0.823 ± 0.026 | 0.674 ± 0.051 | 0.603 ± 0.031 |
+| minus diff_autocorr | 0.885 ± 0.010 | 0.896 ± 0.001 | 0.980 ± 0.006 | 0.921 ± 0.003 | 0.304 ± 0.013 | 0.802 ± 0.030 | 0.730 ± 0.019 | 0.612 ± 0.018 |
+| minus spectral_peak_share | 0.890 ± 0.009 | 0.898 ± 0.002 | 0.986 ± 0.004 | 0.924 ± 0.003 | 0.298 ± 0.004 | 0.812 ± 0.031 | 0.724 ± 0.085 | 0.612 ± 0.029 |
+| minus diff_kurtosis | 0.881 ± 0.013 | 0.890 ± 0.002 | 0.984 ± 0.004 | 0.918 ± 0.004 | 0.289 ± 0.021 | 0.806 ± 0.025 | 0.595 ± 0.019 | 0.563 ± 0.017 |
+| minus rolling_variance_ratio | 0.890 ± 0.013 | 0.898 ± 0.001 | 0.981 ± 0.009 | 0.923 ± 0.004 | 0.250 ± 0.013 | 0.814 ± 0.027 | 0.706 ± 0.074 | 0.590 ± 0.031 |
+pick: current
+
+## Re-check 3: normalization
+| | val_pr_auc_generator | val_pr_auc_grid_frequency | val_pr_auc_grid_frequency_100ms | val_mean | unseen_pr_auc_generator | unseen_pr_auc_grid_frequency | unseen_pr_auc_grid_frequency_100ms | unseen_mean |
+|---|---|---|---|---|---|---|---|---|
+| robust z | 0.894 ± 0.009 | 0.897 ± 0.001 | 0.986 ± 0.004 | 0.925 ± 0.002 | 0.308 ± 0.017 | 0.819 ± 0.026 | 0.730 ± 0.012 | 0.619 ± 0.012 |
+| z-score | 0.896 ± 0.009 | 0.901 ± 0.002 | 0.986 ± 0.005 | 0.927 ± 0.002 | 0.293 ± 0.017 | 0.820 ± 0.027 | 0.546 ± 0.088 | 0.553 ± 0.044 |
+pick: robust z
+
+## Tuning
+| | val_pr_auc_generator | val_pr_auc_grid_frequency | val_pr_auc_grid_frequency_100ms | val_mean |
+|---|---|---|---|---|
+| 100 trees, depth 4, rate 0.1 | 0.841 ± 0.004 | 0.887 ± 0.003 | 0.951 ± 0.011 | 0.893 ± 0.006 |
+| 100 trees, depth 4, rate 0.3 | 0.866 ± 0.007 | 0.897 ± 0.002 | 0.977 ± 0.007 | 0.913 ± 0.002 |
+| 100 trees, depth 6, rate 0.1 | 0.862 ± 0.002 | 0.898 ± 0.003 | 0.973 ± 0.007 | 0.911 ± 0.003 |
+| 100 trees, depth 6, rate 0.3 | 0.894 ± 0.009 | 0.897 ± 0.001 | 0.986 ± 0.004 | 0.925 ± 0.002 |
+| 100 trees, depth 8, rate 0.1 | 0.883 ± 0.006 | 0.899 ± 0.002 | 0.980 ± 0.006 | 0.921 ± 0.003 |
+| 100 trees, depth 8, rate 0.3 | 0.909 ± 0.012 | 0.889 ± 0.001 | 0.985 ± 0.006 | 0.927 ± 0.002 |
+| 300 trees, depth 4, rate 0.1 | 0.866 ± 0.005 | 0.898 ± 0.002 | 0.977 ± 0.006 | 0.913 ± 0.002 |
+| 300 trees, depth 4, rate 0.3 | 0.892 ± 0.012 | 0.893 ± 0.002 | 0.985 ± 0.005 | 0.923 ± 0.004 |
+| 300 trees, depth 6, rate 0.1 | 0.893 ± 0.010 | 0.898 ± 0.002 | 0.985 ± 0.005 | 0.926 ± 0.003 |
+| 300 trees, depth 6, rate 0.3 | 0.911 ± 0.011 | 0.886 ± 0.003 | 0.988 ± 0.003 | 0.928 ± 0.003 |
+| 300 trees, depth 8, rate 0.1 | 0.910 ± 0.008 | 0.893 ± 0.001 | 0.986 ± 0.005 | 0.930 ± 0.002 |
+| 300 trees, depth 8, rate 0.3 | 0.922 ± 0.011 | 0.879 ± 0.007 | 0.986 ± 0.003 | 0.929 ± 0.004 |
+pick: 100 trees, depth 6, rate 0.3 -> SHORT_PARAMS = {'n_estimators': 100, 'max_depth': 6, 'learning_rate': 0.3}
+
+## Re-check 6: short-window Kalman
+| | val_pr_auc_generator | val_pr_auc_grid_frequency | val_pr_auc_grid_frequency_100ms | val_mean | unseen_pr_auc_generator | unseen_pr_auc_grid_frequency | unseen_pr_auc_grid_frequency_100ms | unseen_mean | alarms_generator | alarms_grid_frequency | alarms_grid_frequency_100ms |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| no cleaning | 0.892 ± 0.006 | 0.893 ± 0.007 | 0.988 ± 0.004 | 0.924 ± 0.001 | 0.226 ± 0.025 | 0.789 ± 0.007 | 0.713 ± 0.083 | 0.576 ± 0.019 | 0.014 ± 0.006 | 0.006 ± 0.002 | 0.003 ± 0.001 |
+| smoother, fixed ratio 0.1, jumps 3 | 0.887 ± 0.008 | 0.886 ± 0.003 | 0.982 ± 0.005 | 0.918 ± 0.003 | 0.300 ± 0.019 | 0.812 ± 0.025 | 0.677 ± 0.028 | 0.596 ± 0.019 | 0.026 ± 0.003 | 0.012 ± 0.001 | 0.005 ± 0.003 |
+| smoother, fixed ratio 0.1, jumps 4 | 0.894 ± 0.009 | 0.897 ± 0.001 | 0.986 ± 0.004 | 0.925 ± 0.002 | 0.308 ± 0.017 | 0.819 ± 0.026 | 0.730 ± 0.012 | 0.619 ± 0.012 | 0.024 ± 0.003 | 0.010 ± 0.001 | 0.004 ± 0.002 |
+| smoother, fixed ratio 0.1, jumps 5 | 0.893 ± 0.008 | 0.901 ± 0.000 | 0.985 ± 0.004 | 0.926 ± 0.003 | 0.295 ± 0.036 | 0.815 ± 0.026 | 0.674 ± 0.093 | 0.595 ± 0.011 | 0.030 ± 0.002 | 0.012 ± 0.001 | 0.004 ± 0.001 |
+short pick: smoother, fixed ratio 0.1, jumps 4 (today: smoother, fixed ratio 0.1, jumps 4)
 ```
 
 ## 5. Caveats
