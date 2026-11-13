@@ -13,6 +13,10 @@ BUILD_STEP = "Build Dockerfiles"
 COMPOSE_FILE = "docker-compose.processing.yml"
 # One case arm per line: "./path/Dockerfile.x") context="./ctx" ;;
 CASE_ARM = re.compile(r'"(\./[^"]+)"\)\s*context="([^"]+)"')
+# The docker build command, from `docker build` to its last argument before `done`.
+DOCKER_BUILD = re.compile(r"docker build\b(.*?)\n\s*done", re.DOTALL)
+# Folders CI never checks out or that hold no project Dockerfiles.
+SKIP_DIRS = {".git", ".venv", "node_modules", "__pycache__"}
 
 
 @pytest.fixture(scope="module")
@@ -72,3 +76,36 @@ def test_ci_context_for_mcp_mock(root: Path) -> None:
 
 def test_ci_unknown_dockerfile_defaults_to_root(root: Path) -> None:
     assert re.search(r'\*\)\s*context="\."', build_step_run(root))
+
+
+def repo_dockerfiles(root: Path) -> list[str]:
+    """Every Dockerfile CI's `find` would build, written the way `find .` prints it."""
+    found: list[str] = []
+    for dirpath, dirnames, filenames in root.walk():
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        for name in filenames:
+            if name.lower().startswith("dockerfile"):
+                relative = (dirpath / name).relative_to(root)
+                found.append(as_dot_path(PurePosixPath(relative.as_posix())))
+    return found
+
+
+def test_ci_case_arms_name_real_dockerfiles(root: Path) -> None:
+    # A typo'd arm matches nothing, so the real file would quietly build from root.
+    for dockerfile in ci_contexts(root):
+        assert (root / dockerfile).is_file(), dockerfile
+
+
+def test_every_dockerfile_has_a_known_context(root: Path) -> None:
+    # A new Dockerfile must be declared in compose or ci.yml, not left to the default.
+    known = ci_contexts(root).keys() | compose_contexts(root).keys()
+    dockerfiles = repo_dockerfiles(root)
+    assert dockerfiles
+    for dockerfile in dockerfiles:
+        assert dockerfile in known, dockerfile
+
+
+def test_ci_docker_build_uses_the_context(root: Path) -> None:
+    match = DOCKER_BUILD.search(build_step_run(root))
+    assert match is not None
+    assert match.group(1).split()[-1] == '"$context"'
