@@ -108,7 +108,7 @@ Each folder holds `model.json`, `meta.json` and `metrics.json`. `metrics.json` r
 | Folder | Loaded by | Method | Columns | Window | Threshold |
 |---|---|---|---|---|---|
 | `models/short_window/` | `AnomalyDetector.from_directory` | `none` | 20: `counter_keys` + `short_keys` | 20 s | per rate: `1.0` and `10.0` readings/s, fallback `threshold` |
-| `models/long_window/24h/` | `LongAnomalyDetector.from_directory` | `haar` | 21: `long_keys` | 86400 s | per rate (11 rates), fallback `threshold` |
+| `models/long_window/24h/` | `LongAnomalyDetector.from_directory` | `fft` | 21: `long_keys` | 86400 s | per rate (11 rates), fallback `threshold` |
 | `models/anomaly_baseline/` | `BaselineModel.load` only | `none` | 15: `feature_keys("none")` | none | single, `0.5` |
 
 `anomaly_baseline` is the first baseline model (#10, #55). It has no `window_seconds`, so `AnomalyDetector` refuses it. It reads no cleaned feature, so `load` doesn't check cleaning for it.

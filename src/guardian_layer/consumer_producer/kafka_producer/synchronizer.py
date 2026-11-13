@@ -122,6 +122,8 @@ class DeviceMetadataSynchronizer:
         raise ValueError("Unable to decode MCP tool response")
 
     async def _call(self, name: str, arguments: dict) -> Any:
+        if self.call_tool is None:
+            raise ValueError("call_tool must be provided before sync can run")
         result = await self.call_tool(name, arguments)
         logger.debug("MCP call %s returned: %r", name, result)
         result = self._unwrap_result(result)
