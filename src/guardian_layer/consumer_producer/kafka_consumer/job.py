@@ -16,6 +16,7 @@ from pyflink.datastream.connectors.kafka import (
 from guardian_layer.consumer_producer.kafka_consumer.jobs.functions import (
     DEVICE_METADATA,
     REJECTED,
+    DecryptJwe,
     DeviceEnrichment,
     EnrichAndTransform,
     ParseJson,
@@ -23,10 +24,22 @@ from guardian_layer.consumer_producer.kafka_consumer.jobs.functions import (
     VerifySignature,
 )
 
+
+def _env_flag(name: str, *, default: bool) -> bool:
+    raw = os.getenv(name, "").strip().lower()
+    if not raw:
+        return default
+    return raw in ("1", "true", "yes")
+
+
 BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP", "broker:9092")
 
-# Fail closed: signature verification is skipped ONLY when ENVIRONMENT=dev
-ENVIRONMENT = os.getenv("ENVIRONMENT", "prod").lower()
+# Fail closed: JWE decryption activates only in prod (optional via JWE_DECRYPT);
+# signature verification skips in dev unless explicitly enabled via SIGNATURE_VERIFY.
+ENVIRONMENT = os.getenv("ENVIRONMENT", "prod").strip().lower()
+JWE_DECRYPT = _env_flag("JWE_DECRYPT", default=True)
+JWE_ENCRYPT_OUTPUT = _env_flag("JWE_ENCRYPT_OUTPUT", default=False)
+SIGNATURE_VERIFY = _env_flag("SIGNATURE_VERIFY", default=(ENVIRONMENT != "dev"))
 PARALLELISM = int(os.getenv("PARALLELISM", "6"))  # <= partitions of sensors.raw
 INPUT_TOPIC = os.getenv("KAFKA_INPUT_TOPIC", "telemetry-ingest")
 METADATA_TOPIC = os.getenv("KAFKA_METADATA_TOPIC", "devices-metadata")
@@ -135,16 +148,23 @@ def main():
     # Every stream that can emit REJECTED gets collected here
     rejected_streams = []
 
-    # 1. Parse (always): bad JSON / missing device_id -> DLQ, never a crash
-    parsed = raw.process(ParseJson(), output_type=Types.STRING())
+    # 1. Verify JWE encryption & decrypt (optional; active only when ENVIRONMENT=prod)
+    if ENVIRONMENT == "prod" and JWE_DECRYPT:
+        decrypted = raw.process(DecryptJwe(), output_type=Types.STRING())
+        rejected_streams.append(decrypted.get_side_output(REJECTED))
+    else:
+        decrypted = raw
+
+    # 2. Parse (always): bad JSON / missing device_id -> DLQ, never a crash
+    parsed = decrypted.process(ParseJson(), output_type=Types.STRING())
     rejected_streams.append(parsed.get_side_output(REJECTED))
 
-    # 2. Verify signatures (everything except dev)
-    if ENVIRONMENT == "dev":
-        verified = parsed
-    else:
+    # 3. Verify signatures (everything except dev unless overridden)
+    if SIGNATURE_VERIFY:
         verified = parsed.process(VerifySignature(), output_type=Types.STRING())
         rejected_streams.append(verified.get_side_output(REJECTED))
+    else:
+        verified = parsed
 
     # 3. Broadcast device metadata and attach it to events
     metadata_broadcast = metadata_raw.broadcast(DEVICE_METADATA)
@@ -170,9 +190,11 @@ def main():
     )
     rejected_streams.append(sensors.get_side_output(REJECTED))  # was missing before
 
+    outbound = sensors
+
     rejected = rejected_streams[0].union(*rejected_streams[1:])
 
-    sensors.sink_to(kafka_sink(VALIDATED_TOPIC))
+    outbound.sink_to(kafka_sink(VALIDATED_TOPIC))
     rejected.sink_to(kafka_sink(DLQ_TOPIC))
 
     env.execute("sensor-validation-pipeline")

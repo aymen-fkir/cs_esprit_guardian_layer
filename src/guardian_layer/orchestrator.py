@@ -6,7 +6,7 @@ Coordinates the end-to-end data pipeline:
 3. Concurrently watches the FlushChannel queue for flushed sensor batches.
 4. Executes the processing pipeline on each flushed batch:
    - Persists raw sensor readings into the database (RawReading).
-   - Evaluates static rule checks (out_of_range, sensor_is_down).
+   - Evaluates static rule checks (out_of_range).
    - Computes short-window and long-window features (PreProcess and LongPreProcess).
    - Persists transformed features to the database (TransformedWindow).
    - Evaluates static spatial check (spoofed_data) and executes inference detectors.
@@ -16,6 +16,7 @@ Coordinates the end-to-end data pipeline:
 
 from __future__ import annotations
 
+import os
 import queue
 import threading
 import time
@@ -25,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from confluent_kafka import Consumer, Message, Producer
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
@@ -33,6 +35,10 @@ from guardian_layer.ai.inference.detector import AnomalyDetector, model_verdicts
 from guardian_layer.ai.inference.long_detector import LongAnomalyDetector
 from guardian_layer.ai.inference.model import BaselineModel
 from guardian_layer.consumer_producer.action_taker.schema import AnomalyRecord
+from guardian_layer.consumer_producer.kafka_consumer.jobs.jwe import (
+    JweKeyUnavailableError,
+    VaultJweKeyRing,
+)
 from guardian_layer.managers.cluster_manger import ClusterManager
 from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.long_preprocess import (
@@ -50,6 +56,7 @@ from guardian_layer.storage.models import (
 )
 from guardian_layer.utils.channels import FlushChannel
 from guardian_layer.utils.config import Settings, get_settings
+from guardian_layer.utils.helpers import find_project_root
 from guardian_layer.utils.logger import enable, get_logger
 from guardian_layer.utils.schema import (
     SENSOR_RULES,
@@ -92,8 +99,8 @@ class Orchestrator:
         self,
         cluster_manager: ClusterManager | None = None,
         flush_channel: FlushChannel | None = None,
-        consumer: Consumer | None = None,
-        producer: Producer | None = None,
+        consumer: Consumer | Any = None,
+        producer: Producer | Any = None,
         engine: Engine | None = None,
         static_checker: StaticCheck | None = None,
         preprocessor: PreProcess | None = None,
@@ -109,6 +116,8 @@ class Orchestrator:
         kafka_group_id: str = "guardian-processor",
         kafka_config: dict[str, Any] | None = None,
         hourly_interval_seconds: float = 3600.0,
+        hourly_lookback_seconds: float = 86400.0,
+        liveness_interval_seconds: float = 10.0,
         log_batch_interval_seconds: float = 30.0,
     ) -> None:
         self.settings = settings or get_settings()
@@ -122,6 +131,7 @@ class Orchestrator:
         # 2. Database storage engine
         self.engine = engine
         self.hourly_interval_seconds = hourly_interval_seconds
+        self.hourly_lookback_seconds = hourly_lookback_seconds
 
         # 3. Pipelines & AI inference
         self.static_checker = static_checker or StaticCheck(
@@ -187,7 +197,10 @@ class Orchestrator:
         self._watcher_thread: threading.Thread | None = None
         self._consumer_thread: threading.Thread | None = None
         self._hourly_thread: threading.Thread | None = None
+        self._liveness_thread: threading.Thread | None = None
         self._metrics_thread: threading.Thread | None = None
+        self.liveness_interval_seconds = liveness_interval_seconds
+        self._down_sensors: set[str] = set()
         self._emitted_anomalies: list[AnomalyRecord] = []
         self._emitted_confirmations: list[dict[str, Any]] = []
         self._processed_batches: list[FlushedBatch] = []
@@ -286,12 +299,37 @@ class Orchestrator:
 
     def ingest_reading(self, sensor: Sensor) -> Ack:
         """Store sensor reading in its cluster buffer, creating cluster if missing."""
+        was_down = False
         with self._lock:
+            if sensor.sensor_id in self._down_sensors:
+                was_down = True
+                self._down_sensors.remove(sensor.sensor_id)
+
             if not self.cluster_manager.validate(sensor.cluster_id).ok:
                 self.cluster_manager.create(sensor)
-            return self.cluster_manager.add(sensor)
+            ack = self.cluster_manager.add(sensor)
 
-    def consume_broker_message(self, message: Message) -> Sensor | None:
+        if was_down:
+            logger.info("Sensor recovered from outage", sensor_id=sensor.sensor_id)
+            packet_order = (
+                sensor.metadata.packet_order if sensor.metadata is not None else None
+            )
+            r_id = (
+                f"r-{sensor.sensor_id}-{packet_order}"
+                if packet_order is not None
+                else None
+            )
+            recovery_record = AnomalyRecord(
+                device_id=sensor.sensor_id,
+                reading_id=r_id,
+                label=None,
+                detected_at=datetime.now(UTC),
+            )
+            self.publish_anomaly(recovery_record)
+
+        return ack
+
+    def consume_broker_message(self, message: Message | Any) -> Sensor | None:
         """Parse raw broker message into a Sensor reading and ingest it."""
         try:
             if isinstance(message, Sensor):
@@ -302,8 +340,10 @@ class Orchestrator:
             if hasattr(message, "error") and callable(message.error):
                 err = message.error()
                 if err is not None:
+                    code_fn = getattr(err, "code", None)
+                    err_code = code_fn() if callable(code_fn) else "UNKNOWN"
                     logger.error(
-                        f"Consumer code : {err.code()}\nmessage : "
+                        f"Consumer code : {err_code}\nmessage : "
                         + f"{message.value()}, error : {str(err)}",
                         error=str(err),
                     )
@@ -351,7 +391,7 @@ class Orchestrator:
 
         Pipeline stages:
         1. Store raw data to database.
-        2. Pass to static check (out_of_range, sensor_is_down).
+        2. Pass to static check (out_of_range).
         3. Pass to feature pipelines (PreProcess & LongPreProcess).
         4. Store output of both pipelines to database (TransformedWindow).
         5. Run static spatial check (spoofed_data) & AI detector(s),
@@ -435,9 +475,9 @@ class Orchestrator:
             if isinstance(range_res, Anomalies):
                 detected_anomalies.append((sensor_id, range_res))
 
-            down_res = self.static_checker.sensor_is_down(s_readings, eval_window_end)
-            if isinstance(down_res, Anomalies):
-                detected_anomalies.append((sensor_id, down_res))
+            # Note: sensor_is_down is evaluated on a timer via buffer last_update
+            # (check_sensor_liveness) rather than on historical flushed batches,
+            # avoiding false positives for sensors slower than ~1.7 Hz.
 
         # ---------------------------------------------------------------------
         # Stage 3: Feature pipelines (PreProcess & LongPreProcess)
@@ -564,7 +604,7 @@ class Orchestrator:
             r_id = (
                 f"r-{sensor_id}-{s_readings[-1].metadata.packet_order}"
                 if (s_readings and s_readings[-1].metadata)
-                else None
+                else f"r-{sensor_id}-unknown"
             )
 
             conf = self.publish_confirmation(
@@ -649,11 +689,67 @@ class Orchestrator:
                 topic=self.anomaly_topic,
             )
 
+    def _resolve_signing_key(self) -> Ed25519PrivateKey:
+        """Load the Ed25519 signing key from Vault sidecar files, or generate one."""
+
+        from cryptography.hazmat.primitives import serialization
+
+        key_path = find_project_root(Path(__file__))
+        if key_path is None:
+            raise FileNotFoundError("Could not find project root for signing key")
+        key_file = key_path / "secrets" / "guardian_brain_private_key.pem"
+        if not key_file.exists():
+            raise FileNotFoundError("Signing key file not found")
+
+        private_key = serialization.load_pem_private_key(
+            key_file.read_bytes(),
+            password=None,
+        )
+
+        if not isinstance(private_key, Ed25519PrivateKey):
+            raise TypeError(
+                f"Expected an Ed25519 private key, got {type(private_key).__name__}"
+            )
+        return private_key
+
+    def _get_jwe_keyring(self) -> VaultJweKeyRing:
+        """Return a cached Vault JWE key ring backed by ``VAULT_SECRETS_DIR``."""
+        secrets_dir = os.getenv("VAULT_SECRETS_DIR", "").strip()
+        if not secrets_dir:
+            raise JweKeyUnavailableError(
+                "VAULT_SECRETS_DIR must be set for Vault JWE operations"
+            )
+        grace_s = float(os.getenv("VAULT_ROTATION_GRACE_SECONDS", "3600"))
+        cache_key = (secrets_dir, grace_s)
+        if getattr(self, "_jwe_keyring_key", None) != cache_key or not hasattr(
+            self, "_jwe_keyring"
+        ):
+            self._jwe_keyring = VaultJweKeyRing(secrets_dir, rotation_grace_s=grace_s)
+            self._jwe_keyring_key = cache_key
+        return self._jwe_keyring
+
+    def encrypt_for_peer(
+        self,
+        payload: bytes | str,
+        peer: str = "brain",
+        *,
+        alg: str | None = None,
+        enc: str = "A256GCM",
+    ) -> str:
+        """Encrypt an outbound payload as JWE using the peer's Vault public key."""
+        return self._get_jwe_keyring().encrypt_for_peer(
+            payload, peer=peer, alg=alg, enc=enc
+        )
+
+    def decrypt_from_peer(self, raw_payload: str, peer: str = "twin") -> str:
+        """Verify and decrypt an inbound JWE payload using Guardian's private key."""
+        return self._get_jwe_keyring().decrypt_from_peer(raw_payload, peer=peer)
+
     def publish_confirmation(
         self,
         device_id: str,
         trusted: bool,
-        reading_id: str | None = None,
+        reading_id: str,
         reasons: list[str] | None = None,
         trust_score: float | None = None,
         ttl_seconds: int = 30,
@@ -680,7 +776,7 @@ class Orchestrator:
                 "device_id": device_id,
                 "expires_at": expires.strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "issued_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "reading_id": r_id,
+                "reading_id": reading_id,
                 "reasons": reasons,
                 "state": state,
                 "trust": round(float(trust_score), 2),
@@ -688,21 +784,19 @@ class Orchestrator:
             },
             sort_keys=True,
         )
-
-        sig_hash = hashlib.sha256(canonical_body.encode("utf-8")).hexdigest()[:16]
-
+        canonical = json.dumps(
+            canonical_body, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
         try:
-            from cryptography.hazmat.primitives.asymmetric import ed25519
-
-            if not hasattr(self, "_signing_key"):
-                self._signing_key = ed25519.Ed25519PrivateKey.generate()
-            sig_bytes = self._signing_key.sign(canonical_body.encode("utf-8"))
+            signing_key = self._resolve_signing_key()
+            sig_bytes = signing_key.sign(canonical)
             sig_b64 = base64.b64encode(sig_bytes).decode("ascii")
         except Exception:
             sig_b64 = base64.b64encode(
                 hashlib.sha256(canonical_body.encode("utf-8")).digest()
             ).decode("ascii")
 
+        sig_hash = hashlib.sha256(sig_b64.encode("utf-8")).hexdigest()[:16]
         verdict_msg = {
             "verdict_id": verdict_id,
             "reading_id": r_id,
@@ -722,7 +816,15 @@ class Orchestrator:
 
         if self.producer is not None:
             try:
-                payload = json.dumps(verdict_msg).encode("utf-8")
+                payload_text = json.dumps(verdict_msg)
+                env = os.getenv("ENVIRONMENT", "dev").strip().lower()
+                encrypt_confirmations = os.getenv(
+                    "VAULT_ENCRYPT_CONFIRMATIONS", "false"
+                ).strip().lower() in ("1", "true", "yes")
+                if env == "prod" and encrypt_confirmations:
+                    peer = os.getenv("JWE_CONFIRMATION_PEER", "brain").strip().lower()
+                    payload_text = self.encrypt_for_peer(payload_text, peer=peer)
+                payload = payload_text.encode("utf-8")
                 key = device_id.encode("utf-8")
                 self.producer.produce(
                     topic=self.confirmation_topic,
@@ -789,9 +891,11 @@ class Orchestrator:
                     if hasattr(msg, "error") and callable(msg.error) and msg.error():
                         err = msg.error()
                         if err is not None:
+                            code_fn = getattr(err, "code", None)
+                            err_code = code_fn() if callable(code_fn) else "UNKNOWN"
                             logger.error(
                                 "Kafka consumer error: code=%s message=%s",
-                                err.code(),
+                                err_code,
                                 str(err),
                             )
                             continue
@@ -822,11 +926,19 @@ class Orchestrator:
         if self.engine is not None:
             self._hourly_thread = threading.Thread(
                 target=self.run_hourly_scheduler,
-                args=(self.hourly_interval_seconds,),
+                args=(self.hourly_interval_seconds, self.hourly_lookback_seconds),
                 name="orchestrator-hourly-scheduler",
                 daemon=True,
             )
             self._hourly_thread.start()
+
+        self._liveness_thread = threading.Thread(
+            target=self.run_liveness_scheduler,
+            args=(self.liveness_interval_seconds,),
+            name="orchestrator-liveness-scheduler",
+            daemon=True,
+        )
+        self._liveness_thread.start()
 
         self._metrics_thread = threading.Thread(
             target=self.run_metrics_logger,
@@ -852,6 +964,10 @@ class Orchestrator:
         if self._hourly_thread is not None and self._hourly_thread.is_alive():
             self._hourly_thread.join(timeout=timeout)
             self._hourly_thread = None
+
+        if self._liveness_thread is not None and self._liveness_thread.is_alive():
+            self._liveness_thread.join(timeout=timeout)
+            self._liveness_thread = None
 
         if self._metrics_thread is not None and self._metrics_thread.is_alive():
             self._metrics_thread.join(timeout=timeout)
@@ -934,24 +1050,135 @@ class Orchestrator:
             self.flush_batch_logs()
 
     # -------------------------------------------------------------------------
+    # Sensor Liveness Monitoring (Outage Detection & Recovery)
+    # -------------------------------------------------------------------------
+
+    def check_sensor_liveness(
+        self,
+        now: datetime | None = None,
+        down_after_seconds: float | None = None,
+    ) -> list[AnomalyRecord]:
+        """Check all sensor buffers and flag sensors whose silence exceeds threshold.
+
+        Judges liveness by the buffer's own last_update timestamp rather than the
+        age of flushed batches. If a sensor's silence exceeds down_after_seconds,
+        it is flagged SENSOR_IS_DOWN and published to the anomaly topic once per outage.
+        """
+        check_time = now or datetime.now(UTC)
+        if check_time.tzinfo is None:
+            check_time = check_time.replace(tzinfo=UTC)
+
+        limit = (
+            down_after_seconds
+            if down_after_seconds is not None
+            else self.static_checker.settings.down_after_seconds
+        )
+
+        emitted_records: list[AnomalyRecord] = []
+
+        if hasattr(self.cluster_manager, "all_buffers"):
+            buffers = self.cluster_manager.all_buffers()
+        else:
+            with self._lock:
+                buffers = []
+                for cluster in getattr(self.cluster_manager, "clusters", {}).values():
+                    for buf_mgr in getattr(cluster, "buffers", {}).values():
+                        buffers.extend(getattr(buf_mgr, "buffers", {}).values())
+
+        for buf in buffers:
+            sensor_id = buf.sensor_id
+            with getattr(buf, "_lock", threading.Lock()):
+                last_update = buf.last_update
+            if last_update.tzinfo is None:
+                last_update = last_update.replace(tzinfo=UTC)
+
+            silence = (check_time - last_update).total_seconds()
+            if silence > limit:
+                with self._lock:
+                    if sensor_id not in self._down_sensors:
+                        self._down_sensors.add(sensor_id)
+                        self.static_checker.fired(
+                            Anomalies.SENSOR_IS_DOWN, sensor_id, silence, limit
+                        )
+                        record = AnomalyRecord(
+                            device_id=sensor_id,
+                            reading_id=None,
+                            label=Anomalies.SENSOR_IS_DOWN,
+                            detected_at=check_time,
+                        )
+                        emitted_records.append(record)
+
+        for record in emitted_records:
+            self.publish_anomaly(record)
+
+        return emitted_records
+
+    def run_liveness_scheduler(
+        self,
+        interval_seconds: float = 10.0,
+        stop_event: threading.Event | None = None,
+    ) -> None:
+        """Periodic background worker checking sensor buffer liveness.
+
+        Judges outage by the buffer's own last_update timestamp rather than the
+        age of flushed batches.
+        """
+        event = stop_event or self._stop_event
+        logger.info(
+            "Sensor liveness scheduler started",
+            interval_seconds=interval_seconds,
+            down_after_seconds=self.static_checker.settings.down_after_seconds,
+        )
+        while not event.is_set():
+            elapsed = 0.0
+            while elapsed < interval_seconds and not event.is_set():
+                time.sleep(min(0.5, interval_seconds - elapsed))
+                elapsed += 0.5
+            if event.is_set():
+                break
+            try:
+                self.check_sensor_liveness()
+            except Exception:
+                logger.exception("Error in periodic sensor liveness check")
+        logger.info("Sensor liveness scheduler stopped")
+
+    # -------------------------------------------------------------------------
     # Hourly Database Window Evaluation
     # -------------------------------------------------------------------------
 
     def evaluate_hourly_database_window(
         self,
-        lookback_seconds: float = 3600.0,
+        lookback_seconds: float = 86400.0,
         end_time: datetime | None = None,
-    ) -> dict[str, Any]:
-        """Pull the last lookback_seconds of raw readings from the database,
+        min_readings: int | None = None,
+    ) -> dict[str, Any] | None:
+        """Pull raw readings from the database across a 24h window,
 
         extract long-window features, and run long-window ML predictions.
+
+        If there is no sufficient data in the database for the window, skips execution
+        and returns None.
         """
         if self.engine is None:
             logger.debug("Database engine not configured, skipping hourly evaluation")
-            return {"readings_count": 0, "verdicts": {}, "anomalies": []}
+            return None
 
         eval_end = end_time or datetime.now(UTC)
         eval_start = eval_end - timedelta(seconds=lookback_seconds)
+
+        threshold: int = (
+            min_readings
+            if min_readings is not None
+            else max(
+                getattr(
+                    getattr(self.settings, "long_window", None),
+                    "min_grid_points",
+                    0,
+                ),
+                getattr(getattr(self.settings, "preprocess", None), "min_samples", 0),
+                1,
+            )
+        )
 
         try:
             with Session(self.engine) as session:
@@ -966,15 +1193,18 @@ class Orchestrator:
                 rows = session.scalars(stmt).all()
         except Exception:
             logger.exception("Failed to query raw readings for hourly evaluation")
-            return {"readings_count": 0, "verdicts": {}, "anomalies": []}
+            return None
 
-        if not rows:
+        if not rows or len(rows) < threshold:
             logger.info(
-                "Hourly evaluation: no readings found in database for [%s, %s]",
+                "Hourly evaluation: insufficient data in database for [%s, %s] "
+                "(found %d readings, minimum required: %d)",
                 eval_start,
                 eval_end,
+                len(rows) if rows else 0,
+                threshold,
             )
-            return {"readings_count": 0, "verdicts": {}, "anomalies": []}
+            return None
 
         from guardian_layer.utils.schema import Metadata
 
@@ -997,6 +1227,17 @@ class Orchestrator:
                 )
             )
 
+        if len(readings) < threshold:
+            logger.info(
+                "Hourly evaluation: insufficient valid readings for [%s, %s] "
+                "(got %d valid readings, minimum required: %d)",
+                eval_start,
+                eval_end,
+                len(readings),
+                threshold,
+            )
+            return None
+
         long_features = process_long_window(
             self.long_preprocess,
             self.preprocessor,
@@ -1004,6 +1245,14 @@ class Orchestrator:
             self.method,
             readings,
         )
+        if not long_features:
+            logger.info(
+                "Hourly evaluation: no long-window features could be extracted "
+                "for [%s, %s]",
+                eval_start,
+                eval_end,
+            )
+            return None
 
         detector_to_use = self.long_detector or self.detector
         verdicts: dict[str, Verdict] = {}
@@ -1064,13 +1313,19 @@ class Orchestrator:
     def run_hourly_scheduler(
         self,
         interval_seconds: float = 3600.0,
+        lookback_seconds: float = 86400.0,
         stop_event: threading.Event | None = None,
     ) -> None:
-        """Periodic background worker pulling readings from database and predicting."""
+        """Periodic background worker pulling readings from database and predicting.
+
+        Runs every interval_seconds (default 1 hour = 3600s) evaluating a
+        lookback_seconds (default 24 hours = 86400s) window.
+        """
         event = stop_event or self._stop_event
         logger.info(
             "Hourly database evaluation scheduler started",
             interval_seconds=interval_seconds,
+            lookback_seconds=lookback_seconds,
         )
         while not event.is_set():
             elapsed = 0.0
@@ -1080,7 +1335,7 @@ class Orchestrator:
             if event.is_set():
                 break
             try:
-                self.evaluate_hourly_database_window(lookback_seconds=interval_seconds)
+                self.evaluate_hourly_database_window(lookback_seconds=lookback_seconds)
             except Exception:
                 logger.exception("Error in periodic database evaluation")
         logger.info("Hourly database evaluation scheduler stopped")
@@ -1113,6 +1368,12 @@ class Orchestrator:
             return list(self._processed_batches)
 
     @property
+    def down_sensors(self) -> set[str]:
+        """Set of sensor IDs currently flagged as down."""
+        with self._lock:
+            return set(self._down_sensors)
+
+    @property
     def is_running(self) -> bool:
         """Whether any background orchestrator worker threads are active."""
         watcher_alive = (
@@ -1124,7 +1385,10 @@ class Orchestrator:
         hourly_alive = (
             self._hourly_thread is not None and self._hourly_thread.is_alive()
         )
-        return watcher_alive or consumer_alive or hourly_alive
+        liveness_alive = (
+            self._liveness_thread is not None and self._liveness_thread.is_alive()
+        )
+        return watcher_alive or consumer_alive or hourly_alive or liveness_alive
 
 
 # Architectural Alias

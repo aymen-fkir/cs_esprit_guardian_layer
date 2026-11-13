@@ -100,6 +100,7 @@ create_topic telemetry-dlq 3
 create_topic devices-metadata 3
 create_topic telemetry-anomaly 3
 create_topic telemetry-confirmation 6
+create_topic brain.events 2
 
 echo "Applying topic configurations..."
 set_topic_config telemetry-ingest \
@@ -199,7 +200,7 @@ for topic in telemetry-ingest video-frames-ingest; do
 done
 
 echo "Granting brain read permissions..."
-for topic in telemetry-ingest video-frames-ingest telemetry-confirmation; do
+for topic in telemetry-ingest video-frames-ingest telemetry-confirmation,guardian-events; do
   /opt/kafka/bin/kafka-acls.sh \
     --bootstrap-server "$BOOTSTRAP" \
     --command-config "$ADMIN_CONFIG" \
@@ -209,6 +210,14 @@ for topic in telemetry-ingest video-frames-ingest telemetry-confirmation; do
     --operation Describe \
     --topic "$topic"
 done
+
+/opt/kafka/bin/kafka-acls.sh \
+  --bootstrap-server "$BOOTSTRAP" \
+  --command-config "$ADMIN_CONFIG" \
+  --add \
+  --allow-principal User:brain \
+  --operation Write \
+  --topic brain.events
 
 echo "Granting twin read permissions on telemetry-confirmation..."
 for topic in telemetry-confirmation; do

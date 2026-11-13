@@ -10,6 +10,7 @@ x-logging: &default-logging
     fluentd-async: "true"
     tag: "{{.Name}}"
 
+name: monitoring
 services:
   postgres:
     image: postgres:16-alpine

@@ -107,7 +107,7 @@ class TwinToGuardian(TransformerInterface):
                 value=reading.value,
                 unit=unit,
                 timestamp=reading.ts,
-                reading_id=payload.get("reading_id"),
+                reading_id=reading.reading_id,
                 status=status_str,
                 metadata=Metadata(
                     lat=lat,

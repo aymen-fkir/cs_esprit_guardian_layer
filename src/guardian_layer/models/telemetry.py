@@ -17,10 +17,10 @@ class TwinStatus(StrEnum):
 class TwinSensorReading(BaseModel):
     device_id: str
     device_type: str
+    reading_id: str
     value: float
     unit: str
     ts: AwareDatetime  # RFC 3339: the offset is required
     seq: int
     status: str | None = None
     location: dict[str, Any] | str | None = None
-    reading_id: str | None = None

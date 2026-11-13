@@ -20,6 +20,7 @@ PAYLOAD = {
     "ts": "2026-10-20T10:15:30Z",
     "seq": 42,
     "status": "ok",
+    "reading_id": "pump-07-2026-10-20T10:15:30Z",
     "location": {"lat": 36.8, "lon": 10.18},
 }
 
@@ -43,6 +44,7 @@ def test_ok_reading_maps_every_field():
         sensor_id="pump-07",
         cluster_id="pressure",
         value=4.2,
+        reading_id="pump-07-2026-10-20T10:15:30Z",
         unit="bar",
         timestamp=datetime(2026, 10, 20, 10, 15, 30, tzinfo=UTC),
         status="ok",
