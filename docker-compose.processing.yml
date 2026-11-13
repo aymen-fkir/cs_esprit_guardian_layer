@@ -26,8 +26,16 @@ x-flink-common: &flink-common
     KAFKA_DLQ_TOPIC: telemetry-dlq
     KAFKA_GROUP_ID: guardian-processor-raw
     MCP_URL: http://twin_layer:8000/sse
-    ENVIRONMENT: dev
+    ENVIRONMENT: ${ENVIRONMENT:-dev}
     PARALLELISM: "6"
+    VAULT_SECRETS_DIR: /vault/secrets
+    KEY_SOURCE: ${KEY_SOURCE:-vault_then_mcp}
+    VAULT_ROTATION_GRACE_SECONDS: ${VAULT_ROTATION_GRACE_SECONDS:-3600}
+    JWE_DECRYPT: ${JWE_DECRYPT:-true}
+    JWE_PEER: ${JWE_PEER:-twin}
+    JWE_ENCRYPT_OUTPUT: ${JWE_ENCRYPT_OUTPUT:-false}
+    JWE_OUTPUT_PEER: ${JWE_OUTPUT_PEER:-brain}
+    SIGNATURE_VERIFY: ${SIGNATURE_VERIFY:-}
     FLINK_PROPERTIES: |
       jobmanager.rpc.address: jobmanager
       jobmanager.memory.process.size: 1024m
@@ -45,14 +53,53 @@ x-flink-common: &flink-common
   volumes:
     - flink_checkpoints:/opt/flink/checkpoints
     - flink_savepoints:/opt/flink/savepoints
+    - vault_keys:/vault/secrets:ro
   networks:
     - shared-backend
 
+name: processing
 services:
+  vault-agent:
+    image: hashicorp/vault:1.17
+    container_name: vault-agent
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/vault/config/entrypoint.sh"]
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-dev}
+      VAULT_ADDR: ${VAULT_ADDR:-}
+      VAULT_NAMESPACE: ${VAULT_NAMESPACE:-}
+      VAULT_ROLE_ID: ${VAULT_ROLE_ID:-}
+      VAULT_SECRET_ID: ${VAULT_SECRET_ID:-}
+      VAULT_CACERT: ${VAULT_CACERT:-}
+      VAULT_SKIP_VERIFY: ${VAULT_SKIP_VERIFY:-false}
+      ROTATION_WEBHOOK_URL: ${ROTATION_WEBHOOK_URL:-${GUARDIAN_ROTATION_URL:-}}
+      ROTATION_WEBHOOK_TIMEOUT: ${ROTATION_WEBHOOK_TIMEOUT:-2}
+    volumes:
+      - ./vault/agent:/vault/config:ro
+      - ./vault/secrets:/vault/auth:ro
+      - ./vault/tls:/vault/tls:ro
+      - vault_keys:/vault/secrets
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "test -f /tmp/vault-agent.ready || (test -s /tmp/vault-agent.pid && kill -0 $$(cat /tmp/vault-agent.pid) 2>/dev/null && test -s /tmp/vault-auth/token)",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    networks:
+      - shared-backend
+    logging: *default-logging
+
   jobmanager:
     <<: *flink-common
     container_name: flink-jobmanager
     command: jobmanager
+    depends_on:
+      vault-agent:
+        condition: service_healthy
     ports:
       - "127.0.0.1:8081:8081"
     healthcheck:
@@ -67,6 +114,8 @@ services:
     command: taskmanager
     depends_on:
       jobmanager:
+        condition: service_healthy
+      vault-agent:
         condition: service_healthy
     deploy:
       replicas: 2 # 2 x 3 slots = 6 slots = env.set_parallelism(6)
@@ -171,6 +220,7 @@ networks:
 volumes:
   flink_checkpoints:
   flink_savepoints:
+  vault_keys:
 
 secrets:
   kafka_client_password:

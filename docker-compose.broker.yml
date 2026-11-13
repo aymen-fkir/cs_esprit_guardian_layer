@@ -41,6 +41,7 @@ x-kafka-common: &kafka-common
     - ./scripts/kafka-entrypoint.sh:/scripts/kafka-entrypoint.sh:ro
   logging: *default-logging
 
+name: brokers
 services:
   kafka-1:
     <<: *kafka-common

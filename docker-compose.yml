@@ -1,3 +1,4 @@
+name: root
 include:
   - docker-compose.broker.yml
   - docker-compose.processing.yml

@@ -110,6 +110,15 @@ class ClusterManager(ManagerInterface):
             return validation
         return self.clusters[value]
 
+    def all_buffers(self) -> list[Buffer]:
+        """Return all sensor buffers across all clusters."""
+        with self._lock:
+            buffers: list[Buffer] = []
+            for cluster in self.clusters.values():
+                for buf_mgr in cluster.buffers.values():
+                    buffers.extend(buf_mgr.buffers.values())
+            return buffers
+
     def __len__(self) -> int:
         """Return the number of clusters."""
 

@@ -10,7 +10,12 @@ from sqlalchemy.orm import Session
 
 from guardian_layer.ai.inference.detector import AnomalyDetector
 from guardian_layer.ai.inference.model import BaselineModel
-from guardian_layer.consumer_producer.action_taker.schema import AnomalyRecord
+from guardian_layer.consumer_producer.action_taker.rules import RepeatCounter, Rules
+from guardian_layer.consumer_producer.action_taker.schema import (
+    Action,
+    AnomalyRecord,
+    ToolName,
+)
 from guardian_layer.managers.cluster_manger import ClusterManager
 from guardian_layer.orchestrator import GuardianOrchestrator, Orchestrator
 from guardian_layer.pipelines.preprocess import PreProcess
@@ -270,19 +275,110 @@ def test_process_pipeline_static_check_out_of_range():
     assert b"out_of_range" in producer.messages[0]["value"]
 
 
-def test_process_pipeline_static_check_sensor_is_down():
+def test_process_pipeline_does_not_flag_sensor_is_down_on_flushed_batch():
+    """Flushed batches represent historical window data; process_pipeline must not
+
+    falsely flag SENSOR_IS_DOWN on them even if readings are older than threshold.
+    """
     producer = MockKafkaProducer()
     orch = Orchestrator(producer=producer)
 
-    # Readings ended 120 seconds ago -> sensor_is_down (threshold default is 60s)
+    # Flushed batch whose readings started 120 seconds ago
     old_start = datetime.now(UTC) - timedelta(seconds=120)
     batch = make_batch(count=10, value=1.5, start_time=old_start)
 
     result = orch.process_pipeline(batch)
 
     anomalies = result["anomalies"]
-    assert any(a.label == Anomalies.SENSOR_IS_DOWN for a in anomalies)
-    assert any(a.label == Anomalies.SENSOR_IS_DOWN for a in orch.emitted_anomalies)
+    assert not any(a.label == Anomalies.SENSOR_IS_DOWN for a in anomalies)
+    assert not any(a.label == Anomalies.SENSOR_IS_DOWN for a in orch.emitted_anomalies)
+
+
+def test_check_sensor_liveness_healthy_sensor_not_flagged():
+    producer = MockKafkaProducer()
+    orch = Orchestrator(producer=producer)
+
+    orch.ingest_reading(make_sensor(sensor_id="s-alive", cluster_id="c1"))
+
+    # Immediately check liveness against now: buffer last_update is fresh
+    flagged = orch.check_sensor_liveness()
+    assert len(flagged) == 0
+    assert len(orch.down_sensors) == 0
+    assert len(producer.messages) == 0
+
+
+def test_check_sensor_liveness_stale_sensor_flagged_down():
+    producer = MockKafkaProducer()
+    orch = Orchestrator(producer=producer)
+
+    orch.ingest_reading(make_sensor(sensor_id="s-stale", cluster_id="c1"))
+
+    # Simulate 70 seconds passing (default limit is 60s)
+    future_now = datetime.now(UTC) + timedelta(seconds=70)
+    flagged = orch.check_sensor_liveness(now=future_now)
+
+    assert len(flagged) == 1
+    assert flagged[0].device_id == "s-stale"
+    assert flagged[0].label == Anomalies.SENSOR_IS_DOWN
+    assert "s-stale" in orch.down_sensors
+
+    # Broker producer received SENSOR_IS_DOWN
+    assert len(producer.messages) >= 1
+    last_msg = producer.messages[-1]
+    assert last_msg["topic"] == "telemetry-anomaly"
+    assert b"sensor_is_down" in last_msg["value"]
+    assert last_msg["key"] == b"s-stale"
+
+
+def test_check_sensor_liveness_no_duplicate_spam_while_down():
+    producer = MockKafkaProducer()
+    orch = Orchestrator(producer=producer)
+
+    orch.ingest_reading(make_sensor(sensor_id="s-spam", cluster_id="c1"))
+
+    future_now = datetime.now(UTC) + timedelta(seconds=70)
+    flagged_first = orch.check_sensor_liveness(now=future_now)
+    assert len(flagged_first) == 1
+    msg_count_first = len(producer.messages)
+
+    # Next liveness tick 10 seconds later while still silent
+    flagged_second = orch.check_sensor_liveness(now=future_now + timedelta(seconds=10))
+    assert len(flagged_second) == 0
+    assert len(producer.messages) == msg_count_first  # No duplicate message sent
+
+
+def test_sensor_recovery_clears_down_state_and_emits_recovery_event():
+    producer = MockKafkaProducer()
+    orch = Orchestrator(producer=producer)
+
+    orch.ingest_reading(make_sensor(sensor_id="s-rec", cluster_id="c1", packet_order=1))
+
+    # Trigger outage
+    future_now = datetime.now(UTC) + timedelta(seconds=70)
+    flagged = orch.check_sensor_liveness(now=future_now)
+    assert len(flagged) == 1
+    assert "s-rec" in orch.down_sensors
+
+    # Sensor recovers: sends reading 2
+    orch.ingest_reading(make_sensor(sensor_id="s-rec", cluster_id="c1", packet_order=2))
+
+    # Down state cleared
+    assert "s-rec" not in orch.down_sensors
+
+    # A recovery record with label=None must have been emitted to telemetry-anomaly
+    recovery_records = [
+        rec
+        for rec in orch.emitted_anomalies
+        if rec.device_id == "s-rec" and rec.label is None
+    ]
+    assert len(recovery_records) == 1
+    recovery_rec = recovery_records[0]
+    assert recovery_rec.reading_id == "r-s-rec-2"
+
+    # Action taker evaluates recovery record and issues REINSTATE_DEVICE
+    rules = Rules(RepeatCounter(threshold=3, window=timedelta(seconds=60)))
+    actions = rules.decide(recovery_rec)
+    assert actions == [Action(ToolName.REINSTATE_DEVICE, "s-rec")]
 
 
 def test_process_pipeline_static_check_spoofed_data():
@@ -387,6 +483,7 @@ def test_evaluate_hourly_database_window(sqlite_engine, trained_detector):
 
     # Evaluate the hourly database window
     result = orch.evaluate_hourly_database_window(lookback_seconds=3600.0, end_time=now)
+    assert result is not None
     assert result["readings_count"] == 25
     assert "water-01" in result["long_features"]
     assert "water-01" in result["verdicts"]
@@ -396,6 +493,89 @@ def test_evaluate_hourly_database_window(sqlite_engine, trained_detector):
         outputs = session.scalars(select(ModelOutput)).all()
         assert len(outputs) == 1
         assert outputs[0].sensor_id == "water-01"
+
+
+def test_evaluate_hourly_database_window_insufficient_data_returns_none(
+    sqlite_engine, trained_detector
+):
+    producer = MockKafkaProducer()
+    orch = Orchestrator(
+        engine=sqlite_engine,
+        producer=producer,
+        detector=trained_detector,
+    )
+
+    now = datetime.now(UTC)
+
+    # 1. Zero data in DB -> returns None
+    assert orch.evaluate_hourly_database_window(end_time=now) is None
+
+    # 2. Too few data points (below min_readings threshold) -> returns None
+    from guardian_layer.storage.database import insert_batch
+
+    few_rows = [
+        {
+            "sensor_id": "water-01",
+            "cluster_id": "water_level",
+            "timestamp": now - timedelta(hours=2),
+            "value": 1.2,
+            "unit": "m",
+        },
+        {
+            "sensor_id": "water-01",
+            "cluster_id": "water_level",
+            "timestamp": now - timedelta(hours=1),
+            "value": 1.3,
+            "unit": "m",
+        },
+    ]
+    insert_batch(sqlite_engine, RawReading, few_rows)
+
+    # Default min_readings is >= 6; 2 readings is insufficient
+    res_few = orch.evaluate_hourly_database_window(end_time=now, min_readings=6)
+    assert res_few is None
+
+    # Verify no ModelOutput rows were written
+    with Session(sqlite_engine) as session:
+        outputs = session.scalars(select(ModelOutput)).all()
+        assert len(outputs) == 0
+
+
+def test_evaluate_hourly_database_window_uses_24h_default_window(
+    sqlite_engine, trained_detector
+):
+    producer = MockKafkaProducer()
+    orch = Orchestrator(
+        engine=sqlite_engine,
+        producer=producer,
+        detector=trained_detector,
+    )
+
+    now = datetime.now(UTC)
+    raw_rows = []
+    # 20 readings spread across the last 20 hours (outside a 1h window, inside 24h)
+    for i in range(20):
+        t = now - timedelta(hours=20 - i)
+        raw_rows.append(
+            {
+                "sensor_id": "water-02",
+                "cluster_id": "water_level",
+                "timestamp": t,
+                "value": 1.5,
+                "unit": "m",
+            }
+        )
+
+    from guardian_layer.storage.database import insert_batch
+
+    insert_batch(sqlite_engine, RawReading, raw_rows)
+
+    # With default lookback (24 hours = 86400s), all 20 readings are included
+    result = orch.evaluate_hourly_database_window(end_time=now)
+    assert result is not None
+    assert result["readings_count"] == 20
+    assert "water-02" in result["long_features"]
+    assert "water-02" in result["verdicts"]
 
 
 def test_process_pipeline_with_detector_and_model_output_storage(
@@ -444,13 +624,13 @@ def test_end_to_end_buffer_watermark_triggers_flush_to_channel():
     for i in range(201):
         orch.ingest_reading(make_sensor(packet_order=i + 1))
 
-    # A batch of 100 readings should have been flushed to flush_channel!
+    # A batch of 200 readings should have been flushed to flush_channel!
     assert orch.flush_channel.qsize() == 1
 
     # Watcher processes the batch
     batch = orch.check_channel_and_process(timeout=0.1)
     assert batch is not None
-    assert len(batch.readings) == 100
+    assert len(batch.readings) == 200
     assert len(orch.processed_batches) == 1
 
 
@@ -570,3 +750,47 @@ def test_orchestrator_non_info_logs_are_not_batched(caplog):
             and "Anomaly detected but no broker producer configured" in r.message
         ]
         assert len(warning_records) == 1
+
+
+def test_reproduced_healthy_1hz_sensor_not_flagged_down_on_flush():
+    """Reproduce user scenario: 201 readings of a healthy 1 Hz sensor.
+
+    Previously, when the buffer flushed readings 1..100, the last reading in the
+    flushed batch was ~100s old. Evaluating sensor_is_down against now (with 60s
+    limit) falsely flagged the healthy sensor as down on every flush.
+    With the timer-based buffer last_update check, neither the flush processing
+    nor the liveness check flags SENSOR_IS_DOWN.
+    """
+    producer = MockKafkaProducer()
+    orch = Orchestrator(producer=producer)
+
+    now = datetime.now(UTC)
+    # 201 readings at 1 Hz: from (now - 200s) to now
+    for i in range(201):
+        t = now - timedelta(seconds=200 - i)
+        orch.ingest_reading(
+            make_sensor(
+                sensor_id="healthy-1hz",
+                cluster_id="cluster-1",
+                value=2.0,
+                timestamp=t,
+                packet_order=i + 1,
+            )
+        )
+
+    # Reading 201 triggered a flush to flush_channel
+    assert orch.flush_channel.qsize() == 1
+
+    # Process flushed batch (all 200 readings)
+    batch = orch.check_channel_and_process(timeout=0.1)
+    assert batch is not None
+    assert len(batch.readings) == 200
+
+    # Ensure SENSOR_IS_DOWN was NOT emitted by process_pipeline
+    assert not any(a.label == Anomalies.SENSOR_IS_DOWN for a in orch.emitted_anomalies)
+    assert "healthy-1hz" not in orch.down_sensors
+
+    # Liveness check also passes because buffer last_update was updated on reading 201
+    flagged = orch.check_sensor_liveness(now=now)
+    assert len(flagged) == 0
+    assert "healthy-1hz" not in orch.down_sensors
