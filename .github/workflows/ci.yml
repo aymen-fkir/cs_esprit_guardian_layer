@@ -42,13 +42,21 @@ jobs:
           fi
 
           for dockerfile in "${dockerfiles[@]}"; do
+            # Must match the build contexts in docker-compose.processing.yml (checked by tests/ci).
+            case "$dockerfile" in
+              "./mocks/twin/Dockerfile.mcp") context="./mocks/twin" ;;
+              "./src/Dockerfile.action_taker") context="./src" ;;
+              "./src/guardian_layer/consumer_producer/Dockerfile.producer") context="./src" ;;
+              *) context="." ;;
+            esac
+
             echo "========================================"
             echo "Building ${dockerfile}"
-            echo "Context: repository root"
+            echo "Context: ${context}"
             echo "========================================"
 
             docker build \
               --file "$dockerfile" \
               --tag guardian-layer-ci \
-              .
+              "$context"
           done
