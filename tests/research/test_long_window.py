@@ -51,12 +51,16 @@ constants = baseline["constants"]
     ],
 )
 def test_derived_names_match_snapshot(
-    name: str, value: Callable[[], tuple[str, ...]]
+    name: str,
+    value: Callable[[], tuple[str, ...]],
+    assert_same_ordered: Callable[[object, object], None],
 ) -> None:
-    assert json.loads(json.dumps(value())) == constants[name]
+    assert_same_ordered(value(), constants[name])
 
 
-def test_long_cache_names_match_snapshot() -> None:
+def test_long_cache_names_match_snapshot(
+    assert_same_ordered: Callable[[object, object], None],
+) -> None:
     sources = get_research_settings().long_window.long_sources
     names = {
         f"{window}|{seed}|{wide}": long_table_path(
@@ -66,7 +70,7 @@ def test_long_cache_names_match_snapshot() -> None:
         for seed in (0, 1, 2)
         for wide in (False, True)
     }
-    assert names == baseline["long_cache_names"]
+    assert_same_ordered(names, baseline["long_cache_names"])
 
 
 @pytest.mark.skipif(

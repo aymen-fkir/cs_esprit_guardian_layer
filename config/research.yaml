@@ -82,8 +82,8 @@ optimization:
   - neighbor_count
   ratio_floor: 0.01
   bigger:
-    max_depth: 8
     n_estimators: 300
+    max_depth: 8
   fusion:
   - nbr
   - col
@@ -108,50 +108,50 @@ optimization:
       fusion:
       - delta_change
     type noise + delta_change:
+      scaling: type noise
       fusion:
       - delta_change
-      scaling: type noise
   validation_share: 0.2
   keep_margin: 0.02
   keep_ignored:
   - val_pr_auc_generator
   tuning_grid:
-  - learning_rate: 0.1
+  - n_estimators: 100
     max_depth: 4
-    n_estimators: 100
-  - learning_rate: 0.3
+    learning_rate: 0.1
+  - n_estimators: 100
     max_depth: 4
-    n_estimators: 100
-  - learning_rate: 0.1
+    learning_rate: 0.3
+  - n_estimators: 100
     max_depth: 6
-    n_estimators: 100
-  - learning_rate: 0.3
+    learning_rate: 0.1
+  - n_estimators: 100
     max_depth: 6
-    n_estimators: 100
-  - learning_rate: 0.1
+    learning_rate: 0.3
+  - n_estimators: 100
     max_depth: 8
-    n_estimators: 100
-  - learning_rate: 0.3
+    learning_rate: 0.1
+  - n_estimators: 100
     max_depth: 8
-    n_estimators: 100
-  - learning_rate: 0.1
+    learning_rate: 0.3
+  - n_estimators: 300
     max_depth: 4
-    n_estimators: 300
-  - learning_rate: 0.3
+    learning_rate: 0.1
+  - n_estimators: 300
     max_depth: 4
-    n_estimators: 300
-  - learning_rate: 0.1
+    learning_rate: 0.3
+  - n_estimators: 300
     max_depth: 6
-    n_estimators: 300
-  - learning_rate: 0.3
+    learning_rate: 0.1
+  - n_estimators: 300
     max_depth: 6
-    n_estimators: 300
-  - learning_rate: 0.1
+    learning_rate: 0.3
+  - n_estimators: 300
     max_depth: 8
-    n_estimators: 300
-  - learning_rate: 0.3
+    learning_rate: 0.1
+  - n_estimators: 300
     max_depth: 8
-    n_estimators: 300
+    learning_rate: 0.3
 short_window:
   short_sources:
   - grid_frequency
@@ -174,9 +174,9 @@ short_window:
     '1.0': grid_frequency
     '10.0': grid_frequency_100ms
   source_rate:
-    generator: 1.0
     grid_frequency: 1.0
     grid_frequency_100ms: 10.0
+    generator: 1.0
   twin_sensors: 42
   false_alarm_budget: 0.04
 long_window:
@@ -201,13 +201,13 @@ long_window:
   - uk_traffic
   - usgs
   new_features:
+    trend vs scatter:
+    - lw_trend_scatter_ratio
     flat run:
     - lw_flat_run_share
     neighbour slope:
     - lw_neighbour_slope_delta
     - lw_neighbor_count
-    trend vs scatter:
-    - lw_trend_scatter_ratio
   long_model_dir: models/long_window
   false_alarms_per_sensor_day: 0.04
   long_workers: 6

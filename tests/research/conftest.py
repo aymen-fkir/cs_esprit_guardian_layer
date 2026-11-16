@@ -1,5 +1,6 @@
+import json
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import pytest
 
@@ -17,3 +18,20 @@ def reset_settings_after_test() -> Iterator[None]:
     from research.shared.settings import reset_research_settings
 
     reset_research_settings()
+
+
+def same_ordered(left: object, right: object) -> bool:
+    """Equal values AND equal dict key order, tuples counting as lists.
+
+    Dict `==` ignores order, but the order drives result rows and random draws.
+    """
+    return json.dumps(left) == json.dumps(right)
+
+
+@pytest.fixture
+def assert_same_ordered() -> Callable[[object, object], None]:
+    return check_same_ordered
+
+
+def check_same_ordered(left: object, right: object) -> None:
+    assert same_ordered(left, right), f"{json.dumps(left)} != {json.dumps(right)}"

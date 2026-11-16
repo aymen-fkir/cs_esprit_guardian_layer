@@ -41,11 +41,6 @@ constants = json.loads(
 )["constants"]
 
 
-def as_json(value: object) -> object:
-    """Tuples become lists and enums strings, as in the fixture."""
-    return json.loads(json.dumps(value))
-
-
 @dataclass
 class FakeData:
     kind: npt.NDArray[np.str_]
@@ -64,8 +59,12 @@ class FakeData:
         ("SPOOF_CLASSES", default_spoof_classes),
     ],
 )
-def test_derived_names_match_snapshot(name: str, value: Callable[[], Any]) -> None:
-    assert as_json(value()) == constants[name]
+def test_derived_names_match_snapshot(
+    name: str,
+    value: Callable[[], Any],
+    assert_same_ordered: Callable[[object, object], None],
+) -> None:
+    assert_same_ordered(value(), constants[name])
 
 
 def test_window_table_columns_are_the_production_ones() -> None:

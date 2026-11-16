@@ -1,6 +1,7 @@
 """The data helpers moved out of the notebook (#134)."""
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -22,8 +23,12 @@ baseline = json.loads(
 
 
 @pytest.mark.parametrize("name", list(baseline["read_keys"]))
-def test_read_key_matches_snapshot(name: str) -> None:
-    assert read_key(name, get_dataset_settings()) == baseline["read_keys"][name]
+def test_read_key_matches_snapshot(
+    name: str, assert_same_ordered: Callable[[object, object], None]
+) -> None:
+    assert_same_ordered(
+        read_key(name, get_dataset_settings()), baseline["read_keys"][name]
+    )
 
 
 def test_cache_root_honours_env(

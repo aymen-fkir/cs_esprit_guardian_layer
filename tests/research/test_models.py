@@ -27,8 +27,10 @@ constants = json.loads(
 )["constants"]
 
 
-def test_setups_match_snapshot() -> None:
-    assert list(setups()) == constants["SETUPS"]
+def test_setups_match_snapshot(
+    assert_same_ordered: Callable[[object, object], None],
+) -> None:
+    assert_same_ordered(list(setups()), constants["SETUPS"])
 
 
 def test_model_registries_name_their_models_and_seeds() -> None:

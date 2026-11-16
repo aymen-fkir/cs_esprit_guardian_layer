@@ -53,11 +53,6 @@ baseline = json.loads(
 constants = baseline["constants"]
 
 
-def as_json(value: object) -> object:
-    """Tuples become lists and keys strings, as in the fixture."""
-    return json.loads(json.dumps(value))
-
-
 @pytest.mark.parametrize(
     ("name", "value"),
     [
@@ -78,8 +73,12 @@ def as_json(value: object) -> object:
         ("RATE_SOURCES", rate_sources),
     ],
 )
-def test_derived_names_match_snapshot(name: str, value: Callable[[], object]) -> None:
-    assert as_json(value()) == constants[name]
+def test_derived_names_match_snapshot(
+    name: str,
+    value: Callable[[], object],
+    assert_same_ordered: Callable[[object, object], None],
+) -> None:
+    assert_same_ordered(value(), constants[name])
 
 
 def test_rate_sources_are_keyed_by_float_rate() -> None:

@@ -1,6 +1,7 @@
 """The research settings hold every plain constant of the old notebook (#134)."""
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -138,17 +139,18 @@ def test_every_constant_is_mapped_or_excluded() -> None:
     assert covered - set(constants) == set()
 
 
-def test_settings_match_notebook_constants() -> None:
+def test_settings_match_notebook_constants(
+    assert_same_ordered: Callable[[object, object], None],
+) -> None:
     from research.shared.settings import get_research_settings
 
     settings = get_research_settings()
     constants = load_constants()
-    wrong = {
-        name: resolve(settings, field)
-        for name, field in NAME_TO_FIELD.items()
-        if resolve(settings, field) != constants[name]
-    }
-    assert wrong == {}
+    # json.dumps keeps dict key order, so this also pins the notebook's order
+    assert_same_ordered(
+        {name: resolve(settings, field) for name, field in NAME_TO_FIELD.items()},
+        {name: constants[name] for name in NAME_TO_FIELD},
+    )
 
 
 def test_config_env_var_names_another_file(
