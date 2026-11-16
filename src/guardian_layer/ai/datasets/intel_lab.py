@@ -1,6 +1,6 @@
 """Intel Berkeley Lab: temperature, humidity and light from 54 motes (2004).
 
-Moved from ``research/research.ipynb`` (which stays as it is). Times are real, not
+Moved from the old research notebook (now split under ``research/``). Times are real, not
 rescaled to one slot per second.
 """
 

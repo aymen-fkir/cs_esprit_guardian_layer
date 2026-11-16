@@ -10,9 +10,9 @@
 #13 split anomaly detection into a short-window model (20-60 s, the live stream) and a
 long-window model (hours to days, from the database). This is the short one: a model
 for the anomalies that show up within one 20 s window, trained on the only data fast
-enough for such a window, and compared with the current model (section 4 of
-`research/research.ipynb`, Intel Lab only) and with the other model families of
-section 3.
+enough for such a window, and compared with the current model (`research/general_model/baseline_training.ipynb`,
+Intel Lab only) and with the other model families of
+`research/general_model/general_model.ipynb`.
 
 **Short answer.**
 
@@ -118,7 +118,7 @@ section 3.
   training rows. PR-AUC is the comparison that does not depend on a threshold; the
   other columns are at each model's own cut (the training fault share for Isolation
   Forest and LOF, 0.5 for the others).
-- **Compared model:** the Intel-only model of the notebook's section 4
+- **Compared model:** the Intel-only model of `research/general_model/baseline_training.ipynb`
   (`models/anomaly_baseline`).
   The all-sources model of #95 was not kept, so it is not compared.
 - **Target** (set with the design): at most 4 % false alarms on clean generator
@@ -130,8 +130,8 @@ section 3.
 - **Metrics:** `false_alarms` is the share of the normal windows flagged;
   `recall_<kind>` the share of that kind's windows flagged; per-class precision, recall
   and F1 count a flagged window as the class the model names.
-- **Reproduce:** run section 8 of `research/research.ipynb` (`short_main()`; needs the
-  section 4 model). Everything is seeded. Each seed's windows are built once (about
+- **Reproduce:** run `research/short_window/short_window.ipynb` (`short_main()` in
+  `research.shared.short_scoring`; needs the baseline model). Everything is seeded. Each seed's windows are built once (about
   10 minutes) and cached in `~/.cache/guardian_layer/short_tables/`; building them and
   this output took 4,268 s (about 120 s with the cache) on a 16-CPU Windows machine (Python 3.12.12, XGBoost 3.4.1).
 

@@ -41,7 +41,7 @@ anomaly detection into a short- and a long-window model (#96), it was agreed on 
 test two or three filters against the short-window model, comparing false alarms and
 the recall of each fault kind, and to keep a cleaning step only if false alarms drop
 and no kind's recall does; otherwise to close #66 with the numbers. This is that test
-(section 10 of `research/research.ipynb`).
+(the noise-cleaning section of `research/cleaning/cleaning.ipynb`).
 
 **Part 1 answer** (the filters as first set; sections 5-8 say what followed).
 
@@ -122,8 +122,8 @@ and no kind's recall does; otherwise to close #66 with the numbers. This is that
   the largest rolling variance over the median one (`rolling_variance_ratio`) and the
   largest step in the window's own robust spread (`max_abs_step`). They are all
   scale-free, so the profile compares texture, not raw amplitude.
-- **Reproduce:** run section 10 of `research/research.ipynb` (`clean_main()`; needs
-  section 8's cells). The tables of each filter and seed are built once (about 5-22
+- **Reproduce:** run the noise-cleaning section of `research/cleaning/cleaning.ipynb` (`clean_main()` in
+  `research.shared.cleaning`; needs the short-window notebook's cells). The tables of each filter and seed are built once (about 5-22
   minutes each on a 16-CPU Windows machine, Python 3.12.12, XGBoost 3.4.1) and cached
   in `~/.cache/guardian_layer/short_tables/`; with the cache the output below takes
   about 65 s. No model is saved.
@@ -377,8 +377,8 @@ the cleaning ships, and its false alarms are reported.
   - stage C, if a jump setup won A: jumps at 2, 3, 4 sds, extended the same way;
   - the three best by `unseen_mean`, on seeds 0-2; the pick is the best mean.
 - **No cleaning** is scored the same way, from section 10's cached tables.
-- **Reproduce:** section 11 of `research/research.ipynb` (`kalman_main()`, needs
-  sections 8 and 10's cells). Each setup builds its tables once (cached); the run
+- **Reproduce:** the Kalman-tuning section of `research/cleaning/cleaning.ipynb` (`kalman_main()` in
+  `research.shared.cleaning`, needs the short-window and noise-cleaning cells). Each setup builds its tables once (cached); the run
   below took 6842 s.
 
 ### 7.2 Results
@@ -586,8 +586,8 @@ The `kalman, tuned` rows of `clean_main()`, verbatim:
 - **The search** (one table build takes about 50 minutes, so it is small): the short
   model's pick (smoother, ratio 0.1, jumps 4), its ratio one step down (0.0333) and one
   step up (0.3), the pick as a filter, and one more step past an end that wins (0.9).
-- **Reproduce:** section 12 of `research/research.ipynb` (`long_kalman_main()`, needs
-  section 9's cells); the run below took 22647 s.
+- **Reproduce:** the long-window Kalman section of `research/cleaning/cleaning.ipynb` (`long_kalman_main()` in
+  `research.shared.long_cleaning`, needs the long-window notebook's cells); the run below took 22647 s.
 
 ### 8.2 Results
 

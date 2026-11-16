@@ -43,8 +43,6 @@ def test_expected_notebooks_exist() -> None:
 
 def test_no_definitions_in_notebooks() -> None:
     for path in research_dir().glob("**/*.ipynb"):
-        if path.name == "research.ipynb":  # the old notebook, deleted in Task 10
-            continue
         for cell in load(path):
             if cell["cell_type"] == "code":
                 source = "".join(cell["source"])
