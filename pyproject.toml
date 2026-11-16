@@ -42,6 +42,12 @@ dev = [
     "ruff>=0.16.9",
     "scikit-learn>=1.9.1",
 ]
+research = [
+    "ipykernel>=7.4.0",
+    "matplotlib>=3.11.2",
+    "nbclient>=0.11.0",
+    "pandas>=2.2.3",
+]
 
 [tool.ruff]
 target-version = "py312"

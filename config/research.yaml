@@ -1,0 +1,262 @@
+common:
+  datasets:
+  - intel_lab
+  reported_only:
+  - nab
+  first_sources:
+  - intel_lab
+  - array_of_things
+  window_seconds: 20
+  injection_seed: 0
+  injection_seeds:
+  - 0
+  - 1
+  - 2
+  model_seeds:
+  - 0
+  - 1
+  - 2
+  - 3
+  - 4
+  max_workers: 8
+  methods:
+  - none
+  - fft
+  - haar
+  - db4
+  - ssa
+  model_dir: models/anomaly_baseline
+  classes:
+  - sensor_malfunction
+  - not_sensor_data
+  spoof_classes:
+  - sensor_malfunction
+  - not_sensor_data
+  - spoofed_data
+evaluation:
+  lof_max_train: 20000
+  seeds:
+  - 0
+  - 1
+  - 2
+  sensors: 20
+  duration: 3600
+  anomaly_rate: 0.01
+  stuck_run: 3
+  thresholds:
+  - 0.1
+  - 0.2
+  - 0.3
+  - 0.4
+  - 0.5
+  - 0.6
+  - 0.7
+  - 0.8
+  - 0.9
+  sensor_counts:
+  - 10
+  - 100
+  - 500
+  - 1000
+  - 2000
+  - 5000
+  warmup: 3
+  repeats: 50
+  slide_seconds: 10
+optimization:
+  extra_keys:
+  - last
+  - slope
+  - z_last
+  - nbr_std
+  - nbr_slope
+  - nbr_z_last
+  - lat
+  - lon
+  source_keys:
+  - sample_count
+  - has_range
+  - mean
+  - spatial_delta_mean
+  - spatial_delta_last
+  - neighbor_count
+  ratio_floor: 0.01
+  bigger:
+    max_depth: 8
+    n_estimators: 300
+  fusion:
+  - nbr
+  - col
+  unseen_variants:
+  - baseline
+  - type noise
+  - sensor noise
+  - window z-score
+  - none + type
+  - fusion nbr + col
+  - type noise + fusion
+  - baseline, bigger model
+  transfer_variants:
+  - baseline
+  - type noise
+  - sensor noise
+  - window z-score
+  - type noise + fusion
+  spoof_variants:
+    baseline: {}
+    delta_change:
+      fusion:
+      - delta_change
+    type noise + delta_change:
+      fusion:
+      - delta_change
+      scaling: type noise
+  validation_share: 0.2
+  keep_margin: 0.02
+  keep_ignored:
+  - val_pr_auc_generator
+  tuning_grid:
+  - learning_rate: 0.1
+    max_depth: 4
+    n_estimators: 100
+  - learning_rate: 0.3
+    max_depth: 4
+    n_estimators: 100
+  - learning_rate: 0.1
+    max_depth: 6
+    n_estimators: 100
+  - learning_rate: 0.3
+    max_depth: 6
+    n_estimators: 100
+  - learning_rate: 0.1
+    max_depth: 8
+    n_estimators: 100
+  - learning_rate: 0.3
+    max_depth: 8
+    n_estimators: 100
+  - learning_rate: 0.1
+    max_depth: 4
+    n_estimators: 300
+  - learning_rate: 0.3
+    max_depth: 4
+    n_estimators: 300
+  - learning_rate: 0.1
+    max_depth: 6
+    n_estimators: 300
+  - learning_rate: 0.3
+    max_depth: 6
+    n_estimators: 300
+  - learning_rate: 0.1
+    max_depth: 8
+    n_estimators: 300
+  - learning_rate: 0.3
+    max_depth: 8
+    n_estimators: 300
+short_window:
+  short_sources:
+  - grid_frequency
+  - grid_frequency_100ms
+  generator_train_seeds:
+  - 100
+  - 101
+  - 102
+  - 103
+  - 104
+  - 105
+  - 106
+  - 107
+  - 108
+  - 109
+  short_model_dir: models/short_window
+  cache_version: 2
+  short_params: {}
+  rate_sources:
+    '1.0': grid_frequency
+    '10.0': grid_frequency_100ms
+  source_rate:
+    generator: 1.0
+    grid_frequency: 1.0
+    grid_frequency_100ms: 10.0
+  twin_sensors: 42
+  false_alarm_budget: 0.04
+long_window:
+  long_sources:
+  - array_of_things
+  - beijing
+  - bellinge
+  - chicago_beach
+  - emergency_calls
+  - ett
+  - intel_lab
+  - jena
+  - melbourne
+  - nab
+  - noaa_tides
+  - sensor_community
+  - traffic_speeds
+  - uci_air_quality
+  - uci_household
+  - uci_load
+  - uk_flood
+  - uk_traffic
+  - usgs
+  new_features:
+    flat run:
+    - lw_flat_run_share
+    neighbour slope:
+    - lw_neighbour_slope_delta
+    - lw_neighbor_count
+    trend vs scatter:
+    - lw_trend_scatter_ratio
+  long_model_dir: models/long_window
+  false_alarms_per_sensor_day: 0.04
+  long_workers: 6
+  long_first:
+  - uci_load
+  - bellinge
+  - array_of_things
+  - melbourne
+  - uci_household
+  long_cache_version: 2
+  live_hours: 24
+  long_only:
+  - lw_flat_run_share
+  - lw_neighbour_slope_delta
+  - lw_trend_scatter_ratio
+cleaning:
+  clean_window: 5
+  ema_alpha: 0.3
+  tuned_row: kalman, tuned
+  baseline_name: no cleaning
+  tune_seed: 0
+  edge_steps: 2
+  stage_ratios:
+  - 0.03
+  - 0.1
+  - 0.3
+  - 1.0
+  stage_scales:
+  - 0.5
+  - 1.0
+  - 2.0
+  stage_jumps:
+  - 2.0
+  - 3.0
+  - 4.0
+  long_tune_seed: 0
+  long_tune_window: 86400.0
+  long_edge_steps: 1
+  other_mode:
+    filter: smoother
+    smoother: filter
+recheck:
+  recheck_floor: 0.01
+  recall_floor: 0.01
+  false_alarm_floor: 0.001
+  noise_keys:
+  - n_fft_high
+  - sign_flip_share
+  - diff_autocorr
+  - rolling_variance_ratio
+  - max_abs_step
+  matched_title: Test 1, {}, at the baseline's false alarms
