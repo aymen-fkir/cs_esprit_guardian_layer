@@ -10,6 +10,7 @@ from time import perf_counter
 from typing import Any
 
 import numpy as np
+import pandas as pd
 from sklearn.metrics import average_precision_score
 
 from guardian_layer.utils.config import KalmanSettings, LongWindowSettings, get_settings
@@ -31,7 +32,7 @@ from research.shared.long_scoring import (
 )
 from research.shared.long_window import long_columns, long_keys, long_table
 from research.shared.optimization import class_index, default_classes
-from research.shared.report import markdown_table, mean_sd
+from research.shared.report import frame_rows, markdown_table, mean_sd, rows_frame
 from research.shared.settings import get_research_settings
 
 # noise mode -> the setting that holds its smoothing strength, and its grid step
@@ -144,11 +145,32 @@ def long_score_setups(setups: list[KalmanSettings], scored: ScoredSetups) -> lis
 def long_kalman_main(pick: KalmanSettings | None = None) -> None:
     """The long search around section 11's pick (default: the preprocess.kalman
     setting); prints the table (no cleaning first), the pick and its settings."""
-    cleaning = get_research_settings().cleaning
     started = perf_counter()
     pick = get_settings().preprocess.kalman if pick is None else pick
+    baseline = long_kalman_load()
+    scored, frame = long_kalman_score(pick, baseline)
+    picked = pick_setup(scored)
+    print("\n## Long-window Kalman tuning, seed 0, validation rows\n")
+    print(markdown_table(frame_rows(frame)))
+    print(f"\nseconds: {round(perf_counter() - started)}")
+    print(f"picked: {picked}")
+    print(f"settings: {json.dumps(scored[picked][0].model_dump())}")
+
+
+def long_kalman_load() -> Metrics:
+    """No cleaning, scored as every setup is."""
     baseline = long_tune_score(None)
     print("long: no cleaning done", flush=True)
+    return baseline
+
+
+def long_kalman_score(
+    pick: KalmanSettings, baseline: Metrics
+) -> tuple[ScoredSetups, pd.DataFrame]:
+    """Section 11's pick, its strength steps and other mode (long_setups), and one
+    step past the edge when the best sits on it; every setup scored and the table
+    (no cleaning first)."""
+    cleaning = get_research_settings().cleaning
     scored: ScoredSetups = {}
     setups = long_setups(pick)
     names = long_score_setups(setups, scored)
@@ -161,11 +183,6 @@ def long_kalman_main(pick: KalmanSettings | None = None) -> None:
     )
     if value is not None:
         long_score_setups([with_strength(pick, value)], scored)
-    picked = pick_setup(scored)
     rows = {cleaning.baseline_name: mean_sd([baseline])}
     rows |= {name: mean_sd(runs) for name, (_, runs) in scored.items()}
-    print("\n## Long-window Kalman tuning, seed 0, validation rows\n")
-    print(markdown_table(rows))
-    print(f"\nseconds: {round(perf_counter() - started)}")
-    print(f"picked: {picked}")
-    print(f"settings: {json.dumps(scored[picked][0].model_dump())}")
+    return scored, rows_frame(rows)

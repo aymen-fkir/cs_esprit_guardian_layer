@@ -39,7 +39,7 @@ from research.shared.long_window import (
 )
 from research.shared.optimization import class_index, default_classes
 from research.shared.paths import cache_root
-from research.shared.report import markdown_table, mean_sd
+from research.shared.report import frame_rows, markdown_table, mean_sd, mean_sd_frame
 from research.shared.settings import get_research_settings
 from research.shared.short_scoring import (
     experiment,
@@ -134,14 +134,24 @@ def recheck_decoupling_main() -> str:
     """Re-check 1: the short model's decoupling method on the cleaned tables, against
     the shipped haar; the same variants on the raw tables are reported, not used
     (they show whether cleaning moved the ranking)."""
-    variants = decoupling_variants(current_short())
-    cleaned = experiment("Re-check 1: decoupling, cleaned", variants)
-    experiment("Re-check 1: decoupling, raw", variants, clean="none")
-    others = tuple(name for name in variants if name != "haar")
-    pick = recheck_pick(cleaned, "haar", others)
+    variants = recheck_decoupling_build()
+    pick = recheck_decoupling_score(variants)
     save_pick("decoupling", variants[pick]["keys"])
     print(f"pick: {pick}", flush=True)
     return pick
+
+
+def recheck_decoupling_build() -> dict[str, dict[str, Any]]:
+    """The decoupling variants of today's short columns."""
+    return decoupling_variants(current_short())
+
+
+def recheck_decoupling_score(variants: dict[str, dict[str, Any]]) -> str:
+    """Both experiments (cleaned, then raw) printed; the pick on the cleaned one."""
+    cleaned = experiment("Re-check 1: decoupling, cleaned", variants)
+    experiment("Re-check 1: decoupling, raw", variants, clean="none")
+    others = tuple(name for name in variants if name != "haar")
+    return recheck_pick(cleaned, "haar", others)
 
 
 def shape_variants(keys: tuple[str, ...]) -> dict[str, dict[str, Any]]:
@@ -160,13 +170,23 @@ def shape_variants(keys: tuple[str, ...]) -> dict[str, dict[str, Any]]:
 
 def recheck_shape_main() -> str:
     """Re-check 2: drop the shape features (all, or one) from re-check 1's pick."""
-    variants = shape_variants(load_pick("decoupling", current_short()))
-    runs = experiment("Re-check 2: shape features", variants)
-    others = tuple(name for name in variants if name != "current")
-    pick = recheck_pick(runs, "current", others)
+    variants = recheck_shape_build()
+    pick = recheck_shape_score(variants)
     save_pick("shape", variants[pick]["keys"])
     print(f"pick: {pick}", flush=True)
     return pick
+
+
+def recheck_shape_build() -> dict[str, dict[str, Any]]:
+    """The shape variants of re-check 1's pick."""
+    return shape_variants(load_pick("decoupling", current_short()))
+
+
+def recheck_shape_score(variants: dict[str, dict[str, Any]]) -> str:
+    """The experiment printed; the pick against "current"."""
+    runs = experiment("Re-check 2: shape features", variants)
+    others = tuple(name for name in variants if name != "current")
+    return recheck_pick(runs, "current", others)
 
 
 def as_z_score(keys: tuple[str, ...]) -> tuple[str, ...]:
@@ -178,13 +198,23 @@ def as_z_score(keys: tuple[str, ...]) -> tuple[str, ...]:
 
 def recheck_normalization_main() -> str:
     """Re-check 3: robust z against z-score, with re-checks 1 and 2's columns."""
-    keys = load_pick("shape", current_short())
-    variants = {"robust z": {"keys": keys}, "z-score": {"keys": as_z_score(keys)}}
-    runs = experiment("Re-check 3: normalization", variants)
-    pick = recheck_pick(runs, "robust z", ("z-score",))
+    variants = recheck_normalization_build()
+    pick = recheck_normalization_score(variants)
     save_pick("normalization", variants[pick]["keys"])
     print(f"pick: {pick}\nfinal short keys: {variants[pick]['keys']}", flush=True)
     return pick
+
+
+def recheck_normalization_build() -> dict[str, dict[str, Any]]:
+    """Re-check 2's columns as they are (robust z) and as z-scores."""
+    keys = load_pick("shape", current_short())
+    return {"robust z": {"keys": keys}, "z-score": {"keys": as_z_score(keys)}}
+
+
+def recheck_normalization_score(variants: dict[str, dict[str, Any]]) -> str:
+    """The experiment printed; the pick against robust z."""
+    runs = experiment("Re-check 3: normalization", variants)
+    return recheck_pick(runs, "robust z", ("z-score",))
 
 
 # re-check 4: the long-window model
@@ -302,17 +332,31 @@ def long_experiment(
 def recheck_long_features_main() -> str:
     """Re-check 4a: drop each long-only feature in turn, on the 24 h tables (the wide
     ones once haar is no longer shipped)."""
+    variants, wide = recheck_long_features_build()
+    pick = recheck_long_features_score(variants, wide)
+    save_pick("long_features", variants[pick])
+    print(f"pick: {pick}", flush=True)
+    return pick
+
+
+def recheck_long_features_build() -> tuple[dict[str, tuple[str, ...]], bool]:
+    """The incumbent long columns and each without one long-only feature; whether
+    they need the wide tables."""
     incumbent = incumbent_long()
     variants = {"current": incumbent} | {
         f"minus {key}": tuple(k for k in incumbent if k != key)
         for key in get_research_settings().long_window.long_only
     }
     wide = not set(incumbent) <= set(long_columns())
+    return variants, wide
+
+
+def recheck_long_features_score(
+    variants: dict[str, tuple[str, ...]], wide: bool
+) -> str:
+    """The long experiment printed; the pick against "current"."""
     runs = long_experiment("Re-check 4a: long-only features", variants, wide)
-    pick = long_pick(runs, "current", tuple(variants)[1:])
-    save_pick("long_features", variants[pick])
-    print(f"pick: {pick}", flush=True)
-    return pick
+    return long_pick(runs, "current", tuple(variants)[1:])
 
 
 def long_decoupling_variants(keys: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
@@ -332,12 +376,22 @@ def long_decoupling_variants(keys: tuple[str, ...]) -> dict[str, tuple[str, ...]
 def recheck_long_decoupling_main() -> str:
     """Re-check 4b: the long model's decoupling method, on the wide 24 h tables (one
     build a seed, ~50 minutes each, then cached)."""
-    variants = long_decoupling_variants(load_pick("long_features", incumbent_long()))
-    runs = long_experiment("Re-check 4b: long decoupling", variants, wide=True)
-    pick = long_pick(runs, "haar", tuple(variants)[1:])
+    variants = recheck_long_decoupling_build()
+    pick = recheck_long_decoupling_score(variants)
     save_pick("long_decoupling", variants[pick])
     print(f"pick: {pick}\nfinal long keys: {variants[pick]}", flush=True)
     return pick
+
+
+def recheck_long_decoupling_build() -> dict[str, tuple[str, ...]]:
+    """The long decoupling variants of re-check 4a's pick."""
+    return long_decoupling_variants(load_pick("long_features", incumbent_long()))
+
+
+def recheck_long_decoupling_score(variants: dict[str, tuple[str, ...]]) -> str:
+    """The long experiment on the wide tables printed; the pick against haar."""
+    runs = long_experiment("Re-check 4b: long decoupling", variants, wide=True)
+    return long_pick(runs, "haar", tuple(variants)[1:])
 
 
 # re-check 5: the XGBoost settings of both models
@@ -366,12 +420,28 @@ def long_tuning_score(
 def recheck_tuning_main() -> None:
     """Re-check 5: section 4.3's XGBoost grid on the re-checked columns of both
     models, each picked by small_pick (the long one on pooled validation PR-AUC)."""
-    settings = get_research_settings()
-    tuning_grid = settings.optimization.tuning_grid
     tune_main(load_pick("normalization", current_short()))
+    keys, wide = recheck_tuning_load()
+    runs = recheck_tuning_score(keys, wide)
+    print("\n## Re-check 5: long-window XGBoost settings\n")
+    print(markdown_table(frame_rows(mean_sd_frame(runs))))
+    score = {name: mean_metrics(rows)["val_pr_auc"] for name, rows in runs.items()}
+    print(f"long pick: {tuning_name(small_pick(score))} (today: XGBoost defaults)")
+
+
+def recheck_tuning_load() -> tuple[tuple[str, ...], bool]:
+    """Re-check 4b's long columns and whether they live in the wide tables."""
     keys = load_pick("long_decoupling", incumbent_long())
     # a non-haar pick lives in the wide tables
     wide = not set(keys) <= set(long_columns())
+    return keys, wide
+
+
+def recheck_tuning_score(keys: tuple[str, ...], wide: bool) -> dict[str, list[Metrics]]:
+    """Every XGBoost setting of the long model on each injection seed's 24 h table,
+    printed as each seed finishes."""
+    settings = get_research_settings()
+    tuning_grid = settings.optimization.tuning_grid
     columns = wide_long_columns() if wide else long_columns()
     runs: dict[str, list[Metrics]] = {tuning_name(p): [] for p in tuning_grid}
     for injection_seed in settings.common.injection_seeds:
@@ -380,10 +450,7 @@ def recheck_tuning_main() -> None:
             score = long_tuning_score(data, keys, columns, params)
             runs[tuning_name(params)].append(score)
         print(f"Re-check 5, long: injection seed {injection_seed} done", flush=True)
-    print("\n## Re-check 5: long-window XGBoost settings\n")
-    print(markdown_table({name: mean_sd(rows) for name, rows in runs.items()}))
-    score = {name: mean_metrics(rows)["val_pr_auc"] for name, rows in runs.items()}
-    print(f"long pick: {tuning_name(small_pick(score))} (today: XGBoost defaults)")
+    return runs
 
 
 # re-check 6: the Kalman setups of both models
@@ -395,7 +462,26 @@ def best_unseen(runs: dict[str, list[Metrics]]) -> str:
     return max(scores, key=scores.__getitem__)
 
 
-def recheck_short_kalman(params: dict[str, Any] | None) -> None:
+def recheck_kalman_main(
+    short_params: dict[str, Any] | None = None,
+    long_params: dict[str, Any] | None = None,
+) -> None:
+    """Re-check 6 (``*_params``: re-check 5's XGBoost picks; None: the defaults)."""
+    shipped = get_settings().preprocess.kalman
+    runs = recheck_kalman_short_score(short_params)
+    print("\n## Re-check 6: short-window Kalman\n")
+    print(markdown_table(frame_rows(mean_sd_frame(runs))))
+    print(f"short pick: {best_unseen(runs)} (today: {setup_name(shipped)})")
+    shipped = get_settings().long_window.kalman
+    runs = recheck_kalman_long_score(long_params)
+    print("\n## Re-check 6: long-window Kalman, seed 0\n")
+    print(markdown_table(frame_rows(mean_sd_frame(runs))))
+    print(f"long pick: {best_unseen(runs)} (today: {setup_name(shipped)})")
+
+
+def recheck_kalman_short_score(
+    params: dict[str, Any] | None,
+) -> dict[str, list[Metrics]]:
     """No cleaning, section 11's pick and its jump neighbours, every seed (cached
     short tables hold every candidate column, so only a missing seed is built)."""
     settings = get_research_settings()
@@ -416,12 +502,12 @@ def recheck_short_kalman(params: dict[str, Any] | None) -> None:
             for s in injection_seeds
         ]
         print(f"Re-check 6, short: {setup_name(setup)} done", flush=True)
-    print("\n## Re-check 6: short-window Kalman\n")
-    print(markdown_table({name: mean_sd(rows) for name, rows in runs.items()}))
-    print(f"short pick: {best_unseen(runs)} (today: {setup_name(shipped)})")
+    return runs
 
 
-def recheck_long_kalman(params: dict[str, Any] | None) -> None:
+def recheck_kalman_long_score(
+    params: dict[str, Any] | None,
+) -> dict[str, list[Metrics]]:
     """No cleaning and section 12's setups on seed 0, on the re-checked columns."""
     settings = get_research_settings()
     shipped = get_settings().long_window.kalman
@@ -441,16 +527,4 @@ def recheck_long_kalman(params: dict[str, Any] | None) -> None:
         )
         runs[name] = [long_recheck_score(data, keys, columns, params)]
         print(f"Re-check 6, long: {name} done", flush=True)
-    runs = align_long_runs(runs)
-    print("\n## Re-check 6: long-window Kalman, seed 0\n")
-    print(markdown_table({name: mean_sd(rows) for name, rows in runs.items()}))
-    print(f"long pick: {best_unseen(runs)} (today: {setup_name(shipped)})")
-
-
-def recheck_kalman_main(
-    short_params: dict[str, Any] | None = None,
-    long_params: dict[str, Any] | None = None,
-) -> None:
-    """Re-check 6 (``*_params``: re-check 5's XGBoost picks; None: the defaults)."""
-    recheck_short_kalman(short_params)
-    recheck_long_kalman(long_params)
+    return align_long_runs(runs)

@@ -9,6 +9,7 @@ import logging
 import os
 import platform
 import sys
+from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
 from time import perf_counter
@@ -16,6 +17,7 @@ from typing import Any
 
 import numpy as np
 import numpy.typing as npt
+import pandas as pd
 from sklearn.metrics import (
     average_precision_score,
     f1_score,
@@ -32,7 +34,12 @@ from guardian_layer.pipelines.static_check import StaticCheck
 from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.schema import BoolArray, Sensor
 from research.shared.paths import research_root
-from research.shared.report import markdown_table, mean_sd
+from research.shared.report import (
+    frame_rows,
+    markdown_table,
+    mean_sd_frame,
+    rows_frame,
+)
 from research.shared.settings import get_research_settings
 
 # the generator moved in #127; mocks.telemetry_generator re-exports only part of it
@@ -46,6 +53,16 @@ from mocks.data_generator.telemetry_generator import (  # isort: skip
 
 Columns = dict[str, npt.NDArray[Any]]
 Metrics = dict[str, float]
+
+
+@dataclass(frozen=True, slots=True)
+class BenchmarkTiming:
+    """How benchmark_score times the windows (the evaluation settings it reads)."""
+
+    warmup: int
+    repeats: int
+    slide_seconds: int
+    cold_count: int  # the window of this many sensors gets the first (cold) call
 
 
 def default_model_dir() -> Path:
@@ -210,24 +227,37 @@ def evaluate_main(model_dir: Path | None = None) -> None:
     folder the baseline training section writes."""
     if model_dir is None:
         model_dir = default_model_dir()
-    if not (model_dir / get_settings().inference.meta_file).exists():
-        sys.exit(f"no model in {model_dir}: run the baseline training section first")
+    model = evaluate_load(model_dir)
     settings = get_research_settings().evaluation
-    model = BaselineModel.load(model_dir)
-    tables: dict[str, dict[str, list[Metrics]]] = {}
-    for seed in settings.seeds:
-        for title, rows in evaluate_seed(model, seed).items():
-            for name, metrics in rows.items():
-                tables.setdefault(title, {}).setdefault(name, []).append(metrics)
+    frames = evaluate_score(model, settings.seeds)
     print(
         f"model: {model_dir} (method {model.method}, threshold "
         f"{model.threshold}); generator: seeds {settings.seeds}, "
         f"{settings.sensors} sensors, {settings.duration} s each, "
         f"anomaly rate {settings.anomaly_rate}"
     )
-    for title, table in tables.items():
+    for title, frame in frames.items():
         print(f"\n## {title}\n")
-        print(markdown_table({name: mean_sd(runs) for name, runs in table.items()}))
+        print(markdown_table(frame_rows(frame)))
+
+
+def evaluate_load(model_dir: Path) -> BaselineModel:
+    """The model in ``model_dir``; exits with a hint when there is none."""
+    if not (model_dir / get_settings().inference.meta_file).exists():
+        sys.exit(f"no model in {model_dir}: run the baseline training section first")
+    return BaselineModel.load(model_dir)
+
+
+def evaluate_score(
+    model: BaselineModel, seeds: tuple[int, ...]
+) -> dict[str, pd.DataFrame]:
+    """Every table over the generator seeds, as mean ± sd per row."""
+    tables: dict[str, dict[str, list[Metrics]]] = {}
+    for seed in seeds:
+        for title, rows in evaluate_seed(model, seed).items():
+            for name, metrics in rows.items():
+                tables.setdefault(title, {}).setdefault(name, []).append(metrics)
+    return {title: mean_sd_frame(table) for title, table in tables.items()}
 
 
 def stand_in() -> BaselineModel:
@@ -284,58 +314,17 @@ def benchmark_main(model_dir: Path | None = None) -> None:
     settings = get_research_settings().evaluation
     window_seconds = get_research_settings().common.window_seconds
     real = (model_dir / get_settings().inference.meta_file).exists()
-    started = perf_counter()
-    model = BaselineModel.load(model_dir) if real else stand_in()
-    load_ms = (perf_counter() - started) * 1000
-    method = model.method
-    preprocessor, decompose, checker = PreProcess(method), Decompose(), StaticCheck()
+    model, load_ms = benchmark_load(model_dir, real)
     # generator faults are not real alarms: keep them out of the logs
     logging.getLogger("guardian_layer.pipelines.static_check").setLevel(logging.ERROR)
-
-    # validated up front: a Buffer already holds Sensor readings, so it is not timed
-    windows = {
-        count: [
-            Sensor.model_validate(message)
-            for message in generate(seed=0, sensors=count, duration=window_seconds)[0]
-        ]
-        for count in settings.sensor_counts
-    }
-    started = perf_counter()
-    features = process_window(
-        preprocessor, decompose, method, windows[settings.sensor_counts[0]]
+    windows = benchmark_build(settings.sensor_counts, window_seconds)
+    timing = BenchmarkTiming(
+        settings.warmup,
+        settings.repeats,
+        settings.slide_seconds,
+        settings.sensor_counts[0],
     )
-    model_verdicts(model, features, list(features))
-    cold_ms = (perf_counter() - started) * 1000
-
-    rows = {}
-    for count, window in windows.items():
-        preprocess, checks, scoring = [], [], []
-        for run in range(settings.warmup + settings.repeats):
-            started = perf_counter()
-            features = process_window(preprocessor, decompose, method, window)
-            middle = perf_counter()
-            static_checks(preprocessor, checker, window, features)
-            checked = perf_counter()
-            model_verdicts(model, features, list(features))
-            ended = perf_counter()
-            if run >= settings.warmup:
-                preprocess.append(middle - started)
-                checks.append(checked - middle)
-                scoring.append(ended - checked)
-        total = [p + c + s for p, c, s in zip(preprocess, checks, scoring, strict=True)]
-        rows[f"{count} sensors"] = {
-            "messages": str(len(window)),
-            "preprocess p50": f"{ms(preprocess, 50):.1f} ms",
-            "checks p50": f"{ms(checks, 50):.1f} ms",
-            "model p50": f"{ms(scoring, 50):.1f} ms",
-            "total p50": f"{ms(total, 50):.1f} ms",
-            "total p95": f"{ms(total, 95):.1f} ms",
-            "total p99": f"{ms(total, 99):.1f} ms",
-            "sensors/s at p50": f"{count / ms(total, 50) * 1000:,.0f}",
-            f"{settings.slide_seconds} s budget used at p99": (
-                f"{ms(total, 99) / (settings.slide_seconds * 1000):.2%}"
-            ),
-        }
+    cold_ms, frame = benchmark_score(model, windows, timing)
 
     shown = str(model_dir) if real else "stand-in (random features, no model found)"
     print(
@@ -349,4 +338,71 @@ def benchmark_main(model_dir: Path | None = None) -> None:
         f"timed runs per row: {settings.repeats}, "
         f"after {settings.warmup} warm-up runs\n"
     )
-    print(markdown_table(rows))
+    print(markdown_table(frame_rows(frame)))
+
+
+def benchmark_load(model_dir: Path, real: bool) -> tuple[BaselineModel, float]:
+    """The model in ``model_dir`` (``real``) or the stand-in, and its load time."""
+    started = perf_counter()
+    model = BaselineModel.load(model_dir) if real else stand_in()
+    load_ms = (perf_counter() - started) * 1000
+    return model, load_ms
+
+
+def benchmark_build(
+    sensor_counts: tuple[int, ...], window_seconds: int
+) -> dict[int, list[Sensor]]:
+    """One generator window per sensor count."""
+    # validated up front: a Buffer already holds Sensor readings, so it is not timed
+    return {
+        count: [
+            Sensor.model_validate(message)
+            for message in generate(seed=0, sensors=count, duration=window_seconds)[0]
+        ]
+        for count in sensor_counts
+    }
+
+
+def benchmark_score(
+    model: BaselineModel, windows: dict[int, list[Sensor]], timing: BenchmarkTiming
+) -> tuple[float, pd.DataFrame]:
+    """The first (cold) call's time and one row of timings per window."""
+    method = model.method
+    preprocessor, decompose, checker = PreProcess(method), Decompose(), StaticCheck()
+    started = perf_counter()
+    features = process_window(
+        preprocessor, decompose, method, windows[timing.cold_count]
+    )
+    model_verdicts(model, features, list(features))
+    cold_ms = (perf_counter() - started) * 1000
+
+    rows = {}
+    for count, window in windows.items():
+        preprocess, checks, scoring = [], [], []
+        for run in range(timing.warmup + timing.repeats):
+            started = perf_counter()
+            features = process_window(preprocessor, decompose, method, window)
+            middle = perf_counter()
+            static_checks(preprocessor, checker, window, features)
+            checked = perf_counter()
+            model_verdicts(model, features, list(features))
+            ended = perf_counter()
+            if run >= timing.warmup:
+                preprocess.append(middle - started)
+                checks.append(checked - middle)
+                scoring.append(ended - checked)
+        total = [p + c + s for p, c, s in zip(preprocess, checks, scoring, strict=True)]
+        rows[f"{count} sensors"] = {
+            "messages": str(len(window)),
+            "preprocess p50": f"{ms(preprocess, 50):.1f} ms",
+            "checks p50": f"{ms(checks, 50):.1f} ms",
+            "model p50": f"{ms(scoring, 50):.1f} ms",
+            "total p50": f"{ms(total, 50):.1f} ms",
+            "total p95": f"{ms(total, 95):.1f} ms",
+            "total p99": f"{ms(total, 99):.1f} ms",
+            "sensors/s at p50": f"{count / ms(total, 50) * 1000:,.0f}",
+            f"{timing.slide_seconds} s budget used at p99": (
+                f"{ms(total, 99) / (timing.slide_seconds * 1000):.2%}"
+            ),
+        }
+    return cold_ms, rows_frame(rows)

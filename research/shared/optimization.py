@@ -13,6 +13,7 @@ from typing import Any
 
 import numpy as np
 import numpy.typing as npt
+import pandas as pd
 from joblib import Parallel, delayed
 from sklearn.metrics import (
     average_precision_score,
@@ -39,7 +40,11 @@ from guardian_layer.utils.schema import (
 )
 from research.shared.data import build_dataset, source_readings, train_kinds
 from research.shared.evaluation import Metrics, base, sensor_windows, share
-from research.shared.report import markdown_table, mean_sd
+from research.shared.report import (
+    frame_rows,
+    markdown_table,
+    mean_sd_frame,
+)
 from research.shared.settings import get_research_settings
 
 # the generator moved in #127; mocks.telemetry_generator re-exports only part of it
@@ -612,25 +617,43 @@ def optimize_seed(data: WindowDataset, generators: list[WindowDataset]) -> Runs:
 
 def optimize_main() -> None:
     common = get_research_settings().common
-    for (
-        name
-    ) in common.datasets:  # read once, so the workers do not each read the sources
+    optimize_load(common.datasets)
+    datasets, generators = optimize_build(common.injection_seeds, common.max_workers)
+    # held-out rows are not real alarms: keep them out of the logs
+    logging.getLogger("guardian_layer.pipelines.static_check").setLevel(logging.ERROR)
+    for title, frame in optimize_score(datasets, generators).items():
+        print(f"\n## {title}\n")
+        print(markdown_table(frame_rows(frame)))
+
+
+def optimize_load(datasets: tuple[str, ...]) -> None:
+    """Read the sources once, so the workers do not each read the sources."""
+    for name in datasets:
         source_readings(name)
+
+
+def optimize_build(
+    injection_seeds: tuple[int, ...], max_workers: int
+) -> tuple[list[WindowDataset], list[WindowDataset]]:
+    """Each injection seed's window table (in parallel) and the generator tables."""
     keys = table_keys()
-    datasets = Parallel(n_jobs=min(len(common.injection_seeds), common.max_workers))(
+    datasets = Parallel(n_jobs=min(len(injection_seeds), max_workers))(
         delayed(build_dataset)("none", seed, train_kinds(), window_table, keys)
-        for seed in common.injection_seeds
+        for seed in injection_seeds
     )
     generators = [
         generator_table(seed) for seed in get_research_settings().evaluation.seeds
     ]
-    # held-out rows are not real alarms: keep them out of the logs
-    logging.getLogger("guardian_layer.pipelines.static_check").setLevel(logging.ERROR)
+    return list(datasets), generators
+
+
+def optimize_score(
+    datasets: list[WindowDataset], generators: list[WindowDataset]
+) -> dict[str, pd.DataFrame]:
+    """optimize_seed on each seed's table; every table as mean ± sd per row."""
     tables: Runs = {}
     for data in datasets:
         for title, rows in optimize_seed(data, generators).items():
             for name, metrics in rows.items():
                 tables.setdefault(title, {}).setdefault(name, []).extend(metrics)
-    for title, table in tables.items():
-        print(f"\n## {title}\n")
-        print(markdown_table({name: mean_sd(runs) for name, runs in table.items()}))
+    return {title: mean_sd_frame(table) for title, table in tables.items()}

@@ -8,9 +8,11 @@ exploration) and 4 (baseline training). It imports ``class_index`` from
 import json
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 from joblib import Parallel, delayed, dump
 from sklearn.ensemble import IsolationForest
 from sklearn.linear_model import LogisticRegression
@@ -24,17 +26,40 @@ from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.pipelines.static_check import StaticCheck
 from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.dataset_config import get_dataset_settings
-from guardian_layer.utils.schema import Anomalies, BoolArray, FloatArray
+from guardian_layer.utils.schema import (
+    Anomalies,
+    BoolArray,
+    FloatArray,
+    IntArray,
+    WindowDataset,
+)
 from research.shared.data import build_dataset, source_readings, train_kinds
 from research.shared.exceptions import FrozenModelError
 from research.shared.optimization import class_index
 from research.shared.paths import research_root
-from research.shared.report import markdown_table, mean_sd, report
+from research.shared.report import (
+    frame_rows,
+    markdown_table,
+    mean_sd,
+    mean_sd_frame,
+    report,
+    rows_frame,
+)
 from research.shared.settings import get_research_settings
 
 Fit = Callable[[FloatArray, BoolArray, FloatArray, int], tuple[FloatArray, BoolArray]]
 CompareRuns = dict[tuple[str, str], list[dict[str, float]]]
 ExploreRuns = dict[str, list[dict[str, float]]]
+
+
+@dataclass(frozen=True, slots=True)
+class TrainSplit:
+    """train_main's rows: each row's class and which rows train and test."""
+
+    truth_index: IntArray  # 0 normal, i = classes[i - 1]
+    spoof: BoolArray  # no model class: scored by the static check
+    train: BoolArray
+    test: BoolArray
 
 
 def save_model(model: BaselineModel, directory: Path) -> None:
@@ -163,36 +188,57 @@ def summary_row(
 
 def compare_main() -> None:
     common = get_research_settings().common
-    all_setups = setups()
-    tasks = [
-        (method, seed) for method in common.methods for seed in common.injection_seeds
-    ]
-    results: dict[str, CompareRuns] = {method: {} for method in common.methods}
-    for name in common.datasets:  # read once, so the workers do not each read them
+    compare_load(common.datasets)
+    results = compare_train(common.methods, common.injection_seeds, common.max_workers)
+    for model, (summary, detail) in compare_score(results, common.methods).items():
+        print(f"\n## {model}: summary\n")
+        print(markdown_table(frame_rows(summary)))
+        print(f"\n## {model}: detail\n")
+        print(markdown_table(frame_rows(detail)))
+
+
+def compare_load(datasets: tuple[str, ...]) -> None:
+    """Read the sources once, so the workers do not each read them."""
+    for name in datasets:
         source_readings(name)
-    for method, runs in Parallel(n_jobs=min(len(tasks), common.max_workers))(
+
+
+def compare_train(
+    methods: tuple[str, ...], injection_seeds: tuple[int, ...], max_workers: int
+) -> dict[str, CompareRuns]:
+    """compare_run on every (method, injection seed), in parallel; runs per method."""
+    tasks = [(method, seed) for method in methods for seed in injection_seeds]
+    results: dict[str, CompareRuns] = {method: {} for method in methods}
+    for method, runs in Parallel(n_jobs=min(len(tasks), max_workers))(
         delayed(compare_run)(task) for task in tasks
     ):
         for key, reports in runs.items():
             results[method].setdefault(key, []).extend(reports)
+    return results
 
+
+def compare_score(
+    results: dict[str, CompareRuns], methods: tuple[str, ...]
+) -> dict[str, tuple[pd.DataFrame, pd.DataFrame]]:
+    """Per model: the summary table (a row per method) and the detail table (a row
+    per method and setup)."""
+    all_setups = setups()
+    tables = {}
     for model in compare_models():
         summary = {
             method: summary_row(
                 results[method][(model, "all types")],
                 [r for s in all_setups[1:] for r in results[method][(model, s)]],
             )
-            for method in common.methods
+            for method in methods
         }
-        print(f"\n## {model}: summary\n")
-        print(markdown_table(summary))
         detail = {
             f"{method} / {setup}": mean_sd(results[method][(model, setup)])
-            for method in common.methods
+            for method in methods
             for setup in all_setups
         }
-        print(f"\n## {model}: detail\n")
-        print(markdown_table(detail))
+        tables[model] = (rows_frame(summary), rows_frame(detail))
+    return tables
 
 
 def explore_run(method: str, injection_seed: int) -> tuple[ExploreRuns, ExploreRuns]:
@@ -234,23 +280,45 @@ def explore_main(method: str | None = None) -> None:
     if method is None:
         method = get_settings().preprocess.default_method
     common = get_research_settings().common
+    explore_load(common.datasets)
+    metrics, checks = explore_train(method, common.injection_seeds, common.max_workers)
+    injected, real = explore_score(metrics, checks)
+    print(f"decoupling method: {method}\n")
+    print("## Injected faults, all types\n")
+    print(markdown_table(frame_rows(injected)))
+    print("\n## Real battery faults\n")
+    print(markdown_table(frame_rows(real)))
+
+
+def explore_load(datasets: tuple[str, ...]) -> None:
+    """Read the sources once, so the workers do not each read them."""
+    for name in datasets:
+        source_readings(name)
+
+
+def explore_train(
+    method: str, injection_seeds: tuple[int, ...], max_workers: int
+) -> tuple[ExploreRuns, ExploreRuns]:
+    """explore_run on every injection seed, in parallel; test metrics and real-fault
+    checks per model."""
     metrics: ExploreRuns = {}
     checks: ExploreRuns = {}
-    for name in common.datasets:  # read once, so the workers do not each read them
-        source_readings(name)
-    workers = min(len(common.injection_seeds), common.max_workers)
+    workers = min(len(injection_seeds), max_workers)
     for run_metrics, run_checks in Parallel(n_jobs=workers)(
-        delayed(explore_run)(method, seed) for seed in common.injection_seeds
+        delayed(explore_run)(method, seed) for seed in injection_seeds
     ):
         for model, reports in run_metrics.items():
             metrics.setdefault(model, []).extend(reports)
         for model, reports in run_checks.items():
             checks.setdefault(model, []).extend(reports)
-    print(f"decoupling method: {method}\n")
-    print("## Injected faults, all types\n")
-    print(markdown_table({model: mean_sd(runs) for model, runs in metrics.items()}))
-    print("\n## Real battery faults\n")
-    print(markdown_table({model: mean_sd(runs) for model, runs in checks.items()}))
+    return metrics, checks
+
+
+def explore_score(
+    metrics: ExploreRuns, checks: ExploreRuns
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The injected-fault and the real-fault tables (mean ± sd per model)."""
+    return mean_sd_frame(metrics), mean_sd_frame(checks)
 
 
 def rule_share(
@@ -280,28 +348,60 @@ def train_main(
         out = research_root() / get_research_settings().common.model_dir
     if (out / settings.inference.meta_file).exists() and not overwrite:
         raise FrozenModelError(f"{out} already holds a trained model; pass overwrite")
-    data = build_dataset(
-        method, get_research_settings().common.injection_seed, train_kinds()
-    )
+    data = train_load(method)
     classes = settings.inference.classes
     names = ["normal", *(str(label) for label in classes)]
+    split = train_build(data, classes)
+    model = train_train(data, split, method)
+    metrics, truth, predicted = train_score(data, split, model, names)
+
+    save_model(model, out)
+    (out / "metrics.json").write_text(json.dumps(metrics, indent=2))
+    print(json.dumps(metrics, indent=2))
+    print(f"\nconfusion matrix, rows = truth, columns = predicted, order {names}:")
+    print(confusion_matrix(truth, predicted, labels=list(range(len(names)))))
+
+
+def train_load(method: str) -> WindowDataset:
+    """The training dataset: the training injection seed, every train kind."""
+    return build_dataset(
+        method, get_research_settings().common.injection_seed, train_kinds()
+    )
+
+
+def train_build(data: WindowDataset, classes: tuple[Anomalies, ...]) -> TrainSplit:
+    """Each row's class and the train and test rows (real faults, events and spoof
+    kept apart)."""
     truth_index = class_index(data, classes)  # 0 normal, i = classes[i - 1]
     spoof = data.kind == "spoof"  # no model class: scored by the static check below
     usable = ~data.real_fault & ~data.event & ~spoof
     train, test = data.train & usable, ~data.train & usable
-    model = BaselineModel.fit(
-        data.features[train],
-        truth_index[train],
+    return TrainSplit(truth_index, spoof, train, test)
+
+
+def train_train(data: WindowDataset, split: TrainSplit, method: str) -> BaselineModel:
+    """The baseline model fitted on the train rows."""
+    settings = get_settings()
+    return BaselineModel.fit(
+        data.features[split.train],
+        split.truth_index[split.train],
         method,
         settings.inference.default_threshold,
         PreProcess().feature_keys(method),
-        classes,
+        settings.inference.classes,
     )
 
+
+def train_score(
+    data: WindowDataset, split: TrainSplit, model: BaselineModel, names: list[str]
+) -> tuple[dict[str, float], IntArray, IntArray]:
+    """The test metrics (overall, per class, the spoofed_data rule on held-out
+    windows), the test rows' classes and the predicted ones."""
+    test = split.test
     scores, anomaly_class = model.predict(data.features[test])
     flagged = scores > model.threshold
     predicted = np.where(flagged, anomaly_class, 0)
-    truth = truth_index[test]
+    truth = split.truth_index[test]
     metrics = report(truth > 0, data.kind[test], scores, flagged)
     for kind in get_dataset_settings().injection.fabricated_kinds:
         hit = data.kind[test] == kind
@@ -322,14 +422,9 @@ def train_main(
     logging.getLogger("guardian_layer.pipelines.static_check").setLevel(logging.ERROR)
     held_out = ~data.train & ~data.real_fault & ~data.event
     metrics["rule_recall_spoof"] = rule_share(
-        check, model.keys, data.features[held_out & spoof]
+        check, model.keys, data.features[held_out & split.spoof]
     )
     metrics["rule_flag_rate_normal"] = rule_share(
         check, model.keys, data.features[held_out & (data.kind == "")]
     )
-
-    save_model(model, out)
-    (out / "metrics.json").write_text(json.dumps(metrics, indent=2))
-    print(json.dumps(metrics, indent=2))
-    print(f"\nconfusion matrix, rows = truth, columns = predicted, order {names}:")
-    print(confusion_matrix(truth, predicted, labels=list(range(len(names)))))
+    return metrics, truth, predicted

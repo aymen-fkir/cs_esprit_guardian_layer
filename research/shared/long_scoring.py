@@ -53,7 +53,7 @@ from research.shared.optimization import (
     late_windows,
 )
 from research.shared.paths import research_root
-from research.shared.report import markdown_table, mean_sd
+from research.shared.report import frame_rows, markdown_table, mean_sd_frame
 from research.shared.settings import get_research_settings
 from research.shared.short_scoring import mean_of, merge_runs
 from research.shared.short_window import base_keys, embargo
@@ -554,23 +554,12 @@ def long_main(
     live = live_reports(sources)  # test 5: no seed, no window length
     for window_seconds in windows:
         started = perf_counter()  # this length's run, test 5 not included
-        tables: Runs = {}
-        merge_runs(tables, live)
-        seeds_info = []
-        saved = None
-        for injection_seed in seeds:
-            model, runs, info = long_seed(window_seconds, injection_seed, sources)
-            merge_runs(tables, runs)
-            seeds_info.append(info)
-            if saved is None:  # the first seed's model is the one written
-                saved = model
-            name = window_name(window_seconds)
-            print(f"{name} seed {injection_seed} done: {json.dumps(info)}", flush=True)
-        assert saved is not None
+        tables, saved, seeds_info = long_window_train(
+            window_seconds, seeds, sources, live
+        )
         model_dir = long_model_dir() / window_name(window_seconds)
         save_model(saved, model_dir)
-        latency = long_latency(saved, window_seconds)
-        target, met = long_target(tables)
+        latency, target, met = long_window_score(saved, tables, window_seconds)
         run_settings = long_run_settings(window_seconds, seeds, sources, started)
         (model_dir / "metrics.json").write_text(
             json.dumps(
@@ -593,4 +582,38 @@ def long_main(
         print(json.dumps(target, indent=2))
         for title, table in tables.items():
             print(f"\n## {title}\n")
-            print(markdown_table({name: mean_sd(runs) for name, runs in table.items()}))
+            print(markdown_table(frame_rows(mean_sd_frame(table))))
+
+
+def long_window_train(
+    window_seconds: float,
+    seeds: tuple[int, ...],
+    sources: tuple[str, ...],
+    live: Runs,
+) -> tuple[Runs, BaselineModel, list[Metrics]]:
+    """long_seed on every injection seed, printed as each finishes: every table
+    (test 5's ``live`` first), the first seed's model (the one written) and each
+    seed's info."""
+    tables: Runs = {}
+    merge_runs(tables, live)
+    seeds_info = []
+    saved = None
+    for injection_seed in seeds:
+        model, runs, info = long_seed(window_seconds, injection_seed, sources)
+        merge_runs(tables, runs)
+        seeds_info.append(info)
+        if saved is None:  # the first seed's model is the one written
+            saved = model
+        name = window_name(window_seconds)
+        print(f"{name} seed {injection_seed} done: {json.dumps(info)}", flush=True)
+    assert saved is not None
+    return tables, saved, seeds_info
+
+
+def long_window_score(
+    saved: BaselineModel, tables: Runs, window_seconds: float
+) -> tuple[Metrics, dict[str, float], bool]:
+    """The saved model's latency, the spec's targets and whether all are met."""
+    latency = long_latency(saved, window_seconds)
+    target, met = long_target(tables)
+    return latency, target, met

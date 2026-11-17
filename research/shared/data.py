@@ -11,6 +11,7 @@ from time import perf_counter
 from typing import Any
 
 import numpy as np
+import pandas as pd
 
 from guardian_layer.ai.dataset_factory import DatasetFactory
 from guardian_layer.ai.datasets.windows import LabelledWindows, process_window
@@ -18,7 +19,7 @@ from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.dataset_config import DatasetSettings, get_dataset_settings
 from guardian_layer.utils.schema import SourceReadings, WindowDataset
 from research.shared.paths import cache_root
-from research.shared.report import markdown_table
+from research.shared.report import frame_rows, markdown_table, rows_frame
 from research.shared.settings import get_research_settings
 
 
@@ -172,6 +173,13 @@ def train_kinds() -> tuple[str, ...]:
 def datasets_main(method: str | None = None, seed: int = 0) -> None:
     """Print the datasets table; ``method`` defaults to the preprocess default."""
     method = method or get_settings().preprocess.default_method
+    names, by_label = datasets_load()
+    frame = datasets_build(names, method, seed, by_label)
+    print(markdown_table(frame_rows(frame)))
+
+
+def datasets_load() -> tuple[list[str], dict[str, list[str]]]:
+    """The sources in table order (first_sources first) and each label's kinds."""
     common = get_research_settings().common
     names = [
         *common.first_sources,
@@ -182,6 +190,15 @@ def datasets_main(method: str | None = None, seed: int = 0) -> None:
     for kind in train_kinds():
         label = str(labels[kind]) if kind in labels else "no label"
         by_label.setdefault(label, []).append(kind)
+    return names, by_label
+
+
+def datasets_build(
+    names: list[str], method: str, seed: int, by_label: dict[str, list[str]]
+) -> pd.DataFrame:
+    """One row a source (its dataset built), printed as it finishes; every row
+    filled to the longest row's columns."""
+    common = get_research_settings().common
     rows: dict[str, dict[str, str]] = {}
     for name in names:
         title = f"{name} (reported only)" if name in common.reported_only else name
@@ -196,10 +213,8 @@ def datasets_main(method: str | None = None, seed: int = 0) -> None:
         print(f"{title}: " + ", ".join(f"{k} {v}" for k, v in rows[title].items()))
     # markdown_table takes its columns from the first row; fill the short rows
     columns = max(rows.values(), key=len)
-    print(
-        markdown_table(
-            {name: dict.fromkeys(columns, "") | row for name, row in rows.items()}
-        )
+    return rows_frame(
+        {name: dict.fromkeys(columns, "") | row for name, row in rows.items()}
     )
 
 

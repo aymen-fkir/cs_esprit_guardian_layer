@@ -41,7 +41,7 @@ from research.shared.optimization import (
     default_classes,
     late_windows,
 )
-from research.shared.report import markdown_table, mean_sd
+from research.shared.report import frame_rows, markdown_table, mean_sd, mean_sd_frame
 from research.shared.settings import get_research_settings
 from research.shared.short_scoring import (
     mean_metrics,
@@ -265,24 +265,9 @@ def clean_main() -> None:
     filters' latency, the keep rule and the pick; prints the tables (mean ± sd over
     the seeds). Saves no model."""
     settings = get_research_settings()
-    short_sources = settings.short_window.short_sources
     rows_of = clean_rows()
     started = perf_counter()
-    runs: Runs = {}
-    for injection_seed in settings.common.injection_seeds:
-        alarms: dict[str, float] = {}  # the baseline's test 1 false alarms, this seed
-        for row, clean in rows_of.items():
-            seed_runs, model, tables = clean_seed(injection_seed, clean, alarms)
-            merge_runs(runs, seed_runs)
-            if clean == "none":
-                for source in short_sources:
-                    baseline = seed_runs[f"Test 1, {source}"]["none"][0]
-                    alarms[source] = baseline["false_alarms"]
-                    title = settings.recheck.matched_title.format(source)
-                    add_run(runs, title, "none", baseline)
-                for name, metrics in false_alarm_profile(model, tables).items():
-                    add_run(runs, "False alarms of the baseline", name, metrics)
-            print(f"{row}, injection seed {injection_seed} done", flush=True)
+    runs = clean_score(rows_of, settings.common.injection_seeds)
     latency = {row: filter_latency(row) for row in rows_of}
     run_settings = {
         "filters": list(rows_of),
@@ -306,7 +291,33 @@ def clean_main() -> None:
     print(f"picked: {pick_filter(runs, latency) or 'none'}")
     for title, table in runs.items():
         print(f"\n## {title}\n")
-        print(markdown_table({name: mean_sd(rows) for name, rows in table.items()}))
+        print(markdown_table(frame_rows(mean_sd_frame(table))))
+
+
+def clean_score(
+    rows_of: dict[str, str | None], injection_seeds: tuple[int, ...]
+) -> Runs:
+    """clean_seed for every row on every injection seed, printed as each finishes;
+    the baseline's ("none") test 1 false alarms set the matched rows of the filters
+    after it, and its false-alarm profile is added."""
+    settings = get_research_settings()
+    short_sources = settings.short_window.short_sources
+    runs: Runs = {}
+    for injection_seed in injection_seeds:
+        alarms: dict[str, float] = {}  # the baseline's test 1 false alarms, this seed
+        for row, clean in rows_of.items():
+            seed_runs, model, tables = clean_seed(injection_seed, clean, alarms)
+            merge_runs(runs, seed_runs)
+            if clean == "none":
+                for source in short_sources:
+                    baseline = seed_runs[f"Test 1, {source}"]["none"][0]
+                    alarms[source] = baseline["false_alarms"]
+                    title = settings.recheck.matched_title.format(source)
+                    add_run(runs, title, "none", baseline)
+                for name, metrics in false_alarm_profile(model, tables).items():
+                    add_run(runs, "False alarms of the baseline", name, metrics)
+            print(f"{row}, injection seed {injection_seed} done", flush=True)
+    return runs
 
 
 # section 11: the short-window model's Kalman tuning
@@ -518,11 +529,25 @@ def kalman_main() -> None:
     seeds. Prints every stage (no cleaning beside A and the confirmation), the pick and
     its settings."""
     settings = get_research_settings()
-    cleaning = settings.cleaning
-    started, scored = perf_counter(), {}
+    started = perf_counter()
+    baseline = kalman_load(settings.common.injection_seeds)
+    picked, scored = kalman_score(baseline)
+    print(f"\nseconds: {round(perf_counter() - started)}")
+    print(f"picked: {picked}")
+    print(f"settings: {json.dumps(scored[picked][0].model_dump())}")
+
+
+def kalman_load(injection_seeds: tuple[int, ...]) -> list[Metrics]:
+    """No cleaning on every injection seed (the cached raw tables)."""
+    return [baseline_score(s) for s in injection_seeds]
+
+
+def kalman_score(baseline: list[Metrics]) -> tuple[str, ScoredSetups]:
+    """Stages A, B and C (each stage's table printed), the edges extended, and the
+    best three confirmed on all seeds; the pick and every setup scored."""
+    cleaning = get_research_settings().cleaning
+    scored: ScoredSetups = {}
     seed = (cleaning.tune_seed,)
-    # cached raw tables
-    baseline = [baseline_score(s) for s in settings.common.injection_seeds]
     stage_a = [
         KalmanSettings(mode=m, jump_sigmas=j) for m in KALMAN_MODES for j in (None, 3.0)
     ]
@@ -578,6 +603,4 @@ def kalman_main() -> None:
             scored,
         )
     picked = confirm(list(scored), scored, baseline)
-    print(f"\nseconds: {round(perf_counter() - started)}")
-    print(f"picked: {picked}")
-    print(f"settings: {json.dumps(scored[picked][0].model_dump())}")
+    return picked, scored

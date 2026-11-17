@@ -54,7 +54,12 @@ from research.shared.optimization import (
     late_windows,
 )
 from research.shared.paths import research_root
-from research.shared.report import markdown_table, mean_sd
+from research.shared.report import (
+    frame_rows,
+    markdown_table,
+    mean_sd,
+    mean_sd_frame,
+)
 from research.shared.settings import get_research_settings
 from research.shared.short_window import (
     ShortTables,
@@ -373,7 +378,7 @@ def mean_of(runs: Runs, title: str, row: str, metric: str) -> float:
     return float(np.mean([run[metric] for run in runs[title][row]]))
 
 
-def train_short_seeds(
+def short_window_train(
     tables: Runs,
 ) -> tuple[BaselineModel, list[dict[str, Any]]]:
     """short_seed on every injection seed, its runs merged into ``tables``; the
@@ -452,18 +457,9 @@ def short_main() -> None:
     model_root = short_model_dir()
     started = perf_counter()
     tables: Runs = {}
-    saved, seeds = train_short_seeds(tables)
+    saved, seeds = short_window_train(tables)
     save_model(saved, model_root)
-
-    add_test_two(tables, saved)
-    latency = short_latency(saved)
-
-    target = short_target(tables)
-    met = (
-        target["test 2 clean false alarms"] <= budget
-        and target["test 3 false alarms"] <= budget
-        and all(value > 0 for key, value in target.items() if "PR-AUC" in key)
-    )
+    latency, target, met = short_window_score(tables, saved, budget)
     settings = short_run_settings(started)
     (model_root / "metrics.json").write_text(
         json.dumps(
@@ -487,7 +483,24 @@ def short_main() -> None:
     print(json.dumps(target, indent=2))
     for title, table in tables.items():
         print(f"\n## {title}\n")
-        print(markdown_table({name: mean_sd(runs) for name, runs in table.items()}))
+        print(markdown_table(frame_rows(mean_sd_frame(table))))
+
+
+def short_window_score(
+    tables: Runs, saved: BaselineModel, budget: float
+) -> tuple[Metrics, dict[str, float], bool]:
+    """Test 2 added to ``tables``, the saved model's latency, the #96 target and
+    whether it is met (false alarms within ``budget``, PR-AUC above Intel-only)."""
+    add_test_two(tables, saved)
+    latency = short_latency(saved)
+
+    target = short_target(tables)
+    met = (
+        target["test 2 clean false alarms"] <= budget
+        and target["test 3 false alarms"] <= budget
+        and all(value > 0 for key, value in target.items() if "PR-AUC" in key)
+    )
+    return latency, target, met
 
 
 def score_variant(
@@ -579,8 +592,21 @@ def experiment(
 def generator_main() -> None:
     """Does the generator help the grid sources? The grid validation PR-AUC with and
     without it, and what the generator rule makes of the change."""
+    variants = generator_build()
+    change = generator_score(variants)
+    if change <= -0.01:
+        verdict = "keep all 50 runs"
+    elif change < 0.01:
+        verdict = "keep 10 runs"
+    else:
+        verdict = "drop the generator from training"
+    print(f"grid validation PR-AUC without the generator: {change:+.4f} -> {verdict}")
+
+
+def generator_build() -> dict[str, dict[str, Any]]:
+    """The two variants: every source, and every source but the generator."""
     keys = base_keys()
-    variants = {
+    return {
         "all sources": {"keys": keys, "unseen": False},
         "without the generator": {
             "keys": keys,
@@ -588,6 +614,11 @@ def generator_main() -> None:
             "unseen": False,
         },
     }
+
+
+def generator_score(variants: dict[str, dict[str, Any]]) -> float:
+    """The experiment's table printed; the change in mean grid validation PR-AUC
+    when the generator is left out."""
     runs = experiment("Generator experiment", variants)
     grid = [
         f"val_pr_auc_{source}"
@@ -597,14 +628,7 @@ def generator_main() -> None:
         float(np.mean([mean_metrics(runs[name])[key] for key in grid]))
         for name in variants
     )
-    change = without - with_it
-    if change <= -0.01:
-        verdict = "keep all 50 runs"
-    elif change < 0.01:
-        verdict = "keep 10 runs"
-    else:
-        verdict = "drop the generator from training"
-    print(f"grid validation PR-AUC without the generator: {change:+.4f} -> {verdict}")
+    return without - with_it
 
 
 def best_variant(
@@ -624,6 +648,16 @@ def best_variant(
 def generalization_main() -> None:
     """Stage A picks a normalization, stage B adds shape features and each
     decoupling method to it; every pick by the keep rule on validation windows."""
+    normal, shape_kept, decoupling, winner = generalization_score()
+    print(
+        f"stage A: {normal}; stage B: shape kept {shape_kept}, decoupling {decoupling}"
+    )
+    print(f"winner: {winner}")
+
+
+def generalization_score() -> tuple[str, bool, str, str]:
+    """Stages A, B and (when shape and a method both keep) C, each table printed:
+    the normalization, whether shape keeps, the decoupling pick and the winner."""
     choices, groups, shapes = normalizations(), decoupling_groups(), shape_keys()
     stage_a = experiment(
         "Generalization, stage A: normalization",
@@ -661,10 +695,7 @@ def generalization_main() -> None:
             > mean_metrics(stage_b[winner])["unseen_mean"]
         ):
             winner = both
-    print(
-        f"stage A: {normal}; stage B: shape kept {shape_kept}, decoupling {decoupling}"
-    )
-    print(f"winner: {winner}")
+    return normal, shape_kept, decoupling, winner
 
 
 def tuning_name(params: dict[str, Any]) -> str:
@@ -692,11 +723,21 @@ def tune_main(keys: tuple[str, ...] | None = None) -> None:
     PR-AUC."""
     if keys is None:
         keys = base_keys()
-    variants = {
+    variants = tuning_build(keys)
+    pick = tuning_score(variants)
+    print(f"pick: {tuning_name(pick)} -> SHORT_PARAMS = {pick}")
+
+
+def tuning_build(keys: tuple[str, ...]) -> dict[str, dict[str, Any]]:
+    """One variant per XGBoost setting of the tuning grid, on ``keys``."""
+    return {
         tuning_name(params): {"keys": keys, "params": params, "unseen": False}
         for params in get_research_settings().optimization.tuning_grid
     }
+
+
+def tuning_score(variants: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """The experiment's table printed; small_pick of the mean validation PR-AUC."""
     runs = experiment("Tuning", variants)
     score = {name: mean_metrics(rows)["val_mean"] for name, rows in runs.items()}
-    pick = small_pick(score)
-    print(f"pick: {tuning_name(pick)} -> SHORT_PARAMS = {pick}")
+    return small_pick(score)
