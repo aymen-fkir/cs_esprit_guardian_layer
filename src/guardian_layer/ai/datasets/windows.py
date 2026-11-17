@@ -23,6 +23,7 @@ from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import (
     Anomalies,
     BoolArray,
+    ChunkRows,
     FloatArray,
     IntArray,
     LabeledReading,
@@ -34,6 +35,7 @@ from guardian_layer.utils.schema import (
     SensorSummary,
     SensorTable,
     SourceReadings,
+    WindowChunk,
     WindowDataset,
     WindowGroups,
 )
@@ -99,6 +101,78 @@ def process_window(
     for sensor_id, row in short.items():  # last: feature_keys stay a prefix
         features[sensor_id].update(row)
     return features
+
+
+def chunk_sensors(chunk: WindowChunk, rows: slice) -> list[Sensor]:
+    """The chunk's readings in ``rows`` as Sensors (faulted values), slot n at
+    base + n * slot_seconds."""
+    table = chunk.sensors
+    sensors: list[Sensor] = []
+    for slot, value, order, lat, lon, index in zip(
+        chunk.slot[rows].tolist(),
+        chunk.values[rows].tolist(),
+        chunk.packet_order[rows].tolist(),
+        chunk.lat[rows].tolist(),
+        chunk.lon[rows].tolist(),
+        chunk.sensor[rows].tolist(),
+        strict=True,
+    ):
+        sensors.append(
+            Sensor(
+                sensor_id=str(table.sensor_id[index]),
+                cluster_id=str(table.cluster_id[index]),
+                value=value,
+                unit=str(table.unit[index]),
+                timestamp=chunk.base + timedelta(seconds=slot * chunk.slot_seconds),
+                metadata=Metadata(
+                    lat=optional(lat),
+                    lon=optional(lon),
+                    packet_order=order,
+                    type=str(table.sensor_type[index]),
+                    lower_range=optional(float(table.lower_range[index])),
+                    upper_range=optional(float(table.upper_range[index])),
+                ),
+            )
+        )
+    return sensors
+
+
+def chunk_rows(chunk: WindowChunk) -> ChunkRows:
+    """The feature rows of the chunk's windows, and the sensor-window of each row.
+
+    Module-level, so a process pool can pickle it.
+    """
+    sensor_ids = chunk.sensors.sensor_id.tolist()
+    rows: list[list[float]] = []
+    kept: list[int] = []
+    # the readings are sorted by slot: each window's rows are one run
+    starts = np.concatenate(([0], np.flatnonzero(np.diff(chunk.window)) + 1))
+    stops = np.append(starts[1:], len(chunk.window))
+    for start, stop in zip(starts.tolist(), stops.tolist(), strict=True):
+        by_id = {
+            sensor_ids[index]: group
+            for index, group in zip(
+                chunk.sensor[start:stop].tolist(),
+                chunk.group[start:stop].tolist(),
+                strict=True,
+            )
+        }
+        sensors = chunk_sensors(chunk, slice(start, stop))
+        for sensor_id, features in chunk.process(
+            chunk.preprocessor, chunk.decompose, chunk.method, sensors
+        ).items():
+            kept.append(by_id[sensor_id])
+            rows.append([features[key] for key in chunk.feature_keys])
+    return ChunkRows(rows=rows, kept=np.array(kept, dtype=np.int64))
+
+
+def run_sequential(chunks: list[WindowChunk]) -> list[ChunkRows]:
+    """Each chunk in turn, in this process: the default chunk runner."""
+    return [chunk_rows(chunk) for chunk in chunks]
+
+
+# runs chunk_rows on each chunk, results in the chunks' order (a pool may inject one)
+ChunkRunner = Callable[[list[WindowChunk]], list[ChunkRows]]
 
 
 def optional(number: float) -> float | None:
@@ -380,8 +454,14 @@ class LabelledWindows:
         kinds: tuple[str, ...] | None = None,
         process: Process = process_window,
         feature_keys: tuple[str, ...] | None = None,
+        chunks: int = 1,
+        run: ChunkRunner = run_sequential,
     ) -> WindowDataset:
-        """One feature row per sensor-window, after injecting faults with this seed."""
+        """One feature row per sensor-window, after injecting faults with this seed.
+
+        The windows are cut into ``chunks`` runs of whole windows that ``run`` turns
+        into rows; the rows are the same for any chunk count.
+        """
         s = self.settings.injection
         if kinds is None:
             kinds = (*s.fault_kinds, *s.fabricated_kinds)
@@ -394,7 +474,9 @@ class LabelledWindows:
         values, kind, out_of_range = self.inject_groups(
             data, groups, spreads, ranges, seed, kinds
         )
-        rows, out = self.window_features(data, groups, values, process, feature_keys)
+        rows, out = self.window_features(
+            data, groups, values, process, feature_keys, chunks, run
+        )
 
         kind_column = np.array([kind[g] for g in out], dtype=np.str_)
         dataset = WindowDataset(
@@ -561,9 +643,13 @@ class LabelledWindows:
         values: FloatArray,
         process: Process,
         feature_keys: tuple[str, ...],
+        chunks: int = 1,
+        run: ChunkRunner = run_sequential,
     ) -> tuple[list[list[float]], IntArray]:
         """The feature rows of each window's sensors, and the sensor-window of each
-        row."""
+        row, from ``chunks`` runs of whole windows that ``run`` turns into rows."""
+        if chunks < 1:
+            raise ValueError(f"chunks must be at least 1, got {chunks}")
         base = datetime.fromtimestamp(float(data.info.start), UTC)
         # windows set in seconds keep the readings' real spacing, as live; else one
         # second per slot, as the notebook did (#95)
@@ -572,26 +658,40 @@ class LabelledWindows:
             if self.settings.injection.window_seconds is not None
             else 1.0
         )
-        sensor_ids = data.sensors.sensor_id.tolist()
-        rows: list[list[float]] = []
-        kept: list[int] = []
-        # rows are sorted by slot and groups by window: one window is contiguous in both
-        row_windows = np.split(
-            np.arange(len(groups.window)), np.flatnonzero(np.diff(groups.window)) + 1
+        row_group = np.empty(len(groups.window), dtype=np.int64)
+        row_group[np.concatenate(groups.groups)] = np.repeat(
+            np.arange(len(groups.groups)), [len(rows) for rows in groups.groups]
         )
-        group_windows = np.split(
-            np.arange(len(groups.groups)),
-            np.flatnonzero(np.diff(groups.group_window)) + 1,
-        )
-        for window_rows, members in zip(row_windows, group_windows, strict=True):
-            by_id = {sensor_ids[groups.group_sensor[g]]: int(g) for g in members}
-            sensors = self.window_sensors(data, window_rows, values, base, slot_seconds)
-            for sensor_id, features in process(
-                self.preprocessor, self.decompose, self.method, sensors
-            ).items():
-                kept.append(by_id[sensor_id])
-                rows.append([features[key] for key in feature_keys])
-        return rows, np.array(kept, dtype=np.int64)
+        # rows are sorted by slot: one window is contiguous; a chunk is whole windows
+        starts = np.concatenate(([0], np.flatnonzero(np.diff(groups.window)) + 1))
+        stops = np.append(starts[1:], len(groups.window))
+        parts = np.array_split(np.arange(len(starts)), min(chunks, len(starts)))
+        work = []
+        for part in parts:
+            rows = slice(int(starts[part[0]]), int(stops[part[-1]]))
+            work.append(
+                WindowChunk(
+                    slot=data.readings.slot[rows],
+                    values=values[rows],
+                    packet_order=data.readings.packet_order[rows],
+                    lat=data.readings.lat[rows],
+                    lon=data.readings.lon[rows],
+                    sensor=data.readings.sensor[rows],
+                    window=groups.window[rows],
+                    group=row_group[rows],
+                    sensors=data.sensors,
+                    base=base,
+                    slot_seconds=slot_seconds,
+                    process=process,
+                    preprocessor=self.preprocessor,
+                    decompose=self.decompose,
+                    method=self.method,
+                    feature_keys=feature_keys,
+                )
+            )
+        done = run(work)
+        rows_out = [row for chunk in done for row in chunk.rows]
+        return rows_out, np.concatenate([chunk.kept for chunk in done])
 
     def value_range(
         self, data: SourceReadings, name: str, training: list[FloatArray]

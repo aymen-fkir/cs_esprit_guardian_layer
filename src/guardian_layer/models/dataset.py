@@ -3,12 +3,17 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from datetime import datetime
-from typing import Any, ClassVar, NamedTuple, Self
+from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, Self
 
 import numpy as np
 import numpy.typing as npt
 
 from guardian_layer.models.sensor import Anomalies, Sensor
+
+if TYPE_CHECKING:  # runtime imports would cycle: these modules import the models
+    from guardian_layer.ai.datasets.windows import Process
+    from guardian_layer.pipelines.decompose import Decompose
+    from guardian_layer.pipelines.preprocess import PreProcess
 
 FloatArray = npt.NDArray[np.float64]
 IntArray = npt.NDArray[np.int64]
@@ -131,6 +136,41 @@ class WindowGroups:
     event: BoolArray  # inside an event window, and not real
     clean: BoolArray  # neither real nor event
     eligible: BoolArray  # clean, with enough readings to take features from
+
+
+@dataclass(frozen=True, slots=True)
+class WindowChunk:
+    """Whole consecutive windows of one source, with what a worker needs to turn
+    them into feature rows: only this chunk's readings, never the whole source.
+
+    The per-reading arrays are the chunk's rows of the sorted readings.
+    """
+
+    slot: IntArray
+    values: FloatArray  # faulted
+    packet_order: IntArray
+    lat: FloatArray  # NaN = none
+    lon: FloatArray
+    sensor: IntArray  # index into ``sensors``
+    window: IntArray  # the window of each reading
+    group: IntArray  # the sensor-window of each reading
+    sensors: SensorTable
+    base: datetime  # the time of slot 0
+    slot_seconds: float
+    process: Process
+    preprocessor: PreProcess
+    decompose: Decompose
+    method: str
+    feature_keys: tuple[str, ...]
+    trusted: bool = False  # not read yet: the validator skip is a later change
+
+
+@dataclass(frozen=True, slots=True)
+class ChunkRows:
+    """One chunk's feature rows, and the sensor-window of each row."""
+
+    rows: list[list[float]]
+    kept: IntArray
 
 
 @dataclass(frozen=True, slots=True)

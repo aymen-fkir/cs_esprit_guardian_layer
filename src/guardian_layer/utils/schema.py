@@ -10,6 +10,7 @@ from guardian_layer.models import (
     BoolArray,
     Buffer,
     CheckResult,
+    ChunkRows,
     CleanContext,
     Cluster,
     Component,
@@ -36,6 +37,7 @@ from guardian_layer.models import (
     TwinStatus,
     Verdict,
     VerificationResult,
+    WindowChunk,
     WindowDataset,
     WindowGroups,
 )
@@ -48,6 +50,7 @@ __all__ = [
     "BoolArray",
     "Buffer",
     "CheckResult",
+    "ChunkRows",
     "CleanContext",
     "Cluster",
     "Component",
@@ -74,6 +77,7 @@ __all__ = [
     "TwinStatus",
     "Verdict",
     "VerificationResult",
+    "WindowChunk",
     "WindowDataset",
     "WindowGroups",
 ]

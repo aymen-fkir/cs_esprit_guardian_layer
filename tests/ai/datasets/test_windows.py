@@ -2,6 +2,7 @@ import dataclasses
 import functools
 import gzip
 import logging
+import pickle
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
@@ -12,8 +13,10 @@ from guardian_layer.ai.datasets.array_of_things import ArrayOfThings
 from guardian_layer.ai.datasets.common import in_sampled_block
 from guardian_layer.ai.datasets.windows import (
     LabelledWindows,
+    chunk_rows,
     natural_key,
     process_window,
+    run_sequential,
 )
 from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.long_preprocess import (
@@ -856,3 +859,57 @@ def test_build_takes_the_long_pipeline():
         builder.read("src", stream()), 0, process=process, feature_keys=keys
     )
     assert data.features.shape[1] == len(keys)
+
+
+class RecordingRun:
+    """A chunk runner that keeps the chunks it was given, then runs them in order."""
+
+    def __init__(self):
+        self.chunks = []
+
+    def __call__(self, chunks):
+        self.chunks.extend(chunks)
+        return run_sequential(chunks)
+
+
+@pytest.mark.parametrize("chunks", [2, 3, 7])
+def test_chunked_build_equals_unchunked(chunks):
+    builder = LabelledWindows(settings())
+    data = builder.read("src", stream())
+    assert_same(builder.build(data, 0, chunks=chunks), builder.build(data, 0))
+
+
+def test_chunked_build_tiny_inputs():
+    builder = LabelledWindows(settings(train_share=1.0))
+    data = builder.read("src", stream(slots=20))  # one 20-slot window
+    recording = RecordingRun()
+    chunked = builder.build(data, 0, chunks=5, run=recording)
+    assert_same(chunked, builder.build(data, 0, chunks=1))
+    windows = len(np.unique(chunked.window))
+    assert windows == 1
+    assert 0 < len(recording.chunks) <= windows
+
+
+def test_chunks_hold_whole_windows():
+    builder = LabelledWindows(settings())
+    data = builder.read("src", stream())
+    recording = RecordingRun()
+    builder.build(data, 0, chunks=3, run=recording)
+    assert len(recording.chunks) == 3
+    seen = [set(chunk.window.tolist()) for chunk in recording.chunks]
+    assert sum(len(ids) for ids in seen) == len(set().union(*seen))
+    # in order, with no row lost or repeated: the chunks' rows join to the source's
+    for field in ("slot", "packet_order", "sensor"):
+        joined = np.concatenate([getattr(c, field) for c in recording.chunks])
+        np.testing.assert_array_equal(joined, getattr(data.readings, field))
+
+
+def test_chunk_is_picklable():
+    builder = LabelledWindows(settings())
+    recording = RecordingRun()
+    builder.build(builder.read("src", stream()), 0, chunks=2, run=recording)
+    chunk = recording.chunks[0]
+    back = pickle.loads(pickle.dumps(chunk))
+    np.testing.assert_array_equal(back.values, chunk.values)
+    # the collaborators compare by identity: the rows they give are the proof
+    assert_same(chunk_rows(back), chunk_rows(chunk))
