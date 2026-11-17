@@ -102,7 +102,7 @@ Where to read about each step:
 - [LabelledWindows](datasets.md#labelledwindows)
 - [BaselineModel](inference.md#baselinemodel)
 
-The training runs themselves are in the topic notebooks under `research/` (one folder per topic); their code is in `research/shared/`.
+The training runs themselves are in the topic notebooks under `research/` (one folder per topic; [index in pipeline order](../../research/README.md)); their code is in `research/shared/`.
 
 ## Design choices
 
