@@ -242,21 +242,36 @@ def test_variant_columns_exist_once_in_the_wide_table() -> None:
     )
 
 
+def unranged(reading: Sensor) -> Sensor:
+    """The reading without its range."""
+    assert reading.metadata is not None  # generator readings carry metadata
+    metadata = reading.metadata.model_copy(
+        update={"lower_range": None, "upper_range": None}
+    )
+    return reading.model_copy(update={"metadata": metadata})
+
+
 def pin_windows() -> list[list[Sensor]]:
-    """Three generator windows: plain, with duplicate packets, and with one sensor
-    whose readings carry no range."""
-    plain, doubled, unranged = (
-        [r.sensor for r in generator_readings(seed, 20)] for seed in (0, 1, 2)
+    """Three generator windows of three sensors (two water levels, one temperature):
+    plain, with duplicate packets, and with the ranges stripped from water_level-01
+    (it borrows water_level-02's, a cluster peer) and from temperature-01 (alone in
+    its cluster: no range at all)."""
+    kept = {
+        "generator:water_level-01:water_level",
+        "generator:water_level-02:water_level",
+        "generator:temperature-01:temperature",
+    }
+    stripped = {
+        "generator:water_level-01:water_level",
+        "generator:temperature-01:temperature",
+    }
+    plain, doubled, no_range = (
+        [r.sensor for r in generator_readings(seed, 20) if r.sensor.sensor_id in kept]
+        for seed in (0, 1, 2)
     )
     doubled += doubled[:5]  # the same packets again
-    no_range = unranged[0].sensor_id
-    for index, reading in enumerate(unranged):
-        if reading.sensor_id == no_range and reading.metadata is not None:
-            metadata = reading.metadata.model_copy(
-                update={"lower_range": None, "upper_range": None}
-            )
-            unranged[index] = reading.model_copy(update={"metadata": metadata})
-    return [plain, doubled, unranged]
+    no_range = [unranged(r) if r.sensor_id in stripped else r for r in no_range]
+    return [plain, doubled, no_range]
 
 
 def pin_rows(clean: str | None) -> list[dict[str, list[list[str | float]]]]:
@@ -285,6 +300,10 @@ def test_wide_window_unchanged(clean: str | None) -> None:
             encoding="utf-8"
         )
     )[str(clean)]
+    # the pin covers a sensor without any range: the case must not silently go
+    assert any(
+        dict(pairs)["has_range"] == 0 for window in pinned for pairs in window.values()
+    )
     rows = pin_rows(clean)
     assert len(rows) == len(pinned)
     for got, want in zip(rows, pinned, strict=True):
