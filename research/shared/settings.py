@@ -1,4 +1,4 @@
-"""Settings of the research notebooks (#134), read from config/research.yaml.
+"""Settings of the research notebooks, read from config/research.yaml.
 
 Every plain constant of the old research notebook lives in the YAML, grouped by
 section; the file is the only place the values are written. Values the project's own

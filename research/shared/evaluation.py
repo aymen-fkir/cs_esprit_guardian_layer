@@ -1,4 +1,4 @@
-"""Evaluation on the flood-scenario generator and the latency benchmark (#134).
+"""Evaluation on the flood-scenario generator and the latency benchmark.
 
 Sections 5 and 6 of the old notebook (#12). This module never imports
 ``optimization``; ``optimization`` imports ``base``, ``share`` and

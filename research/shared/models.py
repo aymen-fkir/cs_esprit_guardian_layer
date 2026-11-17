@@ -1,4 +1,4 @@
-"""Model fitting and reporting experiments (#9, #10), moved out of the notebook (#134).
+"""Model fitting and reporting experiments (#9, #10), moved out of the notebook.
 
 Setup's ``save_model`` and sections 2 (decoupling comparison), 3 (general-model
 exploration) and 4 (baseline training). It imports ``class_index`` from

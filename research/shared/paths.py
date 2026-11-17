@@ -1,4 +1,4 @@
-"""Where the research code keeps its files (#134)."""
+"""Where the research code keeps its files."""
 
 import os
 from pathlib import Path

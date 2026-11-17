@@ -1,4 +1,4 @@
-"""The long-window model's Kalman tuning (#66), moved out of the notebook (#134).
+"""The long-window model's Kalman tuning (#66), moved out of the notebook.
 
 Section 12 of the old notebook: ``long_kalman_main`` searches around section 11's
 pick (``cleaning``) for the long model's cleaning setup.

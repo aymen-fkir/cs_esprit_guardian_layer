@@ -1,4 +1,4 @@
-"""Pickled research caches (#134): every cache read and write goes through here.
+"""Pickled research caches: every cache read and write goes through here.
 
 The old notebook pickled from ``__main__``: a class it defined there is stored as
 ``__main__.<name>``. ``load_pickle`` reads such a name from the shared module that

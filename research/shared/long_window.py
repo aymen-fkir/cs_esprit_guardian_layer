@@ -1,5 +1,5 @@
 """The long-window model's tables and their cache (#96 part 2), moved out of the
-notebook (#134).
+notebook.
 
 Section 9 of the old notebook, first half, plus the wide long builder of section 13
 (``wide_long_window`` and the ``wide_long_columns`` it fills), which the cache key

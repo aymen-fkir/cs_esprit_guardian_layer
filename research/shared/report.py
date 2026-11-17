@@ -1,4 +1,4 @@
-"""Metrics and table helpers shared by the research experiments (#134)."""
+"""Metrics and table helpers shared by the research experiments."""
 
 import numpy as np
 import numpy.typing as npt

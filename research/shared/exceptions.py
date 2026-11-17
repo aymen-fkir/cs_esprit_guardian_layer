@@ -1,4 +1,4 @@
-"""Exceptions of the research code (#134)."""
+"""Exceptions of the research code."""
 
 
 class FrozenModelError(Exception):

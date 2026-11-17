@@ -1,5 +1,5 @@
 """The long-window model's fit, tests and report (#96 part 2), moved out of the
-notebook (#134).
+notebook.
 
 Section 9 of the old notebook, second half: ``long_main`` trains and scores the model
 on the tables of ``long_window``.

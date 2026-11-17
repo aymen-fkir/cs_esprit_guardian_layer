@@ -1,5 +1,4 @@
-"""The short-window model's tables and their cache (#96), moved out of the notebook
-(#134).
+"""The short-window model's tables and their cache (#96), moved out of the notebook.
 
 Section 8 of the old notebook, first half: the 20 s window columns and the column
 choices, the generator runs, the cached tables, the training and test rows and the

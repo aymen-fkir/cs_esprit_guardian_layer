@@ -1,5 +1,5 @@
 """The short-window model's fit, tests, latency and experiments (#96), moved out of
-the notebook (#134).
+the notebook.
 
 Section 8 of the old notebook, second half: ``short_main`` trains and scores the
 model on the tables of ``short_window``; ``generator_main``, ``generalization_main``

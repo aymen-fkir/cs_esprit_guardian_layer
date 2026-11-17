@@ -1,5 +1,5 @@
 """The re-check of the feature and model choices after cleaning (#128), moved out of
-the notebook (#134).
+the notebook.
 
 Section 13 of the old notebook: each choice made on raw series (the decoupling
 method, the shape features, robust z, the long-only features, the XGBoost settings

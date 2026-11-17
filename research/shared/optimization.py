@@ -1,4 +1,4 @@
-"""Model optimization experiments (#64), moved out of the notebook (#134).
+"""Model optimization experiments (#64), moved out of the notebook.
 
 Section 7 of the old notebook. It imports ``base``, ``share`` and ``sensor_windows``
 from ``evaluation``; ``evaluation`` never imports this module, and this module never

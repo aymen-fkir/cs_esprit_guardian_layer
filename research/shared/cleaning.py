@@ -1,5 +1,5 @@
 """Noise cleaning and the Kalman tuning of both models (#66), moved out of the
-notebook (#134).
+notebook.
 
 Sections 10 and 11 of the old notebook: ``clean_main`` compares section 10's filters
 (they live in ``short_window``, which section 8 needs) against no cleaning on the
