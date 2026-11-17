@@ -39,21 +39,3 @@ def plot_false_alarms(frame: pd.DataFrame, by: str) -> Figure:
     axis.set_xlabel(index_name)
     axis.set_ylabel(by)
     return figure
-
-
-def plot_fault_examples(
-    clean: npt.NDArray[np.float64],
-    faulty: Mapping[str, npt.NDArray[np.float64]],
-) -> Figure:
-    """The clean series on top, then one subplot per faulty series."""
-    figure = Figure(figsize=(8, 2.5 * (1 + len(faulty))))
-    axes = figure.subplots(1 + len(faulty), 1, sharex=True)
-    series = {"clean": clean, **faulty}
-    for axis, (name, values) in zip(np.atleast_1d(axes), series.items(), strict=True):
-        axis.plot(values)
-        axis.set_title(name)
-        axis.set_ylabel("value")
-    figure.axes[-1].set_xlabel("sample")
-    figure.suptitle("Clean series and injected faults")
-    figure.tight_layout()
-    return figure

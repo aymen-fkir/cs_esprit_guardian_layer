@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from research.shared.plots import plot_false_alarms, plot_fault_examples, plot_pr_curves
+from research.shared.plots import plot_false_alarms, plot_pr_curves
 
 
 def test_pr_curves_draw_one_line_per_model() -> None:
@@ -30,14 +30,3 @@ def test_false_alarms_draw_one_bar_per_row() -> None:
     assert axis.get_title()
     assert axis.get_xlabel()
     assert axis.get_ylabel()
-
-
-def test_fault_examples_draw_clean_plus_each_faulty_series() -> None:
-    clean = np.sin(np.linspace(0, 6, 50))
-    faulty = {"spike": clean + 1.0, "drift": clean * 2.0}
-    figure = plot_fault_examples(clean, faulty)
-    assert len(figure.axes) == 3
-    assert [a.get_title() for a in figure.axes][1:] == ["spike", "drift"]
-    assert figure.get_suptitle()
-    assert all(a.get_ylabel() for a in figure.axes)
-    assert figure.axes[-1].get_xlabel()

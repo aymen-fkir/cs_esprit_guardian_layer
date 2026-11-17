@@ -3,6 +3,7 @@
 import inspect
 from types import ModuleType
 
+import numpy as np
 import pytest
 
 from research.shared import (
@@ -19,6 +20,7 @@ from research.shared import (
 from research.shared.report import (
     frame_rows,
     markdown_table,
+    mean_frame,
     mean_sd,
     mean_sd_frame,
     rows_frame,
@@ -103,6 +105,49 @@ def test_mean_sd_frame_is_mean_sd_per_row() -> None:
     expected = {name: mean_sd(runs) for name, runs in table.items()}
     assert frame_rows(mean_sd_frame(table)) == expected
     assert list(frame_rows(mean_sd_frame(table))) == ["b", "a"]
+
+
+def test_mean_frame_holds_mean_sd_means_as_numbers() -> None:
+    table = {"b": [{"f1": 1.0, "x": 0.5}, {"f1": 3.0, "x": 1.5}], "a": [{"f1": 1.0}]}
+    frame = mean_frame(table)
+    assert list(frame.index) == ["b", "a"]
+    assert frame.loc["b", "f1"] == 2.0
+    assert frame.loc["b", "x"] == 1.0
+    assert np.isnan(frame.loc["a", "x"])  # a cell the row never had
+    for name, runs in table.items():
+        for key, cell in mean_sd(runs).items():
+            assert f"{frame.loc[name, key]:.3f}" == cell.split(" ")[0]
+
+
+def test_evaluate_score_returns_each_seeds_curve(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scores = np.array([0.1, 0.9, 0.4])
+    truth = np.array([False, True, True])
+    tables = {"T": {"model": {"f1": 0.5}}}
+    monkeypatch.setattr(
+        evaluation,
+        "scored_seed",
+        lambda model, seed: evaluation.ScoredSeed(tables, scores + seed, truth),
+    )
+    frames, curves = evaluation.evaluate_score(None, (0, 2))  # type: ignore[arg-type]
+    assert list(curves) == ["seed 0", "seed 2"]
+    np.testing.assert_array_equal(curves["seed 2"][0], scores + 2)
+    np.testing.assert_array_equal(curves["seed 2"][1], [0, 1, 1])
+    assert curves["seed 2"][1].dtype == np.int_
+    assert frame_rows(frames["T"]) == {"model": {"f1": "0.500 ± 0.000"}}
+
+
+def test_evaluate_seed_is_scored_seeds_tables(monkeypatch: pytest.MonkeyPatch) -> None:
+    tables = {"T": {"model": {"f1": 0.5}}}
+    monkeypatch.setattr(
+        evaluation,
+        "scored_seed",
+        lambda model, seed: evaluation.ScoredSeed(
+            tables, np.zeros(1), np.zeros(1, bool)
+        ),
+    )
+    assert evaluation.evaluate_seed(None, 0) is tables  # type: ignore[arg-type]
 
 
 def test_every_main_is_listed() -> None:

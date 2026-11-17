@@ -74,3 +74,13 @@ def frame_rows(frame: pd.DataFrame) -> dict[str, dict[str, str]]:
 def mean_sd_frame(table: dict[str, list[dict[str, float]]]) -> pd.DataFrame:
     """One table's runs per row as mean ± sd cells (mean_sd), one row each."""
     return rows_frame({name: mean_sd(runs) for name, runs in table.items()})
+
+
+def mean_frame(table: dict[str, list[dict[str, float]]]) -> pd.DataFrame:
+    """mean_sd_frame's means as numbers (for a plot): one row per name, one column
+    per metric of its first run."""
+    means = {
+        name: {key: float(np.mean([run[key] for run in runs])) for key in runs[0]}
+        for name, runs in table.items()
+    }
+    return pd.DataFrame(list(means.values()), index=pd.Index(list(means)))

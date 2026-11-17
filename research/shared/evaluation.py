@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
 from time import perf_counter
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import numpy.typing as npt
@@ -32,7 +32,7 @@ from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.pipelines.static_check import StaticCheck
 from guardian_layer.utils.config import get_settings
-from guardian_layer.utils.schema import BoolArray, Sensor
+from guardian_layer.utils.schema import BoolArray, FloatArray, Sensor
 from research.shared.paths import research_root
 from research.shared.report import (
     frame_rows,
@@ -53,6 +53,8 @@ from mocks.data_generator.telemetry_generator import (  # isort: skip
 
 Columns = dict[str, npt.NDArray[Any]]
 Metrics = dict[str, float]
+# a PR curve's input: model scores and 0/1 labels, as plot_pr_curves takes them
+Curve = tuple[FloatArray, npt.NDArray[np.int_]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,8 +180,22 @@ def base(truth: BoolArray, flagged: BoolArray) -> Metrics:
     }
 
 
+class ScoredSeed(NamedTuple):
+    """evaluate_seed's tables, with the scores and value-fault truth they came from."""
+
+    tables: dict[str, dict[str, Metrics]]
+    scores: FloatArray
+    truth: BoolArray
+
+
 def evaluate_seed(model: BaselineModel, seed: int) -> dict[str, dict[str, Metrics]]:
     """Every table's rows for one seed."""
+    return scored_seed(model, seed).tables
+
+
+def scored_seed(model: BaselineModel, seed: int) -> ScoredSeed:
+    """evaluate_seed's tables, and each sensor-window's model score and truth (a value
+    fault), for the PR curve."""
     data = score_windows(model, seed)
     truth = np.any([data[kind] for kind in VALUE_ANOMALIES], axis=0)
     packet = np.any([data[kind] for kind in PACKET_ANOMALIES], axis=0)
@@ -195,7 +211,7 @@ def evaluate_seed(model: BaselineModel, seed: int) -> dict[str, dict[str, Metric
     no_value_fault = {"clean": ~truth & ~packet} | {
         kind: data[kind] & ~truth for kind in PACKET_ANOMALIES
     }
-    return {
+    tables = {
         "Model vs rules, all sensor types": {
             name: base(truth, flagged)
             | {f"recall_{kind}": share(flagged, data[kind]) for kind in VALUE_ANOMALIES}
@@ -220,6 +236,7 @@ def evaluate_seed(model: BaselineModel, seed: int) -> dict[str, dict[str, Metric
             for threshold in get_research_settings().evaluation.thresholds
         },
     }
+    return ScoredSeed(tables, data["score"], truth)
 
 
 def evaluate_main(model_dir: Path | None = None) -> None:
@@ -229,7 +246,7 @@ def evaluate_main(model_dir: Path | None = None) -> None:
         model_dir = default_model_dir()
     model = evaluate_load(model_dir)
     settings = get_research_settings().evaluation
-    frames = evaluate_score(model, settings.seeds)
+    frames, _ = evaluate_score(model, settings.seeds)
     print(
         f"model: {model_dir} (method {model.method}, threshold "
         f"{model.threshold}); generator: seeds {settings.seeds}, "
@@ -250,14 +267,19 @@ def evaluate_load(model_dir: Path) -> BaselineModel:
 
 def evaluate_score(
     model: BaselineModel, seeds: tuple[int, ...]
-) -> dict[str, pd.DataFrame]:
-    """Every table over the generator seeds, as mean ± sd per row."""
+) -> tuple[dict[str, pd.DataFrame], dict[str, Curve]]:
+    """Every table over the generator seeds, as mean ± sd per row; and each seed's
+    model scores and value-fault labels (all sensor types), for the PR curves."""
     tables: dict[str, dict[str, list[Metrics]]] = {}
+    curves: dict[str, Curve] = {}
     for seed in seeds:
-        for title, rows in evaluate_seed(model, seed).items():
+        scored = scored_seed(model, seed)
+        curves[f"seed {seed}"] = (scored.scores, scored.truth.astype(np.int_))
+        for title, rows in scored.tables.items():
             for name, metrics in rows.items():
                 tables.setdefault(title, {}).setdefault(name, []).append(metrics)
-    return {title: mean_sd_frame(table) for title, table in tables.items()}
+    frames = {title: mean_sd_frame(table) for title, table in tables.items()}
+    return frames, curves
 
 
 def stand_in() -> BaselineModel:
