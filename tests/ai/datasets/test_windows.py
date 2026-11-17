@@ -31,6 +31,7 @@ from guardian_layer.utils.dataset_config import (
     DatasetSettings,
     InjectionSettings,
 )
+from guardian_layer.utils.helpers import find_project_root
 from guardian_layer.utils.schema import (
     Anomalies,
     LabeledReading,
@@ -940,3 +941,34 @@ def test_window_series_matches_process_window_inputs():
     assert process_window(
         preprocessor, Decompose(), "none", window, series
     ) == process_window(preprocessor, Decompose(), "none", window)
+
+
+def test_trusted_build_equals_untrusted():
+    builder = LabelledWindows(settings())
+    data = builder.read("src", stream())
+    assert_same(builder.build(data, 0, trusted=True), builder.build(data, 0))
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+def test_trusted_window_rejects_non_finite(bad):
+    builder = LabelledWindows(settings())
+    recording = RecordingRun()
+    builder.build(builder.read("src", stream()), 0, chunks=2, run=recording)
+    values = recording.chunks[0].values.copy()
+    values[3] = bad
+    chunk = dataclasses.replace(recording.chunks[0], values=values, trusted=True)
+    with pytest.raises(ValueError, match="value must be finite"):
+        chunk_rows(chunk)
+
+
+def test_features_never_read_quality_flags():
+    """The trusted path leaves quality_flags empty: no feature code may read them."""
+    root = find_project_root()
+    assert root is not None
+    files = [
+        *(root / "src/guardian_layer/pipelines").rglob("*.py"),
+        *(root / "research/shared").rglob("*.py"),
+    ]
+    assert files
+    readers = [f for f in files if "quality_flags" in f.read_text(encoding="utf-8")]
+    assert readers == []

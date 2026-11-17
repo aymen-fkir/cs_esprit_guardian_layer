@@ -16,6 +16,7 @@ import numpy as np
 
 from guardian_layer.ai.datasets.common import in_sampled_block
 from guardian_layer.ai.datasets.injection import FaultInjector
+from guardian_layer.models.dataset import Process
 from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.dataset_config import DatasetSettings, get_dataset_settings
@@ -42,11 +43,6 @@ from guardian_layer.utils.schema import (
 )
 
 logger = get_logger(__name__)
-
-# the feature builder of one window: sensor_id -> feature key -> value
-Process = Callable[
-    [PreProcess, Decompose, str, list[Sensor]], dict[str, dict[str, float]]
-]
 
 
 def natural_key(text: str) -> tuple[str | int, ...]:
@@ -131,45 +127,68 @@ def process_window(
     return features
 
 
-def chunk_sensors(chunk: WindowChunk, rows: slice) -> list[Sensor]:
-    """The chunk's readings in ``rows`` as Sensors (faulted values), slot n at
-    base + n * slot_seconds."""
-    table = chunk.sensors
+def table_sensors(
+    table: SensorTable,
+    base: datetime,
+    slot_seconds: float,
+    trusted: bool,
+    rows: Iterable[tuple[int, float, int, float, float, int]],
+) -> list[Sensor]:
+    """Sensors from (slot, value, packet_order, lat, lon, sensor index) rows, slot n
+    at base + n * slot_seconds. ``trusted``: the rows come from the validated read
+    cache, so the per-reading validator is skipped."""
     sensors: list[Sensor] = []
-    for slot, value, order, lat, lon, index in zip(
-        chunk.slot[rows].tolist(),
-        chunk.values[rows].tolist(),
-        chunk.packet_order[rows].tolist(),
-        chunk.lat[rows].tolist(),
-        chunk.lon[rows].tolist(),
-        chunk.sensor[rows].tolist(),
-        strict=True,
-    ):
+    for slot, value, order, lat, lon, index in rows:
+        fields = {
+            "sensor_id": str(table.sensor_id[index]),
+            "cluster_id": str(table.cluster_id[index]),
+            "value": value,
+            "unit": str(table.unit[index]),
+            "timestamp": base + timedelta(seconds=slot * slot_seconds),
+            "metadata": Metadata(
+                lat=optional(lat),
+                lon=optional(lon),
+                packet_order=order,
+                type=str(table.sensor_type[index]),
+                lower_range=optional(float(table.lower_range[index])),
+                upper_range=optional(float(table.upper_range[index])),
+            ),
+        }
         sensors.append(
-            Sensor(
-                sensor_id=str(table.sensor_id[index]),
-                cluster_id=str(table.cluster_id[index]),
-                value=value,
-                unit=str(table.unit[index]),
-                timestamp=chunk.base + timedelta(seconds=slot * chunk.slot_seconds),
-                metadata=Metadata(
-                    lat=optional(lat),
-                    lon=optional(lon),
-                    packet_order=order,
-                    type=str(table.sensor_type[index]),
-                    lower_range=optional(float(table.lower_range[index])),
-                    upper_range=optional(float(table.upper_range[index])),
-                ),
-            )
+            Sensor.model_validate(fields, context={"trusted": True})
+            if trusted
+            else Sensor(**fields)
         )
     return sensors
+
+
+def chunk_sensors(chunk: WindowChunk, rows: slice) -> list[Sensor]:
+    """The chunk's readings in ``rows`` as Sensors (faulted values)."""
+    return table_sensors(
+        chunk.sensors,
+        chunk.base,
+        chunk.slot_seconds,
+        chunk.trusted,
+        zip(
+            chunk.slot[rows].tolist(),
+            chunk.values[rows].tolist(),
+            chunk.packet_order[rows].tolist(),
+            chunk.lat[rows].tolist(),
+            chunk.lon[rows].tolist(),
+            chunk.sensor[rows].tolist(),
+            strict=True,
+        ),
+    )
 
 
 def chunk_rows(chunk: WindowChunk) -> ChunkRows:
     """The feature rows of the chunk's windows, and the sensor-window of each row.
 
-    Module-level, so a process pool can pickle it.
+    Module-level, so a process pool can pickle it. A trusted chunk skips the
+    per-reading validator, so its faulted values get the finite check here, at once.
     """
+    if chunk.trusted and not np.isfinite(chunk.values).all():
+        raise ValueError("value must be finite")
     sensor_ids = chunk.sensors.sensor_id.tolist()
     rows: list[list[float]] = []
     kept: list[int] = []
@@ -484,11 +503,14 @@ class LabelledWindows:
         feature_keys: tuple[str, ...] | None = None,
         chunks: int = 1,
         run: ChunkRunner = run_sequential,
+        trusted: bool = False,
     ) -> WindowDataset:
         """One feature row per sensor-window, after injecting faults with this seed.
 
         The windows are cut into ``chunks`` runs of whole windows that ``run`` turns
-        into rows; the rows are the same for any chunk count.
+        into rows; the rows are the same for any chunk count. ``trusted``: ``data``
+        comes from the validated read cache, so the readings skip the per-reading
+        validator (the faulted values are still checked finite).
         """
         s = self.settings.injection
         if kinds is None:
@@ -503,7 +525,7 @@ class LabelledWindows:
             data, groups, spreads, ranges, seed, kinds
         )
         rows, out = self.window_features(
-            data, groups, values, process, feature_keys, chunks, run
+            data, groups, values, process, feature_keys, chunks, run, trusted
         )
 
         kind_column = np.array([kind[g] for g in out], dtype=np.str_)
@@ -673,6 +695,7 @@ class LabelledWindows:
         feature_keys: tuple[str, ...],
         chunks: int = 1,
         run: ChunkRunner = run_sequential,
+        trusted: bool = False,
     ) -> tuple[list[list[float]], IntArray]:
         """The feature rows of each window's sensors, and the sensor-window of each
         row, from ``chunks`` runs of whole windows that ``run`` turns into rows."""
@@ -715,6 +738,7 @@ class LabelledWindows:
                     decompose=self.decompose,
                     method=self.method,
                     feature_keys=feature_keys,
+                    trusted=trusted,
                 )
             )
         done = run(work)
@@ -754,31 +778,18 @@ class LabelledWindows:
     ) -> list[Sensor]:
         """The window's readings as Sensors (faulted values), slot n at
         base + n * slot_seconds."""
-        sensors: list[Sensor] = []
-        for slot, value, order, lat, lon, index in zip(
-            data.readings.slot[rows].tolist(),
-            values[rows].tolist(),
-            data.readings.packet_order[rows].tolist(),
-            data.readings.lat[rows].tolist(),
-            data.readings.lon[rows].tolist(),
-            data.readings.sensor[rows].tolist(),
-            strict=True,
-        ):
-            sensors.append(
-                Sensor(
-                    sensor_id=str(data.sensors.sensor_id[index]),
-                    cluster_id=str(data.sensors.cluster_id[index]),
-                    value=value,
-                    unit=str(data.sensors.unit[index]),
-                    timestamp=base + timedelta(seconds=slot * slot_seconds),
-                    metadata=Metadata(
-                        lat=optional(lat),
-                        lon=optional(lon),
-                        packet_order=order,
-                        type=str(data.sensors.sensor_type[index]),
-                        lower_range=optional(float(data.sensors.lower_range[index])),
-                        upper_range=optional(float(data.sensors.upper_range[index])),
-                    ),
-                )
-            )
-        return sensors
+        return table_sensors(
+            data.sensors,
+            base,
+            slot_seconds,
+            False,
+            zip(
+                data.readings.slot[rows].tolist(),
+                values[rows].tolist(),
+                data.readings.packet_order[rows].tolist(),
+                data.readings.lat[rows].tolist(),
+                data.readings.lon[rows].tolist(),
+                data.readings.sensor[rows].tolist(),
+                strict=True,
+            ),
+        )

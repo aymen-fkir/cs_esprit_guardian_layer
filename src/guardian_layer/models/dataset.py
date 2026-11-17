@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, Self
@@ -11,7 +11,6 @@ import numpy.typing as npt
 from guardian_layer.models.sensor import Anomalies, Sensor
 
 if TYPE_CHECKING:  # runtime imports would cycle: these modules import the models
-    from guardian_layer.ai.datasets.windows import Process
     from guardian_layer.pipelines.decompose import Decompose
     from guardian_layer.pipelines.preprocess import PreProcess
 
@@ -19,6 +18,12 @@ FloatArray = npt.NDArray[np.float64]
 IntArray = npt.NDArray[np.int64]
 BoolArray = npt.NDArray[np.bool_]
 StrArray = npt.NDArray[np.str_]
+
+# the feature builder of one window: sensor_id -> feature key -> value; lazy, so the
+# TYPE_CHECKING-only pipeline types are never needed at runtime
+type Process = Callable[
+    [PreProcess, Decompose, str, list[Sensor]], dict[str, dict[str, float]]
+]
 
 
 class DatasetRow(NamedTuple):  # one parsed dataset value, before it becomes a reading
@@ -162,7 +167,7 @@ class WindowChunk:
     decompose: Decompose
     method: str
     feature_keys: tuple[str, ...]
-    trusted: bool = False  # not read yet: the validator skip is a later change
+    trusted: bool = False  # from the validated read cache: skip the validator
 
 
 @dataclass(frozen=True, slots=True)
