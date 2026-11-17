@@ -5,13 +5,14 @@ import dataclasses
 import logging
 import logging.handlers
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from threading import Lock
 from time import perf_counter
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
+from joblib import Parallel, delayed
 
 from guardian_layer.ai.dataset_factory import DatasetFactory
 from guardian_layer.ai.datasets.windows import LabelledWindows, process_window
@@ -197,18 +198,21 @@ def datasets_build(
     names: list[str], method: str, seed: int, by_label: dict[str, list[str]]
 ) -> pd.DataFrame:
     """One row a source (its dataset built), printed as it finishes; every row
-    filled to the longest row's columns."""
+    filled to the longest row's columns. The sources build in parallel processes;
+    the rows come back in ``names`` order."""
     common = get_research_settings().common
+    workers = min(len(names), common.datasets_workers)
+    # cast: joblib types each result as optional; dataset_status always returns a row
+    statuses = cast(
+        "Iterable[dict[str, str]]",
+        Parallel(n_jobs=workers, return_as="generator")(
+            delayed(dataset_status)(name, method, seed, by_label) for name in names
+        ),
+    )
     rows: dict[str, dict[str, str]] = {}
-    for name in names:
+    for name, row in zip(names, statuses, strict=True):
         title = f"{name} (reported only)" if name in common.reported_only else name
-        try:
-            rows[title] = dataset_row(name, method, seed, by_label)
-        except FileNotFoundError:
-            rows[title] = {"status": "missing"}
-        except ValueError as error:  # e.g. no reading left, no eligible sensor-window
-            # "|" would split the table cell
-            rows[title] = {"status": f"error: {error}".replace("|", "/")}
+        rows[title] = row
         # progress: the first read of a big source takes hours
         print(f"{title}: " + ", ".join(f"{k} {v}" for k, v in rows[title].items()))
     # markdown_table takes its columns from the first row; fill the short rows
@@ -216,6 +220,20 @@ def datasets_build(
     return rows_frame(
         {name: dict.fromkeys(columns, "") | row for name, row in rows.items()}
     )
+
+
+def dataset_status(
+    name: str, method: str, seed: int, by_label: dict[str, list[str]]
+) -> dict[str, str]:
+    """dataset_row, or a status row when the source is missing or fails (one
+    worker's task)."""
+    try:
+        return dataset_row(name, method, seed, by_label)
+    except FileNotFoundError:
+        return {"status": "missing"}
+    except ValueError as error:  # e.g. no reading left, no eligible sensor-window
+        # "|" would split the table cell
+        return {"status": f"error: {error}".replace("|", "/")}
 
 
 def dataset_row(
