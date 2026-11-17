@@ -17,6 +17,7 @@ from guardian_layer.ai.datasets.windows import (
     natural_key,
     process_window,
     run_sequential,
+    window_series,
 )
 from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.long_preprocess import (
@@ -913,3 +914,29 @@ def test_chunk_is_picklable():
     np.testing.assert_array_equal(back.values, chunk.values)
     # the collaborators compare by identity: the rows they give are the proof
     assert_same(chunk_rows(back), chunk_rows(chunk))
+
+
+def test_window_series_matches_process_window_inputs():
+    """window_series gives each sensor the series and counters process_window
+    builds: finite, deduplicated, grouped by sensor, sorted."""
+    window = [
+        r.sensor for r in stream(slots=20, period=1.0, ranges={"humidity": (0, 100)})
+    ]
+    window += window[:4]  # duplicate packets
+    preprocessor = PreProcess()
+    unique, counters = preprocessor.deduplicate(preprocessor.finite(window))
+    by_sensor: dict[str, list[Sensor]] = {}
+    for reading in unique:
+        by_sensor.setdefault(reading.sensor_id, []).append(reading)
+    series = window_series(preprocessor, window)
+    assert list(series) == list(by_sensor)
+    for sensor_id, readings in by_sensor.items():
+        times, raw = preprocessor.sensor_series(readings)
+        assert series[sensor_id].readings == readings
+        assert np.array_equal(series[sensor_id].times, times)
+        assert np.array_equal(series[sensor_id].raw, raw)
+        assert series[sensor_id].counters == counters[sensor_id]
+    assert any(s.counters["duplicate_count"] for s in series.values())
+    assert process_window(
+        preprocessor, Decompose(), "none", window, series
+    ) == process_window(preprocessor, Decompose(), "none", window)

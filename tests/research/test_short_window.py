@@ -2,6 +2,7 @@
 
 import dataclasses
 import json
+import math
 from collections.abc import Callable
 
 import numpy as np
@@ -11,7 +12,7 @@ from guardian_layer.ai.datasets.windows import LabelledWindows, process_window
 from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.config import get_settings
-from guardian_layer.utils.schema import WindowDataset
+from guardian_layer.utils.schema import Sensor, WindowDataset
 from research.shared import short_window
 from research.shared.data import join_parts, train_kinds
 from research.shared.paths import cache_root, research_root
@@ -239,3 +240,58 @@ def test_variant_columns_exist_once_in_the_wide_table() -> None:
         *shape_keys(),
         *groups[native_method],
     )
+
+
+def pin_windows() -> list[list[Sensor]]:
+    """Three generator windows: plain, with duplicate packets, and with one sensor
+    whose readings carry no range."""
+    plain, doubled, unranged = (
+        [r.sensor for r in generator_readings(seed, 20)] for seed in (0, 1, 2)
+    )
+    doubled += doubled[:5]  # the same packets again
+    no_range = unranged[0].sensor_id
+    for index, reading in enumerate(unranged):
+        if reading.sensor_id == no_range and reading.metadata is not None:
+            metadata = reading.metadata.model_copy(
+                update={"lower_range": None, "upper_range": None}
+            )
+            unranged[index] = reading.model_copy(update={"metadata": metadata})
+    return [plain, doubled, unranged]
+
+
+def pin_rows(clean: str | None) -> list[dict[str, list[list[str | float]]]]:
+    """wide_window on the pin windows, each sensor's row as ordered key/value pairs."""
+    return [
+        {
+            sensor_id: [[key, value] for key, value in row.items()]
+            for sensor_id, row in wide_window(
+                PreProcess("none"), Decompose(), "none", window, clean
+            ).items()
+        }
+        for window in pin_windows()
+    ]
+
+
+def same_value(left: object, right: object) -> bool:
+    if isinstance(left, float) and math.isnan(left):
+        return isinstance(right, float) and math.isnan(right)
+    return left == right
+
+
+@pytest.mark.parametrize("clean", [None, "none", "kalman"])
+def test_wide_window_unchanged(clean: str | None) -> None:
+    pinned = json.loads(
+        (research_root() / "tests/research/fixtures/wide_window_pin.json").read_text(
+            encoding="utf-8"
+        )
+    )[str(clean)]
+    rows = pin_rows(clean)
+    assert len(rows) == len(pinned)
+    for got, want in zip(rows, pinned, strict=True):
+        assert list(got) == list(want)
+        for sensor_id, pairs in want.items():
+            assert [key for key, _ in got[sensor_id]] == [key for key, _ in pairs]
+            assert all(
+                same_value(value, expected)
+                for (_, value), (_, expected) in zip(got[sensor_id], pairs, strict=True)
+            ), sensor_id

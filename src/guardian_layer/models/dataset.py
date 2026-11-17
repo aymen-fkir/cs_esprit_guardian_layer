@@ -174,6 +174,20 @@ class ChunkRows:
 
 
 @dataclass(frozen=True, slots=True)
+class SensorSeries:
+    """One sensor's part of a window, deduplicated: what process_window and the
+    research columns read, built once per window."""
+
+    readings: list[Sensor]  # arrival order
+    cluster: str
+    peers: list[Sensor]  # the cluster's readings in this window, arrival order
+    times: FloatArray  # sorted by time, ties in sending order
+    raw: FloatArray
+    cleaned: FloatArray  # raw with the preprocessor's noise cleaning
+    counters: dict[str, float]  # the deduplication counters
+
+
+@dataclass(frozen=True, slots=True)
 class SourceReadings:
     """One source's readings as numpy columns, ready to cut into windows.
 

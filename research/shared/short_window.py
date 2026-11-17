@@ -23,6 +23,7 @@ from guardian_layer.ai.datasets.windows import (
     LabelledWindows,
     Process,
     process_window,
+    window_series,
 )
 from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.denoise import kalman as kalman_clean
@@ -225,23 +226,27 @@ def wide_window(
     PreProcess.short_features does live), or, with ``clean``, by that section 10
     filter ("none": the raw series); process_window's rows stay raw."""
     methods = get_research_settings().common.methods
-    rows = process_window(preprocessor, decompose, method, window)
-    unique, _ = preprocessor.deduplicate(preprocessor.finite(window))
-    by_sensor: dict[str, list[Sensor]] = {}
-    for reading in unique:
-        by_sensor.setdefault(reading.sensor_id, []).append(reading)
-    for sensor_id, readings in by_sensor.items():
-        times, raw = preprocessor.sensor_series(readings)
+    series = window_series(preprocessor, window)
+    rows = process_window(preprocessor, decompose, method, window, series)
+    # without a filter the columns read process_window's cleaned series: its short
+    # features (shape, native_method's decoupling) are these columns already
+    reused = clean is None
+    native_method = preprocessor.settings.native_method
+    for sensor_id, sensor in series.items():
+        times = sensor.times
         # the registry lookup only for a named filter: section 8 runs without 10
-        raw = preprocessor.clean(raw) if clean is None else CLEAN_REGISTRY[clean](raw)
+        raw = sensor.cleaned if clean is None else CLEAN_REGISTRY[clean](sensor.raw)
         for prefix, scaled in (
             ("z_", preprocessor.normalize(raw, None)),
             ("rz_", preprocessor.robust_z(raw)),
         ):
             features = preprocessor.value_features(times, scaled, False)
             rows[sensor_id] |= {prefix + key: value for key, value in features.items()}
-        rows[sensor_id] |= preprocessor.shape_features(raw)
+        if not reused:
+            rows[sensor_id] |= preprocessor.shape_features(raw)
         for decoupling in methods[1:]:
+            if reused and decoupling == native_method:
+                continue
             rows[sensor_id] |= preprocessor.native_decoupling(
                 decompose, decoupling, times, raw
             )

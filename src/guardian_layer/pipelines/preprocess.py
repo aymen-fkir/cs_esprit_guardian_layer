@@ -405,15 +405,20 @@ class PreProcess:
         self, decompose: Decompose, times: Array, raw: Array
     ) -> dict[str, float]:
         """The short-window features of one sensor's raw series (keys: short_keys)."""
-        cfg = self.settings
         # cleaned for the short-window model only: the section 4 model's live inputs
         # are slow sensors, about one reading a window, which a filter leaves as is
-        raw = self.clean(raw)
-        robust = self.value_features(times, self.robust_z(raw), False)
+        return self.cleaned_short_features(decompose, times, self.clean(raw))
+
+    def cleaned_short_features(
+        self, decompose: Decompose, times: Array, cleaned: Array
+    ) -> dict[str, float]:
+        """short_features of a series ``clean`` already returned."""
+        cfg = self.settings
+        robust = self.value_features(times, self.robust_z(cleaned), False)
         return {
             **{key: robust[key.removeprefix("rz_")] for key in cfg.robust_keys},
-            **self.shape_features(raw),
-            **self.native_decoupling(decompose, cfg.native_method, times, raw),
+            **self.shape_features(cleaned),
+            **self.native_decoupling(decompose, cfg.native_method, times, cleaned),
         }
 
     # --- spatial deltas: distance to the same-cluster neighbours --------------

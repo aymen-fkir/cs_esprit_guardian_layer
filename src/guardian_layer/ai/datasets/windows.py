@@ -32,6 +32,7 @@ from guardian_layer.utils.schema import (
     ReadInfo,
     ReadingColumns,
     Sensor,
+    SensorSeries,
     SensorSummary,
     SensorTable,
     SourceReadings,
@@ -59,32 +60,59 @@ def natural_key(text: str) -> tuple[str | int, ...]:
 
 # the former PreProcess.process, kept here until the orchestrator chains the
 # stages; drop this and call the orchestrator once it exists
-def process_window(
-    preprocessor: PreProcess, decompose: Decompose, method: str, window: list[Sensor]
-) -> dict[str, dict[str, float]]:
-    """Map each sensor_id in the window to its features (keys: feature_keys, then
-    short_keys for the short-window model)."""
+def window_series(
+    preprocessor: PreProcess, window: list[Sensor]
+) -> dict[str, SensorSeries]:
+    """Each sensor_id in the window to its finite, deduplicated series, cleaned too."""
     unique, counters = preprocessor.deduplicate(preprocessor.finite(window))
     by_sensor: dict[str, list[Sensor]] = {}
     by_cluster: dict[str, list[Sensor]] = {}
     for reading in unique:
         by_sensor.setdefault(reading.sensor_id, []).append(reading)
         by_cluster.setdefault(preprocessor.cluster_key(reading), []).append(reading)
+    series: dict[str, SensorSeries] = {}
+    for sensor_id, readings in by_sensor.items():
+        cluster = preprocessor.cluster_key(readings[0])
+        times, raw = preprocessor.sensor_series(readings)
+        series[sensor_id] = SensorSeries(
+            readings=readings,
+            cluster=cluster,
+            peers=by_cluster[cluster],
+            times=times,
+            raw=raw,
+            cleaned=preprocessor.clean(raw),
+            counters=counters[sensor_id],
+        )
+    return series
 
+
+def process_window(
+    preprocessor: PreProcess,
+    decompose: Decompose,
+    method: str,
+    window: list[Sensor],
+    series: dict[str, SensorSeries] | None = None,
+) -> dict[str, dict[str, float]]:
+    """Map each sensor_id in the window to its features (keys: feature_keys, then
+    short_keys for the short-window model). ``series``: the window's window_series,
+    when the caller built it already."""
+    if series is None:
+        series = window_series(preprocessor, window)
     features: dict[str, dict[str, float]] = {}
     short: dict[str, dict[str, float]] = {}
     summaries = []
-    for sensor_id, readings in by_sensor.items():
-        cluster = preprocessor.cluster_key(readings[0])
-        value_range = preprocessor.find_range(readings, by_cluster[cluster])
-        times, raw = preprocessor.sensor_series(readings)
-        values = preprocessor.normalize(raw, value_range)
+    for sensor_id, sensor in series.items():
+        readings, cluster, times = sensor.readings, sensor.cluster, sensor.times
+        value_range = preprocessor.find_range(readings, sensor.peers)
+        values = preprocessor.normalize(sensor.raw, value_range)
         features[sensor_id] = {
             **preprocessor.value_features(times, values, value_range is not None),
-            **counters[sensor_id],
+            **sensor.counters,
             **decompose.caller(method, preprocessor.resample(times, values)),
         }
-        short[sensor_id] = preprocessor.short_features(decompose, times, raw)
+        short[sensor_id] = preprocessor.cleaned_short_features(
+            decompose, times, sensor.cleaned
+        )
         lat, lon = preprocessor.location(readings)
         summaries.append(
             SensorSummary(
