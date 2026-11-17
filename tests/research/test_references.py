@@ -1,4 +1,4 @@
-"""No tracked file points at the deleted research/research.ipynb."""
+"""No tracked file points at the deleted old research notebook."""
 
 import subprocess
 from pathlib import Path

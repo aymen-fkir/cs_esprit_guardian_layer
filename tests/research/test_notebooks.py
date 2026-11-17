@@ -57,7 +57,8 @@ def test_frozen_header() -> None:
 @pytest.mark.parametrize("name", NOTEBOOKS)
 def test_setup_cell_imports_from_topic_folder(name: str) -> None:
     folder = research_dir() / Path(name).parent
-    setup = "".join(load(research_dir() / f"{name}.ipynb")[1]["source"])
+    cells = load(research_dir() / f"{name}.ipynb")
+    setup = "".join(cells[1]["source"]) + "\n" + "".join(cells[2]["source"])
     done = subprocess.run(
         ["uv", "run", "python", "-c", setup],
         cwd=folder,
