@@ -1,4 +1,5 @@
 import json
+import os
 from collections.abc import Iterator
 from datetime import datetime, timezone
 
@@ -16,12 +17,19 @@ from guardian_layer.data_transformer.transformer.twin_v1 import (
     TransformDropped,
     TransformRejected,
 )
-from guardian_layer.utils.schema import (
-    Metadata,
-    Sensor,
-)
 
-from .signature import DeviceKeyProvider, Ed25519SignatureVerifier
+from .jwe import (
+    JweDecryptionError,
+    JweFormatError,
+    VaultJweKeyRing,
+)
+from .signature import (
+    CompositeKeyProvider,
+    DeviceKeyProvider,
+    Ed25519SignatureVerifier,
+    KeyProvider,
+    VaultFileKeyProvider,
+)
 
 # ----------------------------------------------------------------------
 # Convention: every operator receives and emits a JSON *string*
@@ -90,9 +98,18 @@ class ParseJson(ProcessFunction):
 
 
 class VerifySignature(ProcessFunction):
-    def __init__(self, skip_verification: bool = False):
+    def __init__(
+        self,
+        skip_verification: bool = False,
+        mcp_url: str | None = None,
+        vault_secrets_dir: str | None = None,
+        key_source: str | None = None,
+    ):
         super().__init__()
         self._skip = skip_verification
+        self._mcp_url = mcp_url
+        self._vault_secrets_dir = vault_secrets_dir
+        self._key_source = key_source
 
     def open(self, runtime_context):
         # created here, not in __init__: the client holds threads and
@@ -101,8 +118,62 @@ class VerifySignature(ProcessFunction):
         self._verifier = None
         if self._skip:
             return
-        self._client = McpToolClient(url="http://twin_layer:8000/sse", timeout_s=15.0)
-        self._verifier = Ed25519SignatureVerifier(DeviceKeyProvider(self._client))
+
+        vault_dir = (
+            self._vault_secrets_dir
+            if self._vault_secrets_dir is not None
+            else os.getenv("VAULT_SECRETS_DIR", "")
+        ).strip()
+        key_source = (
+            (
+                self._key_source
+                if self._key_source is not None
+                else os.getenv("KEY_SOURCE", "")
+            )
+            .strip()
+            .lower()
+        )
+        if not key_source:
+            key_source = "vault_then_mcp" if vault_dir else "mcp"
+        if key_source not in ("vault", "mcp", "vault_then_mcp"):
+            raise ValueError(f"Unsupported KEY_SOURCE: {key_source!r}")
+
+        provider: KeyProvider
+        if key_source in ("vault", "vault_then_mcp"):
+            if not vault_dir:
+                raise ValueError("VAULT_SECRETS_DIR must be set for Vault key lookup")
+            grace_s = float(os.getenv("VAULT_ROTATION_GRACE_SECONDS", "3600"))
+            allow_channel = os.getenv(
+                "VAULT_ALLOW_CHANNEL_KEY", "false"
+            ).strip().lower() in ("1", "true", "yes")
+            channel_relpath = os.getenv(
+                "VAULT_CHANNEL_KEY_PATH", "comm/twin/guardian/public"
+            )
+            vault_provider = VaultFileKeyProvider(
+                secrets_dir=vault_dir,
+                channel_key_relpath=channel_relpath,
+                allow_channel_key=allow_channel,
+                rotation_grace_s=grace_s,
+            )
+            if key_source == "vault":
+                provider = vault_provider
+            else:
+                mcp_url = self._mcp_url or os.getenv(
+                    "MCP_URL", "http://twin_layer:8000/sse"
+                )
+                self._client = McpToolClient(url=mcp_url, timeout_s=15.0)
+                provider = CompositeKeyProvider(
+                    primary=vault_provider,
+                    fallback=DeviceKeyProvider(self._client),
+                )
+        else:
+            mcp_url = self._mcp_url or os.getenv(
+                "MCP_URL", "http://twin_layer:8000/sse"
+            )
+            self._client = McpToolClient(url=mcp_url, timeout_s=15.0)
+            provider = DeviceKeyProvider(self._client)
+
+        self._verifier = Ed25519SignatureVerifier(provider)
 
     def close(self):
         if self._client is not None:
@@ -136,6 +207,156 @@ class VerifySignature(ProcessFunction):
 
         payload.pop("sig", None)
         yield json.dumps(payload)
+
+
+def _is_truthy(value: str | None, *, default: bool = False) -> bool:
+    if value is None or not value.strip():
+        return default
+    return value.strip().lower() in ("1", "true", "yes")
+
+
+def _jwe_is_active(
+    environment: str | None,
+    enabled: bool | None,
+    env_var: str,
+    *,
+    default_enabled: bool,
+) -> bool:
+    """Return True only when running in ``prod`` and the JWE toggle is enabled."""
+    resolved_env = (
+        (environment if environment is not None else os.getenv("ENVIRONMENT", "prod"))
+        .strip()
+        .lower()
+    )
+    if resolved_env != "prod":
+        return False
+    if enabled is not None:
+        return enabled
+    return _is_truthy(os.getenv(env_var), default=default_enabled)
+
+
+def _build_jwe_keyring(vault_secrets_dir: str | None) -> VaultJweKeyRing:
+    """Instantiate a Vault JWE key ring from an explicit path or environment."""
+    vault_dir = (
+        vault_secrets_dir
+        if vault_secrets_dir is not None
+        else os.getenv("VAULT_SECRETS_DIR", "")
+    ).strip()
+    if not vault_dir:
+        raise ValueError("VAULT_SECRETS_DIR must be set for Vault JWE operations")
+    grace_s = float(os.getenv("VAULT_ROTATION_GRACE_SECONDS", "3600"))
+    return VaultJweKeyRing(vault_dir, rotation_grace_s=grace_s)
+
+
+class DecryptJwe(ProcessFunction):
+    """Verify and decrypt inbound JWE telemetry in ``prod`` using Vault private keys.
+
+    Inactive outside ``ENVIRONMENT=prod`` or when ``JWE_DECRYPT`` is false.
+    """
+
+    def __init__(
+        self,
+        vault_secrets_dir: str | None = None,
+        peer: str | None = None,
+        environment: str | None = None,
+        decrypt_enabled: bool | None = None,
+    ):
+        super().__init__()
+        self._vault_secrets_dir = vault_secrets_dir
+        self._peer = peer
+        self._environment = environment
+        self._decrypt_enabled = decrypt_enabled
+
+    def open(self, runtime_context):
+        self._keyring: VaultJweKeyRing | None = None
+        self._active_peer = (
+            (self._peer if self._peer is not None else os.getenv("JWE_PEER", "twin"))
+            .strip()
+            .lower()
+        )
+        if not _jwe_is_active(
+            self._environment,
+            self._decrypt_enabled,
+            "JWE_DECRYPT",
+            default_enabled=True,
+        ):
+            return
+        self._keyring = _build_jwe_keyring(self._vault_secrets_dir)
+
+    def process_element(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self, value: str, ctx: ProcessFunction.Context
+    ) -> Iterator[tuple[OutputTag, str] | str]:
+        if self._keyring is None:
+            yield value
+            return
+
+        # NOTE: JweKeyUnavailableError propagates intentionally so Vault Agent
+        # startup/mount issues restart the task from checkpoint instead of
+        # routing encrypted telemetry to the DLQ.
+        try:
+            yield self._keyring.decrypt_from_peer(value, peer=self._active_peer)
+        except JweFormatError as e:
+            yield REJECTED, reject("E150_NOT_JWE", str(e), value)
+        except JweDecryptionError as e:
+            yield REJECTED, reject("E151_JWE_DECRYPT_FAILED", str(e), value)
+
+
+class EncryptJwe(ProcessFunction):
+    """Encrypt outbound payloads as JWE in ``prod`` using peer Vault public keys."""
+
+    def __init__(
+        self,
+        vault_secrets_dir: str | None = None,
+        peer: str | None = None,
+        environment: str | None = None,
+        encrypt_enabled: bool | None = None,
+        alg: str | None = None,
+        enc: str | None = None,
+    ):
+        super().__init__()
+        self._vault_secrets_dir = vault_secrets_dir
+        self._peer = peer
+        self._environment = environment
+        self._encrypt_enabled = encrypt_enabled
+        self._alg = alg
+        self._enc = enc
+
+    def open(self, runtime_context):
+        self._keyring: VaultJweKeyRing | None = None
+        self._active_peer = (
+            (
+                self._peer
+                if self._peer is not None
+                else os.getenv("JWE_OUTPUT_PEER", "brain")
+            )
+            .strip()
+            .lower()
+        )
+        self._active_enc = (
+            self._enc if self._enc is not None else os.getenv("JWE_ENC", "A256GCM")
+        ).strip()
+        if not _jwe_is_active(
+            self._environment,
+            self._encrypt_enabled,
+            "JWE_ENCRYPT_OUTPUT",
+            default_enabled=False,
+        ):
+            return
+        self._keyring = _build_jwe_keyring(self._vault_secrets_dir)
+
+    def process_element(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self, value: str, ctx: ProcessFunction.Context
+    ) -> Iterator[str]:
+        if self._keyring is None:
+            yield value
+            return
+
+        yield self._keyring.encrypt_for_peer(
+            value,
+            peer=self._active_peer,
+            alg=self._alg,
+            enc=self._active_enc,
+        )
 
 
 class DeviceEnrichment(KeyedBroadcastProcessFunction):
@@ -175,25 +396,33 @@ class DeviceEnrichment(KeyedBroadcastProcessFunction):
 class EnrichAndTransform(ProcessFunction):
     """Build and validate the Sensor model. Emits sensor JSON."""
 
+    def __init__(self, transformer_name: str = "twin_v1"):
+        super().__init__()
+        self._name = transformer_name
+
+    def open(self, runtime_context):
+        self._transformer = TransformerFactory.create(self._name)
+
     def process_element(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, value: str, ctx: ProcessFunction.Context
     ) -> Iterator[tuple[OutputTag, str] | str]:
-        payload = json.loads(value)
+        try:
+            payload = json.loads(value)
+        except json.JSONDecodeError as e:
+            yield REJECTED, reject("E100_DESERIALIZE", str(e), value)
+            return
 
         try:
-            device_meta = payload.pop("device_metadata", None) or {}
-            event_meta = payload.pop("metadata", None) or {}
-            merged = {**device_meta, **event_meta}  # event values win
-
-            sensor = Sensor(
-                **payload,
-                metadata=Metadata(**merged) if merged else None,
-            )
+            sensor = self._transformer.transform(payload)
+        except TransformDropped:
+            return
+        except TransformRejected as e:
+            yield REJECTED, reject(e.code, e.detail, payload)
+            return
         except ValidationError as e:
-            # Must come first: ValidationError is a subclass of ValueError
             yield REJECTED, reject("E300_SCHEMA", e.json(), payload)
             return
-        except ValueError as e:  # raised by SensorValidator in model_post_init
+        except ValueError as e:
             yield REJECTED, reject("E400_SENSOR_VALIDATION", str(e), payload)
             return
         except Exception as e:
@@ -214,7 +443,11 @@ class TransformTwin(ProcessFunction):
     def process_element(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, value: str, ctx: ProcessFunction.Context
     ) -> Iterator[tuple[OutputTag, str] | str]:
-        payload = json.loads(value)
+        try:
+            payload = json.loads(value)
+        except json.JSONDecodeError as e:
+            yield REJECTED, reject("E100_DESERIALIZE", str(e), value)
+            return
 
         try:
             sensor = self._transformer.transform(payload)

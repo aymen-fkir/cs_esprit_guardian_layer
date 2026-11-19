@@ -56,7 +56,9 @@ class Buffer:  # what workers receive
     last_update: datetime
     last_flush: datetime = field(default_factory=lambda: datetime.now(UTC))
     high_watermark: int = 200
-    flush_size: int = field(default=100)  # how many oldest readings a flush takes
+    flush_size: int = field(
+        default=100
+    )  # how many oldest readings a flush discards from buffer
     _lock: threading.Lock = field(
         default_factory=threading.Lock, init=False, repr=False, compare=False
     )  # guards readings, last_flush and last_update
@@ -81,7 +83,10 @@ class Buffer:  # what workers receive
         return len(self) >= self.high_watermark
 
     def add_reading(self, reading: Sensor) -> FlushedBatch | None:
-        """Append a reading, flushing the oldest ``flush_size`` first when full.
+        """Append a reading, flushing the buffer when full.
+
+        Sends the 200 readings (the full window) to the shared queue while
+        keeping the last 100 readings in the buffer to preserve temporal correlation.
 
         Returns the flushed batch, or None when no flush ran.
         """
@@ -89,7 +94,7 @@ class Buffer:  # what workers receive
         with self._lock:
             now = datetime.now(UTC)
             if self.is_full:
-                flushed = self.readings[: self.flush_size]
+                flushed = list(self.readings)
                 del self.readings[: self.flush_size]
                 self.last_flush = now
             self.readings.append(reading)
@@ -121,7 +126,13 @@ class Buffer:  # what workers receive
     def restore(self, readings: Sequence[Sensor]) -> None:
         """Put the readings of a failed flush back at the front, oldest first."""
         with self._lock:
-            self.readings[:0] = readings
+            if len(readings) > self.flush_size and len(self.readings) >= (
+                self.high_watermark - self.flush_size
+            ):
+                to_restore = readings[: self.flush_size]
+            else:
+                to_restore = readings
+            self.readings[:0] = to_restore
 
 
 @dataclass(slots=True)

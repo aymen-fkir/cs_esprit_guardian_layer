@@ -1,0 +1,2835 @@
+{
+  "settings": {
+    "window_seconds": 86400.0,
+    "grid_seconds": 300.0,
+    "min_grid_points": 6,
+    "injection_seeds": [
+      0,
+      1,
+      2
+    ],
+    "sources": [
+      "array_of_things",
+      "beijing",
+      "bellinge",
+      "chicago_beach",
+      "emergency_calls",
+      "ett",
+      "intel_lab",
+      "jena",
+      "melbourne",
+      "nab",
+      "noaa_tides",
+      "sensor_community",
+      "traffic_speeds",
+      "uci_air_quality",
+      "uci_household",
+      "uci_load",
+      "uk_flood",
+      "uk_traffic",
+      "usgs"
+    ],
+    "kinds": [
+      "stuck",
+      "drift",
+      "sine",
+      "ramp",
+      "pattern",
+      "uniform"
+    ],
+    "budget_per_sensor_day": 0.04,
+    "detection_delay_hours_at_most": "24 + the job interval",
+    "seconds": 10041
+  },
+  "seeds": [
+    {
+      "threshold": 0.9474912472069262,
+      "rates_over_budget": 1.0,
+      "rows": 941239.0,
+      "fit_rows": 506428.0,
+      "validation_rows": 134277.0,
+      "test_rows": 282503.0,
+      "sources": 19.0
+    },
+    {
+      "threshold": 0.9547262676060199,
+      "rates_over_budget": 0.0,
+      "rows": 941239.0,
+      "fit_rows": 506428.0,
+      "validation_rows": 134277.0,
+      "test_rows": 282503.0,
+      "sources": 19.0
+    },
+    {
+      "threshold": 0.9529133886098861,
+      "rates_over_budget": 1.0,
+      "rows": 941239.0,
+      "fit_rows": 506428.0,
+      "validation_rows": 134277.0,
+      "test_rows": 282503.0,
+      "sources": 19.0
+    }
+  ],
+  "target": {
+    "clean false alarms per sensor-day": 0.010766079671100276,
+    "PR-AUC minus reuse only": 0.029116823978335926,
+    "PR-AUC minus Intel-only": 0.8217385277714081,
+    "met": true
+  },
+  "latency": {
+    "sensors": 153.0,
+    "readings": 295497.0,
+    "p50_ms": 815.9209000295959,
+    "p50_ms_per_sensor_day": 5.332816340062719
+  },
+  "tables": {
+    "Test 5, Intel-only on live 20 s windows": {
+      "array_of_things": [
+        {
+          "windows": 9890.0,
+          "readings_per_window": 1.0125379170879676,
+          "share_with_4_or_more": 0.0,
+          "false_alarms": 0.005055611729019211
+        }
+      ],
+      "beijing": [
+        {
+          "windows": 3167.0,
+          "readings_per_window": 1.0,
+          "share_with_4_or_more": 0.0,
+          "false_alarms": 0.0
+        }
+      ],
+      "bellinge": [
+        {
+          "windows": 11148.0,
+          "readings_per_window": 1.0,
+          "share_with_4_or_more": 0.0,
+          "false_alarms": 0.0
+        }
+      ],
+      "chicago_beach": [
+        {
+          "windows": 375.0,
+          "readings_per_window": 1.0,
+          "share_with_4_or_more": 0.0,
+          "false_alarms": 0.0
+        }
+      ],
+      "emergency_calls": [
+        {
+          "windows": 20160.0,
+          "readings_per_window": 1.0,
+          "share_with_4_or_more": 0.0,
+          "false_alarms": 0.0
+        }
+      ],
+      "ett": [
+        {
+          "windows": 1152.0,
+          "readings_per_window": 1.0,
+          "share_with_4_or_more": 0.0,
+          "false_alarms": 0.0
+        }
+      ],
+      "intel_lab": [
+        {
+          "windows": 129747.0,
+          "readings_per_window": 1.0686027422599367,
+          "share_with_4_or_more": 0.0,
+          "false_alarms": 0.0
+        }
+      ],
+      "jena": [
+        {
+          "windows": 1152.0,
+          "readings_per_window": 1.0,
+          "share_with_4_or_more": 0.0,
+          "false_alarms": 0.0
+        }
+      ],
+      "melbourne": [
+        {
+          "windows": 8331.0,
+          "readings_per_window": 1.0117632937222423,
+          "share_with_4_or_more": 0.0,
+          "false_alarms": 0.0037210418917296845
+        }
+      ],
+      "nab": [
+        {
+          "windows": 1072.0,
+          "readings_per_window": 1.0037313432835822,
+          "share_with_4_or_more": 0.0,
+          "false_alarms": 0.0009328358208955224
+        }
+      ],
+      "noaa_tides": [
+        {
+          "windows": 2400.0,
+          "readings_per_window": 1.0,
+          "share_with_4_or_more": 0.0,
+          "false_alarms": 0.0
+        }
+      ],
+      "sensor_community": [
+        {
+          "windows": 175376.0,
+          "readings_per_window": 1.0235950187026732,
+          "share_with_4_or_more": 0.0,
+          "false_alarms": 0.00543974089955296
+        }
+      ],
+      "traffic_speeds": [
+        {
+          "windows": 3765.0,
+          "readings_per_window": 1.0385126162018592,
+          "share_with_4_or_more": 0.0,
+          "false_alarms": 0.00796812749003984
+        }
+      ],
+      "uci_air_quality": [
+        {
+          "windows": 262.0,
+          "readings_per_window": 1.0,
+          "share_with_4_or_more": 0.0,
+          "false_alarms": 0.0
+        }
+      ],
+      "uci_household": [
+        {
+          "windows": 8634.0,
+          "readings_per_window": 1.0,
+          "share_with_4_or_more": 0.0,
+          "false_alarms": 0.0
+        }
+      ],
+      "uci_load": [
+        {
+          "windows": 33696.0,
+          "readings_per_window": 1.0,
+          "share_with_4_or_more": 0.0,
+          "false_alarms": 0.0
+        }
+      ],
+      "uk_flood": [
+        {
+          "windows": 406113.0,
+          "readings_per_window": 1.0053827383019012,
+          "share_with_4_or_more": 0.0,
+          "false_alarms": 0.0034891766577282678
+        }
+      ],
+      "uk_traffic": [
+        {
+          "windows": 1920.0,
+          "readings_per_window": 1.0,
+          "share_with_4_or_more": 0.0,
+          "false_alarms": 0.0
+        }
+      ],
+      "usgs": [
+        {
+          "windows": 864.0,
+          "readings_per_window": 1.0,
+          "share_with_4_or_more": 0.0,
+          "false_alarms": 0.0
+        }
+      ]
+    },
+    "Comparisons, all held-out windows": {
+      "long-window": [
+        {
+          "precision": 0.8830793963973839,
+          "recall": 0.8749909492433567,
+          "f1": 0.8790165663472205,
+          "false_alarms": 0.012554878551167015,
+          "pr_auc": 0.9470512270824459,
+          "false_alarms_per_sensor_day": 0.012554878551167015,
+          "recall_stuck": 0.6549776417980702,
+          "recall_drift": 0.7489343563512362,
+          "recall_sine": 0.9732999582811848,
+          "recall_ramp": 0.992822966507177,
+          "recall_pattern": 0.9518175951817596,
+          "recall_uniform": 0.9086206896551724
+        },
+        {
+          "precision": 0.9247739320236982,
+          "recall": 0.8526864330637915,
+          "f1": 0.8872683756848226,
+          "false_alarms": 0.0075781967818186104,
+          "pr_auc": 0.9474818016601203,
+          "false_alarms_per_sensor_day": 0.0075781967818186104,
+          "recall_stuck": 0.602354027232864,
+          "recall_drift": 0.7171993271656855,
+          "recall_sine": 0.963850444123115,
+          "recall_ramp": 0.9937513466925232,
+          "recall_pattern": 0.94689880304679,
+          "recall_uniform": 0.8748658510409959
+        },
+        {
+          "precision": 0.8865175531720174,
+          "recall": 0.8749864508436608,
+          "f1": 0.8807142597374259,
+          "false_alarms": 0.012165163680315196,
+          "pr_auc": 0.9463222228168188,
+          "false_alarms_per_sensor_day": 0.012165163680315196,
+          "recall_stuck": 0.6407721280602636,
+          "recall_drift": 0.7520696242835916,
+          "recall_sine": 0.972990492653414,
+          "recall_ramp": 0.9940374787052811,
+          "recall_pattern": 0.9516129032258065,
+          "recall_uniform": 0.9177701836821871
+        }
+      ],
+      "reuse only": [
+        {
+          "precision": 0.8680045437334343,
+          "recall": 0.829918181159945,
+          "f1": 0.8485342019543974,
+          "false_alarms": 0.013676970821677566,
+          "pr_auc": 0.9192386734644575,
+          "false_alarms_per_sensor_day": 0.013676970821677566,
+          "recall_stuck": 0.40197693574958815,
+          "recall_drift": 0.6975703324808185,
+          "recall_sine": 0.9772632457238214,
+          "recall_ramp": 0.9923879947803392,
+          "recall_pattern": 0.9574101957410196,
+          "recall_uniform": 0.9146551724137931
+        },
+        {
+          "precision": 0.8847678480317124,
+          "recall": 0.8101707097933513,
+          "f1": 0.8458277052378809,
+          "false_alarms": 0.011528282772756186,
+          "pr_auc": 0.9168671556557888,
+          "false_alarms_per_sensor_day": 0.011528282772756186,
+          "recall_stuck": 0.3544888068312947,
+          "recall_drift": 0.6661059714045416,
+          "recall_sine": 0.974385457550093,
+          "recall_ramp": 0.99116569704805,
+          "recall_pattern": 0.9371055495103373,
+          "recall_uniform": 0.9049152178579094
+        },
+        {
+          "precision": 0.8888190708086243,
+          "recall": 0.8177186833833147,
+          "f1": 0.8517877305231464,
+          "false_alarms": 0.011109541412571715,
+          "pr_auc": 0.9173989505041309,
+          "false_alarms_per_sensor_day": 0.011109541412571715,
+          "recall_stuck": 0.3785310734463277,
+          "recall_drift": 0.6724686902992996,
+          "recall_sine": 0.972990492653414,
+          "recall_ramp": 0.9925468483816013,
+          "recall_pattern": 0.9465195246179966,
+          "recall_uniform": 0.9038872276804785
+        }
+      ],
+      "without trend vs scatter": [
+        {
+          "precision": 0.8888888888888888,
+          "recall": 0.875533994641952,
+          "f1": 0.8821609002535155,
+          "false_alarms": 0.011860436831305589,
+          "pr_auc": 0.9502447544093258,
+          "false_alarms_per_sensor_day": 0.011860436831305589,
+          "recall_stuck": 0.6526241468580842,
+          "recall_drift": 0.7348678601875532,
+          "recall_sine": 0.9762202753441802,
+          "recall_ramp": 0.9939103958242714,
+          "recall_pattern": 0.9559044955904495,
+          "recall_uniform": 0.9200431034482759
+        },
+        {
+          "precision": 0.8909417500641519,
+          "recall": 0.8734591194968554,
+          "f1": 0.8821138211382114,
+          "false_alarms": 0.011681417319124542,
+          "pr_auc": 0.9476783272739348,
+          "false_alarms_per_sensor_day": 0.011681417319124542,
+          "recall_stuck": 0.6549734594968843,
+          "recall_drift": 0.735071488645921,
+          "recall_sine": 0.9737657508779178,
+          "recall_ramp": 0.9943977591036415,
+          "recall_pattern": 0.9536452665941241,
+          "recall_uniform": 0.91414466623739
+        },
+        {
+          "precision": 0.8949871799635837,
+          "recall": 0.8702171478122629,
+          "f1": 0.8824283725360885,
+          "false_alarms": 0.011089920180829271,
+          "pr_auc": 0.9495036707695717,
+          "false_alarms_per_sensor_day": 0.011089920180829271,
+          "recall_stuck": 0.6301789077212806,
+          "recall_drift": 0.7297813627679898,
+          "recall_sine": 0.9725583405358686,
+          "recall_ramp": 0.9953151618398637,
+          "recall_pattern": 0.9501273344651953,
+          "recall_uniform": 0.9222554463904314
+        }
+      ],
+      "without flat run": [
+        {
+          "precision": 0.8785937676626852,
+          "recall": 0.8441459706031424,
+          "f1": 0.8610254611251639,
+          "false_alarms": 0.01264119334120629,
+          "pr_auc": 0.9319249296466966,
+          "false_alarms_per_sensor_day": 0.01264119334120629,
+          "recall_stuck": 0.4457519416333255,
+          "recall_drift": 0.7406223358908781,
+          "recall_sine": 0.9758030871923238,
+          "recall_ramp": 0.9930404523705959,
+          "recall_pattern": 0.9578403957840396,
+          "recall_uniform": 0.9161637931034483
+        },
+        {
+          "precision": 0.8764585274930102,
+          "recall": 0.8449595687331536,
+          "f1": 0.8604208600182983,
+          "false_alarms": 0.013012509914480245,
+          "pr_auc": 0.9286644414013848,
+          "false_alarms_per_sensor_day": 0.013012509914480245,
+          "recall_stuck": 0.4472651742441726,
+          "recall_drift": 0.7586206896551724,
+          "recall_sine": 0.9725263375335674,
+          "recall_ramp": 0.9939668174962293,
+          "recall_pattern": 0.9529923830250272,
+          "recall_uniform": 0.9154324962438292
+        },
+        {
+          "precision": 0.8795692401031397,
+          "recall": 0.8380966145174694,
+          "f1": 0.8583322540657552,
+          "false_alarms": 0.012463406402800341,
+          "pr_auc": 0.930478851280238,
+          "false_alarms_per_sensor_day": 0.012463406402800341,
+          "recall_stuck": 0.4258474576271186,
+          "recall_drift": 0.7321163234981957,
+          "recall_sine": 0.973638720829732,
+          "recall_ramp": 0.993824531516184,
+          "recall_pattern": 0.952037351443124,
+          "recall_uniform": 0.9139256727894063
+        }
+      ],
+      "without neighbour slope": [
+        {
+          "precision": 0.8630770886393802,
+          "recall": 0.8710448193468974,
+          "f1": 0.8670426494171066,
+          "false_alarms": 0.014975616071813906,
+          "pr_auc": 0.9346354936641293,
+          "false_alarms_per_sensor_day": 0.014975616071813906,
+          "recall_stuck": 0.6472111084961167,
+          "recall_drift": 0.7199488491048593,
+          "recall_sine": 0.976011681268252,
+          "recall_ramp": 0.9915180513266638,
+          "recall_pattern": 0.9569799956979995,
+          "recall_uniform": 0.9148706896551724
+        },
+        {
+          "precision": 0.8693343927191304,
+          "recall": 0.8650853548966757,
+          "f1": 0.8672046690924812,
+          "false_alarms": 0.014206174070787426,
+          "pr_auc": 0.9346358424117616,
+          "false_alarms_per_sensor_day": 0.014206174070787426,
+          "recall_stuck": 0.6376644357258251,
+          "recall_drift": 0.7121530698065601,
+          "recall_sine": 0.9756248708944433,
+          "recall_ramp": 0.9922430510665805,
+          "recall_pattern": 0.9484221980413493,
+          "recall_uniform": 0.9089933462116334
+        },
+        {
+          "precision": 0.857749544984119,
+          "recall": 0.8684105936337031,
+          "f1": 0.8630471471147977,
+          "false_alarms": 0.015642045945076247,
+          "pr_auc": 0.9343980345420965,
+          "false_alarms_per_sensor_day": 0.015642045945076247,
+          "recall_stuck": 0.6421845574387948,
+          "recall_drift": 0.7127998301846742,
+          "recall_sine": 0.9786084701815039,
+          "recall_ramp": 0.9914821124361158,
+          "recall_pattern": 0.950339558573854,
+          "recall_uniform": 0.915420760358821
+        }
+      ],
+      "Intel-only (section 4)": [
+        {
+          "precision": 0.1200422244138389,
+          "recall": 0.8769097096517269,
+          "f1": 0.21117606287679652,
+          "false_alarms": 0.696627053409238,
+          "pr_auc": 0.12563140222965413,
+          "false_alarms_per_sensor_day": 0.696627053409238,
+          "recall_stuck": 0.6912214638738526,
+          "recall_drift": 0.9844416027280477,
+          "recall_sine": 0.8437630371297455,
+          "recall_ramp": 0.7553284036537625,
+          "recall_pattern": 0.9696708969670897,
+          "recall_uniform": 1.0
+        },
+        {
+          "precision": 0.12081588920415087,
+          "recall": 0.8753279424977538,
+          "f1": 0.21232581149938323,
+          "false_alarms": 0.6959376153417256,
+          "pr_auc": 0.12561344335352,
+          "false_alarms_per_sensor_day": 0.6959376153417256,
+          "recall_stuck": 0.6812831756288945,
+          "recall_drift": 0.9888561816652649,
+          "recall_sine": 0.8384631274530056,
+          "recall_ramp": 0.7612583494936436,
+          "recall_pattern": 0.9684439608269858,
+          "recall_uniform": 1.0
+        },
+        {
+          "precision": 0.11985020581839437,
+          "recall": 0.8741915670050945,
+          "f1": 0.2108000731853943,
+          "false_alarms": 0.6972679396921821,
+          "pr_auc": 0.12439482266198629,
+          "false_alarms_per_sensor_day": 0.6972679396921821,
+          "recall_stuck": 0.681497175141243,
+          "recall_drift": 0.986627043090639,
+          "recall_sine": 0.8359982713915298,
+          "recall_ramp": 0.7538330494037478,
+          "recall_pattern": 0.9681663837011885,
+          "recall_uniform": 0.9997864160615122
+        }
+      ],
+      "family: isolation_forest": [
+        {
+          "precision": 0.2704926190081274,
+          "recall": 0.2951994786764173,
+          "f1": 0.2823065071753769,
+          "false_alarms": 0.08627947944334807,
+          "pr_auc": 0.23454813946033568,
+          "false_alarms_per_sensor_day": 0.08627947944334807,
+          "recall_stuck": 0.38573782066368556,
+          "recall_drift": 0.01577152600170503,
+          "recall_sine": 0.32498957029620357,
+          "recall_ramp": 0.0880817746846455,
+          "recall_pattern": 0.9593460959346096,
+          "recall_uniform": 0.003879310344827586
+        },
+        {
+          "precision": 0.23257777489121256,
+          "recall": 0.25928607631598,
+          "f1": 0.24520679265954534,
+          "false_alarms": 0.09271777810036841,
+          "pr_auc": 0.21749882020379063,
+          "false_alarms_per_sensor_day": 0.09271777810036841,
+          "recall_stuck": 0.3640856672158155,
+          "recall_drift": 0.016410912190963342,
+          "recall_sine": 0.17334167709637047,
+          "recall_ramp": 0.09069160504567203,
+          "recall_pattern": 0.905355990535599,
+          "recall_uniform": 0.017456896551724138
+        },
+        {
+          "precision": 0.27352890718819695,
+          "recall": 0.2886105278401274,
+          "f1": 0.28086740535874716,
+          "false_alarms": 0.083070138613706,
+          "pr_auc": 0.22500555032992975,
+          "false_alarms_per_sensor_day": 0.083070138613706,
+          "recall_stuck": 0.404330430689574,
+          "recall_drift": 0.014919011082693947,
+          "recall_sine": 0.2911973299958281,
+          "recall_ramp": 0.0772074815137016,
+          "recall_pattern": 0.9518175951817596,
+          "recall_uniform": 0.0017241379310344827
+        },
+        {
+          "precision": 0.22751096021360057,
+          "recall": 0.24987328940699444,
+          "f1": 0.23816836039269138,
+          "false_alarms": 0.09194486838956219,
+          "pr_auc": 0.2072507485543852,
+          "false_alarms_per_sensor_day": 0.09194486838956219,
+          "recall_stuck": 0.40927277006354434,
+          "recall_drift": 0.01918158567774936,
+          "recall_sine": 0.09616186900292031,
+          "recall_ramp": 0.09721618094823836,
+          "recall_pattern": 0.893740589374059,
+          "recall_uniform": 0.0021551724137931034
+        },
+        {
+          "precision": 0.2739858877035749,
+          "recall": 0.2966113967127652,
+          "f1": 0.28485006518904826,
+          "false_alarms": 0.08517700417057372,
+          "pr_auc": 0.2270870579939693,
+          "false_alarms_per_sensor_day": 0.08517700417057372,
+          "recall_stuck": 0.4109202165215345,
+          "recall_drift": 0.020247229326513214,
+          "recall_sine": 0.31998331247392575,
+          "recall_ramp": 0.08438451500652458,
+          "recall_pattern": 0.9520326952032695,
+          "recall_uniform": 0.0008620689655172414
+        },
+        {
+          "precision": 0.2538169168330864,
+          "recall": 0.28319856244384545,
+          "f1": 0.26770396290193815,
+          "false_alarms": 0.09096192054280307,
+          "pr_auc": 0.2240595229882886,
+          "false_alarms_per_sensor_day": 0.09096192054280307,
+          "recall_stuck": 0.37710593122547886,
+          "recall_drift": 0.019133725820016823,
+          "recall_sine": 0.2720512290848998,
+          "recall_ramp": 0.09006679594914889,
+          "recall_pattern": 0.958215451577802,
+          "recall_uniform": 0.003648851684910925
+        },
+        {
+          "precision": 0.2251564646618837,
+          "recall": 0.26504941599281223,
+          "f1": 0.24347969626939583,
+          "false_alarms": 0.0996552509443297,
+          "pr_auc": 0.21372623356149606,
+          "false_alarms_per_sensor_day": 0.0996552509443297,
+          "recall_stuck": 0.34618047542118624,
+          "recall_drift": 0.020815811606391926,
+          "recall_sine": 0.21565792191695932,
+          "recall_ramp": 0.09502262443438914,
+          "recall_pattern": 0.9297062023939064,
+          "recall_uniform": 0.004078128353723975
+        },
+        {
+          "precision": 0.2656364728656298,
+          "recall": 0.2860377358490566,
+          "f1": 0.2754598785193902,
+          "false_alarms": 0.08639536983956211,
+          "pr_auc": 0.22138799812612592,
+          "false_alarms_per_sensor_day": 0.08639536983956211,
+          "recall_stuck": 0.3953381029309947,
+          "recall_drift": 0.017661900756938603,
+          "recall_sine": 0.29477380706465606,
+          "recall_ramp": 0.07735401853048912,
+          "recall_pattern": 0.9490750816104462,
+          "recall_uniform": 0.003219575016097875
+        },
+        {
+          "precision": 0.23870988718015412,
+          "recall": 0.26386343216531893,
+          "f1": 0.2506571984568639,
+          "false_alarms": 0.09193962572346256,
+          "pr_auc": 0.20966771553924235,
+          "false_alarms_per_sensor_day": 0.09193962572346256,
+          "recall_stuck": 0.4276482806369721,
+          "recall_drift": 0.021656854499579478,
+          "recall_sine": 0.16752737037802107,
+          "recall_ramp": 0.09523809523809523,
+          "recall_pattern": 0.8974972796517954,
+          "recall_uniform": 0.0019317450096587251
+        },
+        {
+          "precision": 0.301556420233463,
+          "recall": 0.32309074573225516,
+          "f1": 0.3119523916928362,
+          "false_alarms": 0.08175814165338192,
+          "pr_auc": 0.24130237484139092,
+          "false_alarms_per_sensor_day": 0.08175814165338192,
+          "recall_stuck": 0.43849526886683593,
+          "recall_drift": 0.02586206896551724,
+          "recall_sine": 0.3422846519314191,
+          "recall_ramp": 0.21525533290239174,
+          "recall_pattern": 0.9362350380848748,
+          "recall_uniform": 0.0019317450096587251
+        },
+        {
+          "precision": 0.2718056109559899,
+          "recall": 0.29544387036167213,
+          "f1": 0.28313221724000626,
+          "false_alarms": 0.08596846475634354,
+          "pr_auc": 0.2296675768283036,
+          "false_alarms_per_sensor_day": 0.08596846475634354,
+          "recall_stuck": 0.4060734463276836,
+          "recall_drift": 0.013160687752069624,
+          "recall_sine": 0.33167675021607607,
+          "recall_ramp": 0.0704855195911414,
+          "recall_pattern": 0.9584040747028862,
+          "recall_uniform": 0.0017086715079026058
+        },
+        {
+          "precision": 0.2426602756141402,
+          "recall": 0.2780286880803555,
+          "f1": 0.259143261264902,
+          "false_alarms": 0.09424470030530636,
+          "pr_auc": 0.22447830064245636,
+          "false_alarms_per_sensor_day": 0.09424470030530636,
+          "recall_stuck": 0.3380414312617702,
+          "recall_drift": 0.01804287836977287,
+          "recall_sine": 0.2681503889369058,
+          "recall_ramp": 0.081984667802385,
+          "recall_pattern": 0.9320882852292021,
+          "recall_uniform": 0.03331909440410081
+        },
+        {
+          "precision": 0.2619071560248031,
+          "recall": 0.28232828702532786,
+          "f1": 0.2717345945194046,
+          "false_alarms": 0.08641582884007126,
+          "pr_auc": 0.22704494888582924,
+          "false_alarms_per_sensor_day": 0.08641582884007126,
+          "recall_stuck": 0.4060734463276836,
+          "recall_drift": 0.016132455954149864,
+          "recall_sine": 0.2681503889369058,
+          "recall_ramp": 0.0815587734241908,
+          "recall_pattern": 0.9303904923599321,
+          "recall_uniform": 0.0010679196924391287
+        },
+        {
+          "precision": 0.22179228718215516,
+          "recall": 0.24645012103912997,
+          "f1": 0.23347195837825813,
+          "false_alarms": 0.09391898785838179,
+          "pr_auc": 0.20212396013851341,
+          "false_alarms_per_sensor_day": 0.09391898785838179,
+          "recall_stuck": 0.449623352165725,
+          "recall_drift": 0.019316493313521546,
+          "recall_sine": 0.07713915298184962,
+          "recall_ramp": 0.08091993185689948,
+          "recall_pattern": 0.8654499151103565,
+          "recall_uniform": 0.0010679196924391287
+        },
+        {
+          "precision": 0.28137281474454534,
+          "recall": 0.3000686490587853,
+          "f1": 0.29042015631283546,
+          "false_alarms": 0.08323718929779536,
+          "pr_auc": 0.24197805278295456,
+          "false_alarms_per_sensor_day": 0.08323718929779536,
+          "recall_stuck": 0.3709981167608286,
+          "recall_drift": 0.01825514752706432,
+          "recall_sine": 0.39217804667242867,
+          "recall_ramp": 0.058134582623509366,
+          "recall_pattern": 0.9649830220713073,
+          "recall_uniform": 0.0017086715079026058
+        }
+      ],
+      "family: lof": [
+        {
+          "precision": 0.14842967211415542,
+          "recall": 0.31105640431540077,
+          "f1": 0.20096365252374046,
+          "false_alarms": 0.1934000572816334,
+          "pr_auc": 0.1286864591060036,
+          "false_alarms_per_sensor_day": 0.1934000572816334,
+          "recall_stuck": 0.3170157684160979,
+          "recall_drift": 0.39940323955669227,
+          "recall_sine": 0.10930329578639966,
+          "recall_ramp": 0.5439321444106133,
+          "recall_pattern": 0.39621423962142394,
+          "recall_uniform": 0.10862068965517241
+        },
+        {
+          "precision": 0.14792115003873632,
+          "recall": 0.31105640431540077,
+          "f1": 0.20049704224859113,
+          "false_alarms": 0.1941808137915341,
+          "pr_auc": 0.12882833447623449,
+          "false_alarms_per_sensor_day": 0.1941808137915341,
+          "recall_stuck": 0.33584372793598494,
+          "recall_drift": 0.3642369991474851,
+          "recall_sine": 0.12745098039215685,
+          "recall_ramp": 0.5274032187907786,
+          "recall_pattern": 0.43063024306302433,
+          "recall_uniform": 0.09008620689655172
+        },
+        {
+          "precision": 0.13955266955266954,
+          "recall": 0.35011946998769095,
+          "f1": 0.1995625348218155,
+          "false_alarms": 0.23394839160235562,
+          "pr_auc": 0.15667406853533286,
+          "false_alarms_per_sensor_day": 0.23394839160235562,
+          "recall_stuck": 0.350670746057896,
+          "recall_drift": 0.5004262574595055,
+          "recall_sine": 0.12307050479766375,
+          "recall_ramp": 0.531970421922575,
+          "recall_pattern": 0.4811787481178748,
+          "recall_uniform": 0.1206896551724138
+        },
+        {
+          "precision": 0.1533599109291384,
+          "recall": 0.30917384693360367,
+          "f1": 0.20502232678734336,
+          "false_alarms": 0.18497259505416253,
+          "pr_auc": 0.13179927470310696,
+          "false_alarms_per_sensor_day": 0.18497259505416253,
+          "recall_stuck": 0.32148740880207105,
+          "recall_drift": 0.40217391304347827,
+          "recall_sine": 0.10742594910304547,
+          "recall_ramp": 0.5297955632883863,
+          "recall_pattern": 0.4112712411271241,
+          "recall_uniform": 0.09137931034482759
+        },
+        {
+          "precision": 0.14435563598585768,
+          "recall": 0.3118890739265803,
+          "f1": 0.19736314589752696,
+          "false_alarms": 0.20034447448024764,
+          "pr_auc": 0.12559060429026994,
+          "false_alarms_per_sensor_day": 0.20034447448024764,
+          "recall_stuck": 0.32713579665803716,
+          "recall_drift": 0.4409633418584825,
+          "recall_sine": 0.10429703796412182,
+          "recall_ramp": 0.519573727707699,
+          "recall_pattern": 0.3815874381587438,
+          "recall_uniform": 0.10625
+        },
+        {
+          "precision": 0.13765210762585053,
+          "recall": 0.35044025157232706,
+          "f1": 0.19766275098061076,
+          "false_alarms": 0.2398597444616339,
+          "pr_auc": 0.15406565934459515,
+          "false_alarms_per_sensor_day": 0.2398597444616339,
+          "recall_stuck": 0.32125548119086084,
+          "recall_drift": 0.4558452481076535,
+          "recall_sine": 0.15719892584176823,
+          "recall_ramp": 0.5589312648136178,
+          "recall_pattern": 0.510772578890098,
+          "recall_uniform": 0.10495814552479073
+        },
+        {
+          "precision": 0.14383571910364987,
+          "recall": 0.34486972147349504,
+          "f1": 0.2030040194626613,
+          "false_alarms": 0.22427928600036123,
+          "pr_auc": 0.13245260388706634,
+          "false_alarms_per_sensor_day": 0.22427928600036123,
+          "recall_stuck": 0.3646434341103162,
+          "recall_drift": 0.4539529015979815,
+          "recall_sine": 0.12332162776285892,
+          "recall_ramp": 0.5123895712131006,
+          "recall_pattern": 0.4985854189336235,
+          "recall_uniform": 0.12685125563425628
+        },
+        {
+          "precision": 0.14779916144421235,
+          "recall": 0.35852650494159927,
+          "f1": 0.20931159648349804,
+          "false_alarms": 0.22585774978600429,
+          "pr_auc": 0.16946347459483796,
+          "false_alarms_per_sensor_day": 0.22585774978600429,
+          "recall_stuck": 0.3408723747980614,
+          "recall_drift": 0.5052565180824222,
+          "recall_sine": 0.1617434414377195,
+          "recall_ramp": 0.5677655677655677,
+          "recall_pattern": 0.4746463547334059,
+          "recall_uniform": 0.10667525220004292
+        },
+        {
+          "precision": 0.14954408336761277,
+          "recall": 0.31356693620844567,
+          "f1": 0.20250902296649606,
+          "false_alarms": 0.19483033477567752,
+          "pr_auc": 0.14635635630858973,
+          "false_alarms_per_sensor_day": 0.19483033477567752,
+          "recall_stuck": 0.3397184398799908,
+          "recall_drift": 0.4043313708999159,
+          "recall_sine": 0.09750051642222682,
+          "recall_ramp": 0.5410471881060116,
+          "recall_pattern": 0.4193688792165397,
+          "recall_uniform": 0.0901481004507405
+        },
+        {
+          "precision": 0.1481191222570533,
+          "recall": 0.33962264150943394,
+          "f1": 0.2062755798090041,
+          "false_alarms": 0.21340673320820802,
+          "pr_auc": 0.15337003481154987,
+          "false_alarms_per_sensor_day": 0.21340673320820802,
+          "recall_stuck": 0.36718209093007154,
+          "recall_drift": 0.4863330529857023,
+          "recall_sine": 0.1301384011567858,
+          "recall_ramp": 0.5862960568842922,
+          "recall_pattern": 0.38476605005440695,
+          "recall_uniform": 0.09165056879158617
+        },
+        {
+          "precision": 0.14566720612034723,
+          "recall": 0.35773385843841454,
+          "f1": 0.20703210764582267,
+          "false_alarms": 0.22787706121039455,
+          "pr_auc": 0.16511659955226,
+          "false_alarms_per_sensor_day": 0.22787706121039455,
+          "recall_stuck": 0.3526365348399247,
+          "recall_drift": 0.44979834430057314,
+          "recall_sine": 0.111495246326707,
+          "recall_ramp": 0.5726149914821125,
+          "recall_pattern": 0.5193123938879457,
+          "recall_uniform": 0.13498504912430584
+        },
+        {
+          "precision": 0.152450347523124,
+          "recall": 0.3114499403837121,
+          "f1": 0.20470197102825932,
+          "false_alarms": 0.18806165775862746,
+          "pr_auc": 0.1310531509549706,
+          "false_alarms_per_sensor_day": 0.18806165775862746,
+          "recall_stuck": 0.3349811676082863,
+          "recall_drift": 0.3536404160475483,
+          "recall_sine": 0.10155574762316336,
+          "recall_ramp": 0.5787904599659285,
+          "recall_pattern": 0.4148981324278438,
+          "recall_uniform": 0.08287056813327638
+        },
+        {
+          "precision": 0.13790814780613792,
+          "recall": 0.3453408967734942,
+          "f1": 0.19710467706013363,
+          "false_alarms": 0.2344697950758557,
+          "pr_auc": 0.158943020483509,
+          "false_alarms_per_sensor_day": 0.2344697950758557,
+          "recall_stuck": 0.3601694915254237,
+          "recall_drift": 0.45892591806410526,
+          "recall_sine": 0.12143474503025065,
+          "recall_ramp": 0.5689948892674617,
+          "recall_pattern": 0.46031409168081494,
+          "recall_uniform": 0.09888936351986331
+        },
+        {
+          "precision": 0.14545306653652187,
+          "recall": 0.3230480182100661,
+          "f1": 0.20059003668098757,
+          "false_alarms": 0.20613673643976674,
+          "pr_auc": 0.1473505560978318,
+          "false_alarms_per_sensor_day": 0.20613673643976674,
+          "recall_stuck": 0.3283898305084746,
+          "recall_drift": 0.3922734026745914,
+          "recall_sine": 0.12273120138288678,
+          "recall_ramp": 0.5114991482112436,
+          "recall_pattern": 0.4702886247877759,
+          "recall_uniform": 0.10935497650576677
+        },
+        {
+          "precision": 0.15013520648991152,
+          "recall": 0.3390179571485349,
+          "f1": 0.20810876749395613,
+          "false_alarms": 0.20843242055363267,
+          "pr_auc": 0.15511238496335913,
+          "false_alarms_per_sensor_day": 0.20843242055363267,
+          "recall_stuck": 0.3260357815442561,
+          "recall_drift": 0.47272341328804923,
+          "recall_sine": 0.10890233362143474,
+          "recall_ramp": 0.6092419080068143,
+          "recall_pattern": 0.4197792869269949,
+          "recall_uniform": 0.0914139256727894
+        }
+      ],
+      "family: xgboost": [
+        {
+          "precision": 0.6988730438498104,
+          "recall": 0.9474332054159728,
+          "f1": 0.804389254318559,
+          "false_alarms": 0.04424025329467477,
+          "pr_auc": 0.9474560798912737,
+          "false_alarms_per_sensor_day": 0.04424025329467477,
+          "recall_stuck": 0.8230171805130619,
+          "recall_drift": 0.9121909633418585,
+          "recall_sine": 0.992282019190655,
+          "recall_ramp": 0.998260113092649,
+          "recall_pattern": 0.9722520972252098,
+          "recall_uniform": 0.9754310344827586
+        },
+        {
+          "precision": 0.6919994727823909,
+          "recall": 0.9434321653189578,
+          "f1": 0.7983880778588808,
+          "false_alarms": 0.045877539481227275,
+          "pr_auc": 0.9463489579987693,
+          "false_alarms_per_sensor_day": 0.045877539481227275,
+          "recall_stuck": 0.81421647819063,
+          "recall_drift": 0.9053826745164003,
+          "recall_sine": 0.9888452799008469,
+          "recall_ramp": 0.9982762335703512,
+          "recall_pattern": 0.9688792165397171,
+          "recall_uniform": 0.9755312298776562
+        },
+        {
+          "precision": 0.7017958285238772,
+          "recall": 0.9446110488853561,
+          "f1": 0.8052980132450331,
+          "false_alarms": 0.04359445268536177,
+          "pr_auc": 0.9449281728630425,
+          "false_alarms_per_sensor_day": 0.04359445268536177,
+          "recall_stuck": 0.806497175141243,
+          "recall_drift": 0.9091488006792613,
+          "recall_sine": 0.9911408815903198,
+          "recall_ramp": 0.9974446337308348,
+          "recall_pattern": 0.9673174872665535,
+          "recall_uniform": 0.9837676206749253
+        }
+      ],
+      "family: logistic_regression": [
+        {
+          "precision": 0.46574238955312475,
+          "recall": 0.7953804938092824,
+          "f1": 0.587480279166778,
+          "false_alarms": 0.09887751538953472,
+          "pr_auc": 0.6483157853438725,
+          "false_alarms_per_sensor_day": 0.09887751538953472,
+          "recall_stuck": 0.7008707931277948,
+          "recall_drift": 0.45439045183290705,
+          "recall_sine": 0.8491864831038799,
+          "recall_ramp": 0.9902131361461505,
+          "recall_pattern": 0.9516024951602495,
+          "recall_uniform": 0.821551724137931
+        },
+        {
+          "precision": 0.4756353462345535,
+          "recall": 0.8064690026954178,
+          "f1": 0.5983680870353582,
+          "false_alarms": 0.09713834724632674,
+          "pr_auc": 0.6549044559067667,
+          "false_alarms_per_sensor_day": 0.09713834724632674,
+          "recall_stuck": 0.7043618739903069,
+          "recall_drift": 0.5531959629941127,
+          "recall_sine": 0.832679198512704,
+          "recall_ramp": 0.993320405085111,
+          "recall_pattern": 0.9462459194776931,
+          "recall_uniform": 0.8087572440437862
+        },
+        {
+          "precision": 0.4749291452681825,
+          "recall": 0.8052534595512519,
+          "f1": 0.5974746662377353,
+          "false_alarms": 0.09669343002676337,
+          "pr_auc": 0.6587656222650242,
+          "false_alarms_per_sensor_day": 0.09669343002676337,
+          "recall_stuck": 0.6895009416195856,
+          "recall_drift": 0.5451071959244321,
+          "recall_sine": 0.8357821953327571,
+          "recall_ramp": 0.9953151618398637,
+          "recall_pattern": 0.9439728353140917,
+          "recall_uniform": 0.8116189662537378
+        }
+      ]
+    },
+    "Test 1, held-out windows per source": {
+      "array_of_things": [
+        {
+          "precision": 0.25853202431042543,
+          "recall": 0.7285902503293807,
+          "f1": 0.38164251207729466,
+          "false_alarms": 0.17050096753386368,
+          "pr_auc": 0.42818593433410107,
+          "false_alarms_per_sensor_day": 0.17050096753386368,
+          "recall_stuck": 0.7894736842105263,
+          "recall_drift": 0.6296296296296297,
+          "recall_sine": 0.8260869565217391,
+          "recall_ramp": 0.9454545454545454,
+          "recall_pattern": 0.6307692307692307,
+          "recall_uniform": 0.5909090909090909
+        },
+        {
+          "precision": 0.34268833087149186,
+          "recall": 0.6278755074424899,
+          "f1": 0.44338270425226944,
+          "false_alarms": 0.09547307444754345,
+          "pr_auc": 0.49937196490317853,
+          "false_alarms_per_sensor_day": 0.09547307444754345,
+          "recall_stuck": 0.6972477064220184,
+          "recall_drift": 0.5703125,
+          "recall_sine": 0.7540983606557377,
+          "recall_ramp": 0.9635036496350365,
+          "recall_pattern": 0.5087719298245614,
+          "recall_uniform": 0.2558139534883721
+        },
+        {
+          "precision": 0.26447429365446967,
+          "recall": 0.7821917808219178,
+          "f1": 0.39529248875043266,
+          "false_alarms": 0.17018540349373057,
+          "pr_auc": 0.4351888305505851,
+          "false_alarms_per_sensor_day": 0.17018540349373057,
+          "recall_stuck": 0.75,
+          "recall_drift": 0.6521739130434783,
+          "recall_sine": 0.900709219858156,
+          "recall_ramp": 0.9734513274336283,
+          "recall_pattern": 0.6917808219178082,
+          "recall_uniform": 0.7217391304347827
+        }
+      ],
+      "beijing": [
+        {
+          "precision": 0.8955505279034691,
+          "recall": 0.8426467979421678,
+          "f1": 0.8682935746275477,
+          "false_alarms": 0.010609165246366264,
+          "pr_auc": 0.9377882705201254,
+          "false_alarms_per_sensor_day": 0.010609165246366264,
+          "recall_stuck": 0.49071925754060325,
+          "recall_drift": 0.6971046770601337,
+          "recall_sine": 0.9787234042553191,
+          "recall_ramp": 0.9956896551724138,
+          "recall_pattern": 0.9856262833675564,
+          "recall_uniform": 0.861336032388664
+        },
+        {
+          "precision": 0.9382383419689119,
+          "recall": 0.7925420168067226,
+          "f1": 0.8592578532789219,
+          "false_alarms": 0.005714943234120896,
+          "pr_auc": 0.9346559816752265,
+          "false_alarms_per_sensor_day": 0.005714943234120896,
+          "recall_stuck": 0.33874709976798145,
+          "recall_drift": 0.5808444902162719,
+          "recall_sine": 0.9742828882294757,
+          "recall_ramp": 0.9990089197224975,
+          "recall_pattern": 0.9795479009687836,
+          "recall_uniform": 0.8258064516129032
+        },
+        {
+          "precision": 0.8907103825136612,
+          "recall": 0.8277009280336193,
+          "f1": 0.8580504628789254,
+          "false_alarms": 0.01112283056860677,
+          "pr_auc": 0.9307860454767858,
+          "false_alarms_per_sensor_day": 0.01112283056860677,
+          "recall_stuck": 0.4489795918367347,
+          "recall_drift": 0.6805696846388606,
+          "recall_sine": 0.9821428571428571,
+          "recall_ramp": 0.9926931106471816,
+          "recall_pattern": 0.9811912225705329,
+          "recall_uniform": 0.8549540347293156
+        }
+      ],
+      "bellinge": [
+        {
+          "precision": 0.7176241480038948,
+          "recall": 0.7613636363636364,
+          "f1": 0.7388471177944862,
+          "false_alarms": 0.03410159924741298,
+          "pr_auc": 0.8418307090921907,
+          "false_alarms_per_sensor_day": 0.03410159924741298,
+          "recall_stuck": 0.5909090909090909,
+          "recall_drift": 0.7167630057803468,
+          "recall_sine": 0.7449664429530202,
+          "recall_ramp": 0.9166666666666666,
+          "recall_pattern": 0.7852760736196319,
+          "recall_uniform": 0.7660818713450293
+        },
+        {
+          "precision": 0.8795355587808418,
+          "recall": 0.6412698412698413,
+          "f1": 0.7417380660954712,
+          "false_alarms": 0.00973378679488683,
+          "pr_auc": 0.8207127869926578,
+          "false_alarms_per_sensor_day": 0.00973378679488683,
+          "recall_stuck": 0.3458646616541353,
+          "recall_drift": 0.4166666666666667,
+          "recall_sine": 0.6804733727810651,
+          "recall_ramp": 0.9090909090909091,
+          "recall_pattern": 0.7655172413793103,
+          "recall_uniform": 0.7124183006535948
+        },
+        {
+          "precision": 0.8256274768824307,
+          "recall": 0.686059275521405,
+          "f1": 0.749400479616307,
+          "false_alarms": 0.015418759490713701,
+          "pr_auc": 0.8172715274215764,
+          "false_alarms_per_sensor_day": 0.015418759490713701,
+          "recall_stuck": 0.582089552238806,
+          "recall_drift": 0.44936708860759494,
+          "recall_sine": 0.7197452229299363,
+          "recall_ramp": 0.9253731343283582,
+          "recall_pattern": 0.7231638418079096,
+          "recall_uniform": 0.7350993377483444
+        }
+      ],
+      "chicago_beach": [
+        {
+          "precision": 0.905977945443993,
+          "recall": 0.7712450592885376,
+          "f1": 0.8331998932479316,
+          "false_alarms": 0.008227526663280853,
+          "pr_auc": 0.8919817920975024,
+          "false_alarms_per_sensor_day": 0.008227526663280853,
+          "recall_stuck": 0.39543726235741444,
+          "recall_drift": 0.6494845360824743,
+          "recall_sine": 0.953757225433526,
+          "recall_ramp": 0.9810126582278481,
+          "recall_pattern": 0.9888268156424581,
+          "recall_uniform": 0.5977337110481586
+        },
+        {
+          "precision": 0.9452830188679245,
+          "recall": 0.7219020172910663,
+          "f1": 0.8186274509803921,
+          "false_alarms": 0.004431540342298288,
+          "pr_auc": 0.885274674788181,
+          "false_alarms_per_sensor_day": 0.004431540342298288,
+          "recall_stuck": 0.24034334763948498,
+          "recall_drift": 0.5434782608695652,
+          "recall_sine": 0.9316239316239316,
+          "recall_ramp": 0.9871794871794872,
+          "recall_pattern": 0.9812332439678284,
+          "recall_uniform": 0.4604904632152589
+        },
+        {
+          "precision": 0.8732240437158469,
+          "recall": 0.787580088713652,
+          "f1": 0.8281938325991189,
+          "false_alarms": 0.011785623571247142,
+          "pr_auc": 0.8913381750297437,
+          "false_alarms_per_sensor_day": 0.011785623571247142,
+          "recall_stuck": 0.3559322033898305,
+          "recall_drift": 0.6257142857142857,
+          "recall_sine": 0.9568965517241379,
+          "recall_ramp": 0.9848866498740554,
+          "recall_pattern": 0.9844236760124611,
+          "recall_uniform": 0.6763925729442971
+        }
+      ],
+      "emergency_calls": [
+        {
+          "precision": 1.0,
+          "recall": 0.9090909090909091,
+          "f1": 0.9523809523809523,
+          "false_alarms": 0.0,
+          "pr_auc": 1.0,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 0.5,
+          "recall_drift": 1.0,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 1.0,
+          "recall_uniform": 1.0
+        },
+        {
+          "precision": 1.0,
+          "recall": 0.7692307692307693,
+          "f1": 0.8695652173913043,
+          "false_alarms": 0.0,
+          "pr_auc": 0.9564102564102563,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 0.6666666666666666,
+          "recall_drift": 0.5,
+          "recall_sine": 1.0,
+          "recall_ramp": NaN,
+          "recall_pattern": 0.6666666666666666,
+          "recall_uniform": 1.0
+        },
+        {
+          "precision": 1.0,
+          "recall": 0.7272727272727273,
+          "f1": 0.8421052631578947,
+          "false_alarms": 0.0,
+          "pr_auc": 0.9757575757575757,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 0.0,
+          "recall_drift": 1.0,
+          "recall_sine": 0.5,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.5,
+          "recall_uniform": 1.0
+        }
+      ],
+      "ett": [
+        {
+          "precision": 0.9411764705882353,
+          "recall": 0.8633093525179856,
+          "f1": 0.900562851782364,
+          "false_alarms": 0.00641573994867408,
+          "pr_auc": 0.9564788742064696,
+          "false_alarms_per_sensor_day": 0.00641573994867408,
+          "recall_stuck": 0.5227272727272727,
+          "recall_drift": 0.6304347826086957,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 1.0,
+          "recall_uniform": 1.0
+        },
+        {
+          "precision": 0.9288702928870293,
+          "recall": 0.8345864661654135,
+          "f1": 0.8792079207920792,
+          "false_alarms": 0.00723404255319149,
+          "pr_auc": 0.952873909430627,
+          "false_alarms_per_sensor_day": 0.00723404255319149,
+          "recall_stuck": 0.5,
+          "recall_drift": 0.5967741935483871,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 1.0,
+          "recall_uniform": 1.0
+        },
+        {
+          "precision": 0.9487179487179487,
+          "recall": 0.8345864661654135,
+          "f1": 0.888,
+          "false_alarms": 0.005106382978723404,
+          "pr_auc": 0.9602412209724405,
+          "false_alarms_per_sensor_day": 0.005106382978723404,
+          "recall_stuck": 0.4375,
+          "recall_drift": 0.6458333333333334,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 1.0,
+          "recall_uniform": 1.0
+        }
+      ],
+      "intel_lab": [
+        {
+          "precision": 0.524822695035461,
+          "recall": 0.7115384615384616,
+          "f1": 0.6040816326530613,
+          "false_alarms": 0.07692307692307693,
+          "pr_auc": 0.5982181520169494,
+          "false_alarms_per_sensor_day": 0.07692307692307693,
+          "recall_stuck": 0.7777777777777778,
+          "recall_drift": 0.8823529411764706,
+          "recall_sine": 0.5294117647058824,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.375,
+          "recall_uniform": 0.7
+        },
+        {
+          "precision": 0.6071428571428571,
+          "recall": 0.49038461538461536,
+          "f1": 0.5425531914893617,
+          "false_alarms": 0.03788748564867968,
+          "pr_auc": 0.6146903732587378,
+          "false_alarms_per_sensor_day": 0.03788748564867968,
+          "recall_stuck": 0.3888888888888889,
+          "recall_drift": 0.45454545454545453,
+          "recall_sine": 0.5909090909090909,
+          "recall_ramp": 0.9473684210526315,
+          "recall_pattern": 0.058823529411764705,
+          "recall_uniform": 0.4117647058823529
+        },
+        {
+          "precision": 0.5344827586206896,
+          "recall": 0.6458333333333334,
+          "f1": 0.5849056603773585,
+          "false_alarms": 0.06143344709897611,
+          "pr_auc": 0.5999378077124855,
+          "false_alarms_per_sensor_day": 0.06143344709897611,
+          "recall_stuck": 0.6666666666666666,
+          "recall_drift": 0.7222222222222222,
+          "recall_sine": 0.8,
+          "recall_ramp": 0.9375,
+          "recall_pattern": 0.16666666666666666,
+          "recall_uniform": 0.6363636363636364
+        }
+      ],
+      "jena": [
+        {
+          "precision": 0.9101123595505618,
+          "recall": 0.8709677419354839,
+          "f1": 0.8901098901098901,
+          "false_alarms": 0.010165184243964422,
+          "pr_auc": 0.9392930997668664,
+          "false_alarms_per_sensor_day": 0.010165184243964422,
+          "recall_stuck": 0.5185185185185185,
+          "recall_drift": 0.6666666666666666,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.972972972972973,
+          "recall_uniform": 1.0
+        },
+        {
+          "precision": 0.9868421052631579,
+          "recall": 0.8571428571428571,
+          "f1": 0.9174311926605505,
+          "false_alarms": 0.0012618296529968455,
+          "pr_auc": 0.9514799317061505,
+          "false_alarms_per_sensor_day": 0.0012618296529968455,
+          "recall_stuck": 0.2631578947368421,
+          "recall_drift": 0.6666666666666666,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.96875,
+          "recall_uniform": 0.9743589743589743
+        },
+        {
+          "precision": 0.958041958041958,
+          "recall": 0.8616352201257862,
+          "f1": 0.9072847682119205,
+          "false_alarms": 0.0037476577139287947,
+          "pr_auc": 0.938723780338058,
+          "false_alarms_per_sensor_day": 0.0037476577139287947,
+          "recall_stuck": 0.6363636363636364,
+          "recall_drift": 0.5769230769230769,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.875,
+          "recall_uniform": 1.0
+        }
+      ],
+      "melbourne": [
+        {
+          "precision": 0.9477517416086131,
+          "recall": 0.8805531038540747,
+          "f1": 0.9129174927558334,
+          "false_alarms": 0.005233111322549952,
+          "pr_auc": 0.9644780839233976,
+          "false_alarms_per_sensor_day": 0.005233111322549952,
+          "recall_stuck": 0.5,
+          "recall_drift": 0.8539130434782609,
+          "recall_sine": 0.9873617693522907,
+          "recall_ramp": 0.9965811965811966,
+          "recall_pattern": 0.943502824858757,
+          "recall_uniform": 0.9538188277087034
+        },
+        {
+          "precision": 0.9559686888454012,
+          "recall": 0.8471098265895953,
+          "f1": 0.8982531412810297,
+          "false_alarms": 0.004289936127617655,
+          "pr_auc": 0.959287169594683,
+          "false_alarms_per_sensor_day": 0.004289936127617655,
+          "recall_stuck": 0.3929889298892989,
+          "recall_drift": 0.84,
+          "recall_sine": 0.9721311475409836,
+          "recall_ramp": 0.996219281663516,
+          "recall_pattern": 0.9273049645390071,
+          "recall_uniform": 0.9284552845528455
+        },
+        {
+          "precision": 0.94797869006581,
+          "recall": 0.8763035921205099,
+          "f1": 0.9107331025139245,
+          "false_alarms": 0.0052736919020237,
+          "pr_auc": 0.9634747163534224,
+          "false_alarms_per_sensor_day": 0.0052736919020237,
+          "recall_stuck": 0.47438330170777987,
+          "recall_drift": 0.8667763157894737,
+          "recall_sine": 0.9796264855687606,
+          "recall_ramp": 0.9982817869415808,
+          "recall_pattern": 0.9436619718309859,
+          "recall_uniform": 0.9584775086505191
+        }
+      ],
+      "nab": [
+        {
+          "precision": 0.6666666666666666,
+          "recall": 0.4,
+          "f1": 0.5,
+          "false_alarms": 0.019230769230769232,
+          "pr_auc": 0.37520493147091616,
+          "false_alarms_per_sensor_day": 0.019230769230769232,
+          "recall_stuck": 1.0,
+          "recall_drift": 1.0,
+          "recall_sine": 0.0,
+          "recall_ramp": NaN,
+          "recall_pattern": 0.0,
+          "recall_uniform": 0.0
+        },
+        {
+          "precision": 0.6666666666666666,
+          "recall": 0.3333333333333333,
+          "f1": 0.4444444444444444,
+          "false_alarms": 0.0196078431372549,
+          "pr_auc": 0.675595238095238,
+          "false_alarms_per_sensor_day": 0.0196078431372549,
+          "recall_stuck": 0.0,
+          "recall_drift": NaN,
+          "recall_sine": 0.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": NaN,
+          "recall_uniform": 0.0
+        },
+        {
+          "precision": 1.0,
+          "recall": 0.5,
+          "f1": 0.6666666666666666,
+          "false_alarms": 0.0,
+          "pr_auc": 0.6771929824561403,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 1.0,
+          "recall_drift": 1.0,
+          "recall_sine": 0.0,
+          "recall_ramp": NaN,
+          "recall_pattern": NaN,
+          "recall_uniform": 0.0
+        }
+      ],
+      "noaa_tides": [
+        {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "false_alarms": 0.0,
+          "pr_auc": 1.0,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 1.0,
+          "recall_drift": 1.0,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 1.0,
+          "recall_uniform": 1.0
+        },
+        {
+          "precision": 1.0,
+          "recall": 0.8461538461538461,
+          "f1": 0.9166666666666666,
+          "false_alarms": 0.0,
+          "pr_auc": 0.9999999999999998,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 0.5,
+          "recall_drift": NaN,
+          "recall_sine": 1.0,
+          "recall_ramp": NaN,
+          "recall_pattern": 1.0,
+          "recall_uniform": 1.0
+        },
+        {
+          "precision": 1.0,
+          "recall": 0.875,
+          "f1": 0.9333333333333333,
+          "false_alarms": 0.0,
+          "pr_auc": 0.9861111111111112,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 1.0,
+          "recall_drift": 0.0,
+          "recall_sine": 1.0,
+          "recall_ramp": NaN,
+          "recall_pattern": 1.0,
+          "recall_uniform": 1.0
+        }
+      ],
+      "sensor_community": [
+        {
+          "precision": 0.717948717948718,
+          "recall": 0.6222222222222222,
+          "f1": 0.6666666666666666,
+          "false_alarms": 0.03142857142857143,
+          "pr_auc": 0.7524372332891339,
+          "false_alarms_per_sensor_day": 0.03142857142857143,
+          "recall_stuck": 0.8333333333333334,
+          "recall_drift": 0.5555555555555556,
+          "recall_sine": 0.4,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.3,
+          "recall_uniform": 0.7777777777777778
+        },
+        {
+          "precision": 0.8484848484848485,
+          "recall": 0.5957446808510638,
+          "f1": 0.7,
+          "false_alarms": 0.014367816091954023,
+          "pr_auc": 0.7837350925022664,
+          "false_alarms_per_sensor_day": 0.014367816091954023,
+          "recall_stuck": 0.6666666666666666,
+          "recall_drift": 0.375,
+          "recall_sine": 0.3333333333333333,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.125,
+          "recall_uniform": 1.0
+        },
+        {
+          "precision": 0.6086956521739131,
+          "recall": 0.4,
+          "f1": 0.4827586206896552,
+          "false_alarms": 0.025,
+          "pr_auc": 0.5836031349363558,
+          "false_alarms_per_sensor_day": 0.025,
+          "recall_stuck": 0.16666666666666666,
+          "recall_drift": 0.5,
+          "recall_sine": 0.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.3333333333333333,
+          "recall_uniform": 0.8333333333333334
+        }
+      ],
+      "traffic_speeds": [
+        {
+          "precision": 0.9414225941422594,
+          "recall": 0.9574468085106383,
+          "f1": 0.9493670886075949,
+          "false_alarms": 0.007007007007007007,
+          "pr_auc": 0.9835484639119421,
+          "false_alarms_per_sensor_day": 0.007007007007007007,
+          "recall_stuck": 0.78125,
+          "recall_drift": 1.0,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.9512195121951219,
+          "recall_uniform": 0.9767441860465116
+        },
+        {
+          "precision": 0.9952380952380953,
+          "recall": 0.9047619047619048,
+          "f1": 0.9478458049886621,
+          "false_alarms": 0.0004995004995004995,
+          "pr_auc": 0.9880624283825421,
+          "false_alarms_per_sensor_day": 0.0004995004995004995,
+          "recall_stuck": 0.5945945945945946,
+          "recall_drift": 0.9565217391304348,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.9210526315789473,
+          "recall_uniform": 0.9285714285714286
+        },
+        {
+          "precision": 0.9583333333333334,
+          "recall": 0.9,
+          "f1": 0.9282511210762332,
+          "false_alarms": 0.0044932601098352475,
+          "pr_auc": 0.9750015490106687,
+          "false_alarms_per_sensor_day": 0.0044932601098352475,
+          "recall_stuck": 0.5454545454545454,
+          "recall_drift": 0.975609756097561,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.9655172413793104,
+          "recall_uniform": 0.975609756097561
+        }
+      ],
+      "uci_air_quality": [
+        {
+          "precision": 0.9583333333333334,
+          "recall": 0.696969696969697,
+          "f1": 0.8070175438596491,
+          "false_alarms": 0.0036968576709796672,
+          "pr_auc": 0.9187937402789584,
+          "false_alarms_per_sensor_day": 0.0036968576709796672,
+          "recall_stuck": 0.2777777777777778,
+          "recall_drift": 0.19230769230769232,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 1.0,
+          "recall_uniform": 0.76
+        },
+        {
+          "precision": 1.0,
+          "recall": 0.5714285714285714,
+          "f1": 0.7272727272727273,
+          "false_alarms": 0.0,
+          "pr_auc": 0.9078716370548794,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 0.0,
+          "recall_drift": 0.04,
+          "recall_sine": 0.9032258064516129,
+          "recall_ramp": 1.0,
+          "recall_pattern": 1.0,
+          "recall_uniform": 0.5714285714285714
+        },
+        {
+          "precision": 0.946236559139785,
+          "recall": 0.6984126984126984,
+          "f1": 0.8036529680365296,
+          "false_alarms": 0.004595588235294118,
+          "pr_auc": 0.8924389044969743,
+          "false_alarms_per_sensor_day": 0.004595588235294118,
+          "recall_stuck": 0.30434782608695654,
+          "recall_drift": 0.13636363636363635,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.9333333333333333,
+          "recall_uniform": 0.9230769230769231
+        }
+      ],
+      "uci_household": [
+        {
+          "precision": 0.95,
+          "recall": 0.9216417910447762,
+          "f1": 0.9356060606060606,
+          "false_alarms": 0.005622837370242215,
+          "pr_auc": 0.9810216047043222,
+          "false_alarms_per_sensor_day": 0.005622837370242215,
+          "recall_stuck": 0.48,
+          "recall_drift": 0.8490566037735849,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 1.0,
+          "recall_uniform": 1.0
+        },
+        {
+          "precision": 1.0,
+          "recall": 0.8007662835249042,
+          "f1": 0.8893617021276595,
+          "false_alarms": 0.0,
+          "pr_auc": 0.9508514723935548,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 0.2222222222222222,
+          "recall_drift": 0.7,
+          "recall_sine": 0.9473684210526315,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.9615384615384616,
+          "recall_uniform": 0.9791666666666666
+        },
+        {
+          "precision": 0.9791666666666666,
+          "recall": 0.8736059479553904,
+          "f1": 0.9233791748526523,
+          "false_alarms": 0.0021635655560363477,
+          "pr_auc": 0.9617527826980228,
+          "false_alarms_per_sensor_day": 0.0021635655560363477,
+          "recall_stuck": 0.4,
+          "recall_drift": 0.9148936170212766,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 1.0,
+          "recall_uniform": 1.0
+        }
+      ],
+      "uci_load": [
+        {
+          "precision": 0.9897203947368421,
+          "recall": 0.9227171662960976,
+          "f1": 0.9550450343213109,
+          "false_alarms": 0.0010576638321275966,
+          "pr_auc": 0.9871448872741775,
+          "false_alarms_per_sensor_day": 0.0010576638321275966,
+          "recall_stuck": 0.8043478260869565,
+          "recall_drift": 0.7697516930022573,
+          "recall_sine": 0.9959568733153639,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.9691954022988506,
+          "recall_uniform": 0.996244131455399
+        },
+        {
+          "precision": 0.9847377299381477,
+          "recall": 0.9348737893693282,
+          "f1": 0.9591581253423049,
+          "false_alarms": 0.0016086017863946153,
+          "pr_auc": 0.9883035890364615,
+          "false_alarms_per_sensor_day": 0.0016086017863946153,
+          "recall_stuck": 0.8328754578754579,
+          "recall_drift": 0.8107370336669699,
+          "recall_sine": 0.99779638607316,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.97483989021043,
+          "recall_uniform": 0.9940009229349331
+        },
+        {
+          "precision": 0.9887023886378309,
+          "recall": 0.9316401794540339,
+          "f1": 0.9593234937164781,
+          "false_alarms": 0.0011856669800215114,
+          "pr_auc": 0.9892032727076818,
+          "false_alarms_per_sensor_day": 0.0011856669800215114,
+          "recall_stuck": 0.8167865707434053,
+          "recall_drift": 0.7992750339827821,
+          "recall_sine": 0.99581589958159,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.9776413853572994,
+          "recall_uniform": 0.9936880072137061
+        }
+      ],
+      "uk_flood": [
+        {
+          "precision": 0.7093596059113301,
+          "recall": 0.8727272727272727,
+          "f1": 0.782608695652174,
+          "false_alarms": 0.03952657436355516,
+          "pr_auc": 0.9067338598779504,
+          "false_alarms_per_sensor_day": 0.03952657436355516,
+          "recall_stuck": 0.4,
+          "recall_drift": 0.8192771084337349,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.9358974358974359,
+          "recall_uniform": 0.9887640449438202
+        },
+        {
+          "precision": 0.7025316455696202,
+          "recall": 0.891566265060241,
+          "f1": 0.7858407079646018,
+          "false_alarms": 0.04201117318435754,
+          "pr_auc": 0.8977232920064203,
+          "false_alarms_per_sensor_day": 0.04201117318435754,
+          "recall_stuck": 0.4714285714285714,
+          "recall_drift": 0.8390804597701149,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.9855072463768116,
+          "recall_uniform": 0.9775280898876404
+        },
+        {
+          "precision": 0.7206896551724138,
+          "recall": 0.9008620689655172,
+          "f1": 0.8007662835249042,
+          "false_alarms": 0.03592814371257485,
+          "pr_auc": 0.9127569415535387,
+          "false_alarms_per_sensor_day": 0.03592814371257485,
+          "recall_stuck": 0.5,
+          "recall_drift": 0.85,
+          "recall_sine": 0.9886363636363636,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.9866666666666667,
+          "recall_uniform": 0.9852941176470589
+        }
+      ],
+      "uk_traffic": [
+        {
+          "precision": 1.0,
+          "recall": 0.7619047619047619,
+          "f1": 0.8648648648648649,
+          "false_alarms": 0.0,
+          "pr_auc": 0.9555146346191122,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 0.0,
+          "recall_drift": 1.0,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 1.0,
+          "recall_uniform": 1.0
+        },
+        {
+          "precision": 1.0,
+          "recall": 0.9130434782608695,
+          "f1": 0.9545454545454546,
+          "false_alarms": 0.0,
+          "pr_auc": 0.9965217391304347,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 0.6666666666666666,
+          "recall_drift": 1.0,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.6666666666666666,
+          "recall_uniform": 1.0
+        },
+        {
+          "precision": 1.0,
+          "recall": 0.8095238095238095,
+          "f1": 0.8947368421052632,
+          "false_alarms": 0.0,
+          "pr_auc": 0.9736575481256333,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 0.2,
+          "recall_drift": 1.0,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 1.0,
+          "recall_uniform": 1.0
+        }
+      ],
+      "usgs": [
+        {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "false_alarms": 0.0,
+          "pr_auc": 1.0,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": NaN,
+          "recall_drift": NaN,
+          "recall_sine": NaN,
+          "recall_ramp": 1.0,
+          "recall_pattern": NaN,
+          "recall_uniform": NaN
+        },
+        {
+          "precision": 1.0,
+          "recall": 0.75,
+          "f1": 0.8571428571428571,
+          "false_alarms": 0.0,
+          "pr_auc": 1.0,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 0.0,
+          "recall_drift": 1.0,
+          "recall_sine": NaN,
+          "recall_ramp": 1.0,
+          "recall_pattern": 1.0,
+          "recall_uniform": NaN
+        },
+        {
+          "precision": 1.0,
+          "recall": 0.5,
+          "f1": 0.6666666666666666,
+          "false_alarms": 0.0,
+          "pr_auc": 1.0,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 1.0,
+          "recall_drift": NaN,
+          "recall_sine": NaN,
+          "recall_ramp": NaN,
+          "recall_pattern": NaN,
+          "recall_uniform": 0.0
+        }
+      ]
+    },
+    "Test 2, real faults": {
+      "bellinge / long-window": [
+        {
+          "windows": 3156.0,
+          "flagged": 0.06273764258555133,
+          "clean_test_flagged": 0.03410159924741298
+        },
+        {
+          "windows": 3156.0,
+          "flagged": 0.026932826362484157,
+          "clean_test_flagged": 0.00973378679488683
+        },
+        {
+          "windows": 3156.0,
+          "flagged": 0.045627376425855515,
+          "clean_test_flagged": 0.015418759490713701
+        }
+      ],
+      "bellinge / Intel-only (section 4)": [
+        {
+          "windows": 3156.0,
+          "flagged": 0.43662864385297845,
+          "clean_test_flagged": 0.7061382878645344
+        },
+        {
+          "windows": 3156.0,
+          "flagged": 0.4350443599493029,
+          "clean_test_flagged": 0.7061100035182362
+        },
+        {
+          "windows": 3156.0,
+          "flagged": 0.43662864385297845,
+          "clean_test_flagged": 0.7080948487326247
+        }
+      ],
+      "intel_lab / long-window": [
+        {
+          "windows": 1998.0,
+          "flagged": 0.07407407407407407,
+          "clean_test_flagged": 0.07692307692307693
+        },
+        {
+          "windows": 1998.0,
+          "flagged": 0.04354354354354354,
+          "clean_test_flagged": 0.03788748564867968
+        },
+        {
+          "windows": 1998.0,
+          "flagged": 0.06456456456456457,
+          "clean_test_flagged": 0.06143344709897611
+        }
+      ],
+      "intel_lab / Intel-only (section 4)": [
+        {
+          "windows": 1998.0,
+          "flagged": 0.2672672672672673,
+          "clean_test_flagged": 0.0
+        },
+        {
+          "windows": 1998.0,
+          "flagged": 0.2672672672672673,
+          "clean_test_flagged": 0.0
+        },
+        {
+          "windows": 1998.0,
+          "flagged": 0.2677677677677678,
+          "clean_test_flagged": 0.0
+        }
+      ]
+    },
+    "Test 3, events": {
+      "emergency_calls / long-window": [
+        {
+          "windows": 28.0,
+          "flagged": 0.0,
+          "clean_test_flagged": 0.0
+        },
+        {
+          "windows": 28.0,
+          "flagged": 0.0,
+          "clean_test_flagged": 0.0
+        },
+        {
+          "windows": 28.0,
+          "flagged": 0.0,
+          "clean_test_flagged": 0.0
+        }
+      ],
+      "emergency_calls / Intel-only (section 4)": [
+        {
+          "windows": 28.0,
+          "flagged": 0.6071428571428571,
+          "clean_test_flagged": 0.5882352941176471
+        },
+        {
+          "windows": 28.0,
+          "flagged": 0.6071428571428571,
+          "clean_test_flagged": 0.56
+        },
+        {
+          "windows": 28.0,
+          "flagged": 0.6071428571428571,
+          "clean_test_flagged": 0.5588235294117647
+        }
+      ],
+      "nab / long-window": [
+        {
+          "windows": 26.0,
+          "flagged": 0.11538461538461539,
+          "clean_test_flagged": 0.019230769230769232
+        },
+        {
+          "windows": 26.0,
+          "flagged": 0.038461538461538464,
+          "clean_test_flagged": 0.0196078431372549
+        },
+        {
+          "windows": 26.0,
+          "flagged": 0.0,
+          "clean_test_flagged": 0.0
+        }
+      ],
+      "nab / Intel-only (section 4)": [
+        {
+          "windows": 26.0,
+          "flagged": 0.8846153846153846,
+          "clean_test_flagged": 0.8846153846153846
+        },
+        {
+          "windows": 26.0,
+          "flagged": 0.8846153846153846,
+          "clean_test_flagged": 0.9607843137254902
+        },
+        {
+          "windows": 26.0,
+          "flagged": 0.8846153846153846,
+          "clean_test_flagged": 0.8627450980392157
+        }
+      ]
+    },
+    "Test 4, unseen source": {
+      "array_of_things": [
+        {
+          "precision": 0.18298291721419185,
+          "recall": 0.7338603425559947,
+          "f1": 0.2929266368656324,
+          "false_alarms": 0.2673618576650183,
+          "pr_auc": 0.3907312238000715,
+          "false_alarms_per_sensor_day": 0.2673618576650183,
+          "recall_stuck": 0.7894736842105263,
+          "recall_drift": 0.7185185185185186,
+          "recall_sine": 0.8840579710144928,
+          "recall_ramp": 0.9272727272727272,
+          "recall_pattern": 0.12307692307692308,
+          "recall_uniform": 0.9848484848484849
+        },
+        {
+          "precision": 0.18480080348175426,
+          "recall": 0.7469553450608931,
+          "f1": 0.2962962962962963,
+          "false_alarms": 0.2612100407637846,
+          "pr_auc": 0.46521150407422285,
+          "false_alarms_per_sensor_day": 0.2612100407637846,
+          "recall_stuck": 0.7247706422018348,
+          "recall_drift": 0.7890625,
+          "recall_sine": 0.9098360655737705,
+          "recall_ramp": 0.948905109489051,
+          "recall_pattern": 0.09649122807017543,
+          "recall_uniform": 0.9302325581395349
+        },
+        {
+          "precision": 0.1820151679306609,
+          "recall": 0.6904109589041096,
+          "f1": 0.2880823092312089,
+          "false_alarms": 0.2427392562426321,
+          "pr_auc": 0.4043802664318295,
+          "false_alarms_per_sensor_day": 0.2427392562426321,
+          "recall_stuck": 0.65,
+          "recall_drift": 0.7130434782608696,
+          "recall_sine": 0.8936170212765957,
+          "recall_ramp": 0.9380530973451328,
+          "recall_pattern": 0.13013698630136986,
+          "recall_uniform": 0.9217391304347826
+        }
+      ],
+      "beijing": [
+        {
+          "precision": 0.900974025974026,
+          "recall": 0.689196381053752,
+          "f1": 0.7809830133681777,
+          "false_alarms": 0.008177100289166779,
+          "pr_auc": 0.8899974383271743,
+          "false_alarms_per_sensor_day": 0.008177100289166779,
+          "recall_stuck": 0.4071925754060325,
+          "recall_drift": 0.38084632516703787,
+          "recall_sine": 0.9635258358662614,
+          "recall_ramp": 0.9978448275862069,
+          "recall_pattern": 0.9763860369609856,
+          "recall_uniform": 0.3684210526315789
+        },
+        {
+          "precision": 0.9026378896882494,
+          "recall": 0.6589635854341737,
+          "f1": 0.7617891115158875,
+          "false_alarms": 0.0077861307149432344,
+          "pr_auc": 0.8797955447241157,
+          "false_alarms_per_sensor_day": 0.0077861307149432344,
+          "recall_stuck": 0.39791183294663574,
+          "recall_drift": 0.30072090628218334,
+          "recall_sine": 0.9723046488625123,
+          "recall_ramp": 0.9960356788899901,
+          "recall_pattern": 0.9698600645855759,
+          "recall_uniform": 0.25806451612903225
+        },
+        {
+          "precision": 0.9085714285714286,
+          "recall": 0.6125021887585361,
+          "f1": 0.7317226231565735,
+          "false_alarms": 0.006750407517499281,
+          "pr_auc": 0.8610792404219422,
+          "false_alarms_per_sensor_day": 0.006750407517499281,
+          "recall_stuck": 0.38095238095238093,
+          "recall_drift": 0.28585961342828076,
+          "recall_sine": 0.9275210084033614,
+          "recall_ramp": 0.9916492693110647,
+          "recall_pattern": 0.9602925809822361,
+          "recall_uniform": 0.1317671092951992
+        }
+      ],
+      "bellinge": [
+        {
+          "precision": 0.47100313479623823,
+          "recall": 0.6208677685950413,
+          "f1": 0.535650623885918,
+          "false_alarms": 0.07937441204139228,
+          "pr_auc": 0.5874033646555126,
+          "false_alarms_per_sensor_day": 0.07937441204139228,
+          "recall_stuck": 0.3333333333333333,
+          "recall_drift": 0.3583815028901734,
+          "recall_sine": 0.6442953020134228,
+          "recall_ramp": 0.9277777777777778,
+          "recall_pattern": 0.7791411042944786,
+          "recall_uniform": 0.6140350877192983
+        },
+        {
+          "precision": 0.5193171608265947,
+          "recall": 0.6116402116402117,
+          "f1": 0.5617103984450923,
+          "false_alarms": 0.06274187873812595,
+          "pr_auc": 0.6070187552393158,
+          "false_alarms_per_sensor_day": 0.06274187873812595,
+          "recall_stuck": 0.38345864661654133,
+          "recall_drift": 0.3055555555555556,
+          "recall_sine": 0.6982248520710059,
+          "recall_ramp": 0.896969696969697,
+          "recall_pattern": 0.7862068965517242,
+          "recall_uniform": 0.6013071895424836
+        },
+        {
+          "precision": 0.5239491691104594,
+          "recall": 0.5883644346871569,
+          "f1": 0.5542916235780765,
+          "false_alarms": 0.056885877818011917,
+          "pr_auc": 0.5845143593977906,
+          "false_alarms_per_sensor_day": 0.056885877818011917,
+          "recall_stuck": 0.44029850746268656,
+          "recall_drift": 0.3227848101265823,
+          "recall_sine": 0.6687898089171974,
+          "recall_ramp": 0.9253731343283582,
+          "recall_pattern": 0.7231638418079096,
+          "recall_uniform": 0.45695364238410596
+        }
+      ],
+      "chicago_beach": [
+        {
+          "precision": 0.7394270122783083,
+          "recall": 0.8033596837944664,
+          "f1": 0.770068671560502,
+          "false_alarms": 0.029101066531234128,
+          "pr_auc": 0.8447324889969221,
+          "false_alarms_per_sensor_day": 0.029101066531234128,
+          "recall_stuck": 0.26996197718631176,
+          "recall_drift": 0.6623711340206185,
+          "recall_sine": 0.9508670520231214,
+          "recall_ramp": 0.9841772151898734,
+          "recall_pattern": 0.9916201117318436,
+          "recall_uniform": 0.8583569405099151
+        },
+        {
+          "precision": 0.6227409638554217,
+          "recall": 0.7944284341978867,
+          "f1": 0.698184888138455,
+          "false_alarms": 0.05103911980440098,
+          "pr_auc": 0.8364468371758115,
+          "false_alarms_per_sensor_day": 0.05103911980440098,
+          "recall_stuck": 0.1630901287553648,
+          "recall_drift": 0.6005434782608695,
+          "recall_sine": 0.9601139601139601,
+          "recall_ramp": 0.9846153846153847,
+          "recall_pattern": 0.9785522788203753,
+          "recall_uniform": 0.8419618528610354
+        },
+        {
+          "precision": 0.7482678983833718,
+          "recall": 0.7984228684080829,
+          "f1": 0.7725321888412017,
+          "false_alarms": 0.027686055372110743,
+          "pr_auc": 0.852684255136308,
+          "false_alarms_per_sensor_day": 0.027686055372110743,
+          "recall_stuck": 0.1694915254237288,
+          "recall_drift": 0.6571428571428571,
+          "recall_sine": 0.9396551724137931,
+          "recall_ramp": 0.982367758186398,
+          "recall_pattern": 0.9937694704049844,
+          "recall_uniform": 0.8328912466843501
+        }
+      ],
+      "emergency_calls": [
+        {
+          "precision": 1.0,
+          "recall": 0.8181818181818182,
+          "f1": 0.9,
+          "false_alarms": 0.0,
+          "pr_auc": 0.9715909090909091,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 0.5,
+          "recall_drift": 0.5,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 1.0,
+          "recall_uniform": 1.0
+        },
+        {
+          "precision": 1.0,
+          "recall": 0.8461538461538461,
+          "f1": 0.9166666666666666,
+          "false_alarms": 0.0,
+          "pr_auc": 0.9706959706959706,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 0.6666666666666666,
+          "recall_drift": 1.0,
+          "recall_sine": 1.0,
+          "recall_ramp": NaN,
+          "recall_pattern": 0.6666666666666666,
+          "recall_uniform": 1.0
+        },
+        {
+          "precision": 1.0,
+          "recall": 0.5454545454545454,
+          "f1": 0.7058823529411765,
+          "false_alarms": 0.0,
+          "pr_auc": 0.9279588336192109,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 0.0,
+          "recall_drift": 1.0,
+          "recall_sine": 0.5,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.0,
+          "recall_uniform": 0.5
+        }
+      ],
+      "ett": [
+        {
+          "precision": 0.8161290322580645,
+          "recall": 0.9100719424460432,
+          "f1": 0.8605442176870748,
+          "false_alarms": 0.024379811804961505,
+          "pr_auc": 0.9471316838935343,
+          "false_alarms_per_sensor_day": 0.024379811804961505,
+          "recall_stuck": 0.6363636363636364,
+          "recall_drift": 0.8043478260869565,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 1.0,
+          "recall_uniform": 1.0
+        },
+        {
+          "precision": 0.837037037037037,
+          "recall": 0.849624060150376,
+          "f1": 0.8432835820895522,
+          "false_alarms": 0.01872340425531915,
+          "pr_auc": 0.9350035643338647,
+          "false_alarms_per_sensor_day": 0.01872340425531915,
+          "recall_stuck": 0.5,
+          "recall_drift": 0.6774193548387096,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 1.0,
+          "recall_uniform": 0.972972972972973
+        },
+        {
+          "precision": 0.8464285714285714,
+          "recall": 0.8909774436090225,
+          "f1": 0.8681318681318682,
+          "false_alarms": 0.01829787234042553,
+          "pr_auc": 0.9504665331262239,
+          "false_alarms_per_sensor_day": 0.01829787234042553,
+          "recall_stuck": 0.625,
+          "recall_drift": 0.7708333333333334,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 1.0,
+          "recall_uniform": 1.0
+        }
+      ],
+      "intel_lab": [
+        {
+          "precision": 0.48936170212765956,
+          "recall": 0.4423076923076923,
+          "f1": 0.46464646464646464,
+          "false_alarms": 0.05510907003444317,
+          "pr_auc": 0.4263191759891692,
+          "false_alarms_per_sensor_day": 0.05510907003444317,
+          "recall_stuck": 0.6666666666666666,
+          "recall_drift": 0.35294117647058826,
+          "recall_sine": 0.29411764705882354,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.0,
+          "recall_uniform": 0.35
+        },
+        {
+          "precision": 0.4642857142857143,
+          "recall": 0.375,
+          "f1": 0.4148936170212766,
+          "false_alarms": 0.05166475315729047,
+          "pr_auc": 0.4167561960146291,
+          "false_alarms_per_sensor_day": 0.05166475315729047,
+          "recall_stuck": 0.5555555555555556,
+          "recall_drift": 0.36363636363636365,
+          "recall_sine": 0.09090909090909091,
+          "recall_ramp": 0.8947368421052632,
+          "recall_pattern": 0.0,
+          "recall_uniform": 0.35294117647058826
+        },
+        {
+          "precision": 0.345679012345679,
+          "recall": 0.2916666666666667,
+          "f1": 0.3163841807909605,
+          "false_alarms": 0.06029579067121729,
+          "pr_auc": 0.37102871014025146,
+          "false_alarms_per_sensor_day": 0.06029579067121729,
+          "recall_stuck": 0.5555555555555556,
+          "recall_drift": 0.2222222222222222,
+          "recall_sine": 0.06666666666666667,
+          "recall_ramp": 0.625,
+          "recall_pattern": 0.0,
+          "recall_uniform": 0.2727272727272727
+        }
+      ],
+      "jena": [
+        {
+          "precision": 0.8858695652173914,
+          "recall": 0.8763440860215054,
+          "f1": 0.8810810810810811,
+          "false_alarms": 0.013341804320203304,
+          "pr_auc": 0.9369279326047115,
+          "false_alarms_per_sensor_day": 0.013341804320203304,
+          "recall_stuck": 0.5185185185185185,
+          "recall_drift": 0.7,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.972972972972973,
+          "recall_uniform": 1.0
+        },
+        {
+          "precision": 0.9230769230769231,
+          "recall": 0.8228571428571428,
+          "f1": 0.8700906344410876,
+          "false_alarms": 0.007570977917981073,
+          "pr_auc": 0.937063774942349,
+          "false_alarms_per_sensor_day": 0.007570977917981073,
+          "recall_stuck": 0.3157894736842105,
+          "recall_drift": 0.5185185185185185,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.96875,
+          "recall_uniform": 0.8974358974358975
+        },
+        {
+          "precision": 0.8851351351351351,
+          "recall": 0.8238993710691824,
+          "f1": 0.8534201954397395,
+          "false_alarms": 0.010618363522798251,
+          "pr_auc": 0.9138331477262089,
+          "false_alarms_per_sensor_day": 0.010618363522798251,
+          "recall_stuck": 0.5454545454545454,
+          "recall_drift": 0.5,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.875,
+          "recall_uniform": 0.9411764705882353
+        }
+      ],
+      "melbourne": [
+        {
+          "precision": 0.8894261766602192,
+          "recall": 0.8117093262724331,
+          "f1": 0.8487924934625443,
+          "false_alarms": 0.010878528385664447,
+          "pr_auc": 0.9206210028015075,
+          "false_alarms_per_sensor_day": 0.010878528385664447,
+          "recall_stuck": 0.4296875,
+          "recall_drift": 0.6904347826086956,
+          "recall_sine": 0.9541864139020537,
+          "recall_ramp": 0.9794871794871794,
+          "recall_pattern": 0.7928436911487758,
+          "recall_uniform": 0.9662522202486679
+        },
+        {
+          "precision": 0.9202200825309491,
+          "recall": 0.7734104046242775,
+          "f1": 0.8404522613065326,
+          "false_alarms": 0.007372334678572563,
+          "pr_auc": 0.9183121941997032,
+          "false_alarms_per_sensor_day": 0.007372334678572563,
+          "recall_stuck": 0.34686346863468637,
+          "recall_drift": 0.6283333333333333,
+          "recall_sine": 0.919672131147541,
+          "recall_ramp": 0.9848771266540642,
+          "recall_pattern": 0.7854609929078015,
+          "recall_uniform": 0.9528455284552846
+        },
+        {
+          "precision": 0.8792569659442725,
+          "recall": 0.8227114716106605,
+          "f1": 0.8500448967375037,
+          "false_alarms": 0.01238999904692315,
+          "pr_auc": 0.9172807185491014,
+          "false_alarms_per_sensor_day": 0.01238999904692315,
+          "recall_stuck": 0.44022770398481975,
+          "recall_drift": 0.7335526315789473,
+          "recall_sine": 0.9252971137521222,
+          "recall_ramp": 0.9862542955326461,
+          "recall_pattern": 0.8397887323943662,
+          "recall_uniform": 0.9792387543252595
+        }
+      ],
+      "nab": [
+        {
+          "precision": 0.3333333333333333,
+          "recall": 0.2,
+          "f1": 0.25,
+          "false_alarms": 0.038461538461538464,
+          "pr_auc": 0.317037037037037,
+          "false_alarms_per_sensor_day": 0.038461538461538464,
+          "recall_stuck": 0.0,
+          "recall_drift": 1.0,
+          "recall_sine": 0.0,
+          "recall_ramp": NaN,
+          "recall_pattern": 0.0,
+          "recall_uniform": 0.0
+        },
+        {
+          "precision": 0.5,
+          "recall": 0.16666666666666666,
+          "f1": 0.25,
+          "false_alarms": 0.0196078431372549,
+          "pr_auc": 0.5992063492063492,
+          "false_alarms_per_sensor_day": 0.0196078431372549,
+          "recall_stuck": 0.0,
+          "recall_drift": NaN,
+          "recall_sine": 0.0,
+          "recall_ramp": 0.5,
+          "recall_pattern": NaN,
+          "recall_uniform": 0.0
+        },
+        {
+          "precision": 1.0,
+          "recall": 0.16666666666666666,
+          "f1": 0.2857142857142857,
+          "false_alarms": 0.0,
+          "pr_auc": 0.6341269841269841,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 0.5,
+          "recall_drift": 0.0,
+          "recall_sine": 0.0,
+          "recall_ramp": NaN,
+          "recall_pattern": NaN,
+          "recall_uniform": 0.0
+        }
+      ],
+      "noaa_tides": [
+        {
+          "precision": 1.0,
+          "recall": 0.7272727272727273,
+          "f1": 0.8421052631578947,
+          "false_alarms": 0.0,
+          "pr_auc": 1.0,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 0.5,
+          "recall_drift": 0.0,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 1.0,
+          "recall_uniform": 0.0
+        },
+        {
+          "precision": 1.0,
+          "recall": 0.8461538461538461,
+          "f1": 0.9166666666666666,
+          "false_alarms": 0.0,
+          "pr_auc": 0.9945054945054943,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 0.5,
+          "recall_drift": NaN,
+          "recall_sine": 1.0,
+          "recall_ramp": NaN,
+          "recall_pattern": 1.0,
+          "recall_uniform": 1.0
+        },
+        {
+          "precision": 1.0,
+          "recall": 0.75,
+          "f1": 0.8571428571428571,
+          "false_alarms": 0.0,
+          "pr_auc": 1.0,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 1.0,
+          "recall_drift": 0.0,
+          "recall_sine": 1.0,
+          "recall_ramp": NaN,
+          "recall_pattern": 1.0,
+          "recall_uniform": 0.6666666666666666
+        }
+      ],
+      "sensor_community": [
+        {
+          "precision": 0.717948717948718,
+          "recall": 0.6222222222222222,
+          "f1": 0.6666666666666666,
+          "false_alarms": 0.03142857142857143,
+          "pr_auc": 0.7524372332891339,
+          "false_alarms_per_sensor_day": 0.03142857142857143,
+          "recall_stuck": 0.8333333333333334,
+          "recall_drift": 0.6666666666666666,
+          "recall_sine": 0.4,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.3,
+          "recall_uniform": 0.6666666666666666
+        },
+        {
+          "precision": 0.8484848484848485,
+          "recall": 0.5957446808510638,
+          "f1": 0.7,
+          "false_alarms": 0.014367816091954023,
+          "pr_auc": 0.7837350925022664,
+          "false_alarms_per_sensor_day": 0.014367816091954023,
+          "recall_stuck": 0.6666666666666666,
+          "recall_drift": 0.375,
+          "recall_sine": 0.3333333333333333,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.125,
+          "recall_uniform": 1.0
+        },
+        {
+          "precision": 0.5833333333333334,
+          "recall": 0.4,
+          "f1": 0.4745762711864407,
+          "false_alarms": 0.027777777777777776,
+          "pr_auc": 0.5836031349363558,
+          "false_alarms_per_sensor_day": 0.027777777777777776,
+          "recall_stuck": 0.16666666666666666,
+          "recall_drift": 0.5,
+          "recall_sine": 0.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.3333333333333333,
+          "recall_uniform": 0.8333333333333334
+        }
+      ],
+      "traffic_speeds": [
+        {
+          "precision": 0.903448275862069,
+          "recall": 0.5574468085106383,
+          "f1": 0.6894736842105263,
+          "false_alarms": 0.007007007007007007,
+          "pr_auc": 0.8721774754973256,
+          "false_alarms_per_sensor_day": 0.007007007007007007,
+          "recall_stuck": 0.5,
+          "recall_drift": 0.1794871794871795,
+          "recall_sine": 0.972972972972973,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.34146341463414637,
+          "recall_uniform": 0.3488372093023256
+        },
+        {
+          "precision": 0.8571428571428571,
+          "recall": 0.7272727272727273,
+          "f1": 0.7868852459016393,
+          "false_alarms": 0.013986013986013986,
+          "pr_auc": 0.9103286918908641,
+          "false_alarms_per_sensor_day": 0.013986013986013986,
+          "recall_stuck": 0.7837837837837838,
+          "recall_drift": 0.4782608695652174,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.39473684210526316,
+          "recall_uniform": 0.7142857142857143
+        },
+        {
+          "precision": 0.9731543624161074,
+          "recall": 0.6304347826086957,
+          "f1": 0.7651715039577837,
+          "false_alarms": 0.00199700449326011,
+          "pr_auc": 0.9170866785549012,
+          "false_alarms_per_sensor_day": 0.00199700449326011,
+          "recall_stuck": 0.3181818181818182,
+          "recall_drift": 0.4146341463414634,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.5517241379310345,
+          "recall_uniform": 0.5609756097560976
+        }
+      ],
+      "uci_air_quality": [
+        {
+          "precision": 1.0,
+          "recall": 0.6287878787878788,
+          "f1": 0.772093023255814,
+          "false_alarms": 0.0,
+          "pr_auc": 0.9185056968114019,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 0.16666666666666666,
+          "recall_drift": 0.038461538461538464,
+          "recall_sine": 0.95,
+          "recall_ramp": 1.0,
+          "recall_pattern": 1.0,
+          "recall_uniform": 0.68
+        },
+        {
+          "precision": 1.0,
+          "recall": 0.5263157894736842,
+          "f1": 0.6896551724137931,
+          "false_alarms": 0.0,
+          "pr_auc": 0.8748904168181544,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 0.0,
+          "recall_drift": 0.04,
+          "recall_sine": 0.8064516129032258,
+          "recall_ramp": 1.0,
+          "recall_pattern": 1.0,
+          "recall_uniform": 0.42857142857142855
+        },
+        {
+          "precision": 1.0,
+          "recall": 0.6190476190476191,
+          "f1": 0.7647058823529411,
+          "false_alarms": 0.0,
+          "pr_auc": 0.8721303736357224,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 0.13043478260869565,
+          "recall_drift": 0.0,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.9333333333333333,
+          "recall_uniform": 0.8076923076923077
+        }
+      ],
+      "uci_household": [
+        {
+          "precision": 0.9828326180257511,
+          "recall": 0.8544776119402985,
+          "f1": 0.9141716566866267,
+          "false_alarms": 0.0017301038062283738,
+          "pr_auc": 0.9630200211427024,
+          "false_alarms_per_sensor_day": 0.0017301038062283738,
+          "recall_stuck": 0.16,
+          "recall_drift": 0.6792452830188679,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 1.0,
+          "recall_uniform": 0.9705882352941176
+        },
+        {
+          "precision": 0.9903381642512077,
+          "recall": 0.7854406130268199,
+          "f1": 0.8760683760683761,
+          "false_alarms": 0.0008624407072013799,
+          "pr_auc": 0.9166777251916414,
+          "false_alarms_per_sensor_day": 0.0008624407072013799,
+          "recall_stuck": 0.2222222222222222,
+          "recall_drift": 0.575,
+          "recall_sine": 0.9736842105263158,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.9615384615384616,
+          "recall_uniform": 0.9791666666666666
+        },
+        {
+          "precision": 0.9951456310679612,
+          "recall": 0.7620817843866171,
+          "f1": 0.8631578947368421,
+          "false_alarms": 0.00043271311120726956,
+          "pr_auc": 0.9270456617982509,
+          "false_alarms_per_sensor_day": 0.00043271311120726956,
+          "recall_stuck": 0.12,
+          "recall_drift": 0.5957446808510638,
+          "recall_sine": 0.9782608695652174,
+          "recall_ramp": 1.0,
+          "recall_pattern": 1.0,
+          "recall_uniform": 1.0
+        }
+      ],
+      "uci_load": [
+        {
+          "precision": 0.8944044904402736,
+          "recall": 0.7818753354289657,
+          "f1": 0.8343628553896503,
+          "false_alarms": 0.01018741803105301,
+          "pr_auc": 0.9294405847314646,
+          "false_alarms_per_sensor_day": 0.01018741803105301,
+          "recall_stuck": 0.45321361058601134,
+          "recall_drift": 0.35891647855530473,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.9793103448275862,
+          "recall_uniform": 0.8953051643192488
+        },
+        {
+          "precision": 0.8927497494153024,
+          "recall": 0.8150690154808206,
+          "f1": 0.8521427147697828,
+          "false_alarms": 0.01087076154595098,
+          "pr_auc": 0.932840491862335,
+          "false_alarms_per_sensor_day": 0.01087076154595098,
+          "recall_stuck": 0.5686813186813187,
+          "recall_drift": 0.3880800727934486,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.97483989021043,
+          "recall_uniform": 0.9616982002768805
+        },
+        {
+          "precision": 0.8970480381371471,
+          "recall": 0.7440498821382404,
+          "f1": 0.8134170165011014,
+          "false_alarms": 0.00951074298974398,
+          "pr_auc": 0.9114111565321287,
+          "false_alarms_per_sensor_day": 0.00951074298974398,
+          "recall_stuck": 0.43453237410071943,
+          "recall_drift": 0.164929768917082,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.9776413853572994,
+          "recall_uniform": 0.8678990081154193
+        }
+      ],
+      "uk_flood": [
+        {
+          "precision": 0.6811145510835913,
+          "recall": 0.8888888888888888,
+          "f1": 0.7712532865907099,
+          "false_alarms": 0.04600267976775346,
+          "pr_auc": 0.9067338598779504,
+          "false_alarms_per_sensor_day": 0.04600267976775346,
+          "recall_stuck": 0.45714285714285713,
+          "recall_drift": 0.8795180722891566,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.9358974358974359,
+          "recall_uniform": 0.9775280898876404
+        },
+        {
+          "precision": 0.6617862371888726,
+          "recall": 0.9076305220883534,
+          "f1": 0.7654530059271804,
+          "false_alarms": 0.051620111731843575,
+          "pr_auc": 0.8977232920064203,
+          "false_alarms_per_sensor_day": 0.051620111731843575,
+          "recall_stuck": 0.5571428571428572,
+          "recall_drift": 0.8620689655172413,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.9855072463768116,
+          "recall_uniform": 0.9775280898876404
+        },
+        {
+          "precision": 0.6801292407108239,
+          "recall": 0.9073275862068966,
+          "f1": 0.7774699907663897,
+          "false_alarms": 0.043912175648702596,
+          "pr_auc": 0.9127569415535387,
+          "false_alarms_per_sensor_day": 0.043912175648702596,
+          "recall_stuck": 0.5161290322580645,
+          "recall_drift": 0.8875,
+          "recall_sine": 0.9886363636363636,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.9866666666666667,
+          "recall_uniform": 0.9705882352941176
+        }
+      ],
+      "uk_traffic": [
+        {
+          "precision": 1.0,
+          "recall": 0.8095238095238095,
+          "f1": 0.8947368421052632,
+          "false_alarms": 0.0,
+          "pr_auc": 0.9605110336817654,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 0.2,
+          "recall_drift": 1.0,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 1.0,
+          "recall_uniform": 1.0
+        },
+        {
+          "precision": 1.0,
+          "recall": 0.9130434782608695,
+          "f1": 0.9545454545454546,
+          "false_alarms": 0.0,
+          "pr_auc": 0.9949832775919732,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 0.6666666666666666,
+          "recall_drift": 1.0,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 0.6666666666666666,
+          "recall_uniform": 1.0
+        },
+        {
+          "precision": 1.0,
+          "recall": 0.7619047619047619,
+          "f1": 0.8648648648648649,
+          "false_alarms": 0.0,
+          "pr_auc": 0.9801587301587302,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 0.0,
+          "recall_drift": 1.0,
+          "recall_sine": 1.0,
+          "recall_ramp": 1.0,
+          "recall_pattern": 1.0,
+          "recall_uniform": 1.0
+        }
+      ],
+      "usgs": [
+        {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "false_alarms": 0.0,
+          "pr_auc": 1.0,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": NaN,
+          "recall_drift": NaN,
+          "recall_sine": NaN,
+          "recall_ramp": 1.0,
+          "recall_pattern": NaN,
+          "recall_uniform": NaN
+        },
+        {
+          "precision": 1.0,
+          "recall": 0.75,
+          "f1": 0.8571428571428571,
+          "false_alarms": 0.0,
+          "pr_auc": 1.0,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 0.0,
+          "recall_drift": 1.0,
+          "recall_sine": NaN,
+          "recall_ramp": 1.0,
+          "recall_pattern": 1.0,
+          "recall_uniform": NaN
+        },
+        {
+          "precision": 1.0,
+          "recall": 0.5,
+          "f1": 0.6666666666666666,
+          "false_alarms": 0.0,
+          "pr_auc": 1.0,
+          "false_alarms_per_sensor_day": 0.0,
+          "recall_stuck": 0.0,
+          "recall_drift": NaN,
+          "recall_sine": NaN,
+          "recall_ramp": NaN,
+          "recall_pattern": NaN,
+          "recall_uniform": 1.0
+        }
+      ]
+    }
+  }
+}

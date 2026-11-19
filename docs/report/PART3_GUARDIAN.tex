@@ -181,7 +181,7 @@ The Guardian communicates with external layers and operational infrastructure th
 \midrule
 \textbf{Inbound} & Twin & Kafka: \texttt{telemetry-ingest} (alias \texttt{sensors.raw}) & JSON with Base64 Ed25519 \texttt{sig} & SASL PLAIN (user: \texttt{twin}), cleartext socket \\
 \textbf{Outbound / RPC} & Twin (Key Svc) & FastMCP client (\texttt{http://localhost:8000/sse}) & JSON-RPC (\texttt{get\_device\_key}, etc.) & Plaintext HTTP, unauthenticated [TO CONFIRM WITH TWIN TEAM: production auth \& TLS] \\
-\textbf{Inbound / Sync} & Twin / Sync & Kafka: \texttt{devices.metadata} (compacted) & Compacted JSON device records & SASL PLAIN (user: \texttt{broadcast} write, \texttt{guardian} read) \\
+\textbf{Inbound / Sync} & Twin / Sync & Kafka: \texttt{devices-metadata} (compacted) & Compacted JSON device records & SASL PLAIN (user: \texttt{broadcast} write, \texttt{guardian} read) \\
 \textbf{Outbound} & Brain & Kafka: \texttt{telemetry-validated} (alias \texttt{sensors.validated}) & Validated, standardized JSON \texttt{Sensor} & SASL PLAIN (user: \texttt{guardian} write, \texttt{executioner}/\texttt{brain} read ACL) \\
 \textbf{Outbound (Verdicts)} & Brain & [TO CONFIRM WITH BRAIN: Kafka \texttt{spatial-anomalies} vs DB] & Structured \texttt{Verdict} (label, score, ID) & [TO CONFIRM WITH BRAIN TEAM: verdict schema \& transport] \\
 \textbf{Outbound (Rejects)} & SecOps & Kafka: \texttt{telemetry-dlq} (alias \texttt{sensors.dlq}) & JSON rejection envelope with error code & SASL PLAIN (user: \texttt{guardian} write) \\

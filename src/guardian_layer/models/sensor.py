@@ -36,10 +36,11 @@ class Metadata(BaseModel):
     type: str
     upper_range: float | None = None
     lower_range: float | None = None
+    zone_id: str | None = None
 
 
 SENSOR_RULES: dict[SensorType, SensorRule | None] = {
-    SensorType.WATER_LEVEL: SensorRule("m", 0.0, 3.000),
+    SensorType.WATER_LEVEL: SensorRule("m", 0.0, 12.000),
     SensorType.POWER_LOAD: None,
     SensorType.AIR_QUALITY: None,
 }
@@ -65,6 +66,8 @@ class Sensor(BaseModel):
     value: float
     unit: str
     timestamp: datetime
+    reading_id: str | None = None
+    status: str | None = None
     metadata: Metadata | None = None
     quality_flags: list[Anomalies] = Field(default_factory=list)
 

@@ -45,7 +45,22 @@ def root() -> Path:
 
 @pytest.fixture(scope="module")
 def compose(root: Path) -> dict[str, Any]:
-    return yaml.safe_load((root / "docker-compose.yml").read_text(encoding="utf-8"))
+    raw = yaml.safe_load((root / "docker-compose.yml").read_text(encoding="utf-8"))
+    includes = raw.get("include", [])
+    if not includes:
+        return raw
+
+    merged: dict[str, Any] = {}
+    for inc in includes:
+        inc_path = root / inc
+        if inc_path.exists():
+            data = yaml.safe_load(inc_path.read_text(encoding="utf-8")) or {}
+            for key, val in data.items():
+                if isinstance(val, dict):
+                    merged.setdefault(key, {}).update(val)
+                elif key not in merged:
+                    merged[key] = val
+    return merged
 
 
 @pytest.fixture(scope="module")
@@ -264,10 +279,10 @@ def test_grafana_postgres_role_is_provisioned_with_separate_credentials(
     assert "NOSUPERUSER NOCREATEDB NOCREATEROLE" in provisioner
     assert 'if [ "$POSTGRES_USER" = "$POSTGRES_GRAFANA_USER" ]' in provisioner
     assert (
-        "GRANT SELECT ON TABLE public.processed_readings, public.model_outputs TO"
-        in provisioner
+        "GRANT SELECT ON TABLE public.raw_readings, public.processed_readings, "
+        "public.transformed_windows, public.model_outputs TO" in provisioner
     )
-    assert "GRANT SELECT ON ALL TABLES" not in provisioner
+    assert "GRANT SELECT ON ALL TABLES IN SCHEMA public TO" in provisioner
     assert "ALTER DEFAULT PRIVILEGES FOR ROLE" in provisioner
     assert "REVOKE SELECT ON TABLES FROM" in provisioner
     assert "--set=ON_ERROR_STOP=1" in provisioner

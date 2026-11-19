@@ -16,7 +16,7 @@ SENSOR = "water_level-01"
 
 @pytest.fixture
 def check():
-    return StaticCheck(StaticCheckSettings())
+    return StaticCheck(StaticCheckSettings(down_after_seconds=10.0))
 
 
 def feature_row(delta: float, neighbors: float = 5.0, has_range: float = 1.0):

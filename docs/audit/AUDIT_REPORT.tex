@@ -256,7 +256,7 @@ The real data flow of the Guardian Layer, reconstructed strictly from source cod
 
 % Metadata sync
 \node[box, below=1.5cm of mcp_server] (meta_sync) {\textbf{DeviceMetadataSync}\\\tiny 30m Poll Schedule\\\tiny Confluent Kafka Producer};
-\node[queue, right=1.2cm of meta_sync] (kafka_meta) {\textbf{Kafka Metadata}\\\tiny \texttt{devices.metadata}\\\tiny Compacted (3 partitions)};
+\node[queue, right=1.2cm of meta_sync] (kafka_meta) {\textbf{Kafka Metadata}\\\tiny \texttt{devices-metadata}\\\tiny Compacted (3 partitions)};
 
 % Disconnect Gap
 \node[alert, right=1.2cm of kafka_val] (orchestrator_gap) {\textbf{Orchestrator Gap}\\\tiny \texttt{orchestrator.py} is EMPTY\\\tiny No Kafka Consumer in Repo!};
@@ -323,12 +323,12 @@ The Guardian Layer is internally organized into six operational subsystems:
   \item \textbf{Stream Validation \& Enrichment Subsystem (\texttt{consumer\_producer/kafka\_consumer/}):}
   \begin{itemize}
     \item \texttt{VerifySignature}: Strips signature \texttt{sig}, canonicalizes JSON payload (\texttt{sort\_keys=True, separators=(',', ':')}), resolves public key via \texttt{DeviceKeyProvider}, and verifies with Ed25519.
-    \item \texttt{DeviceEnrichment}: Implements Flink \texttt{KeyedBroadcastProcessFunction} joining sensor events keyed by \texttt{device\_id} against dynamic \texttt{devices.metadata} broadcast state.
+    \item \texttt{DeviceEnrichment}: Implements Flink \texttt{KeyedBroadcastProcessFunction} joining sensor events keyed by \texttt{device\_id} against dynamic \texttt{devices-metadata} broadcast state.
     \item \texttt{EnrichAndTransform}: Parses enriched JSON into Pydantic domain models (\texttt{Sensor}), triggering automatic physical boundary and timestamp validation via \texttt{SensorValidator}.
     \item \texttt{TransformTwin}: Anti-Corruption Layer converting external \texttt{TwinSensorReading} models into unified internal \texttt{Sensor} entities. Drops quarantined/isolated nodes via \texttt{TransformDropped}.
   \end{itemize}
   \item \textbf{Metadata Synchronization Daemon (\texttt{consumer\_producer/kafka\_producer/}):}
-  Periodic background synchronizer running every 30 minutes (\texttt{SYNC\_INTERVAL = 1800\,s}). Queries MCP tools \texttt{get\_city\_state} and \texttt{list\_devices}, detects topological differences, and produces compacted updates to \texttt{devices.metadata}.
+  Periodic background synchronizer running every 30 minutes (\texttt{SYNC\_INTERVAL = 1800\,s}). Queries MCP tools \texttt{get\_city\_state} and \texttt{list\_devices}, detects topological differences, and produces compacted updates to \texttt{devices-metadata}.
   \item \textbf{Buffer Management Subsystem (\texttt{managers/}):}
   Hierarchical in-memory buffer topology. \texttt{ClusterManager} groups multiple \texttt{BufferManager} instances by \texttt{cluster\_id}. Each \texttt{Buffer} maintains a sliding window with a default high-watermark of 200 readings and an automatic atomic flush size of 100 readings dispatched into a thread-safe \texttt{FlushChannel}.
   \item \textbf{Signal Decomposition \& Feature Pipelines (\texttt{pipelines/}):}
@@ -367,7 +367,7 @@ A critical technical divergence exists between topic names declared in deploymen
 \texttt{sensors.raw} & \texttt{telemetry-ingest} & \texttt{sensors.raw} & 6 & 3 & 7 days; \texttt{twin} (W), \texttt{guardian} (R) \\
 \texttt{sensors.validated} & \texttt{telemetry-validated} & \texttt{sensors.validated} & 6 & 3 & 7 days; \texttt{guardian} (W), \texttt{executioner} (R) \\
 \texttt{sensors.dlq} & \texttt{telemetry-dlq} & \texttt{sensors.dlq} & 3 & 3 & 30 days; \texttt{guardian} (W), \texttt{executioner} (R) \\
-\texttt{devices.metadata} & \texttt{devices.metadata} & \texttt{devices.metadata} & 3 & 3 & Compacted; \texttt{broadcast} (W), \texttt{guardian} (R) \\
+\texttt{devices-metadata} & \texttt{devices-metadata} & \texttt{devices-metadata} & 3 & 3 & Compacted; \texttt{broadcast} (W), \texttt{guardian} (R) \\
 \textit{Undocumented} & \texttt{video-frames-ingest} & \textit{None} & 4 & 3 & 1 hour, max 5\,MB; \texttt{twin} (W), \texttt{guardian} (R) \\
 \textit{Undocumented} & \texttt{spatial-anomalies} & \textit{None} & 3 & 3 & 7 days; \texttt{guardian} (W), \texttt{executioner} (R) \\
 \bottomrule

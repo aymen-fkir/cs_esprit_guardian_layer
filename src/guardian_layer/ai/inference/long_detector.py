@@ -20,6 +20,9 @@ logger = get_logger(__name__)
 class LongAnomalyDetector:
     """Score each sensor's long window with the long-window model."""
 
+    model_name: str = "long_window_24h"
+    model_version: str = "long_window_24h"
+
     def __init__(self, model: BaselineModel, min_grid_points: int) -> None:
         # a short-window or Intel model loaded from the wrong folder would score the
         # long rows on columns they do not hold

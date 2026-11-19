@@ -4,68 +4,76 @@ from pathlib import Path
 
 from mcp import ClientSession
 from mcp.client.sse import sse_client
-from tenacity import (
-    before_sleep_log,
-    retry,
-    retry_if_exception_type,
-    stop_after_attempt,
-    wait_exponential,
-)
 
 from guardian_layer.consumer_producer.kafka_producer.synchronizer import (
+    SYNC_INTERVAL,
     DeviceMetadataSynchronizer,
 )
-from guardian_layer.consumer_producer.kafka_producer.utils.logger import get_logger
 from guardian_layer.consumer_producer.kafka_producer.utils.settings import get_settings
+from guardian_layer.utils.logger import enable, get_logger
 
-settings = get_settings()
+enable("INFO")
+logger = get_logger("guardian_layer.consumer_producer.kafka_producer.main")
+
+# Suppress noisy internal tracebacks from HTTP / SSE clients when twin MCP is stopped
+logging.getLogger("mcp.client.sse").setLevel(logging.CRITICAL)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+RETRY_DELAY_SECONDS = 3
 
 
-logger = get_logger(__name__)
+def _extract_error_message(exc: BaseException) -> str:
+    if isinstance(exc, BaseExceptionGroup):  # Python 3.11+
+        sub_msgs = [_extract_error_message(e) for e in exc.exceptions]
+        return "; ".join(sub_msgs)
+    msg = str(exc).strip()
+    return msg if msg else exc.__class__.__name__
 
 
-@retry(
-    stop=stop_after_attempt(5),
-    wait=wait_exponential(multiplier=1, min=1, max=10),
-    retry=retry_if_exception_type(Exception),
-    before_sleep=before_sleep_log(logger, logging.WARNING),
-)
-async def main() -> None:
+async def run_producer_loop() -> None:
+    settings = get_settings()
     mcp_url = settings.mcp.url
-
     bootstrap_servers = settings.kafka.bootstrap_servers
     cache_path = Path(settings.data_path)
 
-    logger.info("Starting device metadata synchronizer")
+    logger.info("Starting device metadata synchronizer (target MCP: %s)", mcp_url)
+
+    synchronizer = DeviceMetadataSynchronizer(
+        bootstrap_servers=bootstrap_servers,
+        cache_path=str(cache_path),
+    )
+
+    while True:
+        try:
+            async with sse_client(mcp_url) as (read_stream, write_stream):
+                async with ClientSession(read_stream, write_stream) as session:
+                    await session.initialize()
+                    logger.info("Connected to MCP server at %s", mcp_url)
+                    await synchronizer.sync(session.call_tool)
+        except asyncio.CancelledError:
+            logger.info("Metadata synchronizer stopped")
+            break
+        except Exception as exc:
+            err_msg = _extract_error_message(exc)
+            logger.error(
+                "Twin MCP unavailable at %s (%s). Retrying in %ds...",
+                mcp_url,
+                err_msg,
+                RETRY_DELAY_SECONDS,
+            )
+            await asyncio.sleep(RETRY_DELAY_SECONDS)
+            continue
+
+        await asyncio.sleep(SYNC_INTERVAL)
+
+
+def main() -> None:
     try:
-        async with sse_client(mcp_url) as (
-            read_stream,
-            write_stream,
-        ):
-            async with ClientSession(
-                read_stream,
-                write_stream,
-            ) as session:
-                await session.initialize()
-
-                synchronizer = DeviceMetadataSynchronizer(
-                    call_tool=session.call_tool,
-                    bootstrap_servers=bootstrap_servers,
-                    cache_path=str(cache_path),
-                )
-
-                await synchronizer.run()
-    except BaseExceptionGroup as group:
-        for sub in group.exceptions:
-            logger.error("Underlying error: %r", sub)
-        raise
-    except Exception:
-        logger.exception("Error in metadata synchronizer")
-        raise
+        asyncio.run(run_producer_loop())
+    except KeyboardInterrupt:
+        logger.info("Metadata synchronizer interrupted and stopped")
 
 
 if __name__ == "__main__":
-    try:
-        asyncio.run(main())
-    except KeyboardInterrupt:
-        logger.info("Metadata synchronizer stopped")
+    main()

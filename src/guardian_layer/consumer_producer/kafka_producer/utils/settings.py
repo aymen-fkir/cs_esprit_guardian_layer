@@ -29,7 +29,7 @@ class KafkaSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     topic: str = Field(
-        default="devices.metadata", description="Kafka topic for sensor data"
+        default="devices-metadata", description="Kafka topic for sensor data"
     )
     bootstrap_servers: str = Field(
         default="broker:9092", description="Kafka bootstrap servers"
@@ -47,6 +47,10 @@ class KafkaSettings(BaseModel):
     )
 
     def model_post_init(self, context: Any, /) -> None:
+        self.bootstrap_servers = os.environ.get(
+            "KAFKA_BOOTSTRAP",
+            os.environ.get("KAFKA_BOOTSTRAP_SERVERS", self.bootstrap_servers),
+        )
         password_path = Path(os.environ.get("KAFKA_PASSWORD", self.password))
         self.password = (
             password_path.read_text().strip()
@@ -74,7 +78,7 @@ class Settings(BaseSettings):
         **kwargs: PydanticBaseSettingsSource,
     ) -> tuple[PydanticBaseSettingsSource, ...]:
         # YAML only: init arguments, env vars and dotenv are left out on purpose
-        override = os.environ.get("Sync_confgig")
+        override = os.environ.get("SYNC_CONFIG") or os.environ.get("Sync_confgig")
         if override:
             path = Path(override)
             # the YAML source skips a missing file; an explicitly named one is a mistake

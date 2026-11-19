@@ -257,7 +257,7 @@ The Flink streaming pipeline (`guardian_layer.consumer_producer.kafka_consumer.j
    - Queries `DeviceKeyProvider` (backed by a thread-safe cache with positive/negative TTLs) to obtain the device's public key from the **FastMCP** server (`get_device_key`).
    - Verifies the signature using Ed25519. Invalid payloads or unknown devices are immediately rejected to the **Dead-Letter Queue (DLQ)** side-output (`sensors.dlq`) with structured error codes (`E200_BAD_SIGNATURE`, `E201_UNKNOWN_DEVICE`, `E100_DESERIALIZE`).
 2. **`DeviceEnrichment` Keyed Broadcast Function**:
-   - Concurrently consumes the `devices.metadata` topic populated by the `DeviceMetadataSynchronizer`.
+   - Concurrently consumes the `devices-metadata` topic populated by the `DeviceMetadataSynchronizer`.
    - Updates Flink's distributed broadcast memory (`DEVICE_METADATA` MapState).
    - Enriches incoming sensor events on the fly with geographic coordinates, zones, physical sensor ranges, and device metadata.
 3. **`TransformTwin`**:
@@ -502,6 +502,17 @@ The test suite incorporates comprehensive micro-benchmarking using `pytest-bench
   - Processing 153 sensors over a 24-hour period (295,497 readings), resampling into 300 s grids, calculating trend slopes, flat run metrics, and neighbour slope deltas:
     - **Total Execution Time:** **696 ms**
     - **Normalized Latency:** **4.5 ms per sensor-day (p50)**.
+
+---
+
+### 5.5 End-to-End Orchestrator Pipeline Benchmark
+
+For comprehensive empirical latency percentiles (p50, p95, p99), throughput numbers, stage-by-stage latency breakdowns, and replication instructions, see the dedicated [Orchestrator Benchmark Report](file:///home/aymen/Desktop/my_work/IEEE/cs_esprit_guardian_layer/docs/orchestrator_benchmark_report.md) generated with [`scripts/benchmark_orchestrator.py`](file:///home/aymen/Desktop/my_work/IEEE/cs_esprit_guardian_layer/scripts/benchmark_orchestrator.py).
+
+- **Ingestion Throughput:** **~41,000 readings/sec** ($24.4\,\mu\text{s}$ per reading)
+- **Full Pipeline Throughput (with PostgreSQL & XGBoost):** **~1,890 readings/sec**
+- **Batch Processing Latency (100 readings):** **52.87 ms** (p50: 51.2 ms, p95: 64.5 ms)
+- **Per-Reading Complete Pipeline Cost:** **0.528 ms** ($528\,\mu\text{s}$)
 
 ---
 

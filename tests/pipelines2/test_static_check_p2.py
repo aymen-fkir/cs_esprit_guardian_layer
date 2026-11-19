@@ -36,7 +36,7 @@ def test_sensor_is_down_flags_stale_window():
         make_reading(sensor_id="s1", second=1, value=11.0),
     ]
 
-    result = check.sensor_is_down(sensor, datetime(2026, 10, 2, 0, 0, 20))
+    result = check.sensor_is_down(sensor, datetime(2026, 10, 2, 0, 1, 20))
     assert result == Anomalies.SENSOR_IS_DOWN
 
 

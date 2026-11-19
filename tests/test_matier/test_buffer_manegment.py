@@ -90,7 +90,7 @@ def test_publish_real_batch(manager, channel, sensor_factory):
     assert channel.qsize() == 1
     batch = channel.get(timeout=0.1)
     assert isinstance(batch, FlushedBatch)
-    assert [r.value for r in batch.readings] == [1.0]
+    assert [r.value for r in batch.readings] == [1.0, 2.0]
     assert [r.value for r in buffer.readings] == [2.0, 3.0]
     channel.task_done()
 
@@ -140,7 +140,7 @@ def test_flush_logs_once_per_publication(manager, sensor_factory):
         assert call.kwargs["buffer_id"] == "sensor-1"
         assert call.kwargs["sensor_id"] == "sensor-1"
         assert call.kwargs["batch_id"]
-        assert call.kwargs["flushed"] == 1
+        assert call.kwargs["flushed"] == 2
         assert call.kwargs["duration_us"] >= 0
         assert "+00:00" in call.kwargs["flushed_at"]
 

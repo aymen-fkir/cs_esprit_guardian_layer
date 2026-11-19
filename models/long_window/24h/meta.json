@@ -1,0 +1,57 @@
+{
+  "method": "fft",
+  "threshold": 0.9474912472069262,
+  "keys": [
+    "lw_rz_variance",
+    "lw_rz_rolling_variance_max",
+    "lw_rz_rate_of_change_mean_abs",
+    "lw_rz_rate_of_change_max_abs",
+    "lw_rz_flatline_ratio",
+    "lw_max_abs_step",
+    "lw_max_abs_level",
+    "lw_sign_flip_share",
+    "lw_diff_autocorr",
+    "lw_spectral_peak_share",
+    "lw_diff_kurtosis",
+    "lw_rolling_variance_ratio",
+    "lw_fft_low",
+    "lw_fft_mid",
+    "lw_fft_high",
+    "lw_fft_peak",
+    "lw_trend_scatter_ratio",
+    "lw_flat_run_share",
+    "lw_neighbour_slope_delta",
+    "lw_neighbor_count",
+    "lw_grid_points"
+  ],
+  "classes": [
+    "sensor_malfunction",
+    "not_sensor_data"
+  ],
+  "rate_thresholds": {
+    "0.0002777777777777778": 0.9222263991832732,
+    "0.0011098779134295228": 0.9169199913740157,
+    "0.0011111111111111111": 0.9683638364076613,
+    "0.0016260162601626016": 0.8370463550090789,
+    "0.0016666666666666668": 0.9220016971230506,
+    "0.002777777777777778": 0.27831548452377314,
+    "0.0033333333333333335": 0.9487151950597762,
+    "0.00684931506849315": 0.9623315744102,
+    "0.016666666666666666": 0.8087834864854812,
+    "0.03225806451612903": 0.8265888541936873,
+    "0.041666666666666664": 0.9768407214432954
+  },
+  "window_seconds": 86400.0,
+  "cleaning": {
+    "clean_method": "kalman",
+    "kalman": {
+      "mode": "smoother",
+      "noise": "fixed",
+      "process_ratio": 0.9,
+      "process_scale": 1.0,
+      "process_floor": 0.001,
+      "jump_sigmas": 4.0,
+      "keep_repeats": true
+    }
+  }
+}

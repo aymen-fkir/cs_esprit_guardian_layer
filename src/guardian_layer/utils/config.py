@@ -18,8 +18,8 @@ from pydantic_settings import (
     YamlConfigSettingsSource,
 )
 
+from guardian_layer.models.sensor import Anomalies
 from guardian_layer.utils.helpers import find_project_root
-from guardian_layer.utils.schema import Anomalies
 
 # the keys PreProcess actually writes; the YAML lists must equal these exactly (order
 # too), or the model's feature columns would change silently
@@ -71,10 +71,10 @@ EXPECTED_KEYS: dict[str, Any] = {
         "rolling_variance_ratio",
     ),
     "native_keys": (
-        "n_haar_d1_energy",
-        "n_haar_d2_energy",
-        "n_haar_d3_energy",
-        "n_haar_d1_max_abs",
+        "n_fft_low",
+        "n_fft_mid",
+        "n_fft_high",
+        "n_fft_peak",
     ),
     # the long-window model's columns, on the time grid (pipelines/long_preprocess.py):
     # the robust z value features, shape, decoupling, the 3 long-only features and the
@@ -92,10 +92,10 @@ EXPECTED_KEYS: dict[str, Any] = {
         "lw_spectral_peak_share",
         "lw_diff_kurtosis",
         "lw_rolling_variance_ratio",
-        "lw_haar_d1_energy",
-        "lw_haar_d2_energy",
-        "lw_haar_d3_energy",
-        "lw_haar_d1_max_abs",
+        "lw_fft_low",
+        "lw_fft_mid",
+        "lw_fft_high",
+        "lw_fft_peak",
         "lw_trend_scatter_ratio",
         "lw_flat_run_share",
         "lw_neighbour_slope_delta",
@@ -186,7 +186,8 @@ class PreprocessSettings(BaseModel):
     # sensor's own rate
     robust_keys: tuple[str, ...] = EXPECTED_KEYS["robust_keys"]
     shape_keys: tuple[str, ...] = EXPECTED_KEYS["shape_keys"]
-    native_method: str = "haar"  # the generalization winner (results.md 4.2)
+    # fft beat haar once the series are cleaned (#128, short-window results 4.9)
+    native_method: str = "fft"
     native_keys: tuple[str, ...] = EXPECTED_KEYS["native_keys"]
     ratio_cap: float = 1e6  # rolling_variance_ratio when the median variance is 0
     # most native-grid points per reading: timestamps a burst sends microseconds apart
@@ -214,7 +215,7 @@ class StaticCheckSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     # silence before the window end that counts as down (half the 20 s window)
-    down_after_seconds: float = 10.0
+    down_after_seconds: float = 60.0
     # distance from the neighbours' mean in range-scaled units (0.2 = 20 % of the range)
     spoof_delta: float = 0.2
     min_neighbors: int = 3  # fewer neighbours than this skip the spoof check
@@ -298,13 +299,18 @@ class MCPSettings(BaseModel):
 
 class KafkaSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
-
-    topic: str = Field(default="sensors.raw", description="Kafka topic for sensor data")
     bootstrap_servers: str = Field(
-        default="broker:9092", description="Kafka bootstrap servers"
+        default="localhost:29094", description="Kafka bootstrap servers"
     )
-
-    connector_jar: str = Field()
+    topic_input: str = Field(
+        default="telemetry-validated", description="Kafka topic for sensor data"
+    )
+    output_topic: str = Field(
+        default="telemetry-dlq", description="Kafka topic for sensor data"
+    )
+    group_id: str = Field(
+        default="guardian-processor", description="Kafka consumer group ID"
+    )
 
 
 class Settings(BaseSettings):
@@ -315,11 +321,12 @@ class Settings(BaseSettings):
     inference: InferenceSettings = InferenceSettings()
     elasticsearch: ElasticsearchSettings = ElasticsearchSettings()
     long_window: LongWindowSettings = LongWindowSettings()
+    kafka: KafkaSettings = Field(default_factory=KafkaSettings)
     mcp: MCPSettings = Field(default_factory=MCPSettings)
 
     @model_validator(mode="after")
     def check_long_window(self) -> Self:
-        # fewer grid points than the decoupling minimum give all-zero haar features
+        # fewer grid points than the decoupling minimum give all-zero decoupling keys
         if self.long_window.min_grid_points < self.preprocess.min_samples:
             raise ValueError("long_window.min_grid_points must be >= min_samples")
         return self

@@ -42,14 +42,13 @@ jobs:
           fi
 
           for dockerfile in "${dockerfiles[@]}"; do
-            context="."
-            if [ "$dockerfile" = "./mocks/twin/Dockerfile.mcp" ]; then
-              context="./mocks/twin"
-            elif [ "$dockerfile" = "./src/Dockerfile.action_taker" ]; then
-              context="./src"
-            elif [ "$dockerfile" = "./src/guardian_layer/consumer_producer/Dockerfile.producer" ]; then
-              context="./src/guardian_layer/consumer_producer"
-            fi
+            # Must match the build contexts in docker-compose.processing.yml (checked by tests/ci).
+            case "$dockerfile" in
+              "./mocks/twin/Dockerfile.mcp") context="./mocks/twin" ;;
+              "./src/Dockerfile.action_taker") context="./src" ;;
+              "./src/guardian_layer/consumer_producer/Dockerfile.producer") context="./src" ;;
+              *) context="." ;;
+            esac
 
             echo "========================================"
             echo "Building ${dockerfile}"

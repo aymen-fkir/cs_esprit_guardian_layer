@@ -6,14 +6,14 @@ from typing import Any
 
 from confluent_kafka import Producer
 
-from guardian_layer.consumer_producer.kafka_producer.utils.logger import get_logger
 from guardian_layer.consumer_producer.kafka_producer.utils.settings import get_settings
+from guardian_layer.utils.logger import get_logger
 
 settings = get_settings()
 logger = get_logger(__name__)
 
 SYNC_INTERVAL = 30 * 60
-METADATA_TOPIC = "devices.metadata"
+METADATA_TOPIC = "devices-metadata"
 
 DEVICE_FIELDS = (
     "device_type",
@@ -29,8 +29,8 @@ DEVICE_FIELDS = (
 class DeviceMetadataSynchronizer:
     def __init__(
         self,
-        call_tool: Callable[..., Awaitable[Any]],
-        bootstrap_servers: str,
+        call_tool: Callable[..., Awaitable[Any]] | None = None,
+        bootstrap_servers: str = "kafka-1:19094",
         cache_path: str = "cache.json",
     ):
         logger.info("i'm int the constructor of DeviceMetadataSynchronizer")
@@ -51,6 +51,7 @@ class DeviceMetadataSynchronizer:
         )
         self.cached_zones: set[str] = set()
         self.cached_devices: dict[str, dict[str, Any]] = {}
+        self._initial_sync: bool = True
 
         self._load_cache()
 
@@ -121,6 +122,8 @@ class DeviceMetadataSynchronizer:
         raise ValueError("Unable to decode MCP tool response")
 
     async def _call(self, name: str, arguments: dict) -> Any:
+        if self.call_tool is None:
+            raise ValueError("call_tool must be provided before sync can run")
         result = await self.call_tool(name, arguments)
         logger.debug("MCP call %s returned: %r", name, result)
         result = self._unwrap_result(result)
@@ -275,24 +278,48 @@ class DeviceMetadataSynchronizer:
     # Synchronization
     # --------------------------------------------------
 
-    async def sync(self) -> None:
+    async def sync(
+        self,
+        call_tool: Callable[..., Awaitable[Any]] | None = None,
+    ) -> None:
+        if call_tool is not None:
+            self.call_tool = call_tool
+        if self.call_tool is None:
+            raise ValueError("call_tool must be provided before sync can run")
 
         logger.info("Starting device metadata synchronization")
 
         # Fetch a complete new snapshot.
         current_zones, current_devices = await self._fetch_snapshot()
 
-        # Compare against previous snapshot.
-        messages, deleted = self._compare(
-            current_zones,
-            current_devices,
-        )
-
-        logger.info(
-            "Detected changes: %d upserts, %d deletions",
-            len(messages),
-            len(deleted),
-        )
+        if self._initial_sync:
+            # On first sync, publish all devices to ensure Kafka topic
+            # (including compacted topics) is fully populated
+            messages = [
+                {
+                    "operation": "upsert",
+                    **device,
+                }
+                for device in current_devices.values()
+            ]
+            deleted = list(set(self.cached_devices) - set(current_devices))
+            self._initial_sync = False
+            logger.info(
+                "Initial sync: publishing %d devices, %d deletions to Kafka",
+                len(messages),
+                len(deleted),
+            )
+        else:
+            # Compare against previous snapshot.
+            messages, deleted = self._compare(
+                current_zones,
+                current_devices,
+            )
+            logger.info(
+                "Detected changes: %d upserts, %d deletions",
+                len(messages),
+                len(deleted),
+            )
 
         # Publish changes before updating the cache.
         if messages or deleted:
@@ -307,12 +334,6 @@ class DeviceMetadataSynchronizer:
         logger.info("Metadata synchronization completed")
 
     async def run(self) -> None:
-
         while True:
-            try:
-                await self.sync()
-
-            except Exception:
-                logger.exception("Metadata synchronization failed")
-
+            await self.sync()
             await asyncio.sleep(SYNC_INTERVAL)

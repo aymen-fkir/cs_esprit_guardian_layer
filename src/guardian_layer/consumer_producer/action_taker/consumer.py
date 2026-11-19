@@ -97,6 +97,13 @@ class ActionTaker:
             self._rewound[where] = actions
             self._wait_for_mcp(message, error)
             return
+        except Exception as exc:
+            logger.exception(
+                "unexpected exception while handling %s, it will be redelivered: %s",
+                position(message),
+                exc,
+            )
+            return
         self._commit(message)
 
     def parse(self, message: Message) -> DlqRecord | AnomalyRecord:
