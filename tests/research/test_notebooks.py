@@ -67,3 +67,29 @@ def test_setup_cell_imports_from_topic_folder(name: str) -> None:
         check=False,
     )
     assert done.returncode == 0, done.stderr
+
+
+def executed_notebooks() -> list[Path]:
+    # The frozen reference notebook is never executed, so it has no outputs.
+    return [
+        research_dir() / f"{name}.ipynb"
+        for name in NOTEBOOKS
+        if not name.endswith("baseline_training")
+    ]
+
+
+def test_notebooks_have_outputs() -> None:
+    for path in executed_notebooks():
+        shown = [
+            output
+            for cell in load(path)
+            if cell["cell_type"] == "code"
+            for output in cell.get("outputs", [])
+            if output["output_type"] in ("display_data", "execute_result")
+        ]
+        assert shown, path
+
+
+def test_notebook_size() -> None:
+    for path in research_dir().glob("**/*.ipynb"):
+        assert path.stat().st_size < 2 * 1024 * 1024, path
