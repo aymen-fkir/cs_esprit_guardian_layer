@@ -11,7 +11,13 @@ import os
 from pathlib import Path
 from threading import Lock
 
-from pydantic import BaseModel, ConfigDict, FiniteFloat
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    FiniteFloat,
+    PositiveInt,
+)
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -129,6 +135,14 @@ class RecheckSettings(BaseModel):
     matched_title: str
 
 
+class ParallelSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    workers: PositiveInt | None
+    memory_per_worker_gb: FiniteFloat = Field(gt=0)
+    chunks_per_worker: PositiveInt
+
+
 class ResearchSettings(BaseSettings):
     model_config = SettingsConfigDict(extra="forbid", frozen=True)
 
@@ -139,6 +153,7 @@ class ResearchSettings(BaseSettings):
     long_window: LongWindowSettings
     cleaning: CleaningSettings
     recheck: RecheckSettings
+    parallel: ParallelSettings
 
     @property
     def generator_duration(self) -> int:

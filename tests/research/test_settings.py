@@ -169,3 +169,9 @@ def test_config_env_var_names_another_file(
     monkeypatch.setenv("GUARDIAN_RESEARCH_CONFIG", str(tmp_path / "missing.yaml"))
     with pytest.raises(FileNotFoundError):
         read_research_settings()
+
+
+def test_parallel_settings_defaults() -> None:
+    from research.shared.settings import get_research_settings
+
+    assert get_research_settings().parallel.workers is None

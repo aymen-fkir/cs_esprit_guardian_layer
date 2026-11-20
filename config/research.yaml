@@ -262,3 +262,7 @@ recheck:
   - rolling_variance_ratio
   - max_abs_step
   matched_title: Test 1, {}, at the baseline's false alarms
+parallel:
+  workers: null  # null: sized from this machine's cores and free RAM
+  memory_per_worker_gb: 1.0
+  chunks_per_worker: 4
