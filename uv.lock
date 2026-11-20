@@ -1204,6 +1204,7 @@ research = [
     { name = "matplotlib" },
     { name = "nbclient" },
     { name = "pandas" },
+    { name = "psutil" },
 ]
 
 [package.metadata]
@@ -1242,6 +1243,7 @@ research = [
     { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "nbclient", specifier = ">=0.11.0" },
     { name = "pandas", specifier = ">=2.2.3" },
+    { name = "psutil", specifier = ">=7.2.2" },
 ]
 
 [[package]]
