@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from joblib import Parallel, delayed
 
 from guardian_layer.ai.datasets.windows import LabelledWindows, run_sequential
 from guardian_layer.models.dataset import Process
@@ -143,6 +144,28 @@ def test_pool_run_keeps_order() -> None:
         assert_same_rows(pool.run(chunks), run_sequential(chunks))
     finally:
         pool.close()
+
+
+def square(number: int) -> int:
+    return number * number
+
+
+@pytest.mark.usefixtures("small_pool")
+def test_pool_survives_another_loky_user() -> None:
+    # another n_jobs makes loky replace its shared executor: the pool must still run
+    chunks = tiny_chunks(wide_window, wide_keys())
+    pool = get_chunk_pool()
+    expected = run_sequential(chunks)
+    assert_same_rows(pool.run(chunks), expected)
+    assert Parallel(n_jobs=3)(delayed(square)(n) for n in range(6)) == [
+        0,
+        1,
+        4,
+        9,
+        16,
+        25,
+    ]
+    assert_same_rows(pool.run(chunks), expected)
 
 
 def long_preprocess() -> LongPreProcess:

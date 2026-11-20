@@ -192,8 +192,8 @@ def long_part(
     pool = get_chunk_pool()
     # wide (section 13): also every long decoupling candidate
     process = partial(wide_long_window if wide else long_and_base, long_preprocess)
+    data = long_source(name)  # a read error stops long_table, as before
     try:
-        data = long_source(name)
         return builder.build(
             data,
             injection_seed,

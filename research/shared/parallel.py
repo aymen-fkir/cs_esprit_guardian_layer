@@ -2,7 +2,6 @@
 pool that builds every research table's window chunks (#134)."""
 
 import os
-from contextlib import ExitStack
 from threading import Lock
 from typing import cast
 
@@ -47,23 +46,20 @@ def window_count(builder: LabelledWindows, data: SourceReadings) -> int:
 
 
 class ChunkPool:
-    """One loky pool, kept open, that turns window chunks into rows: every research
-    build's chunks run here, one build after another, so there is no nested pool and
-    the workers are not respawned per build. Its ``run`` is a ChunkRunner."""
+    """One loky pool that turns window chunks into rows: every research build's
+    chunks run here, one build after another, so there is no nested pool. Its
+    ``run`` is a ChunkRunner."""
 
     def __init__(self, workers: int) -> None:
         self.workers = workers
-        self.stack = ExitStack()
-        self.parallel = self.stack.enter_context(
-            Parallel(n_jobs=workers, return_as="list")
-        )
 
     def run(self, chunks: list[WindowChunk]) -> list[ChunkRows]:
         """chunk_rows of each chunk, in the chunks' order; a chunk's error re-raises."""
-        # Parallel returns a list here (its stubs say generator)
-        return cast(
-            list[ChunkRows], self.parallel(delayed(chunk_rows)(c) for c in chunks)
-        )
+        # a Parallel per run: loky reuses its workers while the arguments match, and
+        # a held one would break once another loky user (another n_jobs) replaced
+        # the shared executor; Parallel returns a list here (its stubs say generator)
+        parallel = Parallel(n_jobs=self.workers, return_as="list")
+        return cast(list[ChunkRows], parallel(delayed(chunk_rows)(c) for c in chunks))
 
     def chunks_for(self, windows: int) -> int:
         """How many chunks to cut a build of ``windows`` windows into."""
@@ -71,9 +67,8 @@ class ChunkPool:
         return chunk_count(windows, self.workers, chunks_per_worker)
 
     def close(self) -> None:
-        """Leave the pool and stop loky's idle workers: the next pool's workers start
-        fresh, reading the settings files as they are then."""
-        self.stack.close()
+        """Stop loky's idle workers: the next pool's workers start fresh, reading the
+        settings files as they are then."""
         get_reusable_executor().shutdown(wait=True, kill_workers=True)
 
 
