@@ -906,10 +906,24 @@ def test_chunks_hold_whole_windows():
         np.testing.assert_array_equal(joined, getattr(data.readings, field))
 
 
-def test_chunk_is_picklable():
+def long_process():
+    """process_long_window bound to its long preprocess, as the long builds pass it."""
+    long_preprocess = LongPreProcess(PreProcess(), Decompose(), LongWindowSettings())
+    return functools.partial(process_long_window, long_preprocess)
+
+
+@pytest.mark.parametrize("long", [False, True])
+def test_chunk_is_picklable(long):
+    # the research builds' own partials are pickled through a real pool in
+    # tests/research/test_parallel.py
+    build = (
+        {"process": long_process(), "feature_keys": get_settings().preprocess.long_keys}
+        if long
+        else {}
+    )
     builder = LabelledWindows(settings())
     recording = RecordingRun()
-    builder.build(builder.read("src", stream()), 0, chunks=2, run=recording)
+    builder.build(builder.read("src", stream()), 0, chunks=2, run=recording, **build)
     chunk = recording.chunks[0]
     back = pickle.loads(pickle.dumps(chunk))
     np.testing.assert_array_equal(back.values, chunk.values)
@@ -961,6 +975,20 @@ def test_trusted_window_rejects_non_finite(bad):
         chunk_rows(chunk)
 
 
+def test_trusted_chunk_rejects_a_future_timestamp():
+    builder = LabelledWindows(settings())
+    recording = RecordingRun()
+    builder.build(builder.read("src", stream()), 0, chunks=2, run=recording)
+    chunk = dataclasses.replace(
+        recording.chunks[0], base=datetime.now(UTC) + timedelta(days=1), trusted=True
+    )
+    with pytest.raises(ValueError, match="timestamp must not be in the future"):
+        chunk_rows(chunk)
+    # untrusted, every reading's validator rejects it the same way
+    with pytest.raises(ValueError, match="timestamp must not be in the future"):
+        chunk_rows(dataclasses.replace(chunk, trusted=False))
+
+
 def test_features_never_read_quality_flags():
     """The trusted path leaves quality_flags empty: no feature code may read them."""
     root = find_project_root()
@@ -972,3 +1000,15 @@ def test_features_never_read_quality_flags():
     assert files
     readers = [f for f in files if "quality_flags" in f.read_text(encoding="utf-8")]
     assert readers == []
+
+
+def test_window_sensors_keep_the_validator():
+    builder = LabelledWindows(settings())
+    data = builder.read("src", stream())
+    values = data.readings.value.copy()
+    values[0] = float("nan")
+    rows = np.arange(4, dtype=np.int64)
+    readings = data.readings.value
+    assert len(builder.window_sensors(data, rows, readings, START, 1.0)) == 4
+    with pytest.raises(ValueError, match="value must be finite"):
+        builder.window_sensors(data, rows, values, START, 1.0)

@@ -73,8 +73,10 @@ class Sensor(BaseModel):
     quality_flags: list[Anomalies] = Field(default_factory=list)
 
     def model_post_init(self, context: Any) -> None:
-        # trusted: rebuilt from readings validated when the research cache was built;
-        # the research builder checks the faulted values are finite itself
+        # trusted (research builds only): rebuilt from readings SensorValidator passed
+        # when the read cache was built, so none of its checks run and no
+        # OUT_OF_RANGE flag is added; the builder checks per chunk only that the
+        # faulted values are finite and no rebuilt timestamp is in the future
         # `is not None` first: the live path pays no ABC isinstance check
         if (
             context is not None

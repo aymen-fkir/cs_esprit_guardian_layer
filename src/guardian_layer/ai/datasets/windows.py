@@ -131,12 +131,16 @@ def table_sensors(
     table: SensorTable,
     base: datetime,
     slot_seconds: float,
-    trusted: bool,
     rows: Iterable[tuple[int, float, int, float, float, int]],
+    *,
+    trusted: bool,
 ) -> list[Sensor]:
     """Sensors from (slot, value, packet_order, lat, lon, sensor index) rows, slot n
     at base + n * slot_seconds. ``trusted``: the rows come from the validated read
-    cache, so the per-reading validator is skipped."""
+    cache, so SensorValidator does not run on them: no per-reading field, metadata,
+    unit or timestamp check, and no OUT_OF_RANGE quality flag. The caller checks the
+    values it changed (chunk_rows: finite values, no rebuilt timestamp in the
+    future)."""
     sensors: list[Sensor] = []
     for slot, value, order, lat, lon, index in rows:
         fields = {
@@ -168,7 +172,6 @@ def chunk_sensors(chunk: WindowChunk, rows: slice) -> list[Sensor]:
         chunk.sensors,
         chunk.base,
         chunk.slot_seconds,
-        chunk.trusted,
         zip(
             chunk.slot[rows].tolist(),
             chunk.values[rows].tolist(),
@@ -178,17 +181,32 @@ def chunk_sensors(chunk: WindowChunk, rows: slice) -> list[Sensor]:
             chunk.sensor[rows].tolist(),
             strict=True,
         ),
+        trusted=chunk.trusted,
     )
+
+
+def trusted_error(chunk: WindowChunk) -> str | None:
+    """What SensorValidator would reject in a trusted chunk, else None: its faulted
+    values must be finite, and its rebuilt timestamps (base + slot * slot_seconds,
+    synthetic when the windows are in slots) not in the future."""
+    if not np.isfinite(chunk.values).all():
+        return "value must be finite"
+    # the same sum table_sensors makes per reading, for the latest slot only
+    latest = chunk.base + timedelta(seconds=int(chunk.slot.max()) * chunk.slot_seconds)
+    if latest > datetime.now(UTC):
+        return "timestamp must not be in the future"
+    return None
 
 
 def chunk_rows(chunk: WindowChunk) -> ChunkRows:
     """The feature rows of the chunk's windows, and the sensor-window of each row.
 
     Module-level, so a process pool can pickle it. A trusted chunk skips the
-    per-reading validator, so its faulted values get the finite check here, at once.
+    per-reading validator, so trusted_error checks it here, once for the chunk.
     """
-    if chunk.trusted and not np.isfinite(chunk.values).all():
-        raise ValueError("value must be finite")
+    error = trusted_error(chunk) if chunk.trusted else None
+    if error is not None:
+        raise ValueError(error)
     sensor_ids = chunk.sensors.sensor_id.tolist()
     rows: list[list[float]] = []
     kept: list[int] = []
@@ -782,7 +800,6 @@ class LabelledWindows:
             data.sensors,
             base,
             slot_seconds,
-            False,
             zip(
                 data.readings.slot[rows].tolist(),
                 values[rows].tolist(),
@@ -792,4 +809,5 @@ class LabelledWindows:
                 data.readings.sensor[rows].tolist(),
                 strict=True,
             ),
+            trusted=False,
         )
