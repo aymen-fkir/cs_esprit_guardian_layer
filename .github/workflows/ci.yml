@@ -15,7 +15,7 @@ jobs:
         run: uv python install
 
       - name: Install dependencies
-        run: uv sync --dev
+        run: uv sync --dev --group research
 
       - name: Ruff lint
         run: uv run ruff check .

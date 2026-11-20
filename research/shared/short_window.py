@@ -39,6 +39,7 @@ from guardian_layer.utils.schema import (
 )
 from research.shared.cache import load_pickle, save_pickle
 from research.shared.data import join_parts, source_readings, train_kinds
+from research.shared.exceptions import KindCoverageError, MissingMetadataError
 from research.shared.optimization import late_windows
 from research.shared.parallel import sized_pool
 from research.shared.paths import cache_root, research_root
@@ -91,7 +92,7 @@ def short_settings() -> DatasetSettings:
 
 
 def short_model_dir() -> Path:
-    """Where the short-window model is written (git-ignored)."""
+    """Where the short-window model is written committed (shipped)."""
     return research_root() / get_research_settings().short_window.short_model_dir
 
 
@@ -533,7 +534,8 @@ def test_rows(tables: ShortTables) -> dict[str, tuple[WindowDataset, BoolArray]]
 
 def located(reading: Sensor, copy: int, station: int) -> Sensor:
     """A copy of the reading under a new id, at its own point (about 100 m apart)."""
-    assert reading.metadata is not None  # every grid reading carries metadata
+    if reading.metadata is None:
+        raise MissingMetadataError(f"{reading.sensor_id} has no metadata")
     metadata = reading.metadata.model_copy(
         update={"lat": 36.79 + 0.001 * copy, "lon": 10.18 + 0.001 * station}
     )
@@ -575,7 +577,8 @@ def check_kinds(data: WindowDataset, rows: dict[str, BoolArray]) -> None:
         for source in np.unique(data.dataset):
             own = chosen & (data.dataset == source)
             missing = wanted - set(np.unique(data.kind[own]).tolist())
-            assert not own.any() or not missing, f"{source} {part}: no {missing}"
+            if own.any() and missing:
+                raise KindCoverageError(f"{source} {part}: no {missing}")
 
 
 def split_counts(data: WindowDataset, train: BoolArray) -> dict[str, dict[str, int]]:

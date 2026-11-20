@@ -36,6 +36,7 @@ from guardian_layer.utils.schema import (
 )
 from research.shared.data import source_readings
 from research.shared.evaluation import Metrics, base, default_model_dir, ms, share
+from research.shared.exceptions import NoSeedsError
 from research.shared.long_window import (
     long_columns,
     long_keys,
@@ -60,7 +61,7 @@ from research.shared.short_window import base_keys, embargo
 
 
 def long_model_dir() -> Path:
-    """Where the long-window models are written (git-ignored)."""
+    """Where the long-window models are written committed (shipped)."""
     return research_root() / get_research_settings().long_window.long_model_dir
 
 
@@ -606,7 +607,8 @@ def long_window_train(
             saved = model
         name = window_name(window_seconds)
         print(f"{name} seed {injection_seed} done: {json.dumps(info)}", flush=True)
-    assert saved is not None
+    if saved is None:
+        raise NoSeedsError("no injection seed: nothing to write")
     return tables, saved, seeds_info
 
 

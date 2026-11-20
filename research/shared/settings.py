@@ -213,6 +213,11 @@ def get_research_settings() -> ResearchSettings:
 
 def reset_research_settings() -> None:
     """Forget the cached settings (tests, or after changing the environment)."""
+    # imported here: optimization imports this module
+    from research.shared.optimization import decoupling_keys, table_keys
+
     global _settings
     with _lock:
         _settings = None
+    decoupling_keys.cache_clear()
+    table_keys.cache_clear()

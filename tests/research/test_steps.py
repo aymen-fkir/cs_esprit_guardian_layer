@@ -1,7 +1,7 @@
 """Every research main split into steps, and the tables as DataFrames (#134)."""
 
 import inspect
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import numpy as np
 import pytest
@@ -16,6 +16,13 @@ from research.shared import (
     optimization,
     recheck,
     short_scoring,
+    short_window,
+)
+from research.shared.exceptions import (
+    KindCoverageError,
+    MissingMetadataError,
+    NativeKeysError,
+    NoSeedsError,
 )
 from research.shared.report import (
     frame_rows,
@@ -25,6 +32,7 @@ from research.shared.report import (
     mean_sd_frame,
     rows_frame,
 )
+from research.shared.settings import reset_research_settings
 
 # rows with cells missing and an extra column: markdown_table reads the first row's
 # columns, so the round trip must give back each row's own cells, in row order
@@ -185,3 +193,56 @@ def test_main_steps_exist(main: str) -> None:
         assert f"{step}(" in source, f"{main} does not call {step}"
         calls.append(source.index(f"{step}("))
     assert calls == sorted(calls), f"{main} calls its steps out of order"
+
+
+def test_optimize_main_prints_same_output(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    frame = mean_sd_frame({"a": [{"f1": 0.5}, {"f1": 0.7}], "b": [{"f1": 0.25}]})
+    monkeypatch.setattr(optimization, "optimize_load", lambda datasets: None)
+    monkeypatch.setattr(optimization, "optimize_build", lambda seeds, workers: ([], []))
+    monkeypatch.setattr(optimization, "optimize_score", lambda d, g: {"T": frame})
+    optimization.optimize_main()
+    assert capsys.readouterr().out == (
+        "\n## T\n\n| | f1 |\n|---|---|\n"
+        "| a | 0.600 \u00b1 0.141 |\n| b | 0.250 \u00b1 0.000 |\n"
+    )
+
+
+def test_check_kinds_raises_when_a_kind_is_missing() -> None:
+    kinds = short_window.short_kinds()
+    data = SimpleNamespace(dataset=np.array(["s"]), kind=np.array([kinds[0]]))
+    with pytest.raises(KindCoverageError):
+        short_window.check_kinds(data, {"part": np.array([True])})  # type: ignore[arg-type]
+
+
+def test_incumbent_long_raises_when_the_native_run_is_broken(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(recheck, "long_keys", lambda: ("a", "x", "b", "y"))
+    monkeypatch.setattr(recheck, "long_native", lambda: ("x", "y"))
+    with pytest.raises(NativeKeysError):
+        recheck.incumbent_long()
+
+
+def test_no_seed_means_no_model_to_write(monkeypatch: pytest.MonkeyPatch) -> None:
+    none = SimpleNamespace(common=SimpleNamespace(injection_seeds=()))
+    monkeypatch.setattr(short_scoring, "get_research_settings", lambda: none)
+    with pytest.raises(NoSeedsError):
+        short_scoring.short_window_train({})
+    with pytest.raises(NoSeedsError):
+        long_scoring.long_window_train(1.0, (), (), {})
+
+
+def test_located_raises_without_metadata() -> None:
+    reading = SimpleNamespace(metadata=None, sensor_id="s")
+    with pytest.raises(MissingMetadataError):
+        short_window.located(reading, 0, 0)  # type: ignore[arg-type]
+
+
+def test_reset_research_settings_clears_the_key_caches() -> None:
+    optimization.table_keys()
+    optimization.decoupling_keys()
+    reset_research_settings()
+    assert optimization.table_keys.cache_info().currsize == 0
+    assert optimization.decoupling_keys.cache_info().currsize == 0

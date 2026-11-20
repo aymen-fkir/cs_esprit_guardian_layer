@@ -23,6 +23,7 @@ from research.shared.cleaning import (
     with_jumps,
 )
 from research.shared.evaluation import Metrics
+from research.shared.exceptions import NativeKeysError
 from research.shared.long_cleaning import long_settings, long_setups, long_unseen
 from research.shared.long_scoring import (
     long_fit,
@@ -236,7 +237,8 @@ def incumbent_long() -> tuple[str, ...]:
     method's place; #128 then shipped fft): re-check 4's reference."""
     keys, native = long_keys(), long_native()
     native_at = keys.index(native[0])
-    assert keys[native_at : native_at + len(native)] == native
+    if keys[native_at : native_at + len(native)] != native:
+        raise NativeKeysError(f"{native} is not contiguous in the long keys")
     return (*keys[:native_at], *long_haar(), *keys[native_at + len(native) :])
 
 

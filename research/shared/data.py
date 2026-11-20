@@ -131,8 +131,10 @@ def build_dataset(
     ``kinds`` defaults to the fault kinds and ``datasets`` to ``common.datasets``
     (Intel Lab alone keeps the results comparable with the committed results.md).
     """
-    kinds = kinds or get_dataset_settings().injection.fault_kinds
-    datasets = datasets or get_research_settings().common.datasets
+    if kinds is None:
+        kinds = get_dataset_settings().injection.fault_kinds
+    if datasets is None:
+        datasets = get_research_settings().common.datasets
     builder = LabelledWindows(method=method)
     parts = [
         builder.build(source_readings(name), injection_seed, kinds, process, columns)

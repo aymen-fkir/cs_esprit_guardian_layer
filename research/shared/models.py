@@ -1,8 +1,7 @@
 """Model fitting and reporting experiments (#9, #10), moved out of the notebook.
 
 Setup's ``save_model`` and sections 2 (decoupling comparison), 3 (general-model
-exploration) and 4 (baseline training). It imports ``class_index`` from
-``optimization``; ``optimization`` never imports this module.
+exploration) and 4 (baseline training). ``optimization`` never imports this module.
 """
 
 import json
@@ -35,7 +34,6 @@ from guardian_layer.utils.schema import (
 )
 from research.shared.data import build_dataset, source_readings, train_kinds
 from research.shared.exceptions import FrozenModelError
-from research.shared.optimization import class_index
 from research.shared.paths import research_root
 from research.shared.report import (
     frame_rows,
@@ -372,7 +370,11 @@ def train_load(method: str) -> WindowDataset:
 def train_build(data: WindowDataset, classes: tuple[Anomalies, ...]) -> TrainSplit:
     """Each row's class and the train and test rows (real faults, events and spoof
     kept apart)."""
-    truth_index = class_index(data, classes)  # 0 normal, i = classes[i - 1]
+    labels = get_dataset_settings().injection.labels
+    # 0 normal, i = classes[i - 1]
+    truth_index = np.array(
+        [classes.index(labels[kind]) + 1 if kind in labels else 0 for kind in data.kind]
+    )
     spoof = data.kind == "spoof"  # no model class: scored by the static check below
     usable = ~data.real_fault & ~data.event & ~spoof
     train, test = data.train & usable, ~data.train & usable

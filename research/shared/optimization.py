@@ -95,6 +95,7 @@ def default_spoof_classes() -> tuple[Anomalies, ...]:
     return (*default_classes(), Anomalies.SPOOFED_DATA)
 
 
+# cached for the run: reset_research_settings() clears it
 @cache
 def decoupling_keys() -> tuple[str, ...]:
     """The keys of every decoupling method except the first (``none``)."""
@@ -103,6 +104,7 @@ def decoupling_keys() -> tuple[str, ...]:
     return tuple(key for method in methods[1:] for key in method_keys[method])
 
 
+# cached for the run: reset_research_settings() clears it
 @cache
 def table_keys() -> tuple[str, ...]:
     """The columns of a window table: baseline, decoupling and per-window extras."""

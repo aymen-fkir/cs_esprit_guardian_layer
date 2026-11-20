@@ -44,6 +44,7 @@ from research.shared.evaluation import (
     ms,
     share,
 )
+from research.shared.exceptions import NoSeedsError
 from research.shared.models import explore_models, save_model
 from research.shared.optimization import (
     Runs,
@@ -392,7 +393,8 @@ def short_window_train(
         if saved is None:  # the first seed's model is the one written
             saved = model
         print(f"injection seed {injection_seed} done: {json.dumps(info)}", flush=True)
-    assert saved is not None
+    if saved is None:
+        raise NoSeedsError("no injection seed: nothing to write")
     return saved, seeds
 
 
