@@ -1,6 +1,53 @@
-"""Worker and chunk counts are sized from the machine (#134)."""
+"""Worker and chunk counts are sized from the machine, and one chunk pool builds every
+research table (#134)."""
 
-from research.shared.parallel import chunk_count, machine_workers, worker_count
+from collections.abc import Iterator
+from functools import partial
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from guardian_layer.ai.datasets.windows import LabelledWindows, run_sequential
+from guardian_layer.models.dataset import Process
+from guardian_layer.pipelines.decompose import Decompose
+from guardian_layer.pipelines.long_preprocess import LongPreProcess
+from guardian_layer.pipelines.preprocess import PreProcess
+from guardian_layer.utils.config import get_settings
+from guardian_layer.utils.helpers import find_project_root
+from guardian_layer.utils.schema import (
+    ChunkRows,
+    Sensor,
+    SourceReadings,
+    WindowChunk,
+)
+from research.shared import long_window, settings, short_window
+from research.shared.long_window import (
+    long_and_base,
+    long_columns,
+    long_table,
+    quietly,
+    wide_long_columns,
+    wide_long_window,
+)
+from research.shared.parallel import (
+    ChunkPool,
+    chunk_count,
+    get_chunk_pool,
+    machine_workers,
+    reset_chunk_pool,
+    window_count,
+    worker_count,
+)
+from research.shared.short_window import (
+    cached_short_tables,
+    generator_readings,
+    short_kinds,
+    short_settings,
+    whole_second_window,
+    wide_keys,
+    wide_window,
+)
 
 
 def test_worker_count_bounds() -> None:
@@ -19,3 +66,165 @@ def test_chunk_count() -> None:
 
 def test_machine_workers_is_at_least_one() -> None:
     assert machine_workers() >= 1
+
+
+@pytest.fixture
+def small_pool(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
+    """A 2-worker chunk pool with 3 chunks a worker, read from a temp YAML, and a
+    scratch cache root: tests never write to the real cache."""
+    root = find_project_root()
+    assert root is not None
+    text = (root / "config" / "research.yaml").read_text(encoding="utf-8")
+    text = text.replace("workers: null", "workers: 2")
+    text = text.replace("chunks_per_worker: 4", "chunks_per_worker: 3")
+    config = tmp_path / "research.yaml"
+    config.write_text(text, encoding="utf-8")
+    monkeypatch.setenv("GUARDIAN_RESEARCH_CONFIG", str(config))
+    monkeypatch.setenv("GUARDIAN_DATA_DIR", str(tmp_path / "cache"))
+    settings.reset_research_settings()
+    reset_chunk_pool()
+    yield
+    reset_chunk_pool()
+
+
+class RecordingRun:
+    """A chunk runner that keeps the chunks it was given, then runs them in order."""
+
+    def __init__(self) -> None:
+        self.chunks: list[WindowChunk] = []
+
+    def __call__(self, chunks: list[WindowChunk]) -> list[ChunkRows]:
+        self.chunks.extend(chunks)
+        return run_sequential(chunks)
+
+
+def tiny_source(name: str) -> SourceReadings:
+    """100 s of one clean generator run, read for the short windows: 5 windows."""
+    builder = LabelledWindows(short_settings(), method="none")
+    return builder.read("generator", generator_readings(0, 100))
+
+
+def tiny_chunks(process: Process, keys: tuple[str, ...]) -> list[WindowChunk]:
+    """The tiny source's 5 windows, one chunk each, built with this process."""
+    recording = RecordingRun()
+    builder = LabelledWindows(short_settings(), method="none")
+    builder.build(
+        tiny_source("generator"), 0, short_kinds(), process, keys, 5, recording
+    )
+    return recording.chunks
+
+
+def assert_same_rows(left: list[ChunkRows], right: list[ChunkRows]) -> None:
+    assert len(left) == len(right)
+    for a, b in zip(left, right, strict=True):
+        assert a.rows == b.rows
+        np.testing.assert_array_equal(a.kept, b.kept)
+
+
+def failing_window(*args: object) -> dict[str, dict[str, float]]:
+    """A process that fails in the worker (module-level: loky imports it)."""
+    raise RuntimeError("chunk failed")
+
+
+def settings_window(
+    preprocessor: PreProcess, decompose: Decompose, method: str, window: list[Sensor]
+) -> dict[str, dict[str, float]]:
+    """Each sensor's row: the chunks_per_worker setting the running process reads."""
+    value = float(settings.get_research_settings().parallel.chunks_per_worker)
+    return {reading.sensor_id: {"chunks_per_worker": value} for reading in window}
+
+
+@pytest.mark.usefixtures("small_pool")
+def test_pool_run_keeps_order() -> None:
+    chunks = tiny_chunks(wide_window, wide_keys())
+    assert len(chunks) == 5
+    pool = ChunkPool(2)
+    try:
+        assert_same_rows(pool.run(chunks), run_sequential(chunks))
+    finally:
+        pool.close()
+
+
+def long_preprocess() -> LongPreProcess:
+    return LongPreProcess(PreProcess(), Decompose(), get_settings().long_window)
+
+
+@pytest.mark.usefixtures("small_pool")
+@pytest.mark.parametrize(
+    "process",
+    ["wide_clean", "whole_clean", "long", "wide_long"],
+)
+def test_call_site_partials_run_in_spawned_workers(process: str) -> None:
+    # the partials the converted call sites pass: pickled to loky's spawned workers
+    processes: dict[str, tuple[Process, tuple[str, ...]]] = {
+        "wide_clean": (partial(wide_window, clean="kalman"), wide_keys()),
+        "whole_clean": (partial(whole_second_window, clean="median"), wide_keys()),
+        "long": (
+            partial(quietly, partial(long_and_base, long_preprocess())),
+            long_columns(),
+        ),
+        "wide_long": (
+            partial(quietly, partial(wide_long_window, long_preprocess())),
+            wide_long_columns(),
+        ),
+    }
+    chunks = tiny_chunks(*processes[process])
+    assert_same_rows(get_chunk_pool().run(chunks), run_sequential(chunks))
+
+
+@pytest.mark.usefixtures("small_pool")
+def test_pool_workers_read_yaml_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    # the parent's in-memory settings say 9; the workers read the YAML's 3
+    parent = settings.get_research_settings()
+    changed = parent.model_copy(
+        update={"parallel": parent.parallel.model_copy(update={"chunks_per_worker": 9})}
+    )
+    monkeypatch.setattr(settings, "_settings", changed)
+    builder = LabelledWindows(short_settings(), method="none")
+    pool = get_chunk_pool()
+    built = builder.build(
+        tiny_source("generator"),
+        0,
+        short_kinds(),
+        settings_window,
+        ("chunks_per_worker",),
+        chunks=2,
+        run=pool.run,
+    )
+    assert len(built.features)
+    assert set(built.features[:, 0].tolist()) == {3.0}
+
+
+@pytest.mark.usefixtures("small_pool")
+def test_pool_error_propagates_and_caches_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(short_window, "source_readings", tiny_source)
+    monkeypatch.setattr(short_window, "wide_window", failing_window)
+    with pytest.raises(RuntimeError, match="chunk failed"):
+        cached_short_tables(0)
+    monkeypatch.setattr(long_window, "long_source", tiny_source)
+    monkeypatch.setattr(long_window, "long_and_base", failing_window)
+    with pytest.raises(RuntimeError, match="chunk failed"):
+        long_table(86400.0, 0, ("generator",))
+    assert list(tmp_path.rglob("*.pkl")) == []
+
+
+@pytest.mark.usefixtures("small_pool")
+def test_chunk_pool_is_one_object_until_reset() -> None:
+    first = get_chunk_pool()
+    assert get_chunk_pool() is first
+    assert first.workers == 2
+    assert first.chunks_for(100) == 6
+    assert first.chunks_for(4) == 4
+    reset_chunk_pool()
+    assert get_chunk_pool() is not first
+
+
+def test_window_count_is_the_build_windows() -> None:
+    builder = LabelledWindows(short_settings(), method="none")
+    data = tiny_source("generator")
+    recording = RecordingRun()
+    built = builder.build(data, 0, short_kinds(), chunks=99, run=recording)
+    assert window_count(builder, data) == len(recording.chunks) == 5
+    assert len(np.unique(built.window)) <= 5

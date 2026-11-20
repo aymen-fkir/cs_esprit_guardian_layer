@@ -1,14 +1,11 @@
 """The data helpers moved out of the notebook (#134)."""
 
-import functools
 import json
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 import pytest
-from joblib import Parallel, parallel_config
 
 from guardian_layer.utils.dataset_config import get_dataset_settings
 from research.shared import data
@@ -99,7 +96,7 @@ def fake_dataset_row(
 def sequential_datasets_build(
     names: list[str], method: str, seed: int, by_label: dict[str, list[str]]
 ) -> pd.DataFrame:
-    """datasets_build before it ran in parallel, copied as it was."""
+    """datasets_build as it was before #134 ran it in parallel, copied as it was."""
     common = get_research_settings().common
     rows: dict[str, dict[str, str]] = {}
     for name in names:
@@ -117,15 +114,13 @@ def sequential_datasets_build(
     )
 
 
-def test_parallel_datasets_build_equals_the_sequential_one(
+def test_datasets_build_equals_the_sequential_one(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # threads: a monkeypatch does not reach loky's worker processes
     monkeypatch.setattr(data, "dataset_row", fake_dataset_row)
     expected = sequential_datasets_build(FAKE_NAMES, "haar", 2, FAKE_LABELS)
     expected_out = capsys.readouterr().out
-    with parallel_config(backend="threading"):
-        frame = data.datasets_build(FAKE_NAMES, "haar", 2, FAKE_LABELS)
+    frame = data.datasets_build(FAKE_NAMES, "haar", 2, FAKE_LABELS)
     assert capsys.readouterr().out == expected_out
     pd.testing.assert_frame_equal(frame, expected)
     assert markdown_table(frame_rows(frame)) == markdown_table(frame_rows(expected))
@@ -134,36 +129,8 @@ def test_parallel_datasets_build_equals_the_sequential_one(
     assert "nab (reported only)" in frame.index
 
 
-def test_datasets_build_runs_datasets_workers_jobs(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    settings = get_research_settings()
-    assert settings.common.datasets_workers == 4
-    small = settings.model_copy(
-        update={"common": settings.common.model_copy(update={"datasets_workers": 2})}
-    )
-    monkeypatch.setattr(data, "get_research_settings", lambda: small)
-    monkeypatch.setattr(data, "dataset_row", fake_dataset_row)
-    jobs: list[int | None] = []
-    monkeypatch.setattr(data, "Parallel", recording_parallel(jobs))
-    data.datasets_build(FAKE_NAMES, "haar", 0, FAKE_LABELS)
-    data.datasets_build(FAKE_NAMES[:1], "haar", 0, FAKE_LABELS)
-    assert jobs == [2, 1]
-
-
-def recording_parallel(jobs: list[int | None]) -> Callable[..., Parallel]:
-    """A Parallel factory that notes each n_jobs and runs on threads."""
-    return functools.partial(RecordingParallel, jobs)
-
-
-class RecordingParallel(Parallel):
-    def __init__(self, jobs: list[int | None], **kwargs: Any) -> None:
-        jobs.append(kwargs.get("n_jobs"))
-        super().__init__(**kwargs, backend="threading")
-
-
-def test_datasets_build_runs_in_worker_processes() -> None:
-    # the real dataset_row in loky workers: unconfigured sources read no data
+def test_datasets_build_reports_unconfigured_sources() -> None:
+    # the real dataset_row: unconfigured sources read no data
     frame = data.datasets_build(["no_such_a", "no_such_b"], "haar", 0, FAKE_LABELS)
     assert frame_rows(frame) == {
         "no_such_a": {"status": "not configured"},

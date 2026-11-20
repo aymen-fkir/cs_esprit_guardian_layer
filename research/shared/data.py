@@ -5,20 +5,20 @@ import dataclasses
 import logging
 import logging.handlers
 import os
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from threading import Lock
 from time import perf_counter
-from typing import Any, cast
+from typing import Any
 
 import numpy as np
 import pandas as pd
-from joblib import Parallel, delayed
 
 from guardian_layer.ai.dataset_factory import DatasetFactory
 from guardian_layer.ai.datasets.windows import LabelledWindows, process_window
 from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.dataset_config import DatasetSettings, get_dataset_settings
 from guardian_layer.utils.schema import SourceReadings, WindowDataset
+from research.shared.parallel import get_chunk_pool, window_count
 from research.shared.paths import cache_root
 from research.shared.report import frame_rows, markdown_table, rows_frame
 from research.shared.settings import get_research_settings
@@ -198,21 +198,13 @@ def datasets_build(
     names: list[str], method: str, seed: int, by_label: dict[str, list[str]]
 ) -> pd.DataFrame:
     """One row a source (its dataset built), printed as it finishes; every row
-    filled to the longest row's columns. The sources build in parallel processes;
-    the rows come back in ``names`` order."""
+    filled to the longest row's columns. The sources build one after another, each
+    split across the chunk pool."""
     common = get_research_settings().common
-    workers = min(len(names), common.datasets_workers)
-    # cast: joblib types each result as optional; dataset_status always returns a row
-    statuses = cast(
-        "Iterable[dict[str, str]]",
-        Parallel(n_jobs=workers, return_as="generator")(
-            delayed(dataset_status)(name, method, seed, by_label) for name in names
-        ),
-    )
     rows: dict[str, dict[str, str]] = {}
-    for name, row in zip(names, statuses, strict=True):
+    for name in names:
         title = f"{name} (reported only)" if name in common.reported_only else name
-        rows[title] = row
+        rows[title] = dataset_status(name, method, seed, by_label)
         # progress: the first read of a big source takes hours
         print(f"{title}: " + ", ".join(f"{k} {v}" for k, v in rows[title].items()))
     # markdown_table takes its columns from the first row; fill the short rows
@@ -225,8 +217,7 @@ def datasets_build(
 def dataset_status(
     name: str, method: str, seed: int, by_label: dict[str, list[str]]
 ) -> dict[str, str]:
-    """dataset_row, or a status row when the source is missing or fails (one
-    worker's task)."""
+    """dataset_row, or a status row when the source is missing or fails."""
     try:
         return dataset_row(name, method, seed, by_label)
     except FileNotFoundError:
@@ -246,7 +237,16 @@ def dataset_row(
     data = source_readings(name)
     read_seconds = perf_counter() - started
     started = perf_counter()
-    built = LabelledWindows(method=method).build(data, seed, train_kinds())
+    builder = LabelledWindows(method=method)
+    pool = get_chunk_pool()
+    built = builder.build(
+        data,
+        seed,
+        train_kinds(),
+        chunks=pool.chunks_for(window_count(builder, data)),
+        run=pool.run,
+        trusted=True,
+    )
     build_seconds = perf_counter() - started
     every = int(data.info.every_hours)
     return {

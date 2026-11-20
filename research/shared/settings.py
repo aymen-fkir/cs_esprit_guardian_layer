@@ -39,7 +39,6 @@ class CommonSettings(BaseModel):
     injection_seeds: tuple[int, ...]
     model_seeds: tuple[int, ...]
     max_workers: int
-    datasets_workers: int
     methods: tuple[str, ...]
     model_dir: str
     classes: tuple[str, ...]

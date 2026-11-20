@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import cast
 
 import numpy as np
-from joblib import Parallel, delayed
 
 from guardian_layer.ai.datasets.windows import (
     LabelledWindows,
@@ -41,6 +40,7 @@ from guardian_layer.utils.schema import (
 from research.shared.cache import load_pickle, save_pickle
 from research.shared.data import join_parts, source_readings, train_kinds
 from research.shared.optimization import late_windows
+from research.shared.parallel import get_chunk_pool, window_count
 from research.shared.paths import cache_root, research_root
 from research.shared.settings import get_research_settings
 
@@ -302,14 +302,24 @@ def grid_part(
     preprocess: PreprocessSettings | None = None,
 ) -> WindowDataset:
     """One grid source's 20 s sensor-windows (wide_keys), short-window kinds
-    injected; ``preprocess``: settings other than the defaults (a cleaning setup)."""
+    injected; ``preprocess``: settings other than the defaults (a cleaning setup).
+    Its window chunks run in the chunk pool; the cached readings are trusted."""
     builder = LabelledWindows(
         short_settings(),
         method="none",
         preprocessor=PreProcess("none", settings=preprocess),
     )
+    data = source_readings(name)
+    pool = get_chunk_pool()
     return builder.build(
-        source_readings(name), injection_seed, short_kinds(), process, wide_keys()
+        data,
+        injection_seed,
+        short_kinds(),
+        process,
+        wide_keys(),
+        chunks=pool.chunks_for(window_count(builder, data)),
+        run=pool.run,
+        trusted=True,
     )
 
 
@@ -319,7 +329,9 @@ def generator_part(
     process: Process = wide_window,
     preprocess: PreprocessSettings | None = None,
 ) -> WindowDataset:
-    """One clean generator run's 20 s sensor-windows (wide_keys), kinds injected."""
+    """One clean generator run's 20 s sensor-windows (wide_keys), kinds injected.
+    Its window chunks run in the chunk pool; generated readings are not from the
+    validated cache, so they keep the per-reading validator."""
     builder = LabelledWindows(
         short_settings(),
         method="none",
@@ -327,7 +339,16 @@ def generator_part(
     )
     duration = get_research_settings().generator_duration
     data = builder.read("generator", generator_readings(seed, duration))
-    return builder.build(data, injection_seed, short_kinds(), process, wide_keys())
+    pool = get_chunk_pool()
+    return builder.build(
+        data,
+        injection_seed,
+        short_kinds(),
+        process,
+        wide_keys(),
+        chunks=pool.chunks_for(window_count(builder, data)),
+        run=pool.run,
+    )
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -344,7 +365,7 @@ def short_tables(
 ) -> ShortTables:
     """Every table of one injection seed, cleaned by the preprocess settings
     (``preprocess``, else the defaults) or by the section 10 filter ``clean``; the
-    parts are built in parallel."""
+    parts are built one after another, each split across the chunk pool."""
     settings = get_research_settings()
     short_sources = settings.short_window.short_sources
     generator_train_seeds = settings.short_window.generator_train_seeds
@@ -353,26 +374,14 @@ def short_tables(
     if clean is not None:
         process = partial(wide_window, clean=clean)
         whole = partial(whole_second_window, clean=clean)
-    for name in short_sources:  # read once, so the workers do not each read them
-        source_readings(name)
     runs = (*generator_train_seeds, *seeds)
-    tasks = [
-        *(
-            delayed(grid_part)(name, injection_seed, process, preprocess)
-            for name in short_sources
-        ),
-        delayed(grid_part)(short_sources[1], injection_seed, whole, preprocess),
-        *(
-            delayed(generator_part)(seed, injection_seed, process, preprocess)
-            for seed in runs
-        ),
+    grids = [
+        grid_part(name, injection_seed, process, preprocess) for name in short_sources
     ]
-    # Parallel returns a list here (its stubs say generator)
-    parts = cast(
-        list[WindowDataset],
-        Parallel(n_jobs=min(len(tasks), settings.common.max_workers))(tasks),
-    )
-    grids, whole_second, generated = parts[:2], parts[2], parts[3:]
+    whole_second = grid_part(short_sources[1], injection_seed, whole, preprocess)
+    generated = [
+        generator_part(seed, injection_seed, process, preprocess) for seed in runs
+    ]
     trained = len(generator_train_seeds)
     return ShortTables(
         train=join_parts(

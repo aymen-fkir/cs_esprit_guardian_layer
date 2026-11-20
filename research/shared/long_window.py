@@ -14,9 +14,8 @@ from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
-from joblib import Parallel, delayed
-
 from guardian_layer.ai.datasets.windows import LabelledWindows, process_window
+from guardian_layer.models.dataset import Process
 from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.long_preprocess import (
     LongPreProcess,
@@ -28,6 +27,7 @@ from guardian_layer.utils.dataset_config import get_dataset_settings
 from guardian_layer.utils.schema import Sensor, SourceReadings, WindowDataset
 from research.shared.cache import load_pickle, save_pickle
 from research.shared.data import join_parts, read_key, source_readings
+from research.shared.parallel import get_chunk_pool, window_count
 from research.shared.paths import cache_root
 from research.shared.settings import get_research_settings
 from research.shared.short_window import base_keys
@@ -148,6 +148,30 @@ def wide_long_window(
     return rows
 
 
+def quiet_long_logs() -> None:
+    """Keep the long builds' per-window log lines out (set in the process that runs
+    the windows: a pool worker)."""
+    # one line per window from process_long_window: keep them out; process_window
+    # (section 4's columns) drops a long window's far packet orders with a warning
+    # each, its 20 s behaviour kept as it is for the Intel-only comparison
+    logging.getLogger("guardian_layer.pipelines.long_preprocess").setLevel(
+        logging.WARNING
+    )
+    logging.getLogger("guardian_layer.pipelines.preprocess").setLevel(logging.ERROR)
+
+
+def quietly(
+    process: Process,
+    preprocessor: PreProcess,
+    decompose: Decompose,
+    method: str,
+    window: list[Sensor],
+) -> dict[str, dict[str, float]]:
+    """``process`` of the window, with the long builds' log lines kept out."""
+    quiet_long_logs()
+    return process(preprocessor, decompose, method, window)
+
+
 def long_part(
     name: str,
     window_seconds: float,
@@ -157,28 +181,28 @@ def long_part(
 ) -> WindowDataset | None:
     """One source's long windows, faults injected with this seed, built with these
     long-window settings (their cleaning: section 12); None when it has no clean
-    window to inject into (printed)."""
+    window to inject into (printed). Its window chunks run in the chunk pool; the
+    cached readings are trusted."""
     if long_window is None:
         long_window = get_settings().long_window
-    # one line per window from process_long_window: keep them out; process_window
-    # (section 4's columns) drops a long window's far packet orders with a warning
-    # each, its 20 s behaviour kept as it is for the Intel-only comparison
-    logging.getLogger("guardian_layer.pipelines.long_preprocess").setLevel(
-        logging.WARNING
-    )
-    logging.getLogger("guardian_layer.pipelines.preprocess").setLevel(logging.ERROR)
     long_preprocess = LongPreProcess(PreProcess(), Decompose(), long_window)
     builder = LabelledWindows(
         get_dataset_settings().long_window(window_seconds), method="none"
     )
+    pool = get_chunk_pool()
+    # wide (section 13): also every long decoupling candidate
+    process = partial(wide_long_window if wide else long_and_base, long_preprocess)
     try:
+        data = long_source(name)
         return builder.build(
-            long_source(name),
+            data,
             injection_seed,
             long_kinds(),
-            # wide (section 13): also every long decoupling candidate
-            partial(wide_long_window if wide else long_and_base, long_preprocess),
+            partial(quietly, process),
             wide_long_columns() if wide else long_columns(),
+            chunks=pool.chunks_for(window_count(builder, data)),
+            run=pool.run,
+            trusted=True,
         )
     except ValueError as error:  # no clean sensor-window with min_samples readings
         print(f"{name} {window_name(window_seconds)}: skipped: {error}", flush=True)
@@ -222,7 +246,7 @@ def long_table(
     wide: bool = False,
 ) -> WindowDataset:
     """Every source's long windows of this seed (and long-window settings), joined;
-    built in parallel, cached."""
+    built one source after another, each split across the chunk pool; cached."""
     settings = get_research_settings().long_window
     if sources is None:
         sources = settings.long_sources
@@ -230,22 +254,13 @@ def long_table(
     if path.exists():
         # the file holds the table by field name: written by this function only
         return WindowDataset(**cast(dict[str, Any], load_pickle(path)))
-    for name in sources:  # read once here, so the workers do not each read them
-        long_source(name)
-    order = [
-        *(name for name in sources if name in settings.long_first),
-        *(name for name in sources if name not in settings.long_first),
-    ]
-    parts = Parallel(n_jobs=min(len(sources), settings.long_workers))(
-        delayed(long_part)(name, window_seconds, injection_seed, long_window, wide)
-        for name in order
-    )
-    # a source with no clean window to inject into came back as None: left out
-    built = {
-        name: part for name, part in zip(order, parts, strict=True) if part is not None
+    parts = {
+        name: long_part(name, window_seconds, injection_seed, long_window, wide)
+        for name in sources
     }
-    kept = [name for name in sources if name in built]
-    table = join_parts([built[name] for name in kept], kept)
+    # a source with no clean window to inject into came back as None: left out
+    built = {name: part for name, part in parts.items() if part is not None}
+    table = join_parts(list(built.values()), list(built))
     path.parent.mkdir(parents=True, exist_ok=True)
     fields = {f.name: getattr(table, f.name) for f in dataclasses.fields(table)}
     save_pickle(fields, path)  # an interrupted write is not cached

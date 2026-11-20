@@ -19,8 +19,6 @@ common:
   - 3
   - 4
   max_workers: 8
-  # the datasets table's processes: the biggest source took 2.3 GB in one
-  datasets_workers: 4
   methods:
   - none
   - fft
