@@ -66,13 +66,13 @@ from research.shared.short_window import (
     ShortTables,
     base_keys,
     cached_short_tables,
-    check_kinds,
     decoupling_groups,
     embargo,
     gap_windows,
     latency_window,
     normalizations,
     rate_sources,
+    require_kinds,
     select,
     select_tables,
     shape_keys,
@@ -327,7 +327,7 @@ def short_seed(injection_seed: int) -> tuple[BaselineModel, Runs, dict[str, Any]
     base_tests = test_rows(select_tables(wide, base_columns))
     data = tables.train
     train = short_train(data)
-    check_kinds(data, {"training": train, "test": ~data.train & short_usable(data)})
+    require_kinds(data, {"training": train, "test": ~data.train & short_usable(data)})
     short, thresholds, fitted = short_fit(data, train, keys=model_keys)
     others = comparison_models()
     runs: Runs = {}

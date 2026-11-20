@@ -569,7 +569,7 @@ def latency_window() -> list[Sensor]:
     return [reading for reading in copies if reading.sensor_id in kept]
 
 
-def check_kinds(data: WindowDataset, rows: dict[str, BoolArray]) -> None:
+def require_kinds(data: WindowDataset, rows: dict[str, BoolArray]) -> None:
     """Every kind the model learns is in each named row set of every source that has
     rows there: a time cut never leaves one side without a kind."""
     wanted = set(short_kinds()) - {"spoof"}

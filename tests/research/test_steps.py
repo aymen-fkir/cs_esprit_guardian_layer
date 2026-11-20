@@ -209,11 +209,11 @@ def test_optimize_main_prints_same_output(
     )
 
 
-def test_check_kinds_raises_when_a_kind_is_missing() -> None:
+def test_require_kinds_raises_when_a_kind_is_missing() -> None:
     kinds = short_window.short_kinds()
     data = SimpleNamespace(dataset=np.array(["s"]), kind=np.array([kinds[0]]))
     with pytest.raises(KindCoverageError):
-        short_window.check_kinds(data, {"part": np.array([True])})  # type: ignore[arg-type]
+        short_window.require_kinds(data, {"part": np.array([True])})  # type: ignore[arg-type]
 
 
 def test_incumbent_long_raises_when_the_native_run_is_broken(
