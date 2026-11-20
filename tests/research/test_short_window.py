@@ -290,6 +290,11 @@ def pin_rows(clean: str | None) -> list[dict[str, list[list[str | float]]]]:
 def same_value(left: object, right: object) -> bool:
     if isinstance(left, float) and math.isnan(left):
         return isinstance(right, float) and math.isnan(right)
+    # the pin was written on Windows; Linux numpy/LAPACK differ in the last bits,
+    # so floats match to 1e-9 here (bit-for-bit equality is proven on real tables
+    # by test_speedup_equivalence, on one machine)
+    if isinstance(left, float) and isinstance(right, float):
+        return math.isclose(left, right, rel_tol=1e-9, abs_tol=1e-12)
     return left == right
 
 
@@ -310,7 +315,11 @@ def test_wide_window_unchanged(clean: str | None) -> None:
         assert list(got) == list(want)
         for sensor_id, pairs in want.items():
             assert [key for key, _ in got[sensor_id]] == [key for key, _ in pairs]
-            assert all(
-                same_value(value, expected)
-                for (_, value), (_, expected) in zip(got[sensor_id], pairs, strict=True)
-            ), sensor_id
+            differ = [
+                (key, value, expected)
+                for (key, value), (_, expected) in zip(
+                    got[sensor_id], pairs, strict=True
+                )
+                if not same_value(value, expected)
+            ]
+            assert not differ, (sensor_id, differ)
