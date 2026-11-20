@@ -16,3 +16,5 @@ This lists the research topics in the order of the live pipeline, so you can see
 Not a pipeline stage: [recheck.ipynb](cleaning/recheck.ipynb) re-checks earlier results after cleaning was added (#128).
 
 The code behind the notebooks is in [shared/](shared/). Settings changed in memory in a notebook do not reach the worker processes, which read `config/research.yaml`. To change a setting, edit that file.
+
+Free RAM is read from the host, so inside a container or a job with a memory limit, set `parallel.workers` in `config/research.yaml`.

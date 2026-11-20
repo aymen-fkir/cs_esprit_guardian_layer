@@ -2,18 +2,17 @@
 that builds each research table's window chunks, sized per build (#134)."""
 
 import logging
-import os
 from dataclasses import dataclass
 from typing import cast
 
 import numpy as np
 import psutil
-from joblib import Parallel, delayed
+from joblib import Parallel, cpu_count, delayed
 from joblib.externals.loky import get_reusable_executor
 
 from guardian_layer.ai.datasets.windows import LabelledWindows, chunk_rows
 from guardian_layer.utils.schema import ChunkRows, SourceReadings, WindowChunk
-from research.shared.settings import ParallelSettings, get_research_settings
+from research.shared.settings import get_research_settings
 
 logger = logging.getLogger(__name__)
 
@@ -33,40 +32,42 @@ def worker_count(
     return max(1, min(cores, wanted))
 
 
-def worker_memory_gb(sizes: WindowSizes, settings: ParallelSettings) -> float:
-    """One worker's peak for this build: it holds one window as Sensors at a time."""
-    return settings.worker_base_gb + sizes.largest * settings.window_reading_gb
+def worker_memory_gb(largest: int, base_gb: float, reading_gb: float) -> float:
+    """One worker's peak for a build: it holds one window (``largest`` readings) as
+    Sensors at a time."""
+    return base_gb + largest * reading_gb
 
 
 def usable_memory_gb(
-    available_gb: float, sizes: WindowSizes, settings: ParallelSettings
+    available_gb: float,
+    readings: int,
+    chunk_reading_gb: float,
+    chunks_per_worker: int,
+    memory_share: float,
 ) -> float:
     """The free RAM the workers' windows may take: a share of it, less the chunks in
     flight (workers x chunk size = readings / chunks_per_worker, whatever the
     worker count)."""
-    in_flight = sizes.readings * settings.chunk_reading_gb / settings.chunks_per_worker
-    return available_gb * settings.memory_share - in_flight
-
-
-def build_workers(
-    cores: int, available_gb: float, sizes: WindowSizes, settings: ParallelSettings
-) -> int:
-    """worker_count for one build of these windows on a machine this free."""
-    return worker_count(
-        cores,
-        usable_memory_gb(available_gb, sizes, settings),
-        worker_memory_gb(sizes, settings),
-        settings.workers,
-    )
+    in_flight = readings * chunk_reading_gb / chunks_per_worker
+    return available_gb * memory_share - in_flight
 
 
 def machine_workers(sizes: WindowSizes) -> int:
-    """build_workers for this machine's cores and free RAM now; a warning when even
-    one worker may not fit (a window is never split: its features read it whole)."""
+    """Workers for one build of these windows on this machine's cores and free RAM
+    now; a warning when even one worker may not fit (a window is never split: its
+    features read it whole)."""
     settings = get_research_settings().parallel
     available_gb = psutil.virtual_memory().available / 1024**3
-    needed = worker_memory_gb(sizes, settings)
-    usable = usable_memory_gb(available_gb, sizes, settings)
+    needed = worker_memory_gb(
+        sizes.largest, settings.worker_base_gb, settings.window_reading_gb
+    )
+    usable = usable_memory_gb(
+        available_gb,
+        sizes.readings,
+        settings.chunk_reading_gb,
+        settings.chunks_per_worker,
+        settings.memory_share,
+    )
     if needed > usable:
         logger.warning(
             "A %d-reading window needs about %.1f GB, more than the %.1f GB the "
@@ -75,7 +76,8 @@ def machine_workers(sizes: WindowSizes) -> int:
             needed,
             usable,
         )
-    return build_workers(os.cpu_count() or 1, available_gb, sizes, settings)
+    # joblib's count respects CPU affinity and container CPU quotas, os's does not
+    return worker_count(cpu_count(), usable, needed, settings.workers)
 
 
 def chunk_count(windows: int, workers: int, chunks_per_worker: int) -> int:
@@ -114,7 +116,7 @@ def sized_pool(builder: LabelledWindows, data: SourceReadings) -> ChunkPool:
     RAM at this moment, a few chunks a worker."""
     sizes = window_sizes(builder, data)
     workers = machine_workers(sizes)
-    if workers < (os.cpu_count() or 1):
+    if workers < (cpu_count()):
         # idle loky workers of an earlier, larger build keep their peak RAM for up to
         # 300 s (and a 1-worker build runs in this process, beside them): stop them,
         # then read the free RAM again; shortcut: a build below the cores always

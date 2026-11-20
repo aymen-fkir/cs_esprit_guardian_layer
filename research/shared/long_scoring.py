@@ -61,7 +61,7 @@ from research.shared.short_window import base_keys, embargo
 
 
 def long_model_dir() -> Path:
-    """Where the long-window models are written committed (shipped)."""
+    """Where the long-window models are written; the folder is committed (shipped)."""
     return research_root() / get_research_settings().long_window.long_model_dir
 
 

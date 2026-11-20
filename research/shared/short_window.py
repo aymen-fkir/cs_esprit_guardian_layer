@@ -92,7 +92,7 @@ def short_settings() -> DatasetSettings:
 
 
 def short_model_dir() -> Path:
-    """Where the short-window model is written committed (shipped)."""
+    """Where the short-window model is written; the folder is committed (shipped)."""
     return research_root() / get_research_settings().short_window.short_model_dir
 
 

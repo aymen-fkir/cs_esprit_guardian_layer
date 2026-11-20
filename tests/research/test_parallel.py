@@ -34,13 +34,14 @@ from research.shared.long_window import (
 from research.shared.parallel import (
     ChunkPool,
     WindowSizes,
-    build_workers,
     chunk_count,
     machine_workers,
     reset_chunk_pool,
     sized_pool,
+    usable_memory_gb,
     window_sizes,
     worker_count,
+    worker_memory_gb,
 )
 from research.shared.settings import ParallelSettings
 from research.shared.short_window import (
@@ -78,6 +79,26 @@ def memory_settings(workers: int | None = None) -> ParallelSettings:
         chunk_reading_gb=1e-7,
         memory_share=0.8,
         chunks_per_worker=4,
+    )
+
+
+def build_workers(
+    cores: int, available_gb: float, sizes: WindowSizes, settings: ParallelSettings
+) -> int:
+    """worker_count for one build, from the settings' values (as machine_workers)."""
+    return worker_count(
+        cores,
+        usable_memory_gb(
+            available_gb,
+            sizes.readings,
+            settings.chunk_reading_gb,
+            settings.chunks_per_worker,
+            settings.memory_share,
+        ),
+        worker_memory_gb(
+            sizes.largest, settings.worker_base_gb, settings.window_reading_gb
+        ),
+        settings.workers,
     )
 
 
@@ -122,7 +143,7 @@ def sizing_calls(monkeypatch: pytest.MonkeyPatch, available_gb: float) -> list[s
     """The free-RAM reads and worker shutdowns sized_pool makes for the tiny
     source, on a 16-core machine with this much free RAM."""
     calls: list[str] = []
-    monkeypatch.setattr(parallel.os, "cpu_count", partial(int, 16))
+    monkeypatch.setattr(parallel, "cpu_count", partial(int, 16))
     monkeypatch.setattr(parallel, "get_research_settings", FakeSettings)
     monkeypatch.setattr(parallel.psutil, "virtual_memory", FreeRam(calls, available_gb))
     monkeypatch.setattr(parallel, "reset_chunk_pool", partial(calls.append, "reset"))
@@ -328,3 +349,11 @@ def test_window_sizes_are_the_build_windows() -> None:
     assert sizes.readings == len(data.readings.slot)
     assert sizes.largest == max(len(chunk.slot) for chunk in recording.chunks)
     assert len(np.unique(built.window)) <= 5
+
+
+def test_sizing_uses_joblibs_cpu_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    # joblib's count follows CPU affinity and container quotas; os.cpu_count does not
+    monkeypatch.setattr(parallel, "cpu_count", partial(int, 3))
+    monkeypatch.setattr(parallel, "get_research_settings", FakeSettings)
+    monkeypatch.setattr(parallel.psutil, "virtual_memory", FreeRam([], 1000.0))
+    assert machine_workers(WindowSizes(windows=10, readings=1_000, largest=100)) == 3
