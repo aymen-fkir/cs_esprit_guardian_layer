@@ -39,7 +39,6 @@ NAME_TO_FIELD: dict[str, str] = {
     "LOF_MAX_TRAIN": "evaluation.lof_max_train",
     "LONG_CACHE_VERSION": "long_window.long_cache_version",
     "LONG_EDGE_STEPS": "cleaning.long_edge_steps",
-    "LONG_FIRST": "long_window.long_first",
     "LONG_MODEL_DIR": "long_window.long_model_dir",
     "LONG_ONLY": "long_window.long_only",
     "LONG_SOURCES": "long_window.long_sources",
@@ -106,6 +105,7 @@ _EXCLUDED_BY_REASON: dict[str, str] = {
         "CLEAN_ROWS"
     ),
     "mutable runtime state; Task 3 turns it into a cache object": "FAST_SENSORS",
+    "ordered the per-source long pool, gone with the chunk pool (#134)": "LONG_FIRST",
 }
 EXCLUDED: dict[str, str] = {
     name: reason

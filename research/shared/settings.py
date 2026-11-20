@@ -100,7 +100,6 @@ class LongWindowSettings(BaseModel):
     long_model_dir: str
     false_alarms_per_sensor_day: FiniteFloat
     long_workers: int
-    long_first: tuple[str, ...]
     long_cache_version: int
     live_hours: int
     long_only: tuple[str, ...]

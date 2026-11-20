@@ -211,12 +211,6 @@ long_window:
   long_model_dir: models/long_window
   false_alarms_per_sensor_day: 0.04
   long_workers: 6
-  long_first:
-  - uci_load
-  - bellinge
-  - array_of_things
-  - melbourne
-  - uci_household
   long_cache_version: 2
   live_hours: 24
   long_only:
