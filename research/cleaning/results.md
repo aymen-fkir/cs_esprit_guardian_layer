@@ -123,7 +123,7 @@ and no kind's recall does; otherwise to close #66 with the numbers. This is that
   largest step in the window's own robust spread (`max_abs_step`). They are all
   scale-free, so the profile compares texture, not raw amplitude.
 - **Reproduce:** run the noise-cleaning section of `research/cleaning/cleaning.ipynb` (`clean_main()` in
-  `research.shared.cleaning`; needs the short-window notebook's cells). The tables of each filter and seed are built once (about 5-22
+  `research.shared.cleaning`; needs the real datasets and the section 4 model's code). The tables of each filter and seed are built once (about 5-22
   minutes each on a 16-CPU Windows machine, Python 3.12.12, XGBoost 3.4.1) and cached
   in `~/.cache/guardian_layer/short_tables/`; with the cache the output below takes
   about 65 s. No model is saved.
@@ -378,7 +378,7 @@ the cleaning ships, and its false alarms are reported.
   - the three best by `unseen_mean`, on seeds 0-2; the pick is the best mean.
 - **No cleaning** is scored the same way, from section 10's cached tables.
 - **Reproduce:** the Kalman-tuning section of `research/cleaning/cleaning.ipynb` (`kalman_main()` in
-  `research.shared.cleaning`, needs the short-window and noise-cleaning cells). Each setup builds its tables once (cached); the run
+  `research.shared.cleaning`, needs the real datasets and the section 4 model's code, and reads the noise-cleaning section's cached tables). Each setup builds its tables once (cached); the run
   below took 6842 s.
 
 ### 7.2 Results
@@ -587,7 +587,7 @@ The `kalman, tuned` rows of `clean_main()`, verbatim:
   model's pick (smoother, ratio 0.1, jumps 4), its ratio one step down (0.0333) and one
   step up (0.3), the pick as a filter, and one more step past an end that wins (0.9).
 - **Reproduce:** the long-window Kalman section of `research/cleaning/cleaning.ipynb` (`long_kalman_main()` in
-  `research.shared.long_cleaning`, needs the long-window notebook's cells); the run below took 22647 s.
+  `research.shared.long_cleaning`, needs the real datasets and the section 4 model's code, and reads the Kalman-tuning section's pick); the run below took 22647 s.
 
 ### 8.2 Results
 

@@ -48,9 +48,9 @@ model, which does not exist yet.
 - **Benchmark**: one 20 s generator run (seed 0) per sensor count; 3 warm-up runs, then
   50 timed runs, wall clock in one process. Machine: Lenovo Legion Pro 5i laptop, Windows,
   24 logical CPUs, Python 3.12.10. Power settings were not controlled.
-- **Reproduce**: run `research/general_model/baseline_training.ipynb` and then
-  `research/evaluation/evaluation.ipynb` (evaluation and latency benchmark), in that order (the first two write and read `models/anomaly_baseline`
-  at the repo root).
+- **Reproduce**: run `research/evaluation/evaluation.ipynb` (evaluation and latency benchmark). It reads the committed
+  `models/anomaly_baseline` (`common.model_dir`); `research/general_model/baseline_training.ipynb`
+  wrote it and is never run (see `research/README.md`).
 
 ## 3. Results
 

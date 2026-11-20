@@ -140,7 +140,7 @@ Intel Lab only) and with the other model families of
 The first version picked one threshold on all validation windows together, then
 refitted the model on all training windows and kept that threshold. On the 100 ms data
 it caught 4 % of spikes, 3 % of noise and 36 % of oscillations. A check on injection
-seed 0 (the section 8 functions, run once outside the notebook) separated two causes,
+seed 0 (the `short_scoring` functions, run once outside the notebook) separated two causes,
 one per grid source. Test windows, recall / false alarms:
 
 | source | thresholds: pooled / own | refitted model, pooled threshold | model the threshold was picked on, pooled | same model, own threshold |

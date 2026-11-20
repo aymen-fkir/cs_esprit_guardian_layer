@@ -1,6 +1,6 @@
 # Research topics
 
-This lists the research topics in the order of the live pipeline, so you can see where each stage was researched. The folders are not numbered; the numbers here are only the reading order.
+This lists the research topics in the order of the live pipeline, so you can see where each stage was researched. The folders are not numbered; the numbers here are the pipeline order.
 
 | # | Topic | Notebook | Results | Question |
 |---|---|---|---|---|
@@ -15,4 +15,4 @@ This lists the research topics in the order of the live pipeline, so you can see
 
 Not a pipeline stage: [recheck.ipynb](cleaning/recheck.ipynb) re-checks earlier results after cleaning was added (#128).
 
-The code behind the notebooks is in [shared/](shared/).
+The code behind the notebooks is in [shared/](shared/). Settings changed in memory in a notebook do not reach the worker processes, which read `config/research.yaml`. To change a setting, edit that file.
