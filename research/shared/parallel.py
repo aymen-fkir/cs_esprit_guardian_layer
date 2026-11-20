@@ -114,6 +114,13 @@ def sized_pool(builder: LabelledWindows, data: SourceReadings) -> ChunkPool:
     RAM at this moment, a few chunks a worker."""
     sizes = window_sizes(builder, data)
     workers = machine_workers(sizes)
+    if workers < (os.cpu_count() or 1):
+        # idle loky workers of an earlier, larger build keep their peak RAM for up to
+        # 300 s (and a 1-worker build runs in this process, beside them): stop them,
+        # then read the free RAM again; shortcut: a build below the cores always
+        # restarts its workers (a few seconds), track loky's size if that adds up
+        reset_chunk_pool()
+        workers = machine_workers(sizes)
     chunks_per_worker = get_research_settings().parallel.chunks_per_worker
     chunks = chunk_count(sizes.windows, workers, chunks_per_worker)
     logger.info(

@@ -22,7 +22,7 @@ from guardian_layer.utils.schema import (
     SourceReadings,
     WindowChunk,
 )
-from research.shared import long_window, settings, short_window
+from research.shared import long_window, parallel, settings, short_window
 from research.shared.long_window import (
     long_and_base,
     long_columns,
@@ -100,6 +100,49 @@ def test_build_workers_follows_the_free_ram() -> None:
     long = WindowSizes(windows=1_400, readings=40_000_000, largest=1_000_000)
     counts = [build_workers(64, gb, long, memory_settings()) for gb in (4, 8, 16, 32)]
     assert counts == [1, 3, 7, 16]
+
+
+class FreeRam:
+    """psutil.virtual_memory's stand-in: logs each read in ``calls``."""
+
+    def __init__(self, calls: list[str], available_gb: float) -> None:
+        self.calls = calls
+        self.available = available_gb * 1024**3
+
+    def __call__(self) -> "FreeRam":
+        self.calls.append("ram")
+        return self
+
+
+class FakeSettings:
+    parallel = memory_settings()
+
+
+def sizing_calls(monkeypatch: pytest.MonkeyPatch, available_gb: float) -> list[str]:
+    """The free-RAM reads and worker shutdowns sized_pool makes for the tiny
+    source, on a 16-core machine with this much free RAM."""
+    calls: list[str] = []
+    monkeypatch.setattr(parallel.os, "cpu_count", partial(int, 16))
+    monkeypatch.setattr(parallel, "get_research_settings", FakeSettings)
+    monkeypatch.setattr(parallel.psutil, "virtual_memory", FreeRam(calls, available_gb))
+    monkeypatch.setattr(parallel, "reset_chunk_pool", partial(calls.append, "reset"))
+    builder = LabelledWindows(short_settings(), method="none")
+    parallel.sized_pool(builder, tiny_source("generator"))
+    return calls
+
+
+def test_sized_pool_stops_idle_workers_before_a_smaller_build(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 1 GB free: fewer workers than cores; the idle ones go before RAM is read again
+    assert sizing_calls(monkeypatch, 1.0) == ["ram", "reset", "ram"]
+
+
+def test_sized_pool_keeps_the_workers_of_a_full_build(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 100 GB free: every core gets a worker, nothing is stopped
+    assert sizing_calls(monkeypatch, 100.0) == ["ram"]
 
 
 def test_machine_workers_is_at_least_one() -> None:
