@@ -69,6 +69,3 @@ include = [
     "./src/*", "./tests/*",
 ]
 exclude = ["**/__pycache__", "**/.venv", "**/.uv"]
-
-[tool.pytest.ini_options]
-markers = ["slow: rebuilds real cached research tables (about an hour); run with -m slow"]

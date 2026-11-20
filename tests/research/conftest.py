@@ -3,6 +3,7 @@ import sys
 from collections.abc import Callable, Iterator
 
 import pytest
+from slow_opt_in import skip_slow_unless_selected
 
 from guardian_layer.utils.helpers import find_project_root
 
@@ -10,6 +11,19 @@ from guardian_layer.utils.helpers import find_project_root
 _root = find_project_root()
 if _root is not None and str(_root) not in sys.path:
     sys.path.insert(0, str(_root))
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line(
+        "markers",
+        "slow: rebuilds real cached research tables (about an hour); run with -m slow",
+    )
+
+
+def pytest_collection_modifyitems(
+    config: pytest.Config, items: list[pytest.Item]
+) -> None:
+    skip_slow_unless_selected(config.option.markexpr, items)
 
 
 @pytest.fixture(autouse=True)
