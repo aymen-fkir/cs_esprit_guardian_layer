@@ -18,7 +18,7 @@ from guardian_layer.ai.datasets.windows import LabelledWindows, process_window
 from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.dataset_config import DatasetSettings, get_dataset_settings
 from guardian_layer.utils.schema import SourceReadings, WindowDataset
-from research.shared.parallel import get_chunk_pool, window_count
+from research.shared.parallel import sized_pool
 from research.shared.paths import cache_root
 from research.shared.report import frame_rows, markdown_table, rows_frame
 from research.shared.settings import get_research_settings
@@ -238,12 +238,12 @@ def dataset_row(
     read_seconds = perf_counter() - started
     started = perf_counter()
     builder = LabelledWindows(method=method)
-    pool = get_chunk_pool()
+    pool = sized_pool(builder, data)
     built = builder.build(
         data,
         seed,
         train_kinds(),
-        chunks=pool.chunks_for(window_count(builder, data)),
+        chunks=pool.chunks,
         run=pool.run,
         trusted=True,
     )

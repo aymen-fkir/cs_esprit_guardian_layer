@@ -27,7 +27,7 @@ from guardian_layer.utils.dataset_config import get_dataset_settings
 from guardian_layer.utils.schema import Sensor, SourceReadings, WindowDataset
 from research.shared.cache import load_pickle, save_pickle
 from research.shared.data import join_parts, read_key, source_readings
-from research.shared.parallel import get_chunk_pool, window_count
+from research.shared.parallel import sized_pool
 from research.shared.paths import cache_root
 from research.shared.settings import get_research_settings
 from research.shared.short_window import base_keys
@@ -189,10 +189,10 @@ def long_part(
     builder = LabelledWindows(
         get_dataset_settings().long_window(window_seconds), method="none"
     )
-    pool = get_chunk_pool()
     # wide (section 13): also every long decoupling candidate
     process = partial(wide_long_window if wide else long_and_base, long_preprocess)
     data = long_source(name)  # a read error stops long_table, as before
+    pool = sized_pool(builder, data)
     try:
         return builder.build(
             data,
@@ -200,7 +200,7 @@ def long_part(
             long_kinds(),
             partial(quietly, process),
             wide_long_columns() if wide else long_columns(),
-            chunks=pool.chunks_for(window_count(builder, data)),
+            chunks=pool.chunks,
             run=pool.run,
             trusted=True,
         )

@@ -255,6 +255,16 @@ recheck:
   - max_abs_step
   matched_title: Test 1, {}, at the baseline's false alarms
 parallel:
-  workers: null  # null: sized from this machine's cores and free RAM
-  memory_per_worker_gb: 1.0
+  workers: null  # null: sized per build from this machine's cores and free RAM
+  # a worker holds one window's readings as Sensors at a time: worker_base_gb plus
+  # window_reading_gb per reading of the build's largest window (measured on the
+  # long, short and datasets builds: 0.17 GB and 2.65-3.1 KB a reading; margin added)
+  worker_base_gb: 0.5
+  window_reading_gb: 3.5e-6
+  # the chunks in flight, all workers together: chunk_reading_gb per reading of the
+  # source, over chunks_per_worker (measured 0.11-0.35 KB a reading)
+  chunk_reading_gb: 2.5e-7
+  # the share of the free RAM the workers may take: the rest is for the parent's
+  # rows and copies during the build, and for the other programs
+  memory_share: 0.8
   chunks_per_worker: 4

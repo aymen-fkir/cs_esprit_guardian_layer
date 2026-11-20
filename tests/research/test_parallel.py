@@ -33,13 +33,16 @@ from research.shared.long_window import (
 )
 from research.shared.parallel import (
     ChunkPool,
+    WindowSizes,
+    build_workers,
     chunk_count,
-    get_chunk_pool,
     machine_workers,
     reset_chunk_pool,
-    window_count,
+    sized_pool,
+    window_sizes,
     worker_count,
 )
+from research.shared.settings import ParallelSettings
 from research.shared.short_window import (
     cached_short_tables,
     generator_readings,
@@ -65,8 +68,43 @@ def test_chunk_count() -> None:
     assert chunk_count(10_000, 8, 4) == 32
 
 
+def memory_settings(workers: int | None = None) -> ParallelSettings:
+    """0.5 GB a worker plus 1 GB per million window readings; 0.1 GB per million
+    source readings in flight over 4 chunks a worker; 80 % of the free RAM."""
+    return ParallelSettings(
+        workers=workers,
+        worker_base_gb=0.5,
+        window_reading_gb=1e-6,
+        chunk_reading_gb=1e-7,
+        memory_share=0.8,
+        chunks_per_worker=4,
+    )
+
+
+def test_build_workers_sizes_by_the_largest_window() -> None:
+    # 20 s windows: a worker needs about 0.5 GB, so cores bound it
+    short = WindowSizes(windows=10_000, readings=4_000_000, largest=2_000)
+    assert build_workers(16, 23.7, short, memory_settings()) == 16
+    # usable 10 * 0.8 - 40e6 * 1e-7 / 4 = 7 GB; a worker 0.5 + 1.0 = 1.5 GB: 4
+    long = WindowSizes(windows=1_400, readings=40_000_000, largest=1_000_000)
+    assert build_workers(16, 10.0, long, memory_settings()) == 4
+    # one window larger than the free RAM: still one worker
+    huge = WindowSizes(windows=20, readings=30_000_000, largest=6_000_000)
+    assert build_workers(16, 6.0, huge, memory_settings()) == 1
+    # the override wins over the memory bound, never over the cores
+    assert build_workers(16, 6.0, huge, memory_settings(workers=3)) == 3
+    assert build_workers(2, 6.0, short, memory_settings(workers=3)) == 2
+
+
+def test_build_workers_follows_the_free_ram() -> None:
+    long = WindowSizes(windows=1_400, readings=40_000_000, largest=1_000_000)
+    counts = [build_workers(64, gb, long, memory_settings()) for gb in (4, 8, 16, 32)]
+    assert counts == [1, 3, 7, 16]
+
+
 def test_machine_workers_is_at_least_one() -> None:
-    assert machine_workers() >= 1
+    sizes = WindowSizes(windows=1, readings=1, largest=1)
+    assert machine_workers(sizes) >= 1
 
 
 @pytest.fixture
@@ -139,11 +177,7 @@ def settings_window(
 def test_pool_run_keeps_order() -> None:
     chunks = tiny_chunks(wide_window, wide_keys())
     assert len(chunks) == 5
-    pool = ChunkPool(2)
-    try:
-        assert_same_rows(pool.run(chunks), run_sequential(chunks))
-    finally:
-        pool.close()
+    assert_same_rows(ChunkPool(2, 5).run(chunks), run_sequential(chunks))
 
 
 def square(number: int) -> int:
@@ -154,7 +188,7 @@ def square(number: int) -> int:
 def test_pool_survives_another_loky_user() -> None:
     # another n_jobs makes loky replace its shared executor: the pool must still run
     chunks = tiny_chunks(wide_window, wide_keys())
-    pool = get_chunk_pool()
+    pool = ChunkPool(2, 5)
     expected = run_sequential(chunks)
     assert_same_rows(pool.run(chunks), expected)
     assert Parallel(n_jobs=3)(delayed(square)(n) for n in range(6)) == [
@@ -192,7 +226,7 @@ def test_call_site_partials_run_in_spawned_workers(process: str) -> None:
         ),
     }
     chunks = tiny_chunks(*processes[process])
-    assert_same_rows(get_chunk_pool().run(chunks), run_sequential(chunks))
+    assert_same_rows(ChunkPool(2, 5).run(chunks), run_sequential(chunks))
 
 
 @pytest.mark.usefixtures("small_pool")
@@ -204,7 +238,7 @@ def test_pool_workers_read_yaml_settings(monkeypatch: pytest.MonkeyPatch) -> Non
     )
     monkeypatch.setattr(settings, "_settings", changed)
     builder = LabelledWindows(short_settings(), method="none")
-    pool = get_chunk_pool()
+    pool = ChunkPool(2, 2)
     built = builder.build(
         tiny_source("generator"),
         0,
@@ -234,20 +268,20 @@ def test_pool_error_propagates_and_caches_nothing(
 
 
 @pytest.mark.usefixtures("small_pool")
-def test_chunk_pool_is_one_object_until_reset() -> None:
-    first = get_chunk_pool()
-    assert get_chunk_pool() is first
-    assert first.workers == 2
-    assert first.chunks_for(100) == 6
-    assert first.chunks_for(4) == 4
-    reset_chunk_pool()
-    assert get_chunk_pool() is not first
+def test_sized_pool_reads_the_override_and_chunks_per_worker() -> None:
+    builder = LabelledWindows(short_settings(), method="none")
+    pool = sized_pool(builder, tiny_source("generator"))
+    assert pool.workers == 2
+    assert pool.chunks == 5  # 5 windows, fewer than 2 workers x 3 chunks
 
 
-def test_window_count_is_the_build_windows() -> None:
+def test_window_sizes_are_the_build_windows() -> None:
     builder = LabelledWindows(short_settings(), method="none")
     data = tiny_source("generator")
     recording = RecordingRun()
     built = builder.build(data, 0, short_kinds(), chunks=99, run=recording)
-    assert window_count(builder, data) == len(recording.chunks) == 5
+    sizes = window_sizes(builder, data)
+    assert sizes.windows == len(recording.chunks) == 5
+    assert sizes.readings == len(data.readings.slot)
+    assert sizes.largest == max(len(chunk.slot) for chunk in recording.chunks)
     assert len(np.unique(built.window)) <= 5

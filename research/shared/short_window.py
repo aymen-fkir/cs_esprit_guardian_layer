@@ -40,7 +40,7 @@ from guardian_layer.utils.schema import (
 from research.shared.cache import load_pickle, save_pickle
 from research.shared.data import join_parts, source_readings, train_kinds
 from research.shared.optimization import late_windows
-from research.shared.parallel import get_chunk_pool, window_count
+from research.shared.parallel import sized_pool
 from research.shared.paths import cache_root, research_root
 from research.shared.settings import get_research_settings
 
@@ -310,14 +310,14 @@ def grid_part(
         preprocessor=PreProcess("none", settings=preprocess),
     )
     data = source_readings(name)
-    pool = get_chunk_pool()
+    pool = sized_pool(builder, data)
     return builder.build(
         data,
         injection_seed,
         short_kinds(),
         process,
         wide_keys(),
-        chunks=pool.chunks_for(window_count(builder, data)),
+        chunks=pool.chunks,
         run=pool.run,
         trusted=True,
     )
@@ -339,14 +339,14 @@ def generator_part(
     )
     duration = get_research_settings().generator_duration
     data = builder.read("generator", generator_readings(seed, duration))
-    pool = get_chunk_pool()
+    pool = sized_pool(builder, data)
     return builder.build(
         data,
         injection_seed,
         short_kinds(),
         process,
         wide_keys(),
-        chunks=pool.chunks_for(window_count(builder, data)),
+        chunks=pool.chunks,
         run=pool.run,
     )
 

@@ -137,7 +137,10 @@ class ParallelSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     workers: PositiveInt | None
-    memory_per_worker_gb: FiniteFloat = Field(gt=0)
+    worker_base_gb: FiniteFloat = Field(gt=0)
+    window_reading_gb: FiniteFloat = Field(gt=0)
+    chunk_reading_gb: FiniteFloat = Field(gt=0)
+    memory_share: FiniteFloat = Field(gt=0, le=1)
     chunks_per_worker: PositiveInt
 
 
