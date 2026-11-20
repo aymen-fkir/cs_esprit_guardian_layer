@@ -2,6 +2,7 @@ import dataclasses
 import functools
 import gzip
 import logging
+import pickle
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
@@ -12,8 +13,11 @@ from guardian_layer.ai.datasets.array_of_things import ArrayOfThings
 from guardian_layer.ai.datasets.common import in_sampled_block
 from guardian_layer.ai.datasets.windows import (
     LabelledWindows,
+    chunk_rows,
     natural_key,
     process_window,
+    run_sequential,
+    window_series,
 )
 from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.long_preprocess import (
@@ -27,6 +31,7 @@ from guardian_layer.utils.dataset_config import (
     DatasetSettings,
     InjectionSettings,
 )
+from guardian_layer.utils.helpers import find_project_root
 from guardian_layer.utils.schema import (
     Anomalies,
     LabeledReading,
@@ -856,3 +861,154 @@ def test_build_takes_the_long_pipeline():
         builder.read("src", stream()), 0, process=process, feature_keys=keys
     )
     assert data.features.shape[1] == len(keys)
+
+
+class RecordingRun:
+    """A chunk runner that keeps the chunks it was given, then runs them in order."""
+
+    def __init__(self):
+        self.chunks = []
+
+    def __call__(self, chunks):
+        self.chunks.extend(chunks)
+        return run_sequential(chunks)
+
+
+@pytest.mark.parametrize("chunks", [2, 3, 7])
+def test_chunked_build_equals_unchunked(chunks):
+    builder = LabelledWindows(settings())
+    data = builder.read("src", stream())
+    assert_same(builder.build(data, 0, chunks=chunks), builder.build(data, 0))
+
+
+def test_chunked_build_tiny_inputs():
+    builder = LabelledWindows(settings(train_share=1.0))
+    data = builder.read("src", stream(slots=20))  # one 20-slot window
+    recording = RecordingRun()
+    chunked = builder.build(data, 0, chunks=5, run=recording)
+    assert_same(chunked, builder.build(data, 0, chunks=1))
+    windows = len(np.unique(chunked.window))
+    assert windows == 1
+    assert 0 < len(recording.chunks) <= windows
+
+
+def test_chunks_hold_whole_windows():
+    builder = LabelledWindows(settings())
+    data = builder.read("src", stream())
+    recording = RecordingRun()
+    builder.build(data, 0, chunks=3, run=recording)
+    assert len(recording.chunks) == 3
+    seen = [set(chunk.window.tolist()) for chunk in recording.chunks]
+    assert sum(len(ids) for ids in seen) == len(set().union(*seen))
+    # in order, with no row lost or repeated: the chunks' rows join to the source's
+    for field in ("slot", "packet_order", "sensor"):
+        joined = np.concatenate([getattr(c, field) for c in recording.chunks])
+        np.testing.assert_array_equal(joined, getattr(data.readings, field))
+
+
+def long_process():
+    """process_long_window bound to its long preprocess, as the long builds pass it."""
+    long_preprocess = LongPreProcess(PreProcess(), Decompose(), LongWindowSettings())
+    return functools.partial(process_long_window, long_preprocess)
+
+
+@pytest.mark.parametrize("long", [False, True])
+def test_chunk_is_picklable(long):
+    # the research builds' own partials are pickled through a real pool in
+    # tests/research/test_parallel.py
+    build = (
+        {"process": long_process(), "feature_keys": get_settings().preprocess.long_keys}
+        if long
+        else {}
+    )
+    builder = LabelledWindows(settings())
+    recording = RecordingRun()
+    builder.build(builder.read("src", stream()), 0, chunks=2, run=recording, **build)
+    chunk = recording.chunks[0]
+    back = pickle.loads(pickle.dumps(chunk))
+    np.testing.assert_array_equal(back.values, chunk.values)
+    # the collaborators compare by identity: the rows they give are the proof
+    assert_same(chunk_rows(back), chunk_rows(chunk))
+
+
+def test_window_series_matches_process_window_inputs():
+    """window_series gives each sensor the series and counters process_window
+    builds: finite, deduplicated, grouped by sensor, sorted."""
+    window = [
+        r.sensor for r in stream(slots=20, period=1.0, ranges={"humidity": (0, 100)})
+    ]
+    window += window[:4]  # duplicate packets
+    preprocessor = PreProcess()
+    unique, counters = preprocessor.deduplicate(preprocessor.finite(window))
+    by_sensor: dict[str, list[Sensor]] = {}
+    for reading in unique:
+        by_sensor.setdefault(reading.sensor_id, []).append(reading)
+    series = window_series(preprocessor, window)
+    assert list(series) == list(by_sensor)
+    for sensor_id, readings in by_sensor.items():
+        times, raw = preprocessor.sensor_series(readings)
+        assert series[sensor_id].readings == readings
+        assert np.array_equal(series[sensor_id].times, times)
+        assert np.array_equal(series[sensor_id].raw, raw)
+        assert series[sensor_id].counters == counters[sensor_id]
+    assert any(s.counters["duplicate_count"] for s in series.values())
+    assert process_window(
+        preprocessor, Decompose(), "none", window, series
+    ) == process_window(preprocessor, Decompose(), "none", window)
+
+
+def test_trusted_build_equals_untrusted():
+    builder = LabelledWindows(settings())
+    data = builder.read("src", stream())
+    assert_same(builder.build(data, 0, trusted=True), builder.build(data, 0))
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+def test_trusted_window_rejects_non_finite(bad):
+    builder = LabelledWindows(settings())
+    recording = RecordingRun()
+    builder.build(builder.read("src", stream()), 0, chunks=2, run=recording)
+    values = recording.chunks[0].values.copy()
+    values[3] = bad
+    chunk = dataclasses.replace(recording.chunks[0], values=values, trusted=True)
+    with pytest.raises(ValueError, match="value must be finite"):
+        chunk_rows(chunk)
+
+
+def test_trusted_chunk_rejects_a_future_timestamp():
+    builder = LabelledWindows(settings())
+    recording = RecordingRun()
+    builder.build(builder.read("src", stream()), 0, chunks=2, run=recording)
+    chunk = dataclasses.replace(
+        recording.chunks[0], base=datetime.now(UTC) + timedelta(days=1), trusted=True
+    )
+    with pytest.raises(ValueError, match="timestamp must not be in the future"):
+        chunk_rows(chunk)
+    # untrusted, every reading's validator rejects it the same way
+    with pytest.raises(ValueError, match="timestamp must not be in the future"):
+        chunk_rows(dataclasses.replace(chunk, trusted=False))
+
+
+def test_features_never_read_quality_flags():
+    """The trusted path leaves quality_flags empty: no feature code may read them."""
+    root = find_project_root()
+    assert root is not None
+    files = [
+        *(root / "src/guardian_layer/pipelines").rglob("*.py"),
+        *(root / "research/shared").rglob("*.py"),
+    ]
+    assert files
+    readers = [f for f in files if "quality_flags" in f.read_text(encoding="utf-8")]
+    assert readers == []
+
+
+def test_window_sensors_keep_the_validator():
+    builder = LabelledWindows(settings())
+    data = builder.read("src", stream())
+    values = data.readings.value.copy()
+    values[0] = float("nan")
+    rows = np.arange(4, dtype=np.int64)
+    readings = data.readings.value
+    assert len(builder.window_sensors(data, rows, readings, START, 1.0)) == 4
+    with pytest.raises(ValueError, match="value must be finite"):
+        builder.window_sensors(data, rows, values, START, 1.0)

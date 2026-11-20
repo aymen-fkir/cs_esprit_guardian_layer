@@ -6,7 +6,7 @@ Issue #12 asks to evaluate the baseline model and benchmark inference latency pe
 window. Two questions:
 
 1. Does the baseline model (XGBoost trained on the Intel Lab data by
-   the "Baseline training" section of `research/research.ipynb`) detect faults on the project's own sensor types (water
+   `research/general_model/baseline_training.ipynb`) detect faults on the project's own sensor types (water
    level, rainfall, temperature, traffic flow)?
 2. How long does the Guardian take per 20 s window as the number of sensors grows?
 
@@ -31,7 +31,7 @@ model, which does not exist yet.
 
 ## 2. Setup
 
-- **Model**: `models/anomaly_baseline` written by the "Baseline training" section of `research/research.ipynb` (method
+- **Model**: `models/anomaly_baseline` written by `research/general_model/baseline_training.ipynb` (method
   `none`, threshold 0.5). On its own Intel Lab test split it gets F1 0.571, PR-AUC 0.702
   and recall 0.215 on `spoof`, in line with `research/general_model/results.md` (XGBoost,
   `none`: F1 0.565 ± 0.005).
@@ -48,9 +48,9 @@ model, which does not exist yet.
 - **Benchmark**: one 20 s generator run (seed 0) per sensor count; 3 warm-up runs, then
   50 timed runs, wall clock in one process. Machine: Lenovo Legion Pro 5i laptop, Windows,
   24 logical CPUs, Python 3.12.10. Power settings were not controlled.
-- **Reproduce**: run the "Baseline training", "Evaluation" and "Latency benchmark"
-  sections of `research/research.ipynb`, in that order (the first two write and read `models/anomaly_baseline`
-  at the repo root).
+- **Reproduce**: run `research/evaluation/evaluation.ipynb` (evaluation and latency benchmark). It reads the committed
+  `models/anomaly_baseline` (`common.model_dir`); `research/general_model/baseline_training.ipynb`
+  wrote it and is never run (see `research/README.md`).
 
 ## 3. Results
 
@@ -181,7 +181,7 @@ distances (`PreProcess.cluster_neighbors`) instead of once per sensor over every
 The features are unchanged (`tests/pipelines/test_preprocess_equivalence.py` pins them
 against the old code), so the model needs no retrain.
 
-**Setup.** The "Latency benchmark" section of `research/research.ipynb`, now with 2,000
+**Setup.** The latency benchmark in `research/evaluation/evaluation.ipynb`, now with 2,000
 and 5,000 sensors and the static checks (`out_of_range`, `sensor_is_down`,
 `spoofed_data`) timed per window. Before = the code before the fix (`b685da1`), after =
 the fix, same notebook code and model. Machine: laptop, Windows, 16 logical CPUs,

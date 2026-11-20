@@ -25,7 +25,7 @@ SETUPS = [
 ]
 NOISY = 0.5 + 0.01 * np.random.default_rng(0).standard_normal(200)
 
-# section 10's kalman_filter (research/research.ipynb) on
+# the old notebook's kalman_filter (research/shared/short_window.py) on
 # 50 + 0.01 * default_rng(0).standard_normal(20), printed once before it was replaced
 TESTED_OUTPUT = [
     50.00125730221093,

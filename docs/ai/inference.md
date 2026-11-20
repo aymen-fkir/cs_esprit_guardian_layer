@@ -127,7 +127,7 @@ Results:
 |---|---|---|
 | `model_file` | `model.json` | the classifier file name in a model folder |
 | `meta_file` | `meta.json` | the metadata file name |
-| `default_threshold` | `0.5` | the single threshold `research/research.ipynb` passes to `BaselineModel.fit`. The runtime code doesn't read it. |
+| `default_threshold` | `0.5` | the single threshold `research/general_model/baseline_training.ipynb` passes to `BaselineModel.fit`. The runtime code doesn't read it. |
 | `short_window_min_rate` | `0.5` | readings per second from which a sensor goes to the short-window model |
 | `classes` | `[sensor_malfunction, not_sensor_data]` | anomaly classes, in order (class 0 is always normal). At least one, no repeats. A saved model must match. |
 

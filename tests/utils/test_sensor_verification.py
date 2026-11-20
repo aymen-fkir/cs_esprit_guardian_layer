@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 import pytest
 from pydantic import ValidationError
@@ -7,6 +8,7 @@ from pydantic import ValidationError
 from guardian_layer.managers.buffer_manger import BufferManager
 from guardian_layer.utils.channels import FlushChannel
 from guardian_layer.utils.schema import Anomalies, Metadata, Sensor
+from guardian_layer.utils.sensor_verification import SensorValidator
 
 
 def make_sensor(
@@ -195,3 +197,29 @@ def test_valid_reading_is_buffered_unchanged() -> None:
     assert manager.add(sensor).ok
     assert manager.buffers["sensor-1"].readings[0] is sensor
     assert sensor.quality_flags == []
+
+
+def test_untrusted_sensor_still_validates() -> None:
+    with pytest.raises(ValidationError, match="value must be finite"):
+        make_sensor(value=float("inf"))
+    assert make_sensor(value=5.0).quality_flags == [Anomalies.OUT_OF_RANGE]
+
+
+@pytest.mark.parametrize("context", [None, {"trusted": False}, {"trusted": "yes"}])
+def test_live_sensor_ignores_missing_context(context: dict[str, object] | None) -> None:
+    data = make_sensor().model_dump()
+    with patch.object(
+        SensorValidator, "execute", autospec=True, side_effect=SensorValidator.execute
+    ) as execute:
+        Sensor(**data)
+        Sensor.model_validate(data)
+        Sensor.model_validate(data, context=context)
+    assert execute.call_count == 3
+
+
+def test_trusted_context_skips_the_validator() -> None:
+    data = make_sensor(value=5.0).model_dump() | {"quality_flags": []}
+    with patch.object(SensorValidator, "execute", autospec=True) as execute:
+        sensor = Sensor.model_validate(data, context={"trusted": True})
+    assert execute.call_count == 0
+    assert sensor.quality_flags == []  # OUT_OF_RANGE is the validator's: skipped

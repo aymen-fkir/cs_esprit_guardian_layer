@@ -5,7 +5,7 @@
 Issue #64 asks to explore ways to improve the anomaly model's performance: sensor fusion,
 normalizing the data, one model per sensor type, and decomposition with a column saying
 what the sensor measures (`type`), and leaves room for other ideas. Each idea is compared
-here with the shipped model of section 4 of `research/research.ipynb` (the #55 multiclass
+here with the shipped model of `research/general_model/baseline_training.ipynb` (the #55 multiclass
 model), one change at a time, on the same data, and the variants are then scored on the
 project's own sensor types (the flood-scenario generator, as in
 `research/evaluation/results.md`).
@@ -46,7 +46,7 @@ project's own sensor types (the flood-scenario generator, as in
 
 ## 2. Setup
 
-- **Data, faults, split**: as in section 4 of the notebook and section 7 of
+- **Data, faults, split**: as in `research/general_model/baseline_training.ipynb` and section 7 of
   `research/general_model/results.md`: Intel Berkeley Lab data (temperature, humidity,
   light), the five malfunction kinds and the four fabricated kinds of `TRAIN_KINDS`
   injected into 10 % of the eligible sensor-windows, sized by each type's within-window
@@ -103,7 +103,7 @@ project's own sensor types (the flood-scenario generator, as in
   the window. The spreads of the noise scalings are estimated from each run's own windows
   without labels (about 2 % of each type's range: the generator's 1 % noise plus its
   shared wave).
-- **Reproduce**: run section 7 of `research/research.ipynb` (`optimize_main()`).
+- **Reproduce**: run `research/optimization/optimization.ipynb` (`optimize_main()` in `research.shared.optimization`).
   Everything is seeded. This output took 1,840 s (about 31 minutes) on a 2-CPU container
   (Python 3.12.3, XGBoost 3.4.1); a second run gave the same output byte for byte.
 

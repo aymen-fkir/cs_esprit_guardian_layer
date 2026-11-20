@@ -12,13 +12,16 @@ from guardian_layer.models.buffer import (
     Status,
 )
 from guardian_layer.models.dataset import (
+    ChunkRows,
     DatasetRow,
     LabeledReading,
     RawReadings,
     ReadInfo,
     ReadingColumns,
+    SensorSeries,
     SensorTable,
     SourceReadings,
+    WindowChunk,
     WindowDataset,
     WindowGroups,
 )
@@ -56,6 +59,7 @@ __all__ = [
     "BoolArray",
     "Buffer",
     "CheckResult",
+    "ChunkRows",
     "CleanContext",
     "Cluster",
     "Component",
@@ -72,6 +76,7 @@ __all__ = [
     "ReadInfo",
     "Sensor",
     "SensorRule",
+    "SensorSeries",
     "SensorSummary",
     "SensorTable",
     "SensorType",
@@ -82,6 +87,7 @@ __all__ = [
     "TwinStatus",
     "Verdict",
     "VerificationResult",
+    "WindowChunk",
     "WindowDataset",
     "WindowGroups",
 ]

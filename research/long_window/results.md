@@ -12,8 +12,8 @@
 database). This is the long one: a model for the 19 slow sources (one reading every
 24 s or slower), whose faults (a stuck value, a drift) build up over hours and do not
 show in a 20 s window. It is compared with the model those sensors got before this
-change (section 4 of `research/research.ipynb`, Intel Lab only, on 20 s windows), with
-the features of part 1 alone, and with the other model families of section 3.
+change (`research/general_model/baseline_training.ipynb`, Intel Lab only, on 20 s windows), with
+the features of part 1 alone, and with the other model families of `research/general_model/general_model.ipynb`.
 
 **Short answer.**
 

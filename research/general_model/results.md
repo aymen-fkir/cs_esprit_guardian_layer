@@ -53,7 +53,7 @@ that role on real sensor data, and does it notice real faults it was never train
   (`research/decoupling/results.md`) by their ranking rule (a tie with `haar` and `db4`;
   that file finds no method standing out for XGBoost and a small lift from the wavelets
   for Isolation Forest), and `none`,
-  the current `DEFAULT_METHOD`. Normalization is fixed (range scaling).
+  the current `preprocess.default_method`. Normalization is fixed (range scaling).
 - **Models** (all untuned, trained on all three types together):
   - Isolation Forest: unsupervised; contamination = training positive share (this uses
     the labels); 5 model seeds.
@@ -75,8 +75,9 @@ that role on real sensor data, and does it notice real faults it was never train
   counted with a one-off snippet). `real_faults_flagged` is the share of those windows
   predicted 1. `false_alarms` is the share of **normal test windows** (test period, no real
   fault, no injected fault) predicted 1.
-- **Reproduce**: run the "General-model exploration" section of `research/research.ipynb`, with `METHOD` set
-  to `"fft"` for the first table and left at `DEFAULT_METHOD` (`none`) for the second.
+- **Reproduce**: run `research/general_model/general_model.ipynb`, with the notebook's `METHOD`
+  set to `"fft"` for the first table and left at `preprocess.default_method` (`none`, in
+  `config/settings.yaml`) for the second.
   Everything is seeded. The earlier script version took 660 s (about 11 minutes) for `fft`
   and 1,313 s (about 22 minutes) for `none` on a 16-core machine (3 parallel workers, one
   per injection seed); the notebook runs the seeds one after another, so it takes longer.
@@ -306,7 +307,7 @@ describe the binary model and were not rerun.
 **Setup.** Same data, time split, features (`none`) and injection seed 0 as section 2,
 one run, untuned XGBoost with balanced class weights, threshold 0.5. Injected windows
 are about 10 % of the eligible sensor-windows, split over ten kinds. Numbers are the
-`metrics.json` and printed output of section 4 of the notebook, run on Python 3.13.5.
+`metrics.json` and printed output of `research/general_model/baseline_training.ipynb`, run on Python 3.13.5.
 The test set holds 104,494 normal, 5,154 `sensor_malfunction` and 4,333
 `not_sensor_data` windows (the row sums of the confusion matrix).
 
