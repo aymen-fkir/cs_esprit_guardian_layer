@@ -1,9 +1,10 @@
 x-logging: &default-logging
-  driver: fluentd
+  driver: json-file
   options:
-    fluentd-address: "127.0.0.1:24224"
-    fluentd-async: "true"
+    max-size: "10m"
+    max-file: "5"
     tag: "{{.Name}}"
+    labels: "com.docker.compose.service,com.docker.compose.project"
 
 x-flink-common: &flink-common
   build:
@@ -150,9 +151,7 @@ services:
       KAFKA_PASSWORD: /run/secrets/kafka_broadcast_password
       KAFKA_BOOTSTRAP: kafka-1:19094,kafka-2:19094,kafka-3:19094
       MCP_URL: http://twin_layer:8000/sse
-      GUARDIAN_ELASTICSEARCH_URL: ${GUARDIAN_ELASTICSEARCH_URL:-http://elasticsearch:9200}
-      ELASTICSEARCH_USERNAME: ${ELASTICSEARCH_USERNAME:-elastic}
-      ELASTICSEARCH_PASSWORD: ${ELASTIC_PASSWORD:-}
+    logging: *default-logging
     secrets:
       - kafka_broadcast_password
     volumes:

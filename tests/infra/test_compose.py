@@ -8,8 +8,6 @@ from typing import Any
 import pytest
 import yaml
 
-from guardian_layer.utils.helpers import find_project_root
-
 DATA_DIR = "/var/lib/postgresql/data"
 
 POSTGRES_ENV_VARS = ("POSTGRES_USER", "POSTGRES_DB")
@@ -34,33 +32,6 @@ ALL_ENV_VARS = (
     "TWIN_ROTATION_URL",
     "BRAIN_ROTATION_URL",
 )
-
-
-@pytest.fixture(scope="module")
-def root() -> Path:
-    found = find_project_root()
-    assert found is not None
-    return found
-
-
-@pytest.fixture(scope="module")
-def compose(root: Path) -> dict[str, Any]:
-    raw = yaml.safe_load((root / "docker-compose.yml").read_text(encoding="utf-8"))
-    includes = raw.get("include", [])
-    if not includes:
-        return raw
-
-    merged: dict[str, Any] = {}
-    for inc in includes:
-        inc_path = root / inc
-        if inc_path.exists():
-            data = yaml.safe_load(inc_path.read_text(encoding="utf-8")) or {}
-            for key, val in data.items():
-                if isinstance(val, dict):
-                    merged.setdefault(key, {}).update(val)
-                elif key not in merged:
-                    merged[key] = val
-    return merged
 
 
 @pytest.fixture(scope="module")
@@ -117,29 +88,6 @@ def test_elasticsearch_requires_authentication_and_is_local_only(
     assert elasticsearch["ports"] == ["127.0.0.1:9200:9200"]
     healthcheck = " ".join(elasticsearch["healthcheck"]["test"])
     assert "curl -fsS -u elastic:$${ELASTIC_PASSWORD}" in healthcheck
-
-
-def test_fluent_bit_ships_container_logs_to_elasticsearch(
-    root: Path, compose: dict[str, Any]
-):
-    fluent_bit = compose["services"]["fluent-bit"]
-    assert fluent_bit["image"].startswith("cr.fluentbit.io/fluent/fluent-bit:")
-    assert fluent_bit["environment"]["ELASTICSEARCH_PASSWORD"].startswith(
-        "${ELASTICSEARCH_PASSWORD:?"
-    )
-    assert fluent_bit["depends_on"]["elasticsearch"]["condition"] == "service_healthy"
-    assert any(
-        str(volume).startswith("./fluent-bit/fluent-bit.conf:")
-        for volume in fluent_bit["volumes"]
-    )
-    assert (root / "fluent-bit/fluent-bit.conf").is_file()
-    assert (root / "fluent-bit/rewrite.lua").is_file()
-    assert compose["x-logging"]["driver"] == "fluentd"
-    assert compose["services"]["action-taker"]["logging"]["driver"] == "fluentd"
-    assert (
-        "GUARDIAN_ELASTICSEARCH_URL"
-        not in compose["services"]["action-taker"]["environment"]
-    )
 
 
 def test_anchor_makes_a_service_wait_for_a_healthy_postgres(compose: dict[str, Any]):
