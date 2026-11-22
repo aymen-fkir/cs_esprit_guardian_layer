@@ -96,3 +96,64 @@ def test_seaweedfs_init_waits_for_healthy_seaweedfs(mlops: dict[str, Any]) -> No
     assert init["depends_on"]["seaweedfs"]["condition"] == "service_healthy"
     assert init["restart"] == "no"
     assert "healthcheck" in service(mlops, "seaweedfs")
+
+
+def test_mlflow_builds_from_repo_root(mlops: dict[str, Any]) -> None:
+    # must match the "./mlflow/Dockerfile" arm in ci.yml (checked by tests/ci)
+    assert service(mlops, "mlflow")["build"] == {
+        "context": ".",
+        "dockerfile": "mlflow/Dockerfile",
+    }
+
+
+def test_mlflow_restarts_and_has_healthcheck(mlops: dict[str, Any]) -> None:
+    mlflow = service(mlops, "mlflow")
+    assert mlflow["restart"] == "unless-stopped"
+    assert "/health" in str(mlflow["healthcheck"]["test"])
+
+
+def test_mlflow_port_is_local_only(mlops: dict[str, Any]) -> None:
+    assert service(mlops, "mlflow")["ports"] == ["127.0.0.1:5000:5000"]
+
+
+def test_mlflow_waits_for_its_stores(mlops: dict[str, Any]) -> None:
+    depends = service(mlops, "mlflow")["depends_on"]
+    assert depends["postgres"]["condition"] == "service_healthy"
+    assert depends["mlflow-postgres-init"]["condition"] == (
+        "service_completed_successfully"
+    )
+    assert depends["seaweedfs-init"]["condition"] == "service_completed_successfully"
+    # without the local-storage profile (Supabase) mlflow must still start
+    assert depends["seaweedfs-init"]["required"] is False
+
+
+def test_mlflow_secrets(mlops: dict[str, Any]) -> None:
+    assert {
+        "mlflow_db_password",
+        "mlflow_admin_password",
+        "mlflow_flask_secret_key",
+        "s3_access_key",
+        "s3_secret_key",
+    } <= set(service(mlops, "mlflow")["secrets"])
+    assert {"mlflow_admin_password", "mlflow_flask_secret_key"} <= mlops[
+        "secrets"
+    ].keys()
+
+
+def test_entrypoint_serves_artifacts_with_basic_auth(root: Path) -> None:
+    text = (root / "mlflow/entrypoint.sh").read_text(encoding="utf-8")
+    for part in (
+        "exec mlflow server",
+        "--serve-artifacts",
+        "--app-name basic-auth",
+        "--allowed-hosts",
+        "MLFLOW_AUTH_CONFIG_PATH",
+    ):
+        assert part in text, part
+
+
+def test_dockerfile_is_multi_stage(root: Path) -> None:
+    lines = (root / "mlflow/Dockerfile").read_text(encoding="utf-8").splitlines()
+    froms = [line for line in lines if line.startswith("FROM ")]
+    assert len(froms) >= 2
+    assert any(line.endswith(" AS builder") for line in froms)
