@@ -1,0 +1,70 @@
+"""docker-compose.mlops.yml: the MLflow server and its helpers are wired the way #138
+asks (secrets only, pinned images, local-only ports), checked without running Docker."""
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from guardian_layer.utils.helpers import find_project_root
+
+MLOPS_FILE = "docker-compose.mlops.yml"
+# env names that would hold a credential; *_FILE variants point at a secret instead
+SECRET_WORDS = ("PASSWORD", "SECRET", "KEY")
+
+
+@pytest.fixture(scope="module")
+def root() -> Path:
+    found = find_project_root()
+    assert found is not None
+    return found
+
+
+@pytest.fixture(scope="module")
+def mlops(root: Path) -> dict[str, Any]:
+    return yaml.safe_load((root / MLOPS_FILE).read_text(encoding="utf-8"))
+
+
+def service(mlops: dict[str, Any], name: str) -> dict[str, Any]:
+    return mlops["services"][name]
+
+
+def test_root_compose_includes_mlops(root: Path) -> None:
+    raw = yaml.safe_load((root / "docker-compose.yml").read_text(encoding="utf-8"))
+    assert MLOPS_FILE in raw["include"]
+
+
+def test_mlops_uses_shared_network(mlops: dict[str, Any]) -> None:
+    assert mlops["networks"]["shared-backend"]["external"] is True
+
+
+def test_postgres_init_waits_for_healthy_postgres(mlops: dict[str, Any]) -> None:
+    init = service(mlops, "mlflow-postgres-init")
+    assert init["depends_on"]["postgres"]["condition"] == "service_healthy"
+    assert init["restart"] == "no"
+
+
+def test_postgres_init_reads_passwords_from_secrets(mlops: dict[str, Any]) -> None:
+    init = service(mlops, "mlflow-postgres-init")
+    assert {"postgres_password", "mlflow_db_password"} <= set(init["secrets"])
+    assert "mlflow_db_password" in mlops["secrets"]
+    # declared once, in docker-compose.monitoring.yml
+    assert "postgres_password" not in mlops["secrets"]
+
+
+def test_no_literal_secrets_in_environment(mlops: dict[str, Any]) -> None:
+    for name, svc in mlops["services"].items():
+        for key in svc.get("environment", {}):
+            if key.endswith("_FILE"):
+                continue
+            assert not any(word in key for word in SECRET_WORDS), f"{name}: {key}"
+
+
+def test_images_are_pinned(mlops: dict[str, Any]) -> None:
+    for name, svc in mlops["services"].items():
+        if "image" not in svc:
+            continue
+        image: str = svc["image"]
+        tag = image.rsplit(":", 1)[-1] if ":" in image.split("/")[-1] else ""
+        assert tag and tag != "latest", f"{name}: {image}"

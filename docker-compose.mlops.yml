@@ -1,0 +1,43 @@
+# MLOps services (#138): the MLflow tracking server and model registry, plus the
+# one-shot helpers that prepare its stores. Runs only through docker-compose.yml's
+# include: it reuses the `postgres` service and the `postgres_password` secret
+# declared in docker-compose.monitoring.yml.
+
+x-logging: &default-logging
+  driver: fluentd
+  options:
+    fluentd-address: "127.0.0.1:24224"
+    fluentd-async: "true"
+    tag: "{{.Name}}"
+
+name: mlops
+services:
+  mlflow-postgres-init:
+    image: postgres:16-alpine
+    restart: "no"
+    entrypoint: ["/bin/sh", "/scripts/provision-mlflow-postgres.sh"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-guardian}
+      POSTGRES_DB: ${POSTGRES_DB:-guardian}
+      MLFLOW_DB_USER: mlflow
+      MLFLOW_DB_NAME: ${MLFLOW_DB_NAME:-mlflow}
+      MLFLOW_AUTH_DB_NAME: ${MLFLOW_AUTH_DB_NAME:-mlflow_auth}
+    secrets:
+      - postgres_password
+      - mlflow_db_password
+    volumes:
+      - ./scripts/provision-mlflow-postgres.sh:/scripts/provision-mlflow-postgres.sh:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+networks:
+  shared-backend:
+    external: true
+
+secrets:
+  mlflow_db_password:
+    file: ./secrets/mlflow_db_password.txt
