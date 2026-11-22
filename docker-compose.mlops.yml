@@ -34,10 +34,65 @@ services:
       - shared-backend
     logging: *default-logging
 
+  # Local stand-in for the Supabase `mlflow-artifacts` bucket: same S3 protocol, so
+  # switching to Supabase changes only the endpoint and the two key files. Starts only
+  # with `--profile local-storage`.
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.54
+    profiles: ["local-storage"]
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/scripts/seaweedfs-entrypoint.sh"]
+    ports:
+      - "127.0.0.1:8333:8333"
+    secrets:
+      - s3_access_key
+      - s3_secret_key
+    volumes:
+      - ./scripts/seaweedfs-entrypoint.sh:/scripts/seaweedfs-entrypoint.sh:ro
+      - seaweedfs_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8333/healthz || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+  seaweedfs-init:
+    image: curlimages/curl:8.23.0
+    profiles: ["local-storage"]
+    restart: "no"
+    entrypoint: ["/bin/sh", "/scripts/provision-seaweedfs-bucket.sh"]
+    environment:
+      S3_ENDPOINT_URL: http://seaweedfs:8333
+      S3_BUCKET: ${MLFLOW_ARTIFACT_BUCKET:-mlflow-artifacts}
+      S3_REGION: us-east-1
+    secrets:
+      - s3_access_key
+      - s3_secret_key
+    volumes:
+      - ./scripts/provision-seaweedfs-bucket.sh:/scripts/provision-seaweedfs-bucket.sh:ro
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+    networks:
+      - shared-backend
+    logging: *default-logging
+
 networks:
   shared-backend:
     external: true
 
+volumes:
+  seaweedfs_data:
+
 secrets:
   mlflow_db_password:
     file: ./secrets/mlflow_db_password.txt
+  # S3 keys: SeaweedFS's identity locally; point these at the Supabase S3 keys later
+  s3_access_key:
+    file: ./secrets/s3_access_key.txt
+  s3_secret_key:
+    file: ./secrets/s3_secret_key.txt

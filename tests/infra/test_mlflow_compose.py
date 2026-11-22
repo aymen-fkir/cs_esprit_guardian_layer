@@ -68,3 +68,31 @@ def test_images_are_pinned(mlops: dict[str, Any]) -> None:
         image: str = svc["image"]
         tag = image.rsplit(":", 1)[-1] if ":" in image.split("/")[-1] else ""
         assert tag and tag != "latest", f"{name}: {image}"
+
+
+def test_seaweedfs_is_local_only(mlops: dict[str, Any]) -> None:
+    for name in ("seaweedfs", "seaweedfs-init"):
+        assert service(mlops, name)["profiles"] == ["local-storage"], name
+    for port in service(mlops, "seaweedfs")["ports"]:
+        assert port.startswith("127.0.0.1:"), port
+
+
+def test_seaweedfs_keys_come_from_secrets(mlops: dict[str, Any]) -> None:
+    for name in ("seaweedfs", "seaweedfs-init"):
+        assert {"s3_access_key", "s3_secret_key"} <= set(
+            service(mlops, name)["secrets"]
+        )
+    assert {"s3_access_key", "s3_secret_key"} <= mlops["secrets"].keys()
+
+
+def test_seaweedfs_data_is_persisted(mlops: dict[str, Any]) -> None:
+    volumes = service(mlops, "seaweedfs")["volumes"]
+    named = {v.split(":", 1)[0] for v in volumes if not v.startswith(".")}
+    assert named and named <= mlops["volumes"].keys()
+
+
+def test_seaweedfs_init_waits_for_healthy_seaweedfs(mlops: dict[str, Any]) -> None:
+    init = service(mlops, "seaweedfs-init")
+    assert init["depends_on"]["seaweedfs"]["condition"] == "service_healthy"
+    assert init["restart"] == "no"
+    assert "healthcheck" in service(mlops, "seaweedfs")
