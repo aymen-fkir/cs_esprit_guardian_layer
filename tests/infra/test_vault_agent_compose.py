@@ -96,6 +96,11 @@ def test_notify_rotation_script_triggers_post_without_waiting(
 ):
     if shutil.which("wget") is None and shutil.which("curl") is None:
         pytest.skip("Neither wget nor curl installed in test environment")
+    # Run the script through sh: Windows cannot execute a .sh file directly
+    # (WinError 193), and on Linux this is what the shebang runs anyway.
+    sh = shutil.which("sh")
+    if sh is None:
+        pytest.skip("sh not installed in test environment")
 
     script = root / "vault/agent/notify-rotation.sh"
     secret_file = tmp_path / "public.json"
@@ -142,7 +147,7 @@ def test_notify_rotation_script_triggers_post_without_waiting(
         }
         start = time.monotonic()
         res = subprocess.run(
-            [str(script), "comm/twin/guardian/public", str(secret_file)],
+            [sh, str(script), "comm/twin/guardian/public", str(secret_file)],
             env=env,
             capture_output=True,
             text=True,
@@ -164,7 +169,7 @@ def test_notify_rotation_script_triggers_post_without_waiting(
 
         # No configured URL or unreachable target still passes cleanly without failing
         res_empty = subprocess.run(
-            [str(script), "comm/twin/guardian/public", str(secret_file)],
+            [sh, str(script), "comm/twin/guardian/public", str(secret_file)],
             env={"PATH": os.environ.get("PATH", "")},
             capture_output=True,
             text=True,
