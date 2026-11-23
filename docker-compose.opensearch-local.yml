@@ -12,6 +12,7 @@
 #   7. GUARDIAN_LAYER_LOG=INFO GUARDIAN_OPENSEARCH_CONFIG=config/opensearch.local.yaml \
 #        uv run python -m guardian_layer.opensearch.main
 #   8. Fluent Bit with OPENSEARCH_HOST=opensearch-local OPENSEARCH_PORT=9200 OPENSEARCH_USER=fluentbit
+#      (9200 inside shared-backend; from the host it is https://localhost:9201)
 name: opensearch-local
 
 services:
@@ -43,8 +44,9 @@ services:
       - ./secrets/opensearch-local-key.pem:/usr/share/opensearch/config/certs/opensearch-local-key.pem:ro
       - ./secrets/opensearch_ca.pem:/usr/share/opensearch/config/certs/opensearch_ca.pem:ro
     ports:
-      # loopback only, for the setup jobs run from the host
-      - "127.0.0.1:9200:9200"
+      # loopback only, for the setup jobs run from the host; 9201 because the
+      # main stack's elasticsearch already publishes 9200
+      - "127.0.0.1:9201:9200"
     networks:
       - shared-backend
 

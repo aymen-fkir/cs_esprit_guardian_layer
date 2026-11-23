@@ -127,18 +127,9 @@ Expected output ends with lines like
 `opensearch fluentbit_ingest updated`, `opensearch logs-retention updated` and
 `opensearch logs updated` (`created` on the first run).
 
-**Port clash.** Both the local OpenSearch and the main compose's
-`elasticsearch` publish `127.0.0.1:9200`. To run both, drop Elasticsearch's
-host port with an override file kept outside the repo, and reach
-Elasticsearch with `docker exec` instead:
-
-```bash
-cat > /tmp/no-es-port.yml <<'EOF'
-services:
-  elasticsearch:
-    ports: !reset []
-EOF
-```
+The local OpenSearch publishes `127.0.0.1:9201` on the host (the main
+stack's `elasticsearch` already has 9200). Inside the `shared-backend` network
+it is still `opensearch-local:9200`, which is what Fluent Bit uses.
 
 Start the monitoring services and Fluent Bit against the local OpenSearch (put
 the three passwords in your shell first, for example with
@@ -147,7 +138,7 @@ the three passwords in your shell first, for example with
 ```bash
 export ELASTICSEARCH_PASSWORD=$ELASTIC_PASSWORD
 export OPENSEARCH_HOST=opensearch-local OPENSEARCH_PORT=9200 OPENSEARCH_USER=fluentbit
-docker compose -f docker-compose.yml -f /tmp/no-es-port.yml up -d \
+docker compose up -d \
   postgres elasticsearch grafana-postgres-init grafana-elasticsearch-init grafana fluent-bit
 ```
 
@@ -156,14 +147,14 @@ To query the local OpenSearch from the host (Windows curl needs
 
 ```bash
 os() { curl -s --ssl-no-revoke --cacert secrets/opensearch_ca.pem \
-  -u "admin:$(cat secrets/opensearch_admin_password.txt)" "https://localhost:9200/$1"; }
+  -u "admin:$(cat secrets/opensearch_admin_password.txt)" "https://localhost:9201/$1"; }
 os "_cat/indices/logs-*?v&h=index,docs.count"
 ```
 
 Stop it all (volumes are kept):
 
 ```bash
-docker compose -f docker-compose.yml -f /tmp/no-es-port.yml down
+docker compose down
 docker compose -f docker-compose.opensearch-local.yml down
 ```
 
@@ -230,7 +221,7 @@ docker rm -f $(docker ps -aq --filter label=acceptance-139=probe)
    ```bash
    docker exec elasticsearch sh -c 'for i in $(seq 1 60); do echo "acceptance-139 restart-$i" > /proc/1/fd/1; sleep 0.5; done' &
    sleep 8
-   docker compose -f docker-compose.yml -f /tmp/no-es-port.yml restart fluent-bit
+   docker compose restart fluent-bit
    os "logs-*/_search?q=service:elasticsearch%20AND%20message:restart*&size=500"
    ```
 

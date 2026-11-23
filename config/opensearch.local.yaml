@@ -1,6 +1,6 @@
-# for the host-run setup scripts (published 127.0.0.1:9200); Fluent Bit uses opensearch-local
+# for the host-run setup scripts (published 127.0.0.1:9201); Fluent Bit uses opensearch-local
 host: localhost
-port: 9200
+port: 9201
 user: admin
 password_file: secrets/opensearch_admin_password.txt
 ca_file: secrets/opensearch_ca.pem

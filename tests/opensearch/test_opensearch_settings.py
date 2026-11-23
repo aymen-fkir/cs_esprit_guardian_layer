@@ -2,6 +2,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from guardian_layer.opensearch.settings import (
@@ -79,4 +80,9 @@ def test_local_file_targets_the_published_port(
     path = root / "config" / "opensearch.local.yaml"
     monkeypatch.setenv("GUARDIAN_OPENSEARCH_CONFIG", str(path))
     settings = get_opensearch_settings()
-    assert (settings.host, settings.port) == ("localhost", 9200)
+    assert (settings.host, settings.port) == ("localhost", 9201)
+    # 9201, not 9200: the main stack's elasticsearch already publishes 9200
+    compose = yaml.safe_load(
+        (root / "docker-compose.opensearch-local.yml").read_text(encoding="utf-8")
+    )
+    assert compose["services"]["opensearch"]["ports"] == ["127.0.0.1:9201:9200"]
