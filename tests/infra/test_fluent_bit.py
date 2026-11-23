@@ -142,6 +142,13 @@ def test_tail_inputs_read_files_new_to_fluent_bit_from_the_start(root: Path) -> 
         assert config_value(section, "Read_from_Head") == ["On"]
 
 
+def test_tail_inputs_scan_often_and_skip_long_lines(root: Path) -> None:
+    for section in input_sections(root):
+        assert config_value(section, "Refresh_Interval") == ["5"]
+        assert config_value(section, "Skip_Long_Lines") == ["On"]
+        assert config_value(section, "Buffer_Max_Size") == ["256k"]
+
+
 def test_test_config_runs_the_production_inputs(root: Path) -> None:
     test_conf = (root / "fluent-bit/test/test.conf").read_text(encoding="utf-8")
     assert "[INPUT]" not in test_conf
