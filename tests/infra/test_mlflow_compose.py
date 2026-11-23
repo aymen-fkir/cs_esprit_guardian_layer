@@ -157,3 +157,16 @@ def test_dockerfile_is_multi_stage(root: Path) -> None:
     froms = [line for line in lines if line.startswith("FROM ")]
     assert len(froms) >= 2
     assert any(line.endswith(" AS builder") for line in froms)
+
+
+def test_users_init_waits_for_healthy_mlflow(mlops: dict[str, Any]) -> None:
+    init = service(mlops, "mlflow-users-init")
+    assert init["depends_on"]["mlflow"]["condition"] == "service_healthy"
+    assert init["restart"] == "no"
+    assert {"mlflow_admin_password", "mlflow_airflow_password"} <= set(init["secrets"])
+    assert "mlflow_airflow_password" in mlops["secrets"]
+
+
+def test_users_script_treats_existing_user_as_success(root: Path) -> None:
+    text = (root / "scripts/provision-mlflow-users.sh").read_text(encoding="utf-8")
+    assert "RESOURCE_ALREADY_EXISTS" in text

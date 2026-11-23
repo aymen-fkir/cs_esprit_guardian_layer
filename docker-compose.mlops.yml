@@ -133,6 +133,26 @@ services:
       - shared-backend
     logging: *default-logging
 
+  mlflow-users-init:
+    image: curlimages/curl:8.23.0
+    restart: "no"
+    entrypoint: ["/bin/sh", "/scripts/provision-mlflow-users.sh"]
+    environment:
+      # in-network address: also proves MLflow accepts the mlflow:5000 Host header
+      MLFLOW_URL: http://mlflow:5000
+      AIRFLOW_USER: airflow
+    secrets:
+      - mlflow_admin_password
+      - mlflow_airflow_password
+    volumes:
+      - ./scripts/provision-mlflow-users.sh:/scripts/provision-mlflow-users.sh:ro
+    depends_on:
+      mlflow:
+        condition: service_healthy
+    networks:
+      - shared-backend
+    logging: *default-logging
+
 networks:
   shared-backend:
     external: true
@@ -145,6 +165,8 @@ secrets:
     file: ./secrets/mlflow_db_password.txt
   mlflow_admin_password:
     file: ./secrets/mlflow_admin_password.txt
+  mlflow_airflow_password:
+    file: ./secrets/mlflow_airflow_password.txt
   # CSRF signing key for the basic-auth app; must stay the same across restarts
   mlflow_flask_secret_key:
     file: ./secrets/mlflow_flask_secret_key.txt
