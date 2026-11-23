@@ -129,3 +129,20 @@ def test_local_opensearch_is_a_separate_project(root: Path) -> None:
     assert data["name"] == "opensearch-local"
     main = yaml.safe_load((root / "docker-compose.yml").read_text(encoding="utf-8"))
     assert local not in main["include"]
+
+
+def input_sections(root: Path) -> list[str]:
+    inputs = (root / "fluent-bit/inputs.conf").read_text(encoding="utf-8")
+    return inputs.split("[INPUT]")[1:]
+
+
+def test_tail_inputs_read_files_new_to_fluent_bit_from_the_start(root: Path) -> None:
+    # without it, lines written while Fluent Bit is down to a new container are lost
+    for section in input_sections(root):
+        assert config_value(section, "Read_from_Head") == ["On"]
+
+
+def test_test_config_runs_the_production_inputs(root: Path) -> None:
+    test_conf = (root / "fluent-bit/test/test.conf").read_text(encoding="utf-8")
+    assert "[INPUT]" not in test_conf
+    assert "/fluent-bit/etc/inputs.conf" in config_value(test_conf, "@INCLUDE")

@@ -58,8 +58,18 @@ def add_tar_file(tar: tarfile.TarFile, name: str, text: str) -> None:
     tar.addfile(info, io.BytesIO(data))
 
 
+def add_tar_dir(tar: tarfile.TarFile, name: str) -> None:
+    info = tarfile.TarInfo(name)
+    info.type = tarfile.DIRTYPE
+    info.mode = 0o755
+    tar.addfile(info)
+
+
 def fixtures_tar(lines: list[dict[str, Any]], airflow_files: dict[str, str]) -> bytes:
-    """Fixtures as a tar: Airflow run_ids hold ':', which Windows paths cannot."""
+    """Fixtures at the production input paths, written before Fluent Bit starts.
+
+    A tar because Airflow run_ids hold ':', which Windows paths cannot.
+    """
     by_container: dict[str, list[str]] = {}
     # The sentinel proves Fluent Bit read and flushed the files, so an
     # expected-empty result cannot pass just because it had not started yet.
@@ -69,10 +79,12 @@ def fixtures_tar(lines: list[dict[str, Any]], airflow_files: dict[str, str]) -> 
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as tar:
         for name, rows in by_container.items():
-            path = f"fixtures/docker/{name}/{name}-json.log"
+            path = f"var/lib/docker/containers/{name}/{name}-json.log"
             add_tar_file(tar, path, "\n".join(rows) + "\n")
         for rel, text in airflow_files.items():
-            add_tar_file(tar, f"fixtures/airflow/{rel}", text)
+            add_tar_file(tar, f"airflow-logs/{rel}", text)
+        # the production inputs keep their tail DBs here (a volume in compose)
+        add_tar_dir(tar, "fluent-bit/state")
     return buf.getvalue()
 
 

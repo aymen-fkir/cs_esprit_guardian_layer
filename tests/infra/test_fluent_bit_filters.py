@@ -314,3 +314,10 @@ def test_deeply_nested_json_from_a_foreign_project_is_still_dropped(tmp_path) ->
     (r,) = opensearch_records(run_fluent_bit(lines, {}, tmp_path))
     assert_enriched(r)
     assert r["message"] == "after"
+
+
+def test_lines_written_before_fluent_bit_starts_are_shipped(tmp_path) -> None:
+    # the runner writes every fixture before starting Fluent Bit: a cold start
+    lines = [docker_line("postgres", f"boot {i}") for i in range(3)]
+    out = opensearch_records(run_fluent_bit(lines, {}, tmp_path))
+    assert [r["message"] for r in out] == ["boot 0", "boot 1", "boot 2"]
