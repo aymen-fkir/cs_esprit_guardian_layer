@@ -53,11 +53,14 @@ The password is read by Fluent Bit from the secret file, so it is not in
 These steps are written from the design; nobody has run them against Aiven yet.
 
 1. In the Aiven console, create a service user for Fluent Bit (for example
-   `fluentbit`) with write and create-index rights on `logs-*` only: either an
-   Aiven ACL rule `logs-*` = `write` (plus create-index), or, if the security
-   plugin is enabled on the service, a role with `indices:data/write/*`,
-   `indices:admin/create` and `indices:admin/mapping/put` on `logs-*`, mapped to
-   that user.
+   `fluentbit`) that can index documents and create indices on `logs-*` only,
+   and cannot read, update or delete them: either an Aiven ACL rule `logs-*` =
+   `write` (plus create-index), or, if the security plugin is enabled on the
+   service, the same role `local_init` makes locally (cluster
+   `indices:data/write/bulk`; on `logs-*`: `indices:data/write/index`,
+   `indices:data/write/bulk*`, `create_index`, `indices:admin/mapping/put`),
+   mapped to that user. Locally that role ships logs and gets 403 on
+   `_search`, document and index delete, `_delete_by_query` and `_update`.
 2. Download the project CA certificate to `secrets/opensearch_ca.pem`.
 3. Write `secrets/opensearch_fluentbit.conf` with
    `@SET OPENSEARCH_PASSWORD=<fluentbit user's password>`.

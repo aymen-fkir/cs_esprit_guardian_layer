@@ -38,12 +38,14 @@ def test_puts_role_user_and_mapping() -> None:
     ]
     role, user, mapping = (json.loads(r.content) for r in recorder.seen)
     assert role == {
-        "cluster_permissions": ["cluster_monitor", "indices:data/write/bulk"],
+        "cluster_permissions": ["indices:data/write/bulk"],
         "index_permissions": [
             {
                 "index_patterns": ["logs-*"],
+                # index only: no read, update or delete on the logs
                 "allowed_actions": [
-                    "crud",
+                    "indices:data/write/index",
+                    "indices:data/write/bulk*",
                     "create_index",
                     "indices:admin/mapping/put",
                 ],

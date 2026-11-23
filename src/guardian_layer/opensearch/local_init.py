@@ -29,11 +29,18 @@ FLUENTBIT_PASSWORD_FILE = Path("secrets/opensearch_fluentbit_password.txt")
 SECURITY_API = "/_plugins/_security/api"
 
 ROLE_BODY: dict[str, Any] = {
-    "cluster_permissions": ["cluster_monitor", "indices:data/write/bulk"],
+    "cluster_permissions": ["indices:data/write/bulk"],
     "index_permissions": [
         {
             "index_patterns": ["logs-*"],
-            "allowed_actions": ["crud", "create_index", "indices:admin/mapping/put"],
+            # bulk-index docs and create daily indices; no read, update or delete
+            # (the "write" action group would also allow deleting documents)
+            "allowed_actions": [
+                "indices:data/write/index",
+                "indices:data/write/bulk*",
+                "create_index",
+                "indices:admin/mapping/put",
+            ],
         }
     ],
 }
