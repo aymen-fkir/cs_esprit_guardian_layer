@@ -170,3 +170,24 @@ def test_users_init_waits_for_healthy_mlflow(mlops: dict[str, Any]) -> None:
 def test_users_script_treats_existing_user_as_success(root: Path) -> None:
     text = (root / "scripts/provision-mlflow-users.sh").read_text(encoding="utf-8")
     assert "RESOURCE_ALREADY_EXISTS" in text
+
+
+def test_entrypoint_escapes_percent_in_auth_config(root: Path) -> None:
+    # configparser reads "%" as interpolation: an unescaped percent-encoded password
+    # crash-looped the server (InterpolationSyntaxError)
+    text = (root / "mlflow/entrypoint.sh").read_text(encoding="utf-8")
+    assert 'database_uri = $(ini_escape "$AUTH_DB_URI")' in text
+    assert 'admin_password = $(ini_escape "$ADMIN_PASSWORD")' in text
+    assert "s/%/%%/g" in text
+
+
+def test_shell_scripts_have_unix_line_endings(root: Path) -> None:
+    # sh in the containers fails on CRLF ("set: Illegal option -")
+    for script in (
+        "mlflow/entrypoint.sh",
+        "scripts/provision-mlflow-postgres.sh",
+        "scripts/provision-mlflow-users.sh",
+        "scripts/provision-seaweedfs-bucket.sh",
+        "scripts/seaweedfs-entrypoint.sh",
+    ):
+        assert b"\r\n" not in (root / script).read_bytes(), script

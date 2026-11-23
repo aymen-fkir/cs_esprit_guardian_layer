@@ -32,6 +32,12 @@ url_encode() {
   python -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"
 }
 
+# MLflow reads the auth config with configparser, where % starts an interpolation;
+# doubling it keeps percent-encoded passwords (and a % in the admin password) literal
+ini_escape() {
+  printf '%s' "$1" | sed 's/%/%%/g'
+}
+
 DB_PASSWORD="$(url_encode "$(read_secret /run/secrets/mlflow_db_password)")"
 ADMIN_PASSWORD="$(read_secret /run/secrets/mlflow_admin_password)"
 AWS_ACCESS_KEY_ID="$(read_secret /run/secrets/s3_access_key)"
@@ -55,9 +61,9 @@ MLFLOW_AUTH_CONFIG_PATH=/tmp/basic_auth.ini
 cat > "$MLFLOW_AUTH_CONFIG_PATH" <<INI
 [mlflow]
 default_permission = READ
-database_uri = ${AUTH_DB_URI}
+database_uri = $(ini_escape "$AUTH_DB_URI")
 admin_username = admin
-admin_password = ${ADMIN_PASSWORD}
+admin_password = $(ini_escape "$ADMIN_PASSWORD")
 authorization_function = mlflow.server.auth:authenticate_request_basic_auth
 grant_default_workspace_access = false
 INI

@@ -19,6 +19,7 @@ import numpy as np
 from matplotlib.figure import Figure
 from mlflow.exceptions import MlflowException
 from mlflow.models.model import ModelInfo
+from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST, ErrorCode
 from mlflow.sklearn import load_model, log_model
 from mlflow.tracking import MlflowClient
 from sklearn.linear_model import LogisticRegression
@@ -124,8 +125,11 @@ def delete_test_model(client: MlflowClient, model_name: str) -> None:
         client.delete_registered_model(model_name)
         logger.info("Deleted registered model %s", model_name)
     except MlflowException as error:
-        # never registered (an earlier step failed): nothing to clean up
-        logger.warning("Could not delete %s: %s", model_name, error)
+        # only "never registered" (an earlier step failed) is fine; anything else
+        # would leave a pending test model for the gate and deploy stages
+        if error.error_code != ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
+            raise
+        logger.info("No registered model %s to delete", model_name)
 
 
 def run_smoke_test(client: MlflowClient, settings: MLflowSettings) -> str:

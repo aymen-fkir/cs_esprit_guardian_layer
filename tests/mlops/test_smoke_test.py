@@ -4,6 +4,8 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import PERMISSION_DENIED, RESOURCE_DOES_NOT_EXIST
 from mlflow.tracking import MlflowClient
 
 from guardian_layer.mlops import smoke_test
@@ -88,3 +90,21 @@ def test_check_raises_when_tag_is_not_pending(client: MagicMock) -> None:
         smoke_test.check_test_model(
             client, "smoke-test-model", "smoke", "approval_status"
         )
+
+
+def test_delete_ignores_a_model_that_was_never_registered(client: MagicMock) -> None:
+    client.delete_registered_model.side_effect = MlflowException(
+        "not found", error_code=RESOURCE_DOES_NOT_EXIST
+    )
+
+    smoke_test.delete_test_model(client, "smoke-test-model")
+
+
+def test_delete_failure_is_not_swallowed(client: MagicMock) -> None:
+    # a pending test model left behind could reach the gate and deploy stages
+    client.delete_registered_model.side_effect = MlflowException(
+        "forbidden", error_code=PERMISSION_DENIED
+    )
+
+    with pytest.raises(MlflowException):
+        smoke_test.delete_test_model(client, "smoke-test-model")
