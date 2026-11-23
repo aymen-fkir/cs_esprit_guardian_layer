@@ -79,7 +79,7 @@ local function mask_jwt(candidate)
 end
 
 local function redact_string(s)
-  s = string.gsub(s, "([Bb]earer%s+)[%w%-%._~%+/]+=*", "%1[REDACTED]")
+  s = string.gsub(s, "([Bb][Ee][Aa][Rr][Ee][Rr]%s+)[%w%-%._~%+/]+=*", "%1[REDACTED]")
   s = string.gsub(s, "([Bb]asic%s+)[%w%+/]+=*", "%1[REDACTED]")
   for _, key_pattern in ipairs(SECRET_KEYS) do
     s = redact_key_values(s, key_pattern)

@@ -335,3 +335,11 @@ def test_dotted_names_that_are_not_tokens_are_kept(tmp_path, text) -> None:
         run_fluent_bit([docker_line("action-taker", text)], {}, tmp_path)
     )
     assert r["message"] == text
+
+
+def test_bearer_scheme_is_matched_in_any_case(tmp_path) -> None:
+    text = "Authorization: BEARER abcdefghijk123"
+    (r,) = opensearch_records(
+        run_fluent_bit([docker_line("action-taker", text)], {}, tmp_path)
+    )
+    assert "abcdefghijk123" not in json.dumps(r)
