@@ -30,11 +30,18 @@ def record_document(record: logging.LogRecord) -> dict[str, Any]:
 
 
 class JsonFormatter(logging.Formatter):
-    """Format each record as a single-line JSON object."""
+    """Format each record as a single-line JSON object, with the caller's location.
+
+    The location is console-only: the Elasticsearch document keeps its shape.
+    """
 
     def format(self, record: logging.LogRecord) -> str:
+        document = record_document(record)
+        document.update(
+            module=record.module, function=record.funcName, line=record.lineno
+        )
         return json.dumps(
-            record_document(record),
+            document,
             default=str,
             sort_keys=True,
             separators=(",", ":"),

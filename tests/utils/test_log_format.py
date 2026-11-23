@@ -40,3 +40,13 @@ def test_elastic_handler_document_is_unchanged() -> None:
     rec = logging.makeLogRecord({"name": "n", "levelname": "INFO", "msg": "m", "k": 1})
     _, serialized = AsyncElasticSearchHandler._serialize_record(rec)
     assert json.loads(serialized) == record_document(rec)
+
+
+def test_json_formatter_adds_the_caller_location() -> None:
+    rec = logging.getLogger("t").makeRecord(
+        "t", 20, "/app/src/guardian_layer/runner.py", 42, "x", (), None, func="step"
+    )
+    doc = json.loads(JsonFormatter().format(rec))
+    assert (doc["module"], doc["function"], doc["line"]) == ("runner", "step", 42)
+    # the Elasticsearch document keeps its four-field shape
+    assert {"module", "function", "line"}.isdisjoint(record_document(rec))
