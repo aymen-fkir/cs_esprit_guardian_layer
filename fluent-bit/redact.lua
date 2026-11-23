@@ -58,10 +58,11 @@ local function redact_key_values(s, key_pattern)
   return table.concat(parts)
 end
 
--- A compact JWS (3 parts) or JWE (5 parts): base64url segments of 10+ chars joined by dots.
--- Returning nil from a gsub callback keeps the original text.
+-- A compact JWS (3 parts) or JWE (5 parts): base64url segments of 10+ chars joined by dots,
+-- the first being a base64url JSON header (`{"` encodes to `eyJ`), so dotted names such as
+-- module paths and host names are kept. Returning nil from a gsub callback keeps the text.
 local function mask_jwt(candidate)
-  if string.find(candidate, "..", 1, true) then
+  if string.sub(candidate, 1, 3) ~= "eyJ" or string.find(candidate, "..", 1, true) then
     return nil
   end
   local count = 0

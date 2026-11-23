@@ -321,3 +321,17 @@ def test_lines_written_before_fluent_bit_starts_are_shipped(tmp_path) -> None:
     lines = [docker_line("postgres", f"boot {i}") for i in range(3)]
     out = opensearch_records(run_fluent_bit(lines, {}, tmp_path))
     assert [r["message"] for r in out] == ["boot 0", "boot 1", "boot 2"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "guardian_layer.opensearch.local_init",
+        "connecting to broker-cluster.internal-region.example-company:9094",
+    ],
+)
+def test_dotted_names_that_are_not_tokens_are_kept(tmp_path, text) -> None:
+    (r,) = opensearch_records(
+        run_fluent_bit([docker_line("action-taker", text)], {}, tmp_path)
+    )
+    assert r["message"] == text
