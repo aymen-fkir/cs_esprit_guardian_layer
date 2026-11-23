@@ -25,6 +25,7 @@ from guardian_layer.models.dataset import (
     WindowDataset,
     WindowGroups,
 )
+from guardian_layer.models.mlops import ApprovalStatus
 from guardian_layer.models.processing import (
     BoolArray,
     CheckResult,
@@ -56,6 +57,7 @@ __all__ = [
     "SENSOR_RULES",
     "Ack",
     "Anomalies",
+    "ApprovalStatus",
     "BoolArray",
     "Buffer",
     "CheckResult",
