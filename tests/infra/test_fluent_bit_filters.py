@@ -270,3 +270,47 @@ def test_redacts_secret_key_values_in_message_text(tmp_path, text) -> None:
     assert len(opensearch_records(out)) == 1 and len(es_records(out)) == 1
     dumped = json.dumps(out)
     assert "hunter2-" not in dumped and "2-G" not in dumped
+
+
+def nested_json(depth: int) -> str:
+    return '{"a": ' + "[" * depth + "]" * depth + "}"
+
+
+def assert_enriched(r: dict[str, Any]) -> None:
+    assert (r["service"], r["index_prefix"], r["environment"]) == (
+        "action-taker",
+        "logs-guardian",
+        "dev",
+    )
+    assert r["level"] == "INFO" and "attrs" not in r and "log" not in r
+
+
+def test_deeply_nested_json_is_plain_text_and_spares_its_neighbours(tmp_path) -> None:
+    deep = nested_json(5000)
+    lines = [docker_line("action-taker", deep), docker_line("action-taker", "after")]
+    out = run_fluent_bit(lines, {}, tmp_path)
+    records = opensearch_records(out)
+    assert [r["message"] for r in records] == [deep, "after"]
+    for r in records:
+        assert_enriched(r)
+    assert len(es_records(out)) == 2
+
+
+@pytest.mark.parametrize("escape", [r"\u-001", r"\u 041"])
+def test_bad_unicode_escape_is_plain_text(tmp_path, escape) -> None:
+    text = '{"message": "x' + escape + '"}'
+    (r,) = opensearch_records(
+        run_fluent_bit([docker_line("action-taker", text)], {}, tmp_path)
+    )
+    assert_enriched(r)
+    assert r["message"] == text
+
+
+def test_deeply_nested_json_from_a_foreign_project_is_still_dropped(tmp_path) -> None:
+    lines = [
+        docker_line("web", nested_json(5000), project="other"),
+        docker_line("action-taker", "after"),
+    ]
+    (r,) = opensearch_records(run_fluent_bit(lines, {}, tmp_path))
+    assert_enriched(r)
+    assert r["message"] == "after"

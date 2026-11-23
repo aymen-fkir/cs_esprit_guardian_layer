@@ -24,6 +24,9 @@ local ESCAPES = { ['"'] = '"', ["\\"] = "\\", ["/"] = "/", b = "\b", f = "\f", n
 
 -- Minimal JSON decoder. Each decode_* takes (text, pos) and returns (value, next_pos),
 -- or nil on malformed input, in which case the line is kept as plain text.
+-- A Lua error in a filter makes Fluent Bit ship the whole chunk raw, so nesting is
+-- capped (deeper lines are plain text) and build() also runs the decoder under pcall.
+local MAX_DEPTH = 64
 local decode_value
 
 local function skip_space(s, pos)
@@ -44,12 +47,15 @@ end
 
 -- \uXXXX, joining a UTF-16 surrogate pair into one code point.
 local function decode_unicode(s, pos)
-  local code = tonumber(string.sub(s, pos, pos + 3), 16)
-  if not code then
+  -- Exactly four hex digits: tonumber alone accepts forms like "-001" or " 041".
+  local hex = string.match(s, "^%x%x%x%x", pos)
+  if not hex then
     return nil
   end
+  local code = tonumber(hex, 16)
   if code >= 0xD800 and code <= 0xDBFF and string.sub(s, pos + 4, pos + 5) == "\\u" then
-    local low = tonumber(string.sub(s, pos + 6, pos + 9), 16)
+    local low_hex = string.match(s, "^%x%x%x%x", pos + 6)
+    local low = low_hex and tonumber(low_hex, 16)
     if low and low >= 0xDC00 and low <= 0xDFFF then
       return utf8_char(0x10000 + (code - 0xD800) * 0x400 + (low - 0xDC00)), pos + 10
     end
@@ -86,7 +92,7 @@ local function decode_string(s, pos)
   end
 end
 
-local function decode_object(s, pos)
+local function decode_object(s, pos, depth)
   local result = {}
   pos = skip_space(s, pos + 1)
   if string.sub(s, pos, pos) == "}" then
@@ -105,7 +111,7 @@ local function decode_object(s, pos)
     if string.sub(s, pos, pos) ~= ":" then
       return nil
     end
-    value, pos = decode_value(s, skip_space(s, pos + 1))
+    value, pos = decode_value(s, skip_space(s, pos + 1), depth)
     if not pos then
       return nil
     end
@@ -121,7 +127,7 @@ local function decode_object(s, pos)
   end
 end
 
-local function decode_array(s, pos)
+local function decode_array(s, pos, depth)
   local result = {}
   pos = skip_space(s, pos + 1)
   if string.sub(s, pos, pos) == "]" then
@@ -129,7 +135,7 @@ local function decode_array(s, pos)
   end
   while true do
     local value
-    value, pos = decode_value(s, pos)
+    value, pos = decode_value(s, pos, depth)
     if not pos then
       return nil
     end
@@ -148,12 +154,14 @@ end
 local LITERALS = { ["true"] = true, ["false"] = false }
 
 -- Returns (value, next_pos); JSON null decodes to nil with a valid next_pos.
-decode_value = function(s, pos)
+decode_value = function(s, pos, depth)
   local c = string.sub(s, pos, pos)
-  if c == "{" then
-    return decode_object(s, pos)
+  if (c == "{" or c == "[") and depth >= MAX_DEPTH then
+    return nil
+  elseif c == "{" then
+    return decode_object(s, pos, depth + 1)
   elseif c == "[" then
-    return decode_array(s, pos)
+    return decode_array(s, pos, depth + 1)
   elseif c == '"' then
     return decode_string(s, pos)
   end
@@ -176,7 +184,7 @@ local function decode_line(text)
   if string.sub(text, pos, pos) ~= "{" then
     return nil
   end
-  local value, next_pos = decode_object(text, pos)
+  local value, next_pos = decode_object(text, pos, 1)
   if not next_pos or skip_space(text, next_pos) <= #text then
     return nil
   end
@@ -227,7 +235,9 @@ end
 -- Raw keys (log, attrs, stream, time) are never copied from the tailed record.
 local function build(raw_log, meta)
   local text = string.gsub(raw_log or "", "[\r\n]+$", "")
-  local app = decode_line(text) or {}
+  -- On any decoder error the line is plain text; the record keeps its metadata.
+  local ok, decoded = pcall(decode_line, text)
+  local app = (ok and type(decoded) == "table") and decoded or {}
   local out = {}
   for key, value in pairs(app) do
     out[key] = value
