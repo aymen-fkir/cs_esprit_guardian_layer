@@ -1,0 +1,50 @@
+# Dev only: a single-node OpenSearch that stands in for Aiven when checking Fluent Bit.
+# Not in the root include:, so it is its own project and Fluent Bit drops its logs.
+# Setup: bash scripts/opensearch-local-certs.sh, then put a strong admin password
+# (upper, lower, digit, special) in secrets/opensearch_admin_password.txt.
+name: opensearch-local
+
+services:
+  opensearch:
+    image: opensearchproject/opensearch:3.10.0
+    container_name: opensearch-local
+    hostname: opensearch-local
+    # The image has no *_FILE support: read the initial admin password from the secret.
+    entrypoint:
+      - bash
+      - -c
+      - >-
+        export OPENSEARCH_INITIAL_ADMIN_PASSWORD="$$(cat /run/secrets/opensearch_admin_password)"
+        && exec ./opensearch-docker-entrypoint.sh opensearch
+    environment:
+      discovery.type: single-node
+      OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+      # The demo setup keeps its own transport certificates; HTTP uses ours so
+      # clients verify against secrets/opensearch_ca.pem and the name opensearch-local.
+      plugins.security.ssl.http.enabled: "true"
+      plugins.security.ssl.http.pemcert_filepath: certs/opensearch-local.pem
+      plugins.security.ssl.http.pemkey_filepath: certs/opensearch-local-key.pem
+      plugins.security.ssl.http.pemtrustedcas_filepath: certs/opensearch_ca.pem
+    secrets:
+      - opensearch_admin_password
+    volumes:
+      - opensearch_local_data:/usr/share/opensearch/data
+      - ./secrets/opensearch-local.pem:/usr/share/opensearch/config/certs/opensearch-local.pem:ro
+      - ./secrets/opensearch-local-key.pem:/usr/share/opensearch/config/certs/opensearch-local-key.pem:ro
+      - ./secrets/opensearch_ca.pem:/usr/share/opensearch/config/certs/opensearch_ca.pem:ro
+    ports:
+      # loopback only, for the setup jobs run from the host
+      - "127.0.0.1:9200:9200"
+    networks:
+      - shared-backend
+
+secrets:
+  opensearch_admin_password:
+    file: ./secrets/opensearch_admin_password.txt
+
+networks:
+  shared-backend:
+    external: true
+
+volumes:
+  opensearch_local_data:

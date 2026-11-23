@@ -121,3 +121,11 @@ def test_no_literal_credentials_in_fluent_bit_files(root: Path) -> None:
         for line in path.read_text(encoding="utf-8").splitlines():
             if "Passwd" in line:
                 assert "${" in line, path
+
+
+def test_local_opensearch_is_a_separate_project(root: Path) -> None:
+    local = "docker-compose.opensearch-local.yml"
+    data = yaml.safe_load((root / local).read_text(encoding="utf-8"))
+    assert data["name"] == "opensearch-local"
+    main = yaml.safe_load((root / "docker-compose.yml").read_text(encoding="utf-8"))
+    assert local not in main["include"]

@@ -28,6 +28,27 @@ def is_retryable(error: BaseException) -> bool:
     )
 
 
+def build_retrying(wait: wait_base | None = None) -> Retrying:
+    return Retrying(
+        stop=stop_after_attempt(MAX_ATTEMPTS),
+        wait=wait or wait_exponential(multiplier=1, max=30),
+        retry=retry_if_exception(is_retryable),
+        reraise=True,
+    )
+
+
+def send(
+    http: httpx.Client, method: str, path: str, missing_ok: bool, **kwargs: Any
+) -> httpx.Response:
+    """One call, no retry; 404 is returned only when the caller expects it."""
+    response = http.request(method, path, **kwargs)
+    if response.status_code == 404 and missing_ok:
+        return response
+    if response.is_error:
+        raise OpenSearchRequestError(response.status_code, response.text)
+    return response
+
+
 class LogIndexSetup:
     def __init__(
         self,
@@ -37,12 +58,7 @@ class LogIndexSetup:
     ) -> None:
         self._http = http
         self._settings = settings
-        self._retrying = Retrying(
-            stop=stop_after_attempt(MAX_ATTEMPTS),
-            wait=wait or wait_exponential(multiplier=1, max=30),
-            retry=retry_if_exception(is_retryable),
-            reraise=True,
-        )
+        self._retrying = build_retrying(wait)
 
     def apply_policy(self) -> SetupResult:
         policy_id = self._settings.policy_id
@@ -78,14 +94,4 @@ class LogIndexSetup:
         self, method: str, path: str, missing_ok: bool = False, **kwargs: Any
     ) -> httpx.Response:
         """One call with retries; 404 is returned only when the caller expects it."""
-        return self._retrying(self._send, method, path, missing_ok, **kwargs)
-
-    def _send(
-        self, method: str, path: str, missing_ok: bool, **kwargs: Any
-    ) -> httpx.Response:
-        response = self._http.request(method, path, **kwargs)
-        if response.status_code == 404 and missing_ok:
-            return response
-        if response.is_error:
-            raise OpenSearchRequestError(response.status_code, response.text)
-        return response
+        return self._retrying(send, self._http, method, path, missing_ok, **kwargs)

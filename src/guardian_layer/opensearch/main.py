@@ -16,7 +16,8 @@ from guardian_layer.opensearch.settings import (
 from guardian_layer.utils.helpers import find_project_root
 from guardian_layer.utils.logger import get_logger
 
-logger = get_logger(__name__)
+# explicit name: run with -m, __name__ is "__main__", outside the project logger
+logger = get_logger("guardian_layer.opensearch.main")
 
 
 def resolve_path(path: Path) -> Path:
