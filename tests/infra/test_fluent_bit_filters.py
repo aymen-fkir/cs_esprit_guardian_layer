@@ -110,6 +110,42 @@ def test_app_json_attrs_cannot_reroute_or_undrop(tmp_path) -> None:
     )
 
 
+SPOOFED_META = {
+    "_fb_service": "kafka-1",
+    "_fb_project": "root",
+    "_fb_container": "evil",
+    "_fb_time": "1999-01-01T00:00:00Z",
+    "message": "m",
+}
+
+
+def test_app_json_private_keys_cannot_undrop_an_unlabelled_line(tmp_path) -> None:
+    line = {"log": json.dumps(SPOOFED_META) + "\n", "time": NOW}
+    assert run_fluent_bit([line], {}, tmp_path) == []
+
+
+def test_app_json_private_keys_cannot_reroute_a_labelled_line(tmp_path) -> None:
+    line = docker_line("action-taker", json.dumps(SPOOFED_META))
+    out = run_fluent_bit([line], {}, tmp_path)
+    (r,) = opensearch_records(out)
+    (es,) = es_records(out)
+    assert (r["service"], r["container_name"], r["index_prefix"]) == (
+        "action-taker",
+        "action-taker",
+        "logs-guardian",
+    )
+    assert r["@timestamp"] == NOW and es["logger"] == "action-taker"
+
+
+def test_app_json_cannot_name_the_container_when_attrs_lack_a_tag(tmp_path) -> None:
+    line = docker_line("action-taker", json.dumps(SPOOFED_META))
+    del line["attrs"]["tag"]
+    out = run_fluent_bit([line], {}, tmp_path)
+    (r,) = opensearch_records(out)
+    (es,) = es_records(out)
+    assert r["container_name"] == "action-taker" and es["logger"] == "action-taker"
+
+
 def test_each_line_of_a_stack_trace_keeps_its_service(tmp_path) -> None:
     lines = [
         docker_line("taskmanager", t)
@@ -197,3 +233,40 @@ def test_elasticsearch_copy_keeps_four_fields(tmp_path) -> None:
         set(r) == {"@timestamp", "level", "logger", "message"}
         and r["logger"] == "action-taker"
     )
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"message": "m", "password": {"value": "hunter2-A"}},
+        {"message": "m", "tokens": ["hunter2-B"]},
+        {"message": "m", "pin_password": 424242},
+    ],
+)
+def test_secret_keys_are_redacted_whatever_the_value_type(tmp_path, payload) -> None:
+    line = docker_line("action-taker", json.dumps(payload))
+    (r,) = opensearch_records(run_fluent_bit([line], {}, tmp_path))
+    dumped = json.dumps(r)
+    assert "hunter2-" not in dumped and "424242" not in dumped
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "cfg {'password': 'hunter2-C'}",
+        'cfg {"password": "hunter2-D"}',
+        'password="hunter 2-G" next',
+        "api_key=hunter2-H",
+        "secret=hunter2-I",
+        "token=hunter2-J",
+        "pwd=hunter2-K",
+        "passwd=hunter2-L",
+        "{'api_key': 'hunter2-M', 'secret': \"hunter2-N\"}",
+        "GET /x?token=hunter2-O&page=1",
+    ],
+)
+def test_redacts_secret_key_values_in_message_text(tmp_path, text) -> None:
+    out = run_fluent_bit([docker_line("action-taker", text)], {}, tmp_path)
+    assert len(opensearch_records(out)) == 1 and len(es_records(out)) == 1
+    dumped = json.dumps(out)
+    assert "hunter2-" not in dumped and "2-G" not in dumped

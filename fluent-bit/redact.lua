@@ -1,10 +1,14 @@
--- Mask credentials in every string of a record before it leaves Fluent Bit.
+-- Mask credentials in every value of a record before it leaves Fluent Bit.
 
--- Lua patterns have no alternation, so the key rule is a list (matched on the lower-cased key).
-local SECRET_KEYS = { "password", "passwd", "secret", "token", "authorization", "api[_%-]?key" }
+-- Lua patterns have no alternation, so the secret-key rule is a list. It is used both
+-- for record keys and for `key=value` / `'key': 'value'` text inside strings.
+local SECRET_KEYS = { "password", "passwd", "pwd", "secret", "token", "authorization", "api[_%-]?key" }
 
 local function is_secret_key(key)
-  local lower = string.lower(tostring(key))
+  if type(key) ~= "string" then
+    return false
+  end
+  local lower = string.lower(key)
   for _, pattern in ipairs(SECRET_KEYS) do
     if string.find(lower, pattern) then
       return true
@@ -13,18 +17,41 @@ local function is_secret_key(key)
   return false
 end
 
--- Lua patterns have no case-insensitive flag: find positions on a lower-cased copy,
--- then cut the original string at the same positions.
-local function redact_password(s)
+-- End (inclusive) of the value starting at `pos`: a quoted value runs to its closing
+-- quote, so a space inside it cannot leak the rest; a bare one stops at a delimiter.
+local function value_end(s, pos)
+  local quote = string.match(s, "^\\?([\"'])", pos)
+  if quote then
+    local open = string.find(s, quote, pos, true)
+    local close = string.find(s, quote, open + 1, true)
+    return open, (close or #s + 1) - 1
+  end
+  local bare = string.match(s, "^[^%s,;'\"}&]+", pos)
+  if bare then
+    return pos - 1, pos + #bare - 1
+  end
+  return nil
+end
+
+-- Mask the value after `<secret key>[optional quote] = or : `. Lua patterns have no
+-- case-insensitive flag, so positions are found on a lower-cased copy of the same length.
+local function redact_key_values(s, key_pattern)
   local lower = string.lower(s)
+  local finder = key_pattern .. "[%w_%-]*\\?[\"']?%s*[=:]%s*"
   local parts, pos = {}, 1
   while true do
-    local first, last, prefix = string.find(lower, '(password%s*[=:]%s*)"?[^%s",;]+"?', pos)
+    local first, last = string.find(lower, finder, pos)
     if not first then
       break
     end
-    parts[#parts + 1] = string.sub(s, pos, first - 1 + #prefix)
-    parts[#parts + 1] = "[REDACTED]"
+    local keep_to, value_last = value_end(s, last + 1)
+    if not keep_to then
+      parts[#parts + 1] = string.sub(s, pos, last)
+    else
+      parts[#parts + 1] = string.sub(s, pos, keep_to)
+      parts[#parts + 1] = "[REDACTED]"
+      last = value_last
+    end
     pos = last + 1
   end
   parts[#parts + 1] = string.sub(s, pos)
@@ -53,7 +80,9 @@ end
 local function redact_string(s)
   s = string.gsub(s, "([Bb]earer%s+)[%w%-%._~%+/]+=*", "%1[REDACTED]")
   s = string.gsub(s, "([Bb]asic%s+)[%w%+/]+=*", "%1[REDACTED]")
-  s = redact_password(s)
+  for _, key_pattern in ipairs(SECRET_KEYS) do
+    s = redact_key_values(s, key_pattern)
+  end
   s = string.gsub(s, "(://[^:/%s]+:)[^@/%s]+@", "%1[REDACTED]@")
   -- Dot-joined runs that start and end with a base64url char; mask_jwt decides.
   s = string.gsub(s, "[%w_%-]+[%w_%-%.]*[%w_%-]", mask_jwt)
@@ -62,14 +91,13 @@ end
 
 local function redact_table(t)
   for key, value in pairs(t) do
-    if type(value) == "table" then
+    -- A secret key hides its whole value, whatever the type (table, array, number).
+    if is_secret_key(key) then
+      t[key] = "[REDACTED]"
+    elseif type(value) == "table" then
       redact_table(value)
     elseif type(value) == "string" then
-      if is_secret_key(key) then
-        t[key] = "[REDACTED]"
-      else
-        t[key] = redact_string(value)
-      end
+      t[key] = redact_string(value)
     end
   end
 end
