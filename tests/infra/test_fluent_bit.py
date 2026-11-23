@@ -153,3 +153,12 @@ def test_test_config_runs_the_production_inputs(root: Path) -> None:
     test_conf = (root / "fluent-bit/test/test.conf").read_text(encoding="utf-8")
     assert "[INPUT]" not in test_conf
     assert "/fluent-bit/etc/inputs.conf" in config_value(test_conf, "@INCLUDE")
+
+
+def test_opensearch_output_retries_until_the_buffer_limit(root: Path) -> None:
+    # an outage is bounded by storage.total_limit_size, not by a retry count
+    outputs = (root / "fluent-bit/outputs.conf").read_text(encoding="utf-8")
+    opensearch = outputs.split("[OUTPUT]")[1]
+    assert config_value(opensearch, "Name") == ["opensearch"]
+    assert config_value(opensearch, "Retry_Limit") == ["no_limits"]
+    assert config_value(opensearch, "storage.total_limit_size") == ["1G"]
