@@ -17,8 +17,6 @@ from guardian_layer.opensearch.documents import (
 from guardian_layer.opensearch.exceptions import OpenSearchRequestError
 from guardian_layer.opensearch.settings import OpenSearchSettings
 
-MAX_ATTEMPTS = 5
-
 
 def is_retryable(error: BaseException) -> bool:
     if isinstance(error, httpx.TransportError):
@@ -28,9 +26,9 @@ def is_retryable(error: BaseException) -> bool:
     )
 
 
-def build_retrying(wait: wait_base | None = None) -> Retrying:
+def build_retrying(max_attempts: int, wait: wait_base | None = None) -> Retrying:
     return Retrying(
-        stop=stop_after_attempt(MAX_ATTEMPTS),
+        stop=stop_after_attempt(max_attempts),
         wait=wait or wait_exponential(multiplier=1, max=30),
         retry=retry_if_exception(is_retryable),
         reraise=True,
@@ -58,7 +56,7 @@ class LogIndexSetup:
     ) -> None:
         self._http = http
         self._settings = settings
-        self._retrying = build_retrying(wait)
+        self._retrying = build_retrying(settings.max_attempts, wait)
 
     def apply_policy(self) -> SetupResult:
         policy_id = self._settings.policy_id

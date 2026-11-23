@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import certifi
 import httpx
 import pytest
 from tenacity import wait_none
@@ -22,6 +23,8 @@ SETTINGS = OpenSearchSettings.model_construct(
     policy_id="logs-retention",
     template_name="logs",
     index_pattern="logs-*",
+    max_attempts=5,
+    request_timeout_s=30.0,
 )
 
 
@@ -94,6 +97,31 @@ def test_gives_up_after_five_attempts() -> None:
         make_setup(script).apply_policy()
     assert info.value.status_code == 429
     assert len(script.seen) == 5
+
+
+def test_attempts_come_from_the_settings() -> None:
+    script = Script([httpx.Response(503)] * 2)
+    http = httpx.Client(
+        base_url="https://h:9200", transport=httpx.MockTransport(script)
+    )
+    settings = SETTINGS.model_copy(update={"max_attempts": 2})
+    with pytest.raises(OpenSearchRequestError):
+        LogIndexSetup(http, settings, wait=wait_none()).apply_policy()
+    assert len(script.seen) == 2
+
+
+def test_build_client_uses_the_settings_timeout(tmp_path: Path) -> None:
+    secret = tmp_path / "pw.txt"
+    secret.write_text("pw", encoding="utf-8")
+    # any real CA bundle will do: the client is built, never used
+    update = {
+        "password_file": secret,
+        "ca_file": Path(certifi.where()),
+        "request_timeout_s": 7.5,
+    }
+    settings = SETTINGS.model_copy(update=update)
+    with build_client(settings) as http:
+        assert http.timeout.read == 7.5
 
 
 def test_does_not_retry_400() -> None:

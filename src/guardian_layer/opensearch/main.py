@@ -44,7 +44,7 @@ def build_client(settings: OpenSearchSettings) -> httpx.Client:
         base_url=f"https://{settings.host}:{settings.port}",
         auth=(settings.user, read_password(settings.password_file)),
         verify=str(resolve_path(settings.ca_file)),
-        timeout=30.0,
+        timeout=settings.request_timeout_s,
     )
 
 

@@ -2,6 +2,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from guardian_layer.opensearch.settings import (
     get_opensearch_settings,
@@ -19,6 +20,8 @@ retention_days: 7
 policy_id: pol
 template_name: tpl
 index_pattern: "x-*"
+max_attempts: 3
+request_timeout_s: 12.5
 """
 
 
@@ -38,6 +41,7 @@ def test_settings_read_the_named_yaml(
     settings = get_opensearch_settings()
     assert (settings.host, settings.port, settings.retention_days) == ("h", 9201, 7)
     assert settings.index_pattern == "x-*"
+    assert (settings.max_attempts, settings.request_timeout_s) == (3, 12.5)
 
 
 def test_missing_named_file_raises(
@@ -50,7 +54,20 @@ def test_missing_named_file_raises(
 
 def test_shipped_file_loads(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("GUARDIAN_OPENSEARCH_CONFIG", raising=False)
-    assert get_opensearch_settings().retention_days == 14
+    settings = get_opensearch_settings()
+    assert settings.retention_days == 14
+    assert (settings.max_attempts, settings.request_timeout_s) == (5, 30.0)
+
+
+@pytest.mark.parametrize("timeout", ["0", ".nan", ".inf"])
+def test_request_timeout_must_be_positive_and_finite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, timeout: str
+) -> None:
+    path = tmp_path / "os.yaml"
+    path.write_text(YAML.replace("12.5", timeout), encoding="utf-8")
+    monkeypatch.setenv("GUARDIAN_OPENSEARCH_CONFIG", str(path))
+    with pytest.raises(ValidationError):
+        get_opensearch_settings()
 
 
 def test_local_file_targets_the_published_port(

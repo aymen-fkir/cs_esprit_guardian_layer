@@ -1,8 +1,10 @@
 import json
 
 import httpx
+import pytest
 from tenacity import wait_none
 
+from guardian_layer.opensearch.exceptions import OpenSearchRequestError
 from guardian_layer.opensearch.local_init import create_ingest_role
 
 
@@ -22,7 +24,7 @@ def run(recorder: Recorder) -> tuple[str, str]:
     http = httpx.Client(
         base_url="https://h:9200", transport=httpx.MockTransport(recorder)
     )
-    result = create_ingest_role(http, "fluentbit", "s3cret", wait=wait_none())
+    result = create_ingest_role(http, "fluentbit", "s3cret", 5, wait=wait_none())
     return result.name, result.action
 
 
@@ -54,3 +56,13 @@ def test_puts_role_user_and_mapping() -> None:
 
 def test_existing_role_reports_updated() -> None:
     assert run(Recorder(200)) == ("fluentbit_ingest", "updated")
+
+
+def test_gives_up_after_the_given_attempts() -> None:
+    recorder = Recorder(503)
+    http = httpx.Client(
+        base_url="https://h:9200", transport=httpx.MockTransport(recorder)
+    )
+    with pytest.raises(OpenSearchRequestError):
+        create_ingest_role(http, "fluentbit", "s3cret", 2, wait=wait_none())
+    assert len(recorder.seen) == 2

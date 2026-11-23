@@ -7,8 +7,9 @@ YAML are relative to the project root.
 import os
 from functools import lru_cache
 from pathlib import Path
+from typing import Annotated
 
-from pydantic import PositiveInt
+from pydantic import Field, FiniteFloat, PositiveInt
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -31,6 +32,8 @@ class OpenSearchSettings(BaseSettings):
     policy_id: str
     template_name: str
     index_pattern: str
+    max_attempts: PositiveInt
+    request_timeout_s: Annotated[FiniteFloat, Field(gt=0)]
 
     @classmethod
     def settings_customise_sources(

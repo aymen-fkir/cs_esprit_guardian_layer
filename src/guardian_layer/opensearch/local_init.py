@@ -40,10 +40,14 @@ ROLE_BODY: dict[str, Any] = {
 
 
 def create_ingest_role(
-    http: httpx.Client, user: str, password: str, wait: wait_base | None = None
+    http: httpx.Client,
+    user: str,
+    password: str,
+    max_attempts: int,
+    wait: wait_base | None = None,
 ) -> SetupResult:
     """PUT the role, the internal user and the mapping (each PUT is an upsert)."""
-    retrying = build_retrying(wait)
+    retrying = build_retrying(max_attempts, wait)
     role = retrying(
         send, http, "PUT", f"{SECURITY_API}/roles/{ROLE}", False, json=ROLE_BODY
     )
@@ -73,7 +77,9 @@ def main() -> None:
     settings = get_opensearch_settings()
     password = read_password(FLUENTBIT_PASSWORD_FILE)
     with build_client(settings) as http:
-        result = create_ingest_role(http, FLUENTBIT_USER, password)
+        result = create_ingest_role(
+            http, FLUENTBIT_USER, password, settings.max_attempts
+        )
     logger.info("opensearch %s %s", result.name, result.action)
 
 
