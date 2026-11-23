@@ -1,7 +1,10 @@
 """Dev only: create the least-privilege Fluent Bit user on the local OpenSearch.
 
 Aiven manages its users itself; this is for docker-compose.opensearch-local.yml.
-Run: GUARDIAN_OPENSEARCH_CONFIG=config/opensearch.local.yaml \
+Needs secrets/opensearch_fluentbit_password.txt, and the same value in
+secrets/opensearch_fluentbit.conf as "@SET OPENSEARCH_PASSWORD=<value>" for Fluent Bit
+(full flow in the header of docker-compose.opensearch-local.yml).
+Run: GUARDIAN_LAYER_LOG=INFO GUARDIAN_OPENSEARCH_CONFIG=config/opensearch.local.yaml \
     uv run python -m guardian_layer.opensearch.local_init
 """
 

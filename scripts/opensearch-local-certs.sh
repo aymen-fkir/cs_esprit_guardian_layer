@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Dev only: a throwaway CA and node certificate for docker-compose.opensearch-local.yml.
 # Does nothing when the files already exist. Run from anywhere: bash scripts/opensearch-local-certs.sh
+# Step 1 of the local run; the rest (passwords, Fluent Bit conf, setup jobs) is in the
+# header of docker-compose.opensearch-local.yml.
 set -euo pipefail
 
 # Git Bash would rewrite "/CN=..." into a Windows path. With conversion off, every

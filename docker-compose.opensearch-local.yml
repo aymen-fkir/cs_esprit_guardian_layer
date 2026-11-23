@@ -1,7 +1,17 @@
 # Dev only: a single-node OpenSearch that stands in for Aiven when checking Fluent Bit.
 # Not in the root include:, so it is its own project and Fluent Bit drops its logs.
-# Setup: bash scripts/opensearch-local-certs.sh, then put a strong admin password
-# (upper, lower, digit, special) in secrets/opensearch_admin_password.txt.
+# Local run, from the repo root (Git Bash or Linux):
+#   1. bash scripts/opensearch-local-certs.sh
+#   2. secrets/opensearch_admin_password.txt: a strong password (upper, lower, digit, special)
+#   3. secrets/opensearch_fluentbit_password.txt: the Fluent Bit user's password, and
+#      secrets/opensearch_fluentbit.conf: one line "@SET OPENSEARCH_PASSWORD=<same value>"
+#   4. docker network create shared-backend   (once, if missing)
+#   5. docker compose -f docker-compose.opensearch-local.yml up -d
+#   6. GUARDIAN_LAYER_LOG=INFO GUARDIAN_OPENSEARCH_CONFIG=config/opensearch.local.yaml \
+#        uv run python -m guardian_layer.opensearch.local_init
+#   7. GUARDIAN_LAYER_LOG=INFO GUARDIAN_OPENSEARCH_CONFIG=config/opensearch.local.yaml \
+#        uv run python -m guardian_layer.opensearch.main
+#   8. Fluent Bit with OPENSEARCH_HOST=opensearch-local OPENSEARCH_PORT=9200 OPENSEARCH_USER=fluentbit
 name: opensearch-local
 
 services:

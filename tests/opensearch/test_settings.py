@@ -7,6 +7,7 @@ from guardian_layer.opensearch.settings import (
     get_opensearch_settings,
     reset_opensearch_settings,
 )
+from guardian_layer.utils.helpers import find_project_root
 
 YAML = """\
 host: h
@@ -50,3 +51,15 @@ def test_missing_named_file_raises(
 def test_shipped_file_loads(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("GUARDIAN_OPENSEARCH_CONFIG", raising=False)
     assert get_opensearch_settings().retention_days == 14
+
+
+def test_local_file_targets_the_published_port(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # the setup jobs run on the host, where only the loopback-published port resolves
+    root = find_project_root()
+    assert root is not None
+    path = root / "config" / "opensearch.local.yaml"
+    monkeypatch.setenv("GUARDIAN_OPENSEARCH_CONFIG", str(path))
+    settings = get_opensearch_settings()
+    assert (settings.host, settings.port) == ("localhost", 9200)

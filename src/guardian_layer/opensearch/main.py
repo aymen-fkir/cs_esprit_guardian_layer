@@ -1,6 +1,9 @@
 """Apply the log retention policy and index template (run once, idempotent).
 
-Run: uv run python -m guardian_layer.opensearch.main
+Run: GUARDIAN_LAYER_LOG=INFO uv run python -m guardian_layer.opensearch.main
+(INFO shows the result lines.) Local stack: add
+GUARDIAN_OPENSEARCH_CONFIG=config/opensearch.local.yaml; the full flow is in the
+header of docker-compose.opensearch-local.yml.
 """
 
 from pathlib import Path
