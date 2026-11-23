@@ -48,6 +48,27 @@ because compose checks the whole file:
 The password is read by Fluent Bit from the secret file, so it is not in
 `docker inspect` output.
 
+## Until Aiven is live
+
+Compose now **refuses to start** (any `docker compose up`, even of one
+service) without `OPENSEARCH_HOST`, `OPENSEARCH_PORT`, `OPENSEARCH_USER` and
+the two secret files `secrets/opensearch_fluentbit.conf` and
+`secrets/opensearch_ca.pem`. Until the Aiven service is connected, keep
+`docker compose up` working by running the local OpenSearch stack:
+
+1. Create the local secrets and certificates once, as in
+   [Local OpenSearch stack](#local-opensearch-stack-dev-only) below (never
+   overwrite files that already exist in `secrets/`).
+2. Start it and create the `fluentbit` user, role, ISM policy and template
+   (the `up -d`, `local_init` and `main` commands below).
+3. Export `OPENSEARCH_HOST=opensearch-local OPENSEARCH_PORT=9200
+   OPENSEARCH_USER=fluentbit` (in your shell or your untracked `.env`), then
+   `docker compose up` as usual.
+
+Without the local stack running, the rest of compose still starts once the
+variables and files exist; Fluent Bit then keeps the logs in its buffer and
+retries until an OpenSearch answers (see Known limits).
+
 ## Aiven setup (not yet run — needs Aiven access)
 
 These steps are written from the design; nobody has run them against Aiven yet.
@@ -258,8 +279,8 @@ docker rm -f $(docker ps -aq --filter label=acceptance-139=probe)
    Both lines come back with `service: airflow-task`, `task_id: train_model`,
    `try_number: 1`, the second one with `level: ERROR`.
 
-   A new task-log file can take up to a minute to show up: this input keeps
-   Fluent Bit's default 60 s scan for new files (the Docker input scans every 5 s).
+   Both inputs scan for new files every 5 s, so a new task-log file shows up
+   within seconds (6 s in the last run).
 
 8. **Grafana.** The `guardian-logs` index (Grafana's Elasticsearch datasource)
    still gets the new lines with its four fields (`@timestamp`, `level`,
@@ -292,14 +313,21 @@ to work, Airflow must:
 
 ## Known limits
 
-- Lines a container writes while Fluent Bit is not running are lost **if the
-  container's log file is new to Fluent Bit** (created before Fluent Bit's
-  first start, or while it was stopped): the tail input starts such files at
-  the end. Files Fluent Bit already knows resume from their saved offset.
-- An OpenSearch outage longer than the output's retry window
-  (`Retry_Limit 10`) drops the chunks that run out of retries. The 2-minute
-  outage above was fine.
-- New Airflow task-log files are found by a 60 s scan (the tail default), so
-  they can take close to the one-minute target to arrive.
+- On its first start (or after the `fluent_bit_state` volume is removed),
+  Fluent Bit reads every container's current log file from the start
+  (`Read_from_Head On`), so up to 10 MB of history per container is shipped
+  with its original timestamps. Losing the volume ships those lines again
+  (duplicates). Files already in the offset DB resume where they stopped.
+- `Retry_Limit no_limits`: chunks are retried until OpenSearch takes them,
+  bounded only by `storage.total_limit_size 1G`; once that is full, Fluent
+  Bit drops the oldest chunks. A chunk OpenSearch rejects every time (a
+  "poison" chunk, for example a mapping conflict) is retried forever and
+  holds its share of the buffer; look for repeated `failed to flush chunk`
+  lines in `docker logs fluent-bit` (not tested).
+- The `context` field of the JSON console lines (extra logging fields) stays
+  one JSON string in OpenSearch, not an object, as in `guardian-logs`.
+- `GUARDIAN_LAYER_LOG_FORMAT=json` is also set on the Flink services
+  (`jobmanager`, `taskmanager`, `job-submitter`, through the shared Flink
+  environment), so their Python logs are JSON too.
 - Host-side buffering is bounded by Docker's log rotation (`10m` x 5 files per
   container) and Fluent Bit's `storage.total_limit_size 1G`.
