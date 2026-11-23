@@ -162,3 +162,8 @@ def test_opensearch_output_retries_until_the_buffer_limit(root: Path) -> None:
     assert config_value(opensearch, "Name") == ["opensearch"]
     assert config_value(opensearch, "Retry_Limit") == ["no_limits"]
     assert config_value(opensearch, "storage.total_limit_size") == ["1G"]
+
+
+def test_health_endpoint_listens_on_loopback_only(root: Path) -> None:
+    main = (root / "fluent-bit/fluent-bit.conf").read_text(encoding="utf-8")
+    assert config_value(main, "HTTP_Listen") == ["127.0.0.1"]
