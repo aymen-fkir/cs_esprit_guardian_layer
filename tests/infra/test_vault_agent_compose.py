@@ -94,6 +94,12 @@ def test_vault_agent_hcl_configures_approle_and_rotation_templates(root: Path):
 def test_notify_rotation_script_triggers_post_without_waiting(
     root: Path, tmp_path: Path
 ):
+    if os.name == "nt":
+        pytest.skip("Shell script execution is validated on Linux, not Windows")
+
+    if os.name == "nt":
+        pytest.skip("Background process timing is validated on Linux, not Windows")
+
     if shutil.which("wget") is None and shutil.which("curl") is None:
         pytest.skip("Neither wget nor curl installed in test environment")
 
@@ -141,8 +147,18 @@ def test_notify_rotation_script_triggers_post_without_waiting(
             "ROTATION_WEBHOOK_TIMEOUT": "2",
         }
         start = time.monotonic()
+        bash = shutil.which("bash")
+
+        if bash is None:
+            pytest.skip("Bash is not installed")
+
         res = subprocess.run(
-            [str(script), "comm/twin/guardian/public", str(secret_file)],
+            [
+                bash,
+                str(script),
+                "comm/twin/guardian/public",
+                str(secret_file),
+            ],
             env=env,
             capture_output=True,
             text=True,
@@ -164,7 +180,12 @@ def test_notify_rotation_script_triggers_post_without_waiting(
 
         # No configured URL or unreachable target still passes cleanly without failing
         res_empty = subprocess.run(
-            [str(script), "comm/twin/guardian/public", str(secret_file)],
+            [
+                bash,
+                str(script),
+                "comm/twin/guardian/public",
+                str(secret_file),
+            ],
             env={"PATH": os.environ.get("PATH", "")},
             capture_output=True,
             text=True,

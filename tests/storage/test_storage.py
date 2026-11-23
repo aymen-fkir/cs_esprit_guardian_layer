@@ -11,6 +11,7 @@ from sqlalchemy.schema import CreateTable
 
 from guardian_layer.storage import (
     Base,
+    ModelFeatureSource,
     ModelOutput,
     ProcessedReading,
     RawReading,
@@ -21,7 +22,6 @@ from guardian_layer.storage import (
     recreate_schema,
 )
 
-# mocks/ isn't an installed package; put the repo root on sys.path to import it
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from mocks.telemetry_generator import generate  # noqa: E402
@@ -40,28 +40,23 @@ def test_timestamp_is_iso_8601_with_timezone() -> None:
         parse_iso_timestamp(cast(str, 123))
 
 
-def test_four_stage_schema_and_batch_writes() -> None:
+def test_five_table_schema_and_batch_writes() -> None:
     engine = create_engine("sqlite+pysqlite:///:memory:")
     create_schema(engine)
+
     assert set(inspect(engine).get_table_names()) == {
         "raw_readings",
         "processed_readings",
         "transformed_windows",
         "model_outputs",
+        "model_feature_sources",
     }
 
     start = parse_iso_timestamp("2026-10-02T12:00:00Z")
     end = parse_iso_timestamp("2026-10-02T12:00:20Z")
-    raw_rows = [
-        {
-            "sensor_id": "water-1",
-            "timestamp": end,
-            "value": 1.5,
-            "unit": "m",
-            "metadata": {"lat": 36.78, "lon": 10.18, "type": "water_level"},
-        }
-        for _ in range(100)
-    ]
+
+    raw_rows = [{"data": {"sensor_id": "water-1", "value": 1.5}} for _ in range(100)]
+
     insert_statements: list[str] = []
 
     def count_inserts(
@@ -76,14 +71,17 @@ def test_four_stage_schema_and_batch_writes() -> None:
             insert_statements.append(statement)
 
     event.listen(engine, "before_cursor_execute", count_inserts)
+
     assert insert_batch(engine, RawReading, raw_rows) == 100
     assert len(insert_statements) == 1
+
     assert (
         insert_batch(
             engine,
             ProcessedReading,
             [
                 {
+                    "raw_reading_id": 1,
                     "sensor_id": "water-1",
                     "timestamp": end,
                     "value": 1.5,
@@ -94,6 +92,7 @@ def test_four_stage_schema_and_batch_writes() -> None:
         )
         == 1
     )
+
     assert (
         insert_batch(
             engine,
@@ -103,23 +102,46 @@ def test_four_stage_schema_and_batch_writes() -> None:
                     "sensor_id": "water-1",
                     "window_start": start,
                     "window_end": end,
-                    "features": {"rate_of_change": 0.1, "rolling_variance": 0.02},
+                    "features": {
+                        "rate_of_change": 0.1,
+                        "rolling_variance": 0.02,
+                    },
                 }
             ],
         )
         == 1
     )
+
     assert (
         insert_batch(
             engine,
             ModelOutput,
             [
                 {
+                    "transformed_window_id": 1,
                     "sensor_id": "water-1",
                     "window_end": end,
                     "score": 0.8,
                     "is_anomaly": True,
+                    "model_name": "short_window",
                     "model_version": "baseline-1",
+                    "mlflow_run_id": "run-123",
+                }
+            ],
+        )
+        == 1
+    )
+
+    assert (
+        insert_batch(
+            engine,
+            ModelFeatureSource,
+            [
+                {
+                    "model_name": "short_window",
+                    "model_version": "baseline-1",
+                    "source_table": "transformed_windows",
+                    "feature_keys": ["rate_of_change", "rolling_variance"],
                 }
             ],
         )
@@ -128,43 +150,48 @@ def test_four_stage_schema_and_batch_writes() -> None:
 
     with Session(engine) as session:
         assert len(session.scalars(select(RawReading)).all()) == 100
+
         processed = session.scalars(select(ProcessedReading)).one()
         transformed = session.scalars(select(TransformedWindow)).one()
         output = session.scalars(select(ModelOutput)).one()
+        feature_source = session.scalars(select(ModelFeatureSource)).one()
+
+        assert processed.raw_reading_id == 1
         assert processed.quality_flags == ["validated"]
         assert transformed.features["rate_of_change"] == 0.1
+        assert output.transformed_window_id == transformed.id
         assert output.is_anomaly is True
+        assert feature_source.feature_keys == [
+            "rate_of_change",
+            "rolling_variance",
+        ]
 
 
 def test_generator_messages_are_stored_intact() -> None:
     engine = create_engine("sqlite+pysqlite:///:memory:")
     create_schema(engine)
-    telemetry, _ = generate(duration=2)
-    rows = [
-        {**message, "timestamp": parse_iso_timestamp(message["timestamp"])}
-        for message in telemetry
-    ]
 
-    insert_batch(engine, RawReading, rows)
+    telemetry, _ = generate(duration=2)
+    rows = [{"data": message} for message in telemetry]
+
+    assert insert_batch(engine, RawReading, rows) == len(telemetry)
 
     with Session(engine) as session:
         stored = session.scalars(select(RawReading).order_by(RawReading.id)).all()
-    assert [(r.cluster_id, r.sensor_metadata) for r in stored] == [
-        (m["cluster_id"], m["metadata"]) for m in telemetry
-    ]
+
+    assert [reading.data for reading in stored] == telemetry
 
 
 def test_insert_batch_rejects_unknown_columns() -> None:
     engine = create_engine("sqlite+pysqlite:///:memory:")
     create_schema(engine)
+
     row = {
+        "data": {"sensor_id": "water-1"},
         "sensor_id": "water-1",
-        "timestamp": parse_iso_timestamp("2026-10-02T12:00:00Z"),
-        "value": 1.5,
-        "unit": "m",
-        "sensor_metadata": {"lat": 36.78},
     }
-    with pytest.raises(ValueError, match="sensor_metadata"):
+
+    with pytest.raises(ValueError, match="sensor_id"):
         insert_batch(engine, RawReading, [row])
 
 
@@ -174,18 +201,26 @@ def test_postgresql_schema_uses_timezone_and_jsonb() -> None:
             dialect=postgresql.dialect()
         )
     )
+    processed_ddl = str(
+        CreateTable(Base.metadata.tables["processed_readings"]).compile(
+            dialect=postgresql.dialect()
+        )
+    )
     transformed_ddl = str(
         CreateTable(Base.metadata.tables["transformed_windows"]).compile(
             dialect=postgresql.dialect()
         )
     )
-    assert "TIMESTAMP WITH TIME ZONE" in raw_ddl
+
     assert "JSONB" in raw_ddl
+    assert "TIMESTAMP WITH TIME ZONE" in processed_ddl
+    assert "JSONB" in processed_ddl
     assert "JSONB" in transformed_ddl
 
 
 def test_recreate_schema_replaces_an_existing_table() -> None:
     engine = create_engine("sqlite+pysqlite:///:memory:")
+
     with engine.begin() as connection:
         connection.exec_driver_sql("CREATE TABLE raw_readings (id INTEGER PRIMARY KEY)")
         connection.exec_driver_sql("INSERT INTO raw_readings (id) VALUES (1)")
@@ -193,17 +228,19 @@ def test_recreate_schema_replaces_an_existing_table() -> None:
     recreate_schema(engine)
 
     schema = inspect(engine)
+
     assert set(schema.get_table_names()) == {
         "raw_readings",
         "processed_readings",
         "transformed_windows",
         "model_outputs",
+        "model_feature_sources",
     }
-    assert {column["name"] for column in schema.get_columns("raw_readings")} >= {
-        "sensor_id",
-        "timestamp",
-        "value",
-        "unit",
+
+    assert {column["name"] for column in schema.get_columns("raw_readings")} == {
+        "id",
+        "data",
     }
+
     with Session(engine) as session:
         assert session.scalars(select(RawReading)).all() == []

@@ -40,27 +40,28 @@ else
   exit 0
 fi
 
+
+
 fire_post() {
   target_url="$1"
-  # Detach completely and close stdio pipe FDs so Vault Agent's exec never blocks
-  # waiting for an HTTP response or lingering background descriptors.
+
   if [ "$HAS_WGET" -eq 1 ]; then
-    (
-      wget -q -O /dev/null -T "$TIMEOUT_S" \
-        --header="Content-Type: application/json" \
-        --post-data="$PAYLOAD" \
-        "$target_url" 2>/dev/null || true
-    ) </dev/null >/dev/null 2>&1 &
+    nohup wget -q -O /dev/null -T "$TIMEOUT_S" \
+      --header="Content-Type: application/json" \
+      --post-data="$PAYLOAD" \
+      "$target_url" \
+      </dev/null >/dev/null 2>&1 &
   else
-    (
-      curl -sS -o /dev/null -m "$TIMEOUT_S" \
-        -X POST \
-        -H "Content-Type: application/json" \
-        -d "$PAYLOAD" \
-        "$target_url" 2>/dev/null || true
-    ) </dev/null >/dev/null 2>&1 &
+    nohup curl -sS -o /dev/null -m "$TIMEOUT_S" \
+      -X POST \
+      -H "Content-Type: application/json" \
+      -d "$PAYLOAD" \
+      "$target_url" \
+      </dev/null >/dev/null 2>&1 &
   fi
 }
+
+
 
 OLD_IFS="$IFS"
 IFS=','
