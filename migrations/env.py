@@ -2,9 +2,13 @@ import os
 from logging.config import fileConfig
 
 from alembic import context
+from dotenv import load_dotenv
 from sqlalchemy import engine_from_config, pool
 
 from guardian_layer.storage.models import Base
+
+root = os.path.dirname(os.path.abspath(__file__))
+load_dotenv(os.path.join(root, ".env"), override=False)
 
 config = context.config
 
@@ -15,11 +19,11 @@ target_metadata = Base.metadata
 
 
 def get_database_url() -> str:
-    url = os.getenv("GUARDIAN_DATABASE_URL")
+    url = os.getenv("DATABASE_URL")
     if not url:
         url = config.get_main_option("sqlalchemy.url")
     if not url:
-        raise ValueError("GUARDIAN_DATABASE_URL is required")
+        raise ValueError("DATABASE_URL is required")
     return url
 
 
