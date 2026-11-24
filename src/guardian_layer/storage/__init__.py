@@ -10,6 +10,7 @@ from guardian_layer.storage.database import (
 )
 from guardian_layer.storage.models import (
     Base,
+    ModelFeatureSource,
     ModelOutput,
     ProcessedReading,
     RawReading,
@@ -18,6 +19,7 @@ from guardian_layer.storage.models import (
 
 __all__ = [
     "Base",
+    "ModelFeatureSource",
     "ModelOutput",
     "Postgress",
     "ProcessedReading",

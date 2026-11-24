@@ -21,6 +21,7 @@ from guardian_layer.orchestrator import GuardianOrchestrator, Orchestrator
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.storage import (
     ModelOutput,
+    ProcessedReading,
     RawReading,
     TransformedWindow,
     create_schema,
@@ -243,8 +244,8 @@ def test_process_pipeline_stores_raw_data_and_features_to_db(sqlite_engine):
     with Session(sqlite_engine) as session:
         raw_rows = session.scalars(select(RawReading)).all()
         assert len(raw_rows) == 15
-        assert raw_rows[0].sensor_id == "water-01"
-        assert raw_rows[0].value == 1.5
+        assert raw_rows[0].data["sensor_id"] == "water-01"
+        assert raw_rows[0].data["value"] == 1.5
 
         transformed_rows = session.scalars(select(TransformedWindow)).all()
         assert len(transformed_rows) == 1
@@ -454,32 +455,49 @@ def test_evaluate_hourly_database_window(sqlite_engine, trained_detector):
         detector=trained_detector,
     )
 
-    # Insert raw readings into database across the last 30 minutes
+    # Insert raw and processed readings across the last 30 minutes
     now = datetime.now(UTC)
-    raw_rows = []
-    for i in range(25):
-        t = now - timedelta(minutes=25 - i)
-        raw_rows.append(
-            {
-                "sensor_id": "water-01",
-                "cluster_id": "water_level",
-                "timestamp": t,
-                "value": 1.5,
-                "unit": "m",
-                "metadata": {
-                    "lat": 36.8,
-                    "lon": 10.2,
-                    "packet_order": i + 1,
-                    "type": "water_level",
-                    "lower_range": 0.0,
-                    "upper_range": 3.0,
-                },
+
+    with Session(sqlite_engine) as session:
+        for i in range(25):
+            t = now - timedelta(minutes=25 - i)
+
+            metadata = {
+                "lat": 36.8,
+                "lon": 10.2,
+                "packet_order": i + 1,
+                "type": "water_level",
+                "lower_range": 0.0,
+                "upper_range": 3.0,
             }
-        )
 
-    from guardian_layer.storage.database import insert_batch
+            raw_reading = RawReading(
+                data={
+                    "sensor_id": "water-01",
+                    "cluster_id": "water_level",
+                    "timestamp": t.isoformat(),
+                    "value": 1.5,
+                    "unit": "m",
+                    "metadata": metadata,
+                }
+            )
 
-    insert_batch(sqlite_engine, RawReading, raw_rows)
+            session.add(raw_reading)
+            session.flush()
+
+            processed_reading = ProcessedReading(
+                raw_reading_id=raw_reading.id,
+                sensor_id="water-01",
+                cluster_id="water_level",
+                timestamp=t,
+                value=1.5,
+                unit="m",
+                sensor_metadata=metadata,
+            )
+
+            session.add(processed_reading)
+
+        session.commit()
 
     # Evaluate the hourly database window
     result = orch.evaluate_hourly_database_window(lookback_seconds=3600.0, end_time=now)
@@ -511,25 +529,36 @@ def test_evaluate_hourly_database_window_insufficient_data_returns_none(
     assert orch.evaluate_hourly_database_window(end_time=now) is None
 
     # 2. Too few data points (below min_readings threshold) -> returns None
-    from guardian_layer.storage.database import insert_batch
+    with Session(sqlite_engine) as session:
+        for timestamp, value in [
+            (now - timedelta(hours=2), 1.2),
+            (now - timedelta(hours=1), 1.3),
+        ]:
+            raw_reading = RawReading(
+                data={
+                    "sensor_id": "water-01",
+                    "cluster_id": "water_level",
+                    "timestamp": timestamp.isoformat(),
+                    "value": value,
+                    "unit": "m",
+                }
+            )
 
-    few_rows = [
-        {
-            "sensor_id": "water-01",
-            "cluster_id": "water_level",
-            "timestamp": now - timedelta(hours=2),
-            "value": 1.2,
-            "unit": "m",
-        },
-        {
-            "sensor_id": "water-01",
-            "cluster_id": "water_level",
-            "timestamp": now - timedelta(hours=1),
-            "value": 1.3,
-            "unit": "m",
-        },
-    ]
-    insert_batch(sqlite_engine, RawReading, few_rows)
+            session.add(raw_reading)
+            session.flush()
+
+            session.add(
+                ProcessedReading(
+                    raw_reading_id=raw_reading.id,
+                    sensor_id="water-01",
+                    cluster_id="water_level",
+                    timestamp=timestamp,
+                    value=value,
+                    unit="m",
+                )
+            )
+
+        session.commit()
 
     # Default min_readings is >= 6; 2 readings is insufficient
     res_few = orch.evaluate_hourly_database_window(end_time=now, min_readings=6)
@@ -552,23 +581,36 @@ def test_evaluate_hourly_database_window_uses_24h_default_window(
     )
 
     now = datetime.now(UTC)
-    raw_rows = []
-    # 20 readings spread across the last 20 hours (outside a 1h window, inside 24h)
-    for i in range(20):
-        t = now - timedelta(hours=20 - i)
-        raw_rows.append(
-            {
-                "sensor_id": "water-02",
-                "cluster_id": "water_level",
-                "timestamp": t,
-                "value": 1.5,
-                "unit": "m",
-            }
-        )
 
-    from guardian_layer.storage.database import insert_batch
+    with Session(sqlite_engine) as session:
+        for i in range(20):
+            t = now - timedelta(hours=20 - i)
 
-    insert_batch(sqlite_engine, RawReading, raw_rows)
+            raw_reading = RawReading(
+                data={
+                    "sensor_id": "water-02",
+                    "cluster_id": "water_level",
+                    "timestamp": t.isoformat(),
+                    "value": 1.5,
+                    "unit": "m",
+                }
+            )
+
+            session.add(raw_reading)
+            session.flush()
+
+            session.add(
+                ProcessedReading(
+                    raw_reading_id=raw_reading.id,
+                    sensor_id="water-02",
+                    cluster_id="water_level",
+                    timestamp=t,
+                    value=1.5,
+                    unit="m",
+                )
+            )
+
+        session.commit()
 
     # With default lookback (24 hours = 86400s), all 20 readings are included
     result = orch.evaluate_hourly_database_window(end_time=now)
