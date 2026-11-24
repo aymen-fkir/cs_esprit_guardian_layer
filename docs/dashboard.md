@@ -60,7 +60,7 @@ docker compose up -d --build action-taker twin-mcp device-metadata-producer
 
 Do **not** start Flink until `Dockerfile.flink` is available.
 
-PostgreSQL panels read the ORM stage tables (`processed_readings`, `model_outputs`) created by the storage schema (`create_schema`). Ensure those tables exist and contain rows before expecting non-empty sensor/verdict panels.
+PostgreSQL panels read the ORM stage tables (`processed_readings`, `model_outputs`). On a fresh Postgres volume, create them with `scripts/create-runtime-schema.sql` (same layout as `create_schema` / `storage.models`). Ensure those tables exist and contain rows before expecting non-empty sensor/verdict panels.
 
 1. Open http://localhost:3000 (`admin` / value of `GF_SECURITY_ADMIN_PASSWORD`).
 2. Open **Guardian monitoring** (or `/d/guardian-monitoring`).
