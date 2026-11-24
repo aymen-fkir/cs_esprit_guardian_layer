@@ -176,3 +176,9 @@ long_window:
 mcp:
   url: "http://localhost:8000/sse"
   timeout: 3.0
+mlflow:
+  # names the MLflow smoke test uses (#138); see docs/mlflow-setup.md
+  experiment_name: "smoke-test"
+  model_name: "smoke-test-model"  # registered, checked, then deleted by the test
+  alias: "smoke"
+  approval_tag: "approval_status"  # values: pending | approved | rejected

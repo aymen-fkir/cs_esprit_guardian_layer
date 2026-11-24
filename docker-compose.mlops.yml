@@ -1,0 +1,177 @@
+# MLOps services (#138): the MLflow tracking server and model registry, plus the
+# one-shot helpers that prepare its stores. Runs only through docker-compose.yml's
+# include: it reuses the `postgres` service and the `postgres_password` secret
+# declared in docker-compose.monitoring.yml.
+
+x-logging: &default-logging
+  driver: fluentd
+  options:
+    fluentd-address: "127.0.0.1:24224"
+    fluentd-async: "true"
+    tag: "{{.Name}}"
+
+name: mlops
+services:
+  mlflow-postgres-init:
+    image: postgres:16-alpine
+    restart: "no"
+    entrypoint: ["/bin/sh", "/scripts/provision-mlflow-postgres.sh"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-guardian}
+      POSTGRES_DB: ${POSTGRES_DB:-guardian}
+      MLFLOW_DB_USER: mlflow
+      MLFLOW_DB_NAME: ${MLFLOW_DB_NAME:-mlflow}
+      MLFLOW_AUTH_DB_NAME: ${MLFLOW_AUTH_DB_NAME:-mlflow_auth}
+    secrets:
+      - postgres_password
+      - mlflow_db_password
+    volumes:
+      - ./scripts/provision-mlflow-postgres.sh:/scripts/provision-mlflow-postgres.sh:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+  # Local stand-in for the Supabase `mlflow-artifacts` bucket: same S3 protocol, so
+  # switching to Supabase changes only the endpoint and the two key files. Starts only
+  # with `--profile local-storage`.
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.54
+    profiles: ["local-storage"]
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/scripts/seaweedfs-entrypoint.sh"]
+    ports:
+      - "127.0.0.1:8333:8333"
+    secrets:
+      - s3_access_key
+      - s3_secret_key
+    volumes:
+      - ./scripts/seaweedfs-entrypoint.sh:/scripts/seaweedfs-entrypoint.sh:ro
+      - seaweedfs_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8333/healthz || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+  seaweedfs-init:
+    image: curlimages/curl:8.23.0
+    profiles: ["local-storage"]
+    restart: "no"
+    entrypoint: ["/bin/sh", "/scripts/provision-seaweedfs-bucket.sh"]
+    environment:
+      S3_ENDPOINT_URL: http://seaweedfs:8333
+      S3_BUCKET: ${MLFLOW_ARTIFACT_BUCKET:-mlflow-artifacts}
+      S3_REGION: us-east-1
+    secrets:
+      - s3_access_key
+      - s3_secret_key
+    volumes:
+      - ./scripts/provision-seaweedfs-bucket.sh:/scripts/provision-seaweedfs-bucket.sh:ro
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+  mlflow:
+    build:
+      context: .
+      dockerfile: mlflow/Dockerfile
+    image: guardian-mlflow:3.18.0
+    container_name: mlflow
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5000:5000"
+    environment:
+      # Local defaults; point these at Supabase when #136/#137 are done
+      MLFLOW_DB_USER: ${MLFLOW_DB_USER:-mlflow}
+      MLFLOW_DB_HOST: ${MLFLOW_DB_HOST:-postgres}
+      MLFLOW_DB_PORT: ${MLFLOW_DB_PORT:-5432}
+      MLFLOW_DB_NAME: ${MLFLOW_DB_NAME:-mlflow}
+      MLFLOW_AUTH_DB_NAME: ${MLFLOW_AUTH_DB_NAME:-mlflow_auth}
+      MLFLOW_ARTIFACT_BUCKET: ${MLFLOW_ARTIFACT_BUCKET:-mlflow-artifacts}
+      MLFLOW_S3_ENDPOINT_URL: ${MLFLOW_S3_ENDPOINT_URL:-http://seaweedfs:8333}
+      # Host headers MLflow accepts: other containers call mlflow:5000
+      MLFLOW_ALLOWED_HOSTS: ${MLFLOW_ALLOWED_HOSTS:-mlflow:5000,localhost:5000,127.0.0.1:5000}
+    secrets:
+      - mlflow_db_password
+      - mlflow_admin_password
+      - mlflow_flask_secret_key
+      - s3_access_key
+      - s3_secret_key
+    healthcheck:
+      # the image has no curl; /health needs no login
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:5000/health', timeout=4)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mlflow-postgres-init:
+        condition: service_completed_successfully
+      seaweedfs-init:
+        condition: service_completed_successfully
+        # skipped when the local-storage profile is off (Supabase)
+        required: false
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+  mlflow-users-init:
+    image: curlimages/curl:8.23.0
+    restart: "no"
+    entrypoint: ["/bin/sh", "/scripts/provision-mlflow-users.sh"]
+    environment:
+      # in-network address: also proves MLflow accepts the mlflow:5000 Host header
+      MLFLOW_URL: http://mlflow:5000
+      AIRFLOW_USER: airflow
+    secrets:
+      - mlflow_admin_password
+      - mlflow_airflow_password
+    volumes:
+      - ./scripts/provision-mlflow-users.sh:/scripts/provision-mlflow-users.sh:ro
+    depends_on:
+      mlflow:
+        condition: service_healthy
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+networks:
+  shared-backend:
+    external: true
+
+volumes:
+  seaweedfs_data:
+
+secrets:
+  mlflow_db_password:
+    file: ./secrets/mlflow_db_password.txt
+  mlflow_admin_password:
+    file: ./secrets/mlflow_admin_password.txt
+  mlflow_airflow_password:
+    file: ./secrets/mlflow_airflow_password.txt
+  # CSRF signing key for the basic-auth app; must stay the same across restarts
+  mlflow_flask_secret_key:
+    file: ./secrets/mlflow_flask_secret_key.txt
+  # S3 keys: SeaweedFS's identity locally; point these at the Supabase S3 keys later
+  s3_access_key:
+    file: ./secrets/s3_access_key.txt
+  s3_secret_key:
+    file: ./secrets/s3_secret_key.txt

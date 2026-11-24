@@ -47,6 +47,7 @@ jobs:
               "./mocks/twin/Dockerfile.mcp") context="./mocks/twin" ;;
               "./src/Dockerfile.action_taker") context="./src" ;;
               "./src/guardian_layer/consumer_producer/Dockerfile.producer") context="./src" ;;
+              "./mlflow/Dockerfile") context="." ;;
               *) context="." ;;
             esac
 

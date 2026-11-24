@@ -265,9 +265,12 @@ def test_jwe_rejects_plaintext_tampering_and_wrong_key(tmp_path: Path):
 
     token = encrypt_jwe('{"device_id":"z1-wl1"}', load_jwe_public_key(pub_pem))
     parts = token.split(".")
-    # Corrupt last character of authentication tag
-    corrupt_char = "A" if parts[4][-1] != "A" else "B"
-    tampered = ".".join([*parts[:4], parts[4][:-1] + corrupt_char])
+    # Corrupt the first character of the authentication tag. Not the last one: a
+    # 16-byte tag is 22 base64url chars and the last char holds only 2 real bits,
+    # so swapping "A" <-> "B" there can change padding bits only and decode to the
+    # same tag (the test then failed at random).
+    corrupt_char = "A" if parts[4][0] != "A" else "B"
+    tampered = ".".join([*parts[:4], corrupt_char + parts[4][1:]])
     with pytest.raises(JweDecryptionError):
         ring.decrypt_from_peer(tampered, peer="twin")
 

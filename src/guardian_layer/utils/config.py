@@ -297,6 +297,21 @@ class MCPSettings(BaseModel):
     )
 
 
+class MLflowSettings(BaseModel):
+    """Names the MLflow smoke test uses (#138); the server URL and login come from
+    MLflow's own MLFLOW_TRACKING_* environment variables."""
+
+    model_config = ConfigDict(extra="forbid")
+    experiment_name: str = Field(default="smoke-test", description="Smoke test runs")
+    model_name: str = Field(
+        default="smoke-test-model", description="Registered, then deleted, by the test"
+    )
+    alias: str = Field(default="smoke", description="Alias set on the test version")
+    approval_tag: str = Field(
+        default="approval_status", description="Model version tag reviewers edit"
+    )
+
+
 class KafkaSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     bootstrap_servers: str = Field(
@@ -323,6 +338,7 @@ class Settings(BaseSettings):
     long_window: LongWindowSettings = LongWindowSettings()
     kafka: KafkaSettings = Field(default_factory=KafkaSettings)
     mcp: MCPSettings = Field(default_factory=MCPSettings)
+    mlflow: MLflowSettings = Field(default_factory=MLflowSettings)
 
     @model_validator(mode="after")
     def check_long_window(self) -> Self:
