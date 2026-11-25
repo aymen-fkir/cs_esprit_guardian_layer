@@ -31,6 +31,7 @@ declare -A USERS=(
     [inference_writer]="PASSWORD_INFERENCE_WRITER"
     [training_writer]="PASSWORD_TRAINING_WRITER"
     [schema_owner]="PASSWORD_SCHEMA_OWNER"
+    [mlflow_user]="PASSWORD_MLFLOW_USER"
 )
 
 echo "Generating PostgreSQL credentials..."

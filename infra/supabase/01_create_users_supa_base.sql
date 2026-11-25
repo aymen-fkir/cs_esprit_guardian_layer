@@ -17,6 +17,7 @@
 \getenv password_inference_writer PASSWORD_INFERENCE_WRITER
 \getenv password_training_writer PASSWORD_TRAINING_WRITER
 \getenv password_schema_owner PASSWORD_SCHEMA_OWNER
+\getenv password_mlflow_user PASSWORD_MLFLOW_USER
 
 -- -----------------------------------------------------------------------------
 -- 2. Validate that all passwords are available
@@ -61,6 +62,12 @@
 \if :{?password_schema_owner}
 \else
     \echo 'ERROR: PASSWORD_SCHEMA_OWNER is missing'
+    \quit 1
+\endif
+
+\if :{?password_mlflow_user}
+\else
+    \echo 'ERROR: PASSWORD_MLFLOW_USER is missing'
     \quit 1
 \endif
 
@@ -147,6 +154,17 @@ SELECT format(
 )
 \gexec
 
+SELECT format(
+    CASE
+        WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mlflow_user')
+        THEN 'ALTER ROLE %I WITH LOGIN PASSWORD %L'
+        ELSE 'CREATE ROLE %I WITH LOGIN PASSWORD %L'
+    END,
+    'mlflow_user',
+    :'password_mlflow_user'
+)
+\gexec
+
 -- -----------------------------------------------------------------------------
 -- 4. Grant role membership
 -- -----------------------------------------------------------------------------
@@ -158,9 +176,26 @@ GRANT
     transform_writer,
     inference_writer,
     training_writer,
-    schema_owner
+    schema_owner,
+    mlflow_user
 TO postgres;
+
+-- -----------------------------------------------------------------------------
+-- 5. Configure isolated mlflow schema & search_path
+-- -----------------------------------------------------------------------------
+
+CREATE SCHEMA IF NOT EXISTS mlflow AUTHORIZATION mlflow_user;
+
+ALTER ROLE mlflow_user SET search_path = mlflow;
+
+GRANT USAGE ON SCHEMA mlflow TO reader;
+
+ALTER DEFAULT PRIVILEGES FOR ROLE mlflow_user IN SCHEMA mlflow
+    GRANT SELECT ON TABLES TO reader;
+
+ALTER DEFAULT PRIVILEGES FOR ROLE mlflow_user IN SCHEMA mlflow
+    GRANT SELECT ON SEQUENCES TO reader;
 
 COMMIT;
 
-\echo 'SUCCESS: All PostgreSQL service roles created/updated.'
+\echo 'SUCCESS: All PostgreSQL service roles and mlflow schema configured.'
