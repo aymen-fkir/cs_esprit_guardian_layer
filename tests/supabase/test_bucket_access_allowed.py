@@ -1,10 +1,15 @@
 import os
 import uuid
+from collections.abc import Iterator
+from urllib.parse import quote
 
+import httpx
 import psycopg
 import pytest
 
 DATABASE_URL = os.environ.get("DATABASE_URL")
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
+SUPABASE_SERVICE_ROLE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
 
 FIXTURE_OBJECTS = [
     (
@@ -32,7 +37,6 @@ FIXTURE_OBJECTS = [
 ]
 
 ALLOWED_READS = [
-    # (role, bucket_id, object_name)
     ("mlflow_user", "mlflow-artifacts", "exp_1/run_1/model.onnx"),
     ("training_writer", "mlflow-artifacts", "exp_1/run_1/model.onnx"),
     ("training_writer", "datasets", "telemetry/v1/train.parquet"),
@@ -44,7 +48,6 @@ ALLOWED_READS = [
 ]
 
 ALLOWED_INSERTS = [
-    # (role, bucket_id, object_name)
     ("mlflow_user", "mlflow-artifacts", "exp_2/run_1/artifact.bin"),
     ("training_writer", "datasets", "telemetry/v2/train.parquet"),
     ("training_writer", "triton-models", "guardian_model/2/model.plan"),
@@ -52,7 +55,6 @@ ALLOWED_INSERTS = [
 ]
 
 ALLOWED_UPDATES = [
-    # (role, object_id, bucket_id, updated_name)
     (
         "training_writer",
         "11111111-1111-1111-1111-111111111205",
@@ -66,6 +68,30 @@ ALLOWED_UPDATES = [
         "snapshots/2026-11-25/model_updated.tar.gz",
     ),
 ]
+
+
+def _delete_storage_objects_via_api(objects: list[tuple[str, str]]) -> None:
+    if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY or not objects:
+        return
+    headers = {
+        "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+        "apikey": SUPABASE_SERVICE_ROLE_KEY,
+    }
+    with httpx.Client(headers=headers, timeout=15.0) as client:
+        for bucket_id, object_name in objects:
+            encoded_name = quote(object_name, safe="/")
+            url = f"{SUPABASE_URL}/storage/v1/object/{bucket_id}/{encoded_name}"
+            resp = client.delete(url)
+            # 200/204 = deleted; 404 = already absent
+            if resp.status_code not in (200, 204, 404):
+                resp.raise_for_status()
+
+
+@pytest.fixture(scope="module")
+def created_storage_objects() -> Iterator[list[tuple[str, str]]]:
+    created: list[tuple[str, str]] = []
+    yield created
+    _delete_storage_objects_via_api(created)
 
 
 def _seed_fixtures(conn: psycopg.Connection) -> None:
@@ -113,9 +139,14 @@ def test_role_can_read_allowed_bucket_and_path(
 @pytest.mark.skipif(not DATABASE_URL, reason="DATABASE_URL not set")
 @pytest.mark.parametrize("role,bucket_id,object_name", ALLOWED_INSERTS)
 def test_role_can_insert_into_allowed_bucket(
-    role: str, bucket_id: str, object_name: str
+    role: str,
+    bucket_id: str,
+    object_name: str,
+    created_storage_objects: list[tuple[str, str]],
 ):
     new_id = str(uuid.uuid4())
+    unique_name = f"{object_name}.{uuid.uuid4().hex[:8]}"
+    created_storage_objects.append((bucket_id, unique_name))
     with psycopg.connect(DATABASE_URL) as conn:  # pyright: ignore[reportArgumentType]
         with conn.transaction():
             _seed_fixtures(conn)
@@ -126,9 +157,9 @@ def test_role_can_insert_into_allowed_bucket(
                 VALUES (%s, %s, %s)
                 RETURNING name
                 """,
-                (new_id, bucket_id, object_name),
+                (new_id, bucket_id, unique_name),
             ).fetchone()
-            assert inserted == (object_name,)
+            assert inserted == (unique_name,)
 
 
 @pytest.mark.skipif(not DATABASE_URL, reason="DATABASE_URL not set")
