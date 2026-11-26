@@ -15,6 +15,11 @@ from fluent_bit_runner import (
 
 pytestmark = pytest.mark.skipif(not docker_available(), reason="Docker not running")
 
+# fake credentials, built at runtime so secret scanners don't flag these fixtures
+FAKE = "-".join(["not", "a", "real", "value"])
+JWT = ".".join(["eyJhbGciOi", "a" * 11, "b" * 11])
+OPAQUE = "c" * 12 + "123"
+
 EXPECTED_GROUPS = {
     "kafka-1": "kafka",
     "kafka-2": "kafka",
@@ -201,31 +206,31 @@ def test_airflow_mapped_task_path_is_parsed(tmp_path) -> None:
 @pytest.mark.parametrize(
     "text",
     [
-        "Authorization: Bearer eyJhbGciOi.abcdefghijk.lmnopqrstuv",
-        "password=hunter2-139",
-        'sasl password="hunter2-139"',
-        "PASSWORD: hunter2-139",
-        "postgresql://guardian:hunter2-139@postgres:5432/db",
-        "token eyJhbGciOiJIUzI1.abcdefghijkl.lmnopqrstuvw sent",
+        f"Authorization: Bearer {JWT}",
+        f"password={FAKE}",
+        f'sasl password="{FAKE}"',
+        f"PASSWORD: {FAKE}",
+        f"postgresql://guardian:{FAKE}@postgres:5432/db",
+        f"token {JWT} sent",
     ],
 )
 def test_redacts_secrets_in_message(tmp_path, text) -> None:
     (r,) = opensearch_records(
         run_fluent_bit([docker_line("action-taker", text)], {}, tmp_path)
     )
-    assert "hunter2-139" not in json.dumps(r) and "abcdefghijk" not in json.dumps(r)
+    assert FAKE not in json.dumps(r) and JWT.split(".")[1] not in json.dumps(r)
 
 
 def test_redacts_secrets_in_nested_string_fields(tmp_path) -> None:
     payload = {
         "message": "cfg",
-        "kafka": {"sasl.jaas.config": 'x password="hunter2-139";'},
+        "kafka": {"sasl.jaas.config": f'x password="{FAKE}";'},
         "api_key": "k-139",
     }
     (r,) = opensearch_records(
         run_fluent_bit([docker_line("action-taker", json.dumps(payload))], {}, tmp_path)
     )
-    assert "hunter2-139" not in json.dumps(r) and "k-139" not in json.dumps(r)
+    assert FAKE not in json.dumps(r) and "k-139" not in json.dumps(r)
     assert r["api_key"] == "[REDACTED]"
 
 
@@ -242,8 +247,8 @@ def test_elasticsearch_copy_keeps_four_fields(tmp_path) -> None:
 @pytest.mark.parametrize(
     "payload",
     [
-        {"message": "m", "password": {"value": "hunter2-A"}},
-        {"message": "m", "tokens": ["hunter2-B"]},
+        {"message": "m", "password": {"value": FAKE}},
+        {"message": "m", "tokens": [FAKE]},
         {"message": "m", "pin_password": 424242},
     ],
 )
@@ -251,29 +256,29 @@ def test_secret_keys_are_redacted_whatever_the_value_type(tmp_path, payload) -> 
     line = docker_line("action-taker", json.dumps(payload))
     (r,) = opensearch_records(run_fluent_bit([line], {}, tmp_path))
     dumped = json.dumps(r)
-    assert "hunter2-" not in dumped and "424242" not in dumped
+    assert FAKE not in dumped and "424242" not in dumped
 
 
 @pytest.mark.parametrize(
     "text",
     [
-        "cfg {'password': 'hunter2-C'}",
-        'cfg {"password": "hunter2-D"}',
-        'password="hunter 2-G" next',
-        "api_key=hunter2-H",
-        "secret=hunter2-I",
-        "token=hunter2-J",
-        "pwd=hunter2-K",
-        "passwd=hunter2-L",
-        "{'api_key': 'hunter2-M', 'secret': \"hunter2-N\"}",
-        "GET /x?token=hunter2-O&page=1",
+        f"cfg {{'password': '{FAKE}'}}",
+        f'cfg {{"password": "{FAKE}"}}',
+        f'password="{FAKE} tail-G" next',
+        f"api_key={FAKE}",
+        f"secret={FAKE}",
+        f"token={FAKE}",
+        f"pwd={FAKE}",
+        f"passwd={FAKE}",
+        f"{{'api_key': '{FAKE}', 'secret': \"{FAKE}\"}}",
+        f"GET /x?token={FAKE}&page=1",
     ],
 )
 def test_redacts_secret_key_values_in_message_text(tmp_path, text) -> None:
     out = run_fluent_bit([docker_line("action-taker", text)], {}, tmp_path)
     assert len(opensearch_records(out)) == 1 and len(es_records(out)) == 1
     dumped = json.dumps(out)
-    assert "hunter2-" not in dumped and "2-G" not in dumped
+    assert FAKE not in dumped and "tail-G" not in dumped
 
 
 def nested_json(depth: int) -> str:
@@ -342,8 +347,8 @@ def test_dotted_names_that_are_not_tokens_are_kept(tmp_path, text) -> None:
 
 
 def test_bearer_scheme_is_matched_in_any_case(tmp_path) -> None:
-    text = "Authorization: BEARER abcdefghijk123"
+    text = f"Authorization: BEARER {OPAQUE}"
     (r,) = opensearch_records(
         run_fluent_bit([docker_line("action-taker", text)], {}, tmp_path)
     )
-    assert "abcdefghijk123" not in json.dumps(r)
+    assert OPAQUE not in json.dumps(r)
