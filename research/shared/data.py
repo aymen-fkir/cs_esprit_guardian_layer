@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 
 from guardian_layer.ai.dataset_factory import DatasetFactory
+from guardian_layer.ai.datasets.parquet.reader import ParquetReadings
 from guardian_layer.ai.datasets.windows import LabelledWindows, process_window
 from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.dataset_config import DatasetSettings, get_dataset_settings
@@ -67,6 +68,17 @@ def read_key(name: str, settings: DatasetSettings) -> dict[str, Any]:
     return wanted
 
 
+def read_source(name: str, settings: DatasetSettings) -> SourceReadings:
+    """The source's readings from its Parquet copy when datasets.parquet.root is
+    set (#158), else from the raw files."""
+    windows = LabelledWindows(settings)
+    if settings.parquet.root is None:
+        return windows.read(name, DatasetFactory(settings).load(name))
+    period, every_hours = windows.check_source(name)
+    raw = ParquetReadings(settings).raw(name)
+    return windows.finish(name, raw, period, every_hours)
+
+
 def source_readings(
     name: str, settings: DatasetSettings | None = None, suffix: str = ""
 ) -> SourceReadings:
@@ -94,7 +106,7 @@ def source_readings(
     windows_log = logging.getLogger("guardian_layer.ai.datasets.windows")
     windows_log.addHandler(caught)
     try:
-        data = LabelledWindows(settings).read(name, DatasetFactory(settings).load(name))
+        data = read_source(name, settings)
     finally:
         windows_log.removeHandler(caught)
     # only the fast-sensor warning lists names: "Read source" logs a sensor count

@@ -1,17 +1,22 @@
 """The data helpers moved out of the notebook (#134)."""
 
+import functools
 import json
 import logging
 from collections.abc import Callable
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
 from guardian_layer.ai.dataset_factory import DatasetFactory
+from guardian_layer.ai.datasets.parquet.export import ParquetExporter
+from guardian_layer.ai.datasets.windows import LabelledWindows
 from guardian_layer.utils.dataset_config import (
     DatasetSettings,
     InjectionSettings,
+    ParquetSettings,
     get_dataset_settings,
 )
 from guardian_layer.utils.schema import LabeledReading, Metadata, Sensor
@@ -161,6 +166,35 @@ def parquet_readings() -> list[LabeledReading]:
         for slot in range(40)
         for station in (1, 2)
     ]
+
+
+def given_load(
+    readings: list[LabeledReading], name: str, settings: DatasetSettings
+) -> list[LabeledReading]:
+    return readings
+
+
+def no_raw_read(factory: DatasetFactory, name: str) -> list[LabeledReading]:
+    raise AssertionError("the raw files were read")
+
+
+def test_source_readings_reads_parquet_when_configured(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GUARDIAN_DATA_DIR", str(tmp_path / "cache"))
+    readings = parquet_readings()
+    settings = DatasetSettings(
+        injection=InjectionSettings(sample_seconds={"src": 31.0}),
+        parquet=ParquetSettings(root=str(tmp_path / "pq")),
+    )
+    load = functools.partial(given_load, readings)
+    ParquetExporter(settings, load=load).export(["src"], tmp_path / "pq")
+    monkeypatch.setattr(DatasetFactory, "load", no_raw_read)
+    got = data.source_readings("src", settings)
+    expected = LabelledWindows(settings).read("src", readings)
+    np.testing.assert_array_equal(got.readings.value, expected.readings.value)
+    np.testing.assert_array_equal(got.readings.slot, expected.readings.slot)
+    np.testing.assert_array_equal(got.sensors.sensor_id, expected.sensors.sensor_id)
 
 
 def raw_readings_load(factory: DatasetFactory, name: str) -> list[LabeledReading]:
