@@ -10,6 +10,7 @@ from pathlib import Path
 
 import polars as pl
 
+from guardian_layer.ai.datasets.parquet.exceptions import ParquetSettingsMismatch
 from guardian_layer.ai.datasets.parquet.manifest import (
     cut_pairs,
     read_manifest,
@@ -51,6 +52,13 @@ def cut_source(
     if not pairs:
         shutil.copytree(source, partial)
         return entry
+    # a copy that is already cut holds only its own pairs' hours
+    if entry.cuts and not set(pairs) <= set(entry.cuts):
+        raise ParquetSettingsMismatch(
+            f"{source.name}: the input copy holds only the sampling pairs "
+            f"{', '.join(map(str, entry.cuts))}, not {', '.join(map(str, pairs))}; "
+            "cut from the full copy"
+        )
     partial.mkdir(parents=True)
     path = partial / "part-00000.parquet"
     scan = pl.scan_parquet(source / "*.parquet").filter(block_filter(pairs))

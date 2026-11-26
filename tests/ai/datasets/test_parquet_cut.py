@@ -91,3 +91,21 @@ def test_the_full_copy_reads_any_pair(copies, with_root):
 def test_no_part_folder_is_left(copies):
     _, shared = copies
     assert not list(shared.glob("*.part"))
+
+
+def test_cutting_a_cut_copy_for_other_pairs_raises(copies, tmp_path):
+    _, shared = copies
+    with pytest.raises(ParquetSettingsMismatch, match=r"src.*\(7, 3\)"):
+        cut_copy(shared, tmp_path / "again", with_pair(7, 3))
+
+
+def test_cutting_a_cut_copy_for_its_own_pairs_keeps_it(
+    copies, tmp_path, same, with_root
+):
+    _, shared = copies
+    again = tmp_path / "again"
+    cut_copy(shared, again, SETTINGS)
+    same(
+        ParquetReadings(with_root(SETTINGS, again)).raw("src"),
+        ParquetReadings(with_root(SETTINGS, shared)).raw("src"),
+    )
