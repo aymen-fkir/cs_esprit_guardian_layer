@@ -75,13 +75,16 @@ class ParquetReadings:
             raise ParquetSettingsMismatch(message)
         return self.columns(self.frame(folder / source, source))
 
-    def frame(self, folder: Path, source: str) -> pl.DataFrame:
-        """The sampled rows in file order, at most max_readings of them."""
+    def scan(self, folder: Path, source: str) -> pl.LazyFrame:
+        """The query for the sampled rows in file order, one past max_readings."""
         injection = self.settings.injection
         every_hours, block_hours = current_pair(self.settings, source)
         lazy = pl.scan_parquet(folder / "*.parquet")
         if every_hours > 1:
             lazy = lazy.filter(block_filter([(every_hours, block_hours)]))
+        # the cap first: a window function blocks the limit, so recounting first
+        # would read every filtered row; a row's recount needs only earlier rows
+        lazy = lazy.head(injection.max_readings + 1)
         if source in self.settings.parquet.presampled:
             # the loader counts packet_order over the sampled raw lines only
             lazy = lazy.with_columns(
@@ -89,7 +92,12 @@ class ParquetReadings:
                     "sensor_id"
                 )
             )
-        frame = lazy.head(injection.max_readings + 1).collect()
+        return lazy
+
+    def frame(self, folder: Path, source: str) -> pl.DataFrame:
+        """The sampled rows in file order, at most max_readings of them."""
+        injection = self.settings.injection
+        frame = self.scan(folder, source).collect()
         if frame.height > injection.max_readings:  # collect's safety net
             logger.warning(
                 "Stopped reading at max_readings",

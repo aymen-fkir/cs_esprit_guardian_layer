@@ -204,3 +204,35 @@ def test_jena_equals_the_raw_path(tmp_path, same, with_root):
     ParquetExporter(settings).export(["jena"], tmp_path)
     expected = raw_path(settings, "jena", DatasetFactory(settings).load("jena"))
     same(ParquetReadings(with_root(settings, tmp_path)).raw("jena"), expected)
+
+
+def aot_settings(root: Path, **injection) -> DatasetSettings:
+    injection = {
+        "sample_seconds": {"array_of_things": 600.0},
+        "sample_every_hours": {"array_of_things": 5},
+        "block_hours": 2,
+        **injection,
+    }
+    return DatasetSettings(root=str(root), injection=InjectionSettings(**injection))
+
+
+def test_the_cap_is_applied_before_the_packet_order_recount(tmp_path, with_root):
+    # a window function blocks the limit: recounting first would read every
+    # filtered row of Array of Things before keeping max_readings of them
+    aot_files(tmp_path)
+    settings = aot_settings(tmp_path)
+    ParquetExporter(settings).export(["array_of_things"], tmp_path / "pq")
+    reader = ParquetReadings(with_root(settings, tmp_path / "pq"))
+    plan = reader.scan(tmp_path / "pq" / "array_of_things", "array_of_things")
+    # explain() lists the outermost step first: the recount must wrap the slice
+    text = plan.explain()
+    assert text.index("int_range") < text.index("SLICE")
+
+
+def test_a_capped_presampled_read_equals_the_raw_path(tmp_path, same, with_root):
+    aot_files(tmp_path)
+    settings = aot_settings(tmp_path, max_readings=40)
+    expected = raw_path(settings, "array_of_things", ArrayOfThings(settings).load())
+    ParquetExporter(settings).export(["array_of_things"], tmp_path / "pq")
+    parquet = ParquetReadings(with_root(settings, tmp_path / "pq"))
+    same(parquet.raw("array_of_things"), expected)
