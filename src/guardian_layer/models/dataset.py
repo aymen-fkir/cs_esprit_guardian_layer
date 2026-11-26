@@ -7,6 +7,15 @@ from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, Self
 
 import numpy as np
 import numpy.typing as npt
+import polars as pl
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    FiniteFloat,
+    JsonValue,
+    NonNegativeInt,
+    PositiveInt,
+)
 
 from guardian_layer.models.sensor import Anomalies, Sensor
 
@@ -238,3 +247,47 @@ class WindowDataset:
     window: IntArray  # window number: consecutive windows differ by 1
     dataset: StrArray  # the source name
     spreads: dict[str, float]  # per type, the spread faults were sized with
+
+
+# the columns of one source's Parquet file (#158), in file order: collect's columns,
+# with the per-sensor ones repeated on every row (dictionary encoding keeps them
+# cheap). Plain strings, not Categorical: Parquet dictionary-encodes them anyway.
+PARQUET_SCHEMA: dict[str, type[pl.DataType]] = {
+    "timestamp": pl.Float64,  # epoch seconds UTC
+    "value": pl.Float64,
+    "sensor_id": pl.String,
+    "cluster_id": pl.String,
+    "unit": pl.String,
+    "type": pl.String,
+    "lower_range": pl.Float64,  # null = none
+    "upper_range": pl.Float64,
+    "lat": pl.Float64,
+    "lon": pl.Float64,
+    "packet_order": pl.Int64,
+    "label": pl.String,  # the Anomalies value, null = none
+    "event": pl.Boolean,
+}
+
+
+class SourceEntry(BaseModel):
+    """One source of a Parquet copy: what it holds and how it was made."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rows: NonNegativeInt
+    sensors: NonNegativeInt
+    start: FiniteFloat  # epoch seconds of the first and last reading
+    end: FiniteFloat
+    bytes: NonNegativeInt  # the source's Parquet files on disk
+    # the loader's own settings at export: a later change makes the copy stale
+    loader: dict[str, JsonValue]
+    # (every_hours, block_hours) pairs the copy was cut to; empty = every reading
+    cuts: list[tuple[PositiveInt, PositiveInt]] = []
+
+
+class ParquetManifest(BaseModel):
+    """manifest.json of a Parquet copy, by source name."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sources: dict[str, SourceEntry] = {}

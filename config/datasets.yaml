@@ -527,3 +527,14 @@ long_injection:
   # 168, so the blocks fall on every hour and weekday (about 10 days of the source)
   sample_every_hours:
     array_of_things: 1801
+
+# the Parquet copies of the datasets (#158)
+parquet:
+  # a Parquet copy's folder (relative to the project root, or absolute): research
+  # reads it instead of the raw files; null reads the raw files
+  root: null
+  # readings per Parquet part file the export writes
+  chunk_rows: 5000000
+  # the loaders that drop unsampled raw lines before parsing: they count
+  # packet_order over the sampled lines only, so the reader recounts it
+  presampled: [array_of_things, grid_frequency, grid_frequency_100ms]
