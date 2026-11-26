@@ -266,6 +266,53 @@ This block holds only what the long-window model changes. Everything else comes 
 | `block_hours` | `24` | a block must hold a whole 6 h or 24 h window |
 | `sample_every_hours` | `array_of_things: 1801` | merged into `injection.sample_every_hours` |
 
+### `parquet` (`ParquetSettings`)
+
+| Key | Default | Effect |
+|---|---|---|
+| `root` | `null` | a Parquet copy's folder (relative to the project root, or absolute) that research reads instead of the raw files; `null` reads the raw files |
+| `chunk_rows` | `5000000` | readings per Parquet part file the export writes |
+| `presampled` | `[array_of_things, grid_frequency, grid_frequency_100ms]` | loaders that drop unsampled raw lines before parsing; the reader recounts their `packet_order` over the sampled rows |
+
+## Parquet copies (#158)
+
+Parsing the raw files row by row is slow: a first read of a big source takes minutes to hours. The `guardian_layer.ai.datasets.parquet` package exports each source once to Parquet, in the columns `LabelledWindows.collect` builds, and reads it back with polars into the same `RawReadings`.
+
+| Module | What it does |
+|---|---|
+| `export` | `ParquetExporter(settings).export(names, out)` runs the loaders with sampling off and writes `out/<source>/part-*.parquet` (zstd). A source's folder only appears once its export has finished. |
+| `cut` | `cut_copy(full, out, settings)` writes the shared copy: each source in `injection.sample_every_hours` keeps only the blocks of its short-model pair, plus its long-model pair when `long_injection.sample_every_hours` names it. Every other source is copied whole. |
+| `reader` | `ParquetReadings(settings).raw(source)` filters to the sampled blocks, stops at `max_readings`, and recounts `packet_order` for the `presampled` sources. The result equals `collect` on a raw read. |
+| `manifest` | `manifest.json` (rows, sensors, time span, size, loader settings, cut pairs) and the `README.md` beside it. |
+
+There are two copies, both kept outside the repository next to `../datasets`:
+
+- **`../datasets_parquet/full`**: every reading of every source, for the owner. It reads with any sampling settings, so changing `sample_every_hours` or `block_hours` costs seconds instead of a raw read.
+- **`../datasets_parquet/shared`**: the same layout, with `array_of_things`, `grid_frequency` and `grid_frequency_100ms` cut to the recorded pairs. This is the copy to send to teammates.
+
+Build them with:
+
+```powershell
+uv run python -m guardian_layer.ai.datasets.parquet export --out ../datasets_parquet/full
+uv run python -m guardian_layer.ai.datasets.parquet cut --full ../datasets_parquet/full --out ../datasets_parquet/shared
+```
+
+`export --sources jena nab` exports only those sources and keeps the others in the manifest. Then set `parquet.root` in `config/datasets.yaml` to the copy's folder. `research/shared/data.py` reads it through `ParquetReadings` and caches the result in the same `.npz` cache.
+
+A read fails loudly instead of building a different dataset:
+
+- `ParquetSettingsMismatch` when a source's loader settings changed since the export, or when a cut source is read with a sampling pair it was not cut to (for example `every_hours: 1` on the shared copy);
+- `ParquetSourceMissing` when the copy has no such source;
+- `ParquetManifestMissing` when the folder is not a Parquet copy.
+
+Measured on 2026-11-26 (raw read with `collect` vs Parquet read, identical arrays):
+
+| Source | Readings | Parquet size | Raw read | Parquet read |
+|---|---|---|---|---|
+| `jena` | 842,088 | 2.6 MB | 16.5 s | 0.08 s |
+| `intel_lab` | 6,630,162 | 28.8 MB | 126.1 s | 0.39 s |
+| `uci_household` | 12,295,680 | 31.5 MB | 165.2 s | 0.73 s |
+
 ## How to add a dataset loader
 
 This adds a new source `my_source` that `DatasetFactory` can build by name.
