@@ -27,7 +27,7 @@ from typing import Any
 
 from confluent_kafka import Consumer, Message, Producer
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, insert, select
 from sqlalchemy.orm import Session
 
 from guardian_layer.ai.datasets.windows import process_window
@@ -239,6 +239,17 @@ class Orchestrator:
             return "long_window_24h"
         return default
 
+    def _get_model_name(self, detector: Any, default: str) -> str:
+        """Resolve the name of the detector used for inference."""
+        if detector is None:
+            return default
+
+        model_name = getattr(detector, "model_name", None)
+        if isinstance(model_name, str) and model_name:
+            return model_name
+
+        return default
+
     # -------------------------------------------------------------------------
     # Kafka Initialization Helpers
     # -------------------------------------------------------------------------
@@ -420,39 +431,42 @@ class Orchestrator:
         # Stage 1: Store raw and processed data to database
         # ---------------------------------------------------------------------
         if self.engine is not None:
-            raw_rows: list[dict[str, Any]] = [
-                {
-                    "sensor_id": r.sensor_id,
-                    "cluster_id": r.cluster_id,
-                    "timestamp": r.timestamp,
-                    "value": r.value,
-                    "unit": r.unit,
-                    "metadata": (
-                        r.metadata.model_dump() if r.metadata is not None else None
-                    ),
-                }
-                for r in readings
-            ]
-            processed_rows: list[dict[str, Any]] = [
-                {
-                    "sensor_id": r.sensor_id,
-                    "cluster_id": r.cluster_id,
-                    "timestamp": r.timestamp,
-                    "value": r.value,
-                    "unit": r.unit,
-                    "metadata": (
-                        r.metadata.model_dump() if r.metadata is not None else None
-                    ),
-                    "quality_flags": list(r.quality_flags) if r.quality_flags else [],
-                }
-                for r in readings
-            ]
             try:
-                insert_batch(self.engine, RawReading, raw_rows)
-                insert_batch(self.engine, ProcessedReading, processed_rows)
+                with self.engine.begin() as connection:
+                    for reading in readings:
+                        # Store the complete original sensor message as JSON.
+                        raw_data = reading.model_dump(mode="json")
+
+                        raw_reading_id = connection.execute(
+                            insert(RawReading)
+                            .values(data=raw_data)
+                            .returning(RawReading.id)
+                        ).scalar_one()
+
+                        # Store the validated reading linked to its raw record.
+                        processed_data = {
+                            "raw_reading_id": raw_reading_id,
+                            "sensor_id": reading.sensor_id,
+                            "cluster_id": reading.cluster_id,
+                            "timestamp": reading.timestamp,
+                            "value": reading.value,
+                            "unit": reading.unit,
+                            "metadata": (
+                                reading.metadata.model_dump(mode="json")
+                                if reading.metadata is not None
+                                else None
+                            ),
+                            "quality_flags": [
+                                flag.value for flag in reading.quality_flags
+                            ],
+                        }
+
+                        connection.execute(
+                            insert(ProcessedReading).values(**processed_data)
+                        )
+
             except Exception:
                 logger.exception("Failed to persist readings to database")
-
         # ---------------------------------------------------------------------
         # Stage 2: Pass to static check
         # ---------------------------------------------------------------------
@@ -525,9 +539,20 @@ class Orchestrator:
                 }
             )
 
+        transformed_window_ids: dict[str, int] = {}
+
         if self.engine is not None and transformed_rows:
             try:
-                insert_batch(self.engine, TransformedWindow, transformed_rows)
+                with self.engine.begin() as connection:
+                    for row in transformed_rows:
+                        window_id = connection.execute(
+                            insert(TransformedWindow)
+                            .values(**row)
+                            .returning(TransformedWindow.id)
+                        ).scalar_one()
+
+                        transformed_window_ids[row["sensor_id"]] = window_id
+
             except Exception:
                 logger.exception("Failed to persist transformed features to database")
 
@@ -540,18 +565,32 @@ class Orchestrator:
         if self.detector is not None:
             v_short = self._evaluate_detector(self.detector, short_features)
             verdicts.update(v_short)
-            model_name = self._get_model_version(self.detector, default="short_window")
+            model_name = self._get_model_name(self.detector, default="short_window")
+            model_version = self._get_model_version(self.detector, default=model_name)
             for sid, verdict in v_short.items():
                 if verdict.anomalous and verdict.label is not None:
                     detected_anomalies.append((sid, verdict.label))
 
+                transformed_window_id = transformed_window_ids.get(sid)
+
+                if transformed_window_id is None:
+                    logger.warning(
+                        "No transformed window found for sensor %s; "
+                        "skipping model output persistence",
+                        sid,
+                    )
+                    continue
+
                 model_output_rows.append(
                     {
+                        "transformed_window_id": transformed_window_id,
                         "sensor_id": verdict.sensor_id,
                         "window_end": eval_window_end,
                         "score": float(verdict.score),
                         "is_anomaly": bool(verdict.anomalous),
-                        "model_version": model_name,
+                        "model_name": model_name,
+                        "model_version": model_version,
+                        "mlflow_run_id": "not-tracked",
                     }
                 )
 
@@ -1183,12 +1222,12 @@ class Orchestrator:
         try:
             with Session(self.engine) as session:
                 stmt = (
-                    select(RawReading)
+                    select(ProcessedReading)
                     .where(
-                        RawReading.timestamp >= eval_start,
-                        RawReading.timestamp <= eval_end,
+                        ProcessedReading.timestamp >= eval_start,
+                        ProcessedReading.timestamp <= eval_end,
                     )
-                    .order_by(RawReading.timestamp.asc())
+                    .order_by(ProcessedReading.timestamp.asc())
                 )
                 rows = session.scalars(stmt).all()
         except Exception:
@@ -1259,22 +1298,62 @@ class Orchestrator:
         model_output_rows: list[dict[str, Any]] = []
         detected_anomalies: list[tuple[str, Anomalies]] = []
 
+        transformed_window_ids: dict[str, int] = {}
+
+        if self.engine is not None:
+            try:
+                with self.engine.begin() as connection:
+                    for sensor_id, features in long_features.items():
+                        window_id = connection.execute(
+                            insert(TransformedWindow)
+                            .values(
+                                sensor_id=sensor_id,
+                                window_start=eval_start,
+                                window_end=eval_end,
+                                features=features,
+                            )
+                            .returning(TransformedWindow.id)
+                        ).scalar_one()
+
+                        transformed_window_ids[sensor_id] = window_id
+
+            except Exception:
+                logger.exception(
+                    "Failed to persist hourly transformed features to database"
+                )
+
         if detector_to_use is not None:
-            model_name = self._get_model_version(
+            model_name = self._get_model_name(
                 detector_to_use, default="long_window_24h"
             )
+            model_version = self._get_model_version(detector_to_use, default=model_name)
+
             verdicts = self._evaluate_detector(detector_to_use, long_features)
+
             for sid, verdict in verdicts.items():
                 if verdict.anomalous and verdict.label is not None:
                     detected_anomalies.append((sid, verdict.label))
 
+                transformed_window_id = transformed_window_ids.get(sid)
+
+                if transformed_window_id is None:
+                    logger.warning(
+                        "No transformed window found for sensor %s; "
+                        "skipping model output persistence",
+                        sid,
+                    )
+                    continue
+
                 model_output_rows.append(
                     {
+                        "transformed_window_id": transformed_window_id,
                         "sensor_id": verdict.sensor_id,
                         "window_end": eval_end,
                         "score": float(verdict.score),
                         "is_anomaly": bool(verdict.anomalous),
-                        "model_version": model_name,
+                        "model_name": model_name,
+                        "model_version": model_version,
+                        "mlflow_run_id": "not-tracked",
                     }
                 )
 

@@ -1,0 +1,8 @@
+# What the MLflow server needs on top of ghcr.io/mlflow/mlflow:v3.18.0, which ships
+# none of these (checked 2026-11-22):
+# Postgres driver for the tracking and auth stores
+psycopg2-binary==2.9.13
+# S3 client for the artifact bucket (SeaweedFS locally, Supabase Storage later)
+boto3==1.44.9
+# CSRF protection the basic-auth app refuses to start without (mlflow[auth])
+Flask-WTF==1.3.0
