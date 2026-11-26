@@ -15,6 +15,7 @@ import numpy as np
 import polars as pl
 
 from guardian_layer.ai.datasets.parquet.exceptions import (
+    ParquetCopyIncomplete,
     ParquetSettingsMismatch,
     ParquetSourceMissing,
 )
@@ -73,7 +74,19 @@ class ParquetReadings:
         message = mismatch(entry, source, self.settings)
         if message is not None:
             raise ParquetSettingsMismatch(message)
-        return self.columns(self.frame(folder / source, source))
+        parts = folder / source
+        if not parts.is_dir():
+            raise ParquetSourceMissing(
+                f"{source}: the manifest lists it but {parts} is missing; export it"
+            )
+        # from the part footers only: a lost or extra part would change the dataset
+        rows = pl.scan_parquet(parts / "*.parquet").select(pl.len()).collect().item()
+        if rows != entry.rows:
+            raise ParquetCopyIncomplete(
+                f"{source}: the manifest lists {entry.rows} rows but {parts} holds "
+                f"{rows}; export or copy the source again"
+            )
+        return self.columns(self.frame(parts, source))
 
     def scan(self, folder: Path, source: str) -> pl.LazyFrame:
         """The query for the sampled rows in file order, one past max_readings."""

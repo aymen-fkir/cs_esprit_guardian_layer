@@ -1,6 +1,7 @@
 import functools
 import gzip
 import logging
+import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from guardian_layer.ai.dataset_factory import DatasetFactory
 from guardian_layer.ai.datasets.array_of_things import ArrayOfThings
 from guardian_layer.ai.datasets.grid_frequency import GridFrequency
 from guardian_layer.ai.datasets.parquet.exceptions import (
+    ParquetCopyIncomplete,
     ParquetSettingsMismatch,
     ParquetSourceMissing,
 )
@@ -236,3 +238,25 @@ def test_a_capped_presampled_read_equals_the_raw_path(tmp_path, same, with_root)
     ParquetExporter(settings).export(["array_of_things"], tmp_path / "pq")
     parquet = ParquetReadings(with_root(settings, tmp_path / "pq"))
     same(parquet.raw("array_of_things"), expected)
+
+
+def small_parts(settings: DatasetSettings) -> DatasetSettings:
+    parquet = settings.parquet.model_copy(update={"chunk_rows": 50})
+    return settings.model_copy(update={"parquet": parquet})
+
+
+def test_a_missing_part_raises_instead_of_reading_less(
+    tmp_path, make_readings, with_root
+):
+    settings = small_parts(config())
+    export_fake(settings, make_readings(), tmp_path)
+    (tmp_path / "src" / "part-00001.parquet").unlink()
+    with pytest.raises(ParquetCopyIncomplete, match=r"src.*360.*310"):
+        ParquetReadings(with_root(settings, tmp_path)).raw("src")
+
+
+def test_a_listed_source_without_its_folder_raises(tmp_path, make_readings, with_root):
+    export_fake(config(), make_readings(), tmp_path)
+    shutil.rmtree(tmp_path / "src")
+    with pytest.raises(ParquetSourceMissing, match="src"):
+        ParquetReadings(with_root(config(), tmp_path)).raw("src")
