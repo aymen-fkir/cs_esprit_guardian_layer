@@ -69,38 +69,55 @@ Without the local stack running, the rest of compose still starts once the
 variables and files exist; Fluent Bit then keeps the logs in its buffer and
 retries until an OpenSearch answers (see Known limits).
 
-## Aiven setup (not yet run — needs Aiven access)
+## Aiven setup
 
-These steps are written from the design; nobody has run them against Aiven yet.
+The service is a single node. Fluent Bit uses the service's admin account
+(`avnadmin`), as agreed with the lead: on Aiven, `avnadmin` cannot create
+users (the security REST API returns 403; users are managed from the Aiven
+console), and no separate account is made for now.
 
-1. In the Aiven console, create a service user for Fluent Bit (for example
-   `fluentbit`) that can index documents and create indices on `logs-*` only,
-   and cannot read, update or delete them: either an Aiven ACL rule `logs-*` =
-   `write` (plus create-index), or, if the security plugin is enabled on the
-   service, the same role `local_init` makes locally (cluster
-   `indices:data/write/bulk`; on `logs-*`: `indices:data/write/index`,
-   `indices:data/write/bulk*`, `create_index`, `indices:admin/mapping/put`),
-   mapped to that user. Locally that role ships logs and gets 403 on
-   `_search`, document and index delete, `_delete_by_query` and `_update`.
-2. Download the project CA certificate to `secrets/opensearch_ca.pem`.
-3. Write `secrets/opensearch_fluentbit.conf` with
-   `@SET OPENSEARCH_PASSWORD=<fluentbit user's password>`.
-4. Fill `config/opensearch.yaml` (`host`, `port`, `user` of an account that can
-   manage ISM policies and index templates, and `password_file` pointing at
-   that account's password file) and set `retention_days` once the lead has
-   chosen it (14 is a placeholder).
+1. Ask the lead for the OpenSearch API host, port, user and password, and put
+   them in your untracked `.env` as `OPENSEARCH_HOST`, `OPENSEARCH_PORT`,
+   `OPENSEARCH_USER` and `OPENSEARCH_PASSWORD`. Never commit them.
+2. The service certificate is issued by Let's Encrypt, so the public CA bundle
+   is enough; no download from the console is needed:
+
+   ```bash
+   cp "$(uv run python -c 'import certifi; print(certifi.where())')" secrets/opensearch_ca.pem
+   ```
+
+3. Write the password files without printing them (PowerShell, from the repo
+   root):
+
+   ```powershell
+   $m=@{}; Get-Content .env | Where-Object { $_ -match '^\s*([A-Za-z_]+)\s*=(.*)$' } | ForEach-Object { $m[$Matches[1]]=$Matches[2].Trim().Trim('"') }; [IO.File]::WriteAllText("$PWD\secrets\aiven_admin_password.txt", $m['OPENSEARCH_PASSWORD']); [IO.File]::WriteAllText("$PWD\secrets\opensearch_fluentbit.conf", "@SET OPENSEARCH_PASSWORD=$($m['OPENSEARCH_PASSWORD'])`n")
+   ```
+
+4. Write `secrets/opensearch.aiven.yaml` with the same keys as
+   `config/opensearch.yaml` (`host`, `port`, `user`,
+   `password_file: secrets/aiven_admin_password.txt`,
+   `ca_file: secrets/opensearch_ca.pem`, and the rest unchanged). It stays in
+   `secrets/` so the Aiven host is not committed. Set `retention_days` once
+   the lead has chosen it (14 is a placeholder).
 5. Run the setup once:
 
    ```bash
-   GUARDIAN_LAYER_LOG=INFO uv run python -m guardian_layer.opensearch.main
+   GUARDIAN_LAYER_LOG=INFO GUARDIAN_OPENSEARCH_CONFIG=secrets/opensearch.aiven.yaml uv run python -m guardian_layer.opensearch.main
    ```
 
    It creates or updates the ISM policy `logs-retention` (deletes indices
    older than `retention_days`, attached to new `logs-*` indices) and the index
-   template `logs` (keyword mappings for the metadata fields). Running it again
-   is safe.
-6. Set `OPENSEARCH_HOST`, `OPENSEARCH_PORT` and `OPENSEARCH_USER=fluentbit`
-   and start the stack.
+   template `logs` (one shard, no replica, keyword mappings for the metadata
+   fields). Running it again is safe. On 2026-11-26 it printed
+   `opensearch logs-retention created` and `opensearch logs created`.
+6. Start the stack. A probe line then arrived in `logs-guardian-2026.11.26`
+   (health green, 1 shard, 0 replicas, policy `logs-retention`) with
+   `service`, `container_name`, `environment`, `level` and `@timestamp` set,
+   and a planted `password=...` line was stored as `password=[REDACTED]`.
+
+If a write-only user is added later (Aiven console: a service user with an ACL
+`logs-*` = `write`), only `secrets/opensearch_fluentbit.conf` and
+`OPENSEARCH_USER` change; no code change is needed.
 
 ### Changing the retention later
 
@@ -293,9 +310,10 @@ docker rm -f $(docker ps -aq --filter label=acceptance-139=probe)
      "metrics":[{"type":"logs","id":"1"}],"bucketAggs":[],"timeField":"@timestamp"}]}'
    ```
 
-Against Aiven, checks 1–6 are repeated with `OPENSEARCH_*` pointing at Aiven
-and queries sent with the Aiven CA and an account that can read `logs-*`
-(not yet run — needs Aiven access).
+Against Aiven (2026-11-26), checks 1, 2, 5 and 6 were run with one labelled
+probe container and Fluent Bit only (see [Aiven setup](#aiven-setup), step 6).
+The outage and restart checks (3 and 4) and a full-stack run against Aiven
+remain to do.
 
 ## Airflow contract (#146)
 
