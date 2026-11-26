@@ -10,7 +10,9 @@ from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.long_preprocess import LongPreProcess
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.config import get_settings
+from guardian_layer.utils.dataset_config import get_dataset_settings
 from guardian_layer.utils.schema import Sensor
+from research.shared import long_window
 from research.shared.cache import load_pickle
 from research.shared.long_scoring import budget_threshold
 from research.shared.long_window import (
@@ -71,6 +73,20 @@ def test_long_cache_names_match_snapshot(
         for wide in (False, True)
     }
     assert_same_ordered(names, baseline["long_cache_names"])
+
+
+def test_reading_from_a_parquet_copy_keeps_the_long_cache_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # a Parquet copy gives the same readings (#158): its folder is no cache key
+    sources = get_research_settings().long_window.long_sources
+    before = long_table_path(86400.0, 0, sources).name
+    settings = get_dataset_settings()
+    parquet = settings.parquet.model_copy(update={"root": "../datasets_parquet/full"})
+    pointed = settings.model_copy(update={"parquet": parquet})
+    # a stand-in for the settings getter: a lambda is the shortest zero-arg callable
+    monkeypatch.setattr(long_window, "get_dataset_settings", lambda: pointed)
+    assert long_table_path(86400.0, 0, sources).name == before
 
 
 @pytest.mark.skipif(
