@@ -53,5 +53,10 @@ def index_template(index_pattern: str) -> dict[str, Any]:
     properties.update({name: {"type": "keyword"} for name in KEYWORD_FIELDS})
     return {
         "index_patterns": [index_pattern],
-        "template": {"mappings": {"properties": properties}},
+        "template": {
+            # the Aiven service is a single node: a replica could never be placed,
+            # and each extra shard costs heap on a small plan
+            "settings": {"number_of_shards": 1, "number_of_replicas": 0},
+            "mappings": {"properties": properties},
+        },
     }

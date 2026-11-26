@@ -8,6 +8,11 @@ def test_policy_deletes_after_retention_and_auto_attaches() -> None:
     assert p["ism_template"][0]["index_patterns"] == ["logs-*"]
 
 
+def test_template_uses_one_shard_and_no_replica() -> None:
+    settings = index_template("logs-*")["template"]["settings"]
+    assert settings == {"number_of_shards": 1, "number_of_replicas": 0}
+
+
 def test_template_maps_the_metadata_fields() -> None:
     props = index_template("logs-*")["template"]["mappings"]["properties"]
     assert props["@timestamp"]["type"] == "date"
