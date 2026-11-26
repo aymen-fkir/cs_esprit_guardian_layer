@@ -97,8 +97,12 @@ def source_readings(
         data = LabelledWindows(settings).read(name, DatasetFactory(settings).load(name))
     finally:
         windows_log.removeHandler(caught)
+    # only the fast-sensor warning lists names: "Read source" logs a sensor count
     fast_sensors[name] = [
-        sensor for record in caught.buffer for sensor in getattr(record, "sensors", [])
+        sensor
+        for record in caught.buffer
+        if isinstance(sensors := getattr(record, "sensors", None), list)
+        for sensor in sensors
     ]
     path.parent.mkdir(parents=True, exist_ok=True)
     partial_path = path.with_name(

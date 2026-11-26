@@ -1,13 +1,20 @@
 """The data helpers moved out of the notebook (#134)."""
 
 import json
+import logging
 from collections.abc import Callable
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
-from guardian_layer.utils.dataset_config import get_dataset_settings
+from guardian_layer.ai.dataset_factory import DatasetFactory
+from guardian_layer.utils.dataset_config import (
+    DatasetSettings,
+    InjectionSettings,
+    get_dataset_settings,
+)
+from guardian_layer.utils.schema import LabeledReading, Metadata, Sensor
 from research.shared import data
 from research.shared.data import (
     get_readings_cache,
@@ -136,3 +143,39 @@ def test_datasets_build_reports_unconfigured_sources() -> None:
         "no_such_a": {"status": "not configured"},
         "no_such_b": {"status": "not configured"},
     }
+
+
+def parquet_readings() -> list[LabeledReading]:
+    start = pd.Timestamp("2004-01-01", tz="UTC").to_pydatetime()
+    return [
+        LabeledReading(
+            sensor=Sensor(
+                sensor_id=f"src:{station}:t",
+                cluster_id="src:t",
+                value=float(slot + station),
+                unit="u",
+                timestamp=start + pd.Timedelta(seconds=31 * slot).to_pytimedelta(),
+                metadata=Metadata(packet_order=slot + 1, type="t"),
+            )
+        )
+        for slot in range(40)
+        for station in (1, 2)
+    ]
+
+
+def raw_readings_load(factory: DatasetFactory, name: str) -> list[LabeledReading]:
+    return parquet_readings()
+
+
+def test_source_readings_survives_info_logs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # the "Read source" info record carries sensors=<count>, not a list of names
+    monkeypatch.setenv("GUARDIAN_DATA_DIR", str(tmp_path / "cache"))
+    caplog.set_level(logging.INFO, logger="guardian_layer.ai.datasets.windows")
+    monkeypatch.setattr(DatasetFactory, "load", raw_readings_load)
+    settings = DatasetSettings(
+        injection=InjectionSettings(sample_seconds={"src": 31.0})
+    )
+    data.source_readings("src", settings)
+    assert get_readings_cache().fast_sensors["src"] == []
