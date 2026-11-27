@@ -2,6 +2,7 @@
 (#9, #95)."""
 
 import dataclasses
+import json
 import logging
 import logging.handlers
 import os
@@ -14,6 +15,7 @@ import numpy as np
 import pandas as pd
 
 from guardian_layer.ai.dataset_factory import DatasetFactory
+from guardian_layer.ai.datasets.parquet.manifest import loader_settings
 from guardian_layer.ai.datasets.parquet.reader import ParquetReadings
 from guardian_layer.ai.datasets.windows import LabelledWindows, process_window
 from guardian_layer.utils.config import get_settings
@@ -62,6 +64,9 @@ def read_key(name: str, settings: DatasetSettings) -> dict[str, Any]:
         # not in SourceReadings: stored next to it in the cache file
         "max_readings": injection.max_readings,
         "fast_sensor_share": injection.fast_sensor_share,
+        # the loader's own settings: a changed one must reach the Parquet read,
+        # which refuses a copy exported with other settings (#158)
+        "loader": json.dumps(loader_settings(settings, name), sort_keys=True),
     }
     if every_hours > 1:  # the blocks shape only a sampled read
         wanted |= {"every_hours": every_hours, "block_hours": injection.block_hours}
@@ -123,6 +128,7 @@ def source_readings(
             fast_sensors=np.array(fast_sensors[name], dtype=np.str_),
             max_readings=np.array(settings.injection.max_readings),
             fast_sensor_share=np.array(settings.injection.fast_sensor_share),
+            loader=np.array(wanted["loader"]),
             **data.to_arrays(),
         )
     os.replace(partial_path, path)

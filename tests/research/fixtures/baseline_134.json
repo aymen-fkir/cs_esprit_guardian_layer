@@ -1148,7 +1148,8 @@
   "intel_lab": {
    "sample_seconds": 31.0,
    "max_readings": 50000000,
-   "fast_sensor_share": 0.5
+   "fast_sensor_share": 0.5,
+   "loader": "{\"bad_epoch\": 65535, \"data_file\": \"data.txt.gz\", \"first_mote\": 1, \"folder\": \"intel_lab\", \"last_mote\": 54, \"locations_file\": \"mote_locs.txt\", \"metres_per_degree\": 111320.0, \"origin_lat\": 36.79, \"origin_lon\": 10.18, \"skipped\": {\"voltage\": \"housekeeping; used only for the fault label\"}, \"types\": {\"humidity\": [\"%\", 0.0, 100.0], \"light\": [\"lux\", 0.0, 1847.36], \"temperature\": [\"C\", 0.0, 50.0]}, \"voltage_min\": 2.4}"
   }
  }
 }

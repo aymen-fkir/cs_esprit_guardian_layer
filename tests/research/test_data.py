@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 
 from guardian_layer.ai.dataset_factory import DatasetFactory
+from guardian_layer.ai.datasets.parquet.exceptions import ParquetSettingsMismatch
 from guardian_layer.ai.datasets.parquet.export import ParquetExporter
 from guardian_layer.ai.datasets.windows import LabelledWindows
 from guardian_layer.utils.dataset_config import (
@@ -211,3 +212,22 @@ def test_source_readings_survives_info_logs(
     settings = exported(tmp_path, parquet_readings())
     data.source_readings("src", settings)
     assert get_readings_cache().fast_sensors["src"] == []
+
+
+def test_a_changed_loader_setting_skips_the_cached_readings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # a warm cache must not hide the Parquet copy's refusal of other loader settings
+    monkeypatch.setenv("GUARDIAN_DATA_DIR", str(tmp_path / "cache"))
+    settings = DatasetSettings(
+        root=str(tmp_path / "pq"),
+        injection=InjectionSettings(sample_seconds={"jena": 31.0}),
+    )
+    load = functools.partial(given_load, parquet_readings())
+    ParquetExporter(settings, load=load).export(["jena"], tmp_path / "pq")
+    data.source_readings("jena", settings)  # fills the cache
+    changed = settings.model_copy(
+        update={"jena": settings.jena.model_copy(update={"folder": "other"})}
+    )
+    with pytest.raises(ParquetSettingsMismatch, match="jena: loader settings changed"):
+        data.source_readings("jena", changed)
