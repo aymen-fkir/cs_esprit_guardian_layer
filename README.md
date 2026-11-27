@@ -59,6 +59,7 @@ Key environment variables:
 | `ELASTIC_PASSWORD` | Password for Elasticsearch `elastic` admin account | *Generated hex secret* |
 | `ELASTICSEARCH_PASSWORD` | Password for Python asynchronous logging client | *Same as ELASTIC_PASSWORD* |
 | `GUARDIAN_ELASTICSEARCH_URL`| Endpoint for Elasticsearch audit logging | `http://localhost:9200` |
+| `OPENSEARCH_HOST` / `OPENSEARCH_PORT` / `OPENSEARCH_USER` | Aiven OpenSearch endpoint and user that Fluent Bit ships container logs to | *From the Aiven console* |
 | `GF_SECURITY_ADMIN_PASSWORD` | Admin password for Grafana web dashboard | *Generated admin secret* |
 | `KAFKA_BOOTSTRAP_SERVERS` | Kafka cluster broker bootstrap addresses | `localhost:29094,localhost:29095,localhost:29096` |
 
@@ -87,6 +88,8 @@ for secret in \
   fi
 done
 ```
+
+Fluent Bit also needs two files that the script above does not create, because their content comes from Aiven. `secrets/opensearch_fluentbit.conf` holds one line, `@SET OPENSEARCH_PASSWORD=<password>`, and `secrets/opensearch_ca.pem` is the Aiven project CA certificate used to verify the TLS connection.
 
 > [!IMPORTANT]
 > The `secrets/` directory is excluded by `.gitignore`. Never commit plaintext credentials to Git. If a PostgreSQL data volume already exists, updating `secrets/postgres_password.txt` will not retroactively change the database credentials unless the volume is deleted or altered manually in PostgreSQL.

@@ -7,14 +7,13 @@ import queue
 import sys
 import threading
 import time
-import traceback
-from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
 import httpx
 
 from guardian_layer.utils.config import ElasticsearchSettings, get_settings
+from guardian_layer.utils.log_format import record_document
 
 
 class AsyncElasticSearchHandler(logging.Handler):
@@ -88,25 +87,7 @@ class AsyncElasticSearchHandler(logging.Handler):
 
     @staticmethod
     def _serialize_record(record: logging.LogRecord) -> tuple[str, str]:
-        reserved_keys = logging.makeLogRecord({}).__dict__
-        context = {
-            key: value
-            for key, value in record.__dict__.items()
-            if key not in reserved_keys and not key.startswith("_")
-        }
-        document: dict[str, Any] = {
-            "@timestamp": datetime.fromtimestamp(record.created, UTC).isoformat(),
-            "level": record.levelname,
-            "logger": record.name,
-            "message": record.getMessage(),
-        }
-        if context:
-            # Keep a stable mapping type regardless of caller-provided value types.
-            document["context"] = json.dumps(context, default=str, sort_keys=True)
-        if record.exc_info:
-            document["exception"] = "".join(
-                traceback.format_exception(*record.exc_info)
-            )
+        document = record_document(record)
         event_id = uuid4().hex
         serialized = json.dumps(
             document, default=str, sort_keys=True, separators=(",", ":")

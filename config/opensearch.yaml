@@ -1,0 +1,11 @@
+host: ""
+port: 0
+user: ""
+password_file: secrets/opensearch_admin_password.txt
+ca_file: secrets/opensearch_ca.pem
+retention_days: 14 # placeholder until the lead answers on #139
+policy_id: logs-retention
+template_name: logs
+index_pattern: "logs-*"
+max_attempts: 5 # per request, retrying connection errors, 429 and 5xx
+request_timeout_s: 30.0

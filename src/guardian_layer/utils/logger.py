@@ -9,9 +9,11 @@ from typing import Any
 
 from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.elastic import AsyncElasticSearchHandler
+from guardian_layer.utils.log_format import JsonFormatter
 
 PROJECT_LOGGER_NAME = "guardian_layer"
 ENV_VAR_NAME = "GUARDIAN_LAYER_LOG"
+FORMAT_ENV_VAR_NAME = "GUARDIAN_LAYER_LOG_FORMAT"
 DISABLED_LOG_LEVEL = 9001
 DEFAULT_LOG_LEVEL = "WARNING"
 DEFAULT_FORMAT = (
@@ -95,8 +97,11 @@ def configure(level: str | None = None, format: str | None = None) -> None:
             _configured = True
             return
 
-        log_format = format or DEFAULT_FORMAT
-        formatter = logging.Formatter(log_format)
+        formatter: logging.Formatter
+        if not format and os.getenv(FORMAT_ENV_VAR_NAME, "").strip().lower() == "json":
+            formatter = JsonFormatter()
+        else:
+            formatter = logging.Formatter(format or DEFAULT_FORMAT)
         console_handler = logging.StreamHandler(sys.stderr)
         console_handler.setLevel(getattr(logging, log_level))
         console_handler.setFormatter(formatter)

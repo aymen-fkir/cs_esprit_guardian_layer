@@ -1,9 +1,10 @@
 x-logging: &default-logging
-  driver: fluentd
+  driver: json-file
   options:
-    fluentd-address: "127.0.0.1:24224"
-    fluentd-async: "true"
+    max-size: "10m"
+    max-file: "5"
     tag: "{{.Name}}"
+    labels: "com.docker.compose.service,com.docker.compose.project"
 
 x-flink-common: &flink-common
   build:
@@ -27,6 +28,7 @@ x-flink-common: &flink-common
     KAFKA_GROUP_ID: guardian-processor-raw
     MCP_URL: http://twin_layer:8000/sse
     ENVIRONMENT: ${ENVIRONMENT:-dev}
+    GUARDIAN_LAYER_LOG_FORMAT: json
     PARALLELISM: "6"
     VAULT_SECRETS_DIR: /vault/secrets
     KEY_SOURCE: ${KEY_SOURCE:-vault_then_mcp}
@@ -147,12 +149,11 @@ services:
     environment:
       SYNC_CONFIG: /app/src/guardian_layer/consumer_producer/kafka_producer/utils/settings.yaml
       GUARDIAN_LAYER_LOG: INFO
+      GUARDIAN_LAYER_LOG_FORMAT: json
       KAFKA_PASSWORD: /run/secrets/kafka_broadcast_password
       KAFKA_BOOTSTRAP: kafka-1:19094,kafka-2:19094,kafka-3:19094
       MCP_URL: http://twin_layer:8000/sse
-      GUARDIAN_ELASTICSEARCH_URL: ${GUARDIAN_ELASTICSEARCH_URL:-http://elasticsearch:9200}
-      ELASTICSEARCH_USERNAME: ${ELASTICSEARCH_USERNAME:-elastic}
-      ELASTICSEARCH_PASSWORD: ${ELASTIC_PASSWORD:-}
+    logging: *default-logging
     secrets:
       - kafka_broadcast_password
     volumes:
@@ -171,6 +172,7 @@ services:
       ACTION_TAKER_CONFIG: /app/src/guardian_layer/consumer_producer/action_taker/utils/settings.yaml
       ACTION_TAKER_DRY_RUN: "false"
       GUARDIAN_LAYER_LOG: INFO
+      GUARDIAN_LAYER_LOG_FORMAT: json
     secrets:
       - kafka_action_taker_password
     extra_hosts:

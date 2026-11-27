@@ -1,9 +1,10 @@
 x-logging: &default-logging
-  driver: fluentd
+  driver: json-file
   options:
-    fluentd-address: "127.0.0.1:24224"
-    fluentd-async: "true"
+    max-size: "10m"
+    max-file: "5"
     tag: "{{.Name}}"
+    labels: "com.docker.compose.service,com.docker.compose.project"
 
 x-kafka-environment: &kafka-environment
   CLUSTER_ID: "4L6g3nShT-eMCtK--X86sw"
