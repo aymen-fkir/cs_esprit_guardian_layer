@@ -1,5 +1,6 @@
 """docker-compose.mlops.yml: the MLflow server and its helpers are wired the way #138
-asks (secrets only, pinned images, local-only ports), checked without running Docker."""
+asks (Supabase stores, secrets only, pinned images, local-only ports), checked without
+running Docker."""
 
 from pathlib import Path
 from typing import Any
@@ -39,20 +40,6 @@ def test_mlops_uses_shared_network(mlops: dict[str, Any]) -> None:
     assert mlops["networks"]["shared-backend"]["external"] is True
 
 
-def test_postgres_init_waits_for_healthy_postgres(mlops: dict[str, Any]) -> None:
-    init = service(mlops, "mlflow-postgres-init")
-    assert init["depends_on"]["postgres"]["condition"] == "service_healthy"
-    assert init["restart"] == "no"
-
-
-def test_postgres_init_reads_passwords_from_secrets(mlops: dict[str, Any]) -> None:
-    init = service(mlops, "mlflow-postgres-init")
-    assert {"postgres_password", "mlflow_db_password"} <= set(init["secrets"])
-    assert "mlflow_db_password" in mlops["secrets"]
-    # declared once, in docker-compose.monitoring.yml
-    assert "postgres_password" not in mlops["secrets"]
-
-
 def test_no_literal_secrets_in_environment(mlops: dict[str, Any]) -> None:
     for name, svc in mlops["services"].items():
         for key in svc.get("environment", {}):
@@ -68,34 +55,6 @@ def test_images_are_pinned(mlops: dict[str, Any]) -> None:
         image: str = svc["image"]
         tag = image.rsplit(":", 1)[-1] if ":" in image.split("/")[-1] else ""
         assert tag and tag != "latest", f"{name}: {image}"
-
-
-def test_seaweedfs_is_local_only(mlops: dict[str, Any]) -> None:
-    for name in ("seaweedfs", "seaweedfs-init"):
-        assert service(mlops, name)["profiles"] == ["local-storage"], name
-    for port in service(mlops, "seaweedfs")["ports"]:
-        assert port.startswith("127.0.0.1:"), port
-
-
-def test_seaweedfs_keys_come_from_secrets(mlops: dict[str, Any]) -> None:
-    for name in ("seaweedfs", "seaweedfs-init"):
-        assert {"s3_access_key", "s3_secret_key"} <= set(
-            service(mlops, name)["secrets"]
-        )
-    assert {"s3_access_key", "s3_secret_key"} <= mlops["secrets"].keys()
-
-
-def test_seaweedfs_data_is_persisted(mlops: dict[str, Any]) -> None:
-    volumes = service(mlops, "seaweedfs")["volumes"]
-    named = {v.split(":", 1)[0] for v in volumes if not v.startswith(".")}
-    assert named and named <= mlops["volumes"].keys()
-
-
-def test_seaweedfs_init_waits_for_healthy_seaweedfs(mlops: dict[str, Any]) -> None:
-    init = service(mlops, "seaweedfs-init")
-    assert init["depends_on"]["seaweedfs"]["condition"] == "service_healthy"
-    assert init["restart"] == "no"
-    assert "healthcheck" in service(mlops, "seaweedfs")
 
 
 def test_mlflow_builds_from_repo_root(mlops: dict[str, Any]) -> None:
@@ -114,17 +73,6 @@ def test_mlflow_restarts_and_has_healthcheck(mlops: dict[str, Any]) -> None:
 
 def test_mlflow_port_is_local_only(mlops: dict[str, Any]) -> None:
     assert service(mlops, "mlflow")["ports"] == ["127.0.0.1:5000:5000"]
-
-
-def test_mlflow_waits_for_its_stores(mlops: dict[str, Any]) -> None:
-    depends = service(mlops, "mlflow")["depends_on"]
-    assert depends["postgres"]["condition"] == "service_healthy"
-    assert depends["mlflow-postgres-init"]["condition"] == (
-        "service_completed_successfully"
-    )
-    assert depends["seaweedfs-init"]["condition"] == "service_completed_successfully"
-    # without the local-storage profile (Supabase) mlflow must still start
-    assert depends["seaweedfs-init"]["required"] is False
 
 
 def test_mlflow_secrets(mlops: dict[str, Any]) -> None:
@@ -176,7 +124,7 @@ def test_entrypoint_escapes_percent_in_auth_config(root: Path) -> None:
     # configparser reads "%" as interpolation: an unescaped percent-encoded password
     # crash-looped the server (InterpolationSyntaxError)
     text = (root / "mlflow/entrypoint.sh").read_text(encoding="utf-8")
-    assert 'database_uri = $(ini_escape "$AUTH_DB_URI")' in text
+    assert 'database_uri = $(ini_escape "$DB_URI")' in text
     assert 'admin_password = $(ini_escape "$ADMIN_PASSWORD")' in text
     assert "s/%/%%/g" in text
 
@@ -185,9 +133,46 @@ def test_shell_scripts_have_unix_line_endings(root: Path) -> None:
     # sh in the containers fails on CRLF ("set: Illegal option -")
     for script in (
         "mlflow/entrypoint.sh",
-        "scripts/provision-mlflow-postgres.sh",
         "scripts/provision-mlflow-users.sh",
-        "scripts/provision-seaweedfs-bucket.sh",
-        "scripts/seaweedfs-entrypoint.sh",
     ):
         assert b"\r\n" not in (root / script).read_bytes(), script
+
+
+def test_only_mlflow_services_remain(mlops: dict[str, Any]) -> None:
+    # Supabase holds the database and the bucket, so no local stand-ins are left
+    assert set(mlops["services"]) == {"mlflow", "mlflow-users-init"}
+    assert "volumes" not in mlops
+
+
+def test_mlflow_has_no_local_dependencies(mlops: dict[str, Any]) -> None:
+    assert "depends_on" not in service(mlops, "mlflow")
+
+
+def test_compose_never_requires_mlflow_values(root: Path) -> None:
+    # the root compose includes this file, and other teams run it without
+    # MLflow's .env values; ${VAR:?} would make their compose fail to parse
+    assert ":?" not in (root / MLOPS_FILE).read_text(encoding="utf-8")
+
+
+def test_mlflow_env_targets_supabase(mlops: dict[str, Any]) -> None:
+    env = service(mlops, "mlflow")["environment"]
+    assert "MLFLOW_AUTH_DB_NAME" not in env
+    assert env["MLFLOW_DB_NAME"] == "${MLFLOW_DB_NAME:-postgres}"
+    assert {
+        "MLFLOW_DB_HOST",
+        "MLFLOW_DB_USER",
+        "MLFLOW_S3_ENDPOINT_URL",
+        "AWS_DEFAULT_REGION",
+    } <= env.keys()
+
+
+def test_entrypoint_names_missing_settings(root: Path) -> None:
+    # a missing Supabase value stops the server with a message naming it
+    text = (root / "mlflow/entrypoint.sh").read_text(encoding="utf-8")
+    for var in (
+        "MLFLOW_DB_HOST",
+        "MLFLOW_DB_USER",
+        "MLFLOW_S3_ENDPOINT_URL",
+        "AWS_DEFAULT_REGION",
+    ):
+        assert f"${{{var}:?" in text, var
