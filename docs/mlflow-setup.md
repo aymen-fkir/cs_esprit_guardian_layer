@@ -2,21 +2,20 @@
 
 MLflow is where the MLOps pipeline logs training runs and registers models. Later stages read from it: #141 (training notebooks), #142 (comparison gate), #144/#145 (Triton export and deploy) and #146 (training DAGs). Reviewers approve a model by editing its approval tag in the MLflow UI.
 
-| Part | Where it is stored |
+| Part | Where it is stored (Supabase, #136/#137) |
 |---|---|
-| Runs, metrics, params, registered models, tags | Postgres database `mlflow` |
-| Users and permissions | Postgres database `mlflow_auth` |
-| Artifacts (models, plots) | S3 bucket `mlflow-artifacts`: SeaweedFS locally, Supabase Storage later |
+| Runs, metrics, params, registered models, tags | schema `mlflow` in the `postgres` database |
+| Users and permissions | the same schema `mlflow` |
+| Artifacts (models, plots) | Storage bucket `mlflow-artifacts` (S3 protocol) |
+
+A Supabase project has one database, `postgres`. MLflow logs in as `mlflow_user`, whose `search_path` is `mlflow` (`infra/supabase/01_create_users_supa_base.sql`), so all of its tables land in that schema. The tracking and auth tables have different names, so they share it.
 
 Clients never hold storage credentials. MLflow runs with `--serve-artifacts`, so all uploads and downloads go through the server.
 
-The services are in `docker-compose.mlops.yml` and are started through the root `docker-compose.yml` (it reuses `postgres` from `docker-compose.monitoring.yml`):
+The services are in `docker-compose.mlops.yml` and are started through the root `docker-compose.yml`:
 
 | Service | What it does |
 |---|---|
-| `mlflow-postgres-init` | Creates the `mlflow` role and the `mlflow` and `mlflow_auth` databases (rerunnable) |
-| `seaweedfs` | Local S3 stand-in, profile `local-storage` only |
-| `seaweedfs-init` | Creates the `mlflow-artifacts` bucket (rerunnable), profile `local-storage` only |
 | `mlflow` | The server, built from `mlflow/Dockerfile` (official `ghcr.io/mlflow/mlflow:v3.18.0` plus the Postgres driver, boto3 and Flask-WTF) |
 | `mlflow-users-init` | Creates the `airflow` user through MLflow's API (rerunnable) |
 
@@ -24,45 +23,45 @@ The services are in `docker-compose.mlops.yml` and are started through the root 
 
 - Docker Desktop running.
 - The shared network: `docker network create shared-backend` (an "already exists" error is fine).
-- The root compose file also reads other teams' services, so these must be set in your shell or `.env`, even though MLflow doesn't use them: `ELASTIC_PASSWORD`, `ELASTICSEARCH_PASSWORD`, `GF_SECURITY_ADMIN_PASSWORD`.
+- The root compose file also reads other teams' services, so their required values must be set in your shell or `.env`, even though MLflow doesn't use them (for example `ELASTIC_PASSWORD`, `ELASTICSEARCH_PASSWORD`, `GF_SECURITY_ADMIN_PASSWORD`, `OPENSEARCH_HOST`, `OPENSEARCH_PORT`, `OPENSEARCH_USER`).
+- The Supabase values below, from the lead.
 
-## 2. Secrets
+## 2. Settings and secrets
+
+Settings go in `.env` at the repo root, next to `docker-compose.yml` (git-ignored):
+
+| Variable | Value |
+|---|---|
+| `MLFLOW_DB_HOST` | the Supabase pooler host (`aws-...pooler.supabase.com`) |
+| `MLFLOW_DB_PORT` | `5432` (pooler, session mode), the default |
+| `MLFLOW_DB_USER` | `mlflow_user.<project-ref>` (the pooler needs the project ref in the user name) |
+| `MLFLOW_DB_NAME` | `postgres`, the default |
+| `MLFLOW_S3_ENDPOINT_URL` | `https://<project-ref>.storage.supabase.co/storage/v1/s3` |
+| `MLFLOW_S3_REGION` | the project's region, for example `eu-west-1` |
+
+If one is missing, `mlflow` stops at startup with a message naming it (`docker logs mlflow`).
 
 Every password and key is a Docker secret: a file in `secrets/` (git-ignored). Each file holds one value on one line; Windows line endings are fine.
 
 | File | Used for | Rule |
 |---|---|---|
-| `secrets/postgres_password.txt` | existing Postgres superuser (monitoring) | already there |
-| `secrets/mlflow_db_password.txt` | Postgres login role `mlflow` | any strong value |
-| `secrets/mlflow_admin_password.txt` | MLflow `admin` user, created on the first start only | at least 12 characters |
-| `secrets/mlflow_airflow_password.txt` | MLflow `airflow` service user | at least 12 characters |
-| `secrets/mlflow_flask_secret_key.txt` | key the login pages sign their CSRF tokens with; keep it the same across restarts | long random value |
-| `secrets/s3_access_key.txt`, `secrets/s3_secret_key.txt` | S3 keys: SeaweedFS's identity locally, the Supabase S3 keys later | no quotes or backslashes |
+| `secrets/mlflow_db_password.txt` | Supabase role `mlflow_user` | from the lead |
+| `secrets/s3_access_key.txt`, `secrets/s3_secret_key.txt` | Supabase Storage S3 access keys | from the lead |
+| `secrets/mlflow_admin_password.txt` | MLflow `admin` user | shared team value, from the lead |
+| `secrets/mlflow_airflow_password.txt` | MLflow `airflow` service user | shared team value, from the lead |
+| `secrets/mlflow_flask_secret_key.txt` | key the login pages sign their CSRF tokens with; keep it the same across restarts | long random value, e.g. `openssl rand -hex 32 > secrets/mlflow_flask_secret_key.txt` |
 
-Example (Git Bash):
-
-```bash
-printf 'pg-local-mlflow-%s\n' "$(openssl rand -hex 8)" > secrets/mlflow_db_password.txt
-printf 'mlflow-admin-%s\n' "$(openssl rand -hex 10)" > secrets/mlflow_admin_password.txt
-printf 'airflow-mlflow-%s\n' "$(openssl rand -hex 10)" > secrets/mlflow_airflow_password.txt
-openssl rand -hex 32 > secrets/mlflow_flask_secret_key.txt
-printf 'mlflowlocal%s\n' "$(openssl rand -hex 6)" > secrets/s3_access_key.txt
-openssl rand -hex 24 > secrets/s3_secret_key.txt
-```
-
-The admin password is read only when the `admin` user doesn't exist yet. After that, MLflow ignores it, and changing the file does not change the password (use MLflow's update-password API).
+The database is shared, so the MLflow users are too. The first server start created `admin` with the password that was in its file, and `mlflow-users-init` created `airflow` the same way. Later starts ignore other values, so everyone uses the same two passwords. To change one, use MLflow's update-password API as `admin`.
 
 ## 3. Start
 
 Always name the services. A plain `docker compose up` starts every team's stack.
 
 ```bash
-docker compose --profile local-storage up -d --build mlflow mlflow-users-init
+docker compose up -d --build mlflow mlflow-users-init
 ```
 
-Compose starts `postgres`, `mlflow-postgres-init`, `seaweedfs` and `seaweedfs-init` first, then `mlflow` once its stores are ready, then `mlflow-users-init` once `mlflow` is healthy. Check with `docker inspect mlflow --format '{{.State.Health.Status}}'`, which should say `healthy`. The UI is at <http://127.0.0.1:5000>.
-
-Ports are bound to `127.0.0.1` only: MLflow on 5000, SeaweedFS S3 on 8333.
+`mlflow` starts first (it creates or upgrades its tables in schema `mlflow`), then `mlflow-users-init` once `mlflow` is healthy. Check with `docker inspect mlflow --format '{{.State.Health.Status}}'`, which should say `healthy`. The UI is at <http://127.0.0.1:5000>; the port is bound to `127.0.0.1` only.
 
 ## 4. Users and permissions
 
@@ -107,20 +106,21 @@ Without `MLFLOW_TRACKING_URI`, `tests/mlops/test_mlflow_live.py` is skipped. Tha
 
 ## 7. Acceptance checks
 
-Run metadata is in Postgres:
+Run metadata is in schema `mlflow` (psql in a throwaway container, using the values from `.env`):
 
 ```bash
-docker exec -e PGPASSWORD="$(tr -d '\r\n' < secrets/mlflow_db_password.txt)" postgres \
-  psql -h localhost -U mlflow -d mlflow -c "select run_uuid, status from runs order by start_time desc limit 2"
+set -a; . ./.env; set +a
+docker run --rm -e PGPASSWORD="$(tr -d '
+' < secrets/mlflow_db_password.txt)" postgres:16-alpine   psql "host=$MLFLOW_DB_HOST port=5432 dbname=postgres user=$MLFLOW_DB_USER"   -c "select run_uuid, status from mlflow.runs order by start_time desc limit 2"
 ```
 
-Artifacts are in the bucket (curl signs the request itself):
+Artifacts are in the bucket (the `mlflow` container already holds the S3 keys):
 
 ```bash
-curl -s --aws-sigv4 "aws:amz:us-east-1:s3" \
-  --user "$(tr -d '\r\n' < secrets/s3_access_key.txt):$(tr -d '\r\n' < secrets/s3_secret_key.txt)" \
-  "http://127.0.0.1:8333/mlflow-artifacts?list-type=2&max-keys=200" | grep -o '<Key>[^<]*</Key>'
+docker exec mlflow python -c "import boto3, os; s3 = boto3.client('s3', endpoint_url=os.environ['MLFLOW_S3_ENDPOINT_URL']); print([o['Key'] for o in s3.list_objects_v2(Bucket='mlflow-artifacts', MaxKeys=20).get('Contents', [])])"
 ```
+
+They also show in the Supabase dashboard under Storage → `mlflow-artifacts`.
 
 To check that a restart loses nothing, run `docker compose restart mlflow`. Once it's healthy again, the runs are still listed and their artifacts still download (`/get-artifact?path=plots/loss.png&run_uuid=<run id>` returns 200 when logged in).
 
@@ -137,24 +137,7 @@ curl -s -o /dev/null -w "%{http_code}\n" "http://127.0.0.1:5000/api/2.0/mlflow/e
 4. Refresh the page: the tag shows `approved`.
 5. Delete `uat-tag-model` (Models → ⋮ → Delete).
 
-## 8. Switching to Supabase (#136 / #137)
+## 8. Open points for the lead
 
-Nothing in the image or the scripts changes. Set these values (shell or `.env`) and point the secret files at the Supabase credentials:
-
-| Value | Local default | Supabase |
-|---|---|---|
-| `MLFLOW_DB_HOST` | `postgres` | the Supabase Postgres host |
-| `MLFLOW_DB_PORT` | `5432` | `5432` (direct) or the pooler port |
-| `MLFLOW_DB_USER` | `mlflow` | the role #136 provides for MLflow |
-| `MLFLOW_DB_NAME` / `MLFLOW_AUTH_DB_NAME` | `mlflow` / `mlflow_auth` | see the open point below |
-| `MLFLOW_S3_ENDPOINT_URL` | `http://seaweedfs:8333` | `https://<project-ref>.supabase.co/storage/v1/s3` |
-| `MLFLOW_ARTIFACT_BUCKET` | `mlflow-artifacts` | `mlflow-artifacts` |
-| `secrets/s3_access_key.txt`, `secrets/s3_secret_key.txt` | SeaweedFS identity | Supabase S3 access keys |
-| `secrets/mlflow_db_password.txt` | local role password | the Supabase role password |
-
-Then start without the `local-storage` profile: `docker compose up -d --build mlflow mlflow-users-init`. `mlflow` doesn't wait for `seaweedfs-init` when that service isn't enabled.
-
-Open points for the lead:
-- Supabase S3 access keys bypass RLS and can reach every bucket, not only `mlflow-artifacts` ([Supabase docs](https://supabase.com/docs/guides/storage/s3/authentication)).
-- A Supabase project comes with one `postgres` database. Whether `mlflow` and `mlflow_auth` can be separate databases there, or need to be schemas, is decided when switching.
+- Supabase S3 access keys bypass RLS and can reach every bucket, not only `mlflow-artifacts` ([Supabase docs](https://supabase.com/docs/guides/storage/s3/authentication)). So the append-only rule in `infra/supabase/bucket_access.sql` doesn't bind MLflow, which uses those keys.
 - `airflow` owns the model versions it registers, so it can also set `approval_status=approved` itself. If only humans may approve, that needs a rule in #142/#145 or separate permissions.
