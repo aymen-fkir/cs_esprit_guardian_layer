@@ -63,6 +63,8 @@ docker compose up -d --build mlflow mlflow-users-init
 
 `mlflow` starts first (it creates or upgrades its tables in schema `mlflow`), then `mlflow-users-init` once `mlflow` is healthy. Check with `docker inspect mlflow --format '{{.State.Health.Status}}'`, which should say `healthy`. The UI is at <http://127.0.0.1:5000>; the port is bound to `127.0.0.1` only.
 
+Supabase's pooler (session mode) allows 15 connections for `mlflow_user`. So MLflow runs 2 workers with at most 3 connections per database engine (2 engines each: runs and users), 12 in total. With the defaults it opened more, and requests failed with 401 once the pooler refused them.
+
 ## 4. Users and permissions
 
 | User | Rights |
@@ -114,10 +116,10 @@ docker run --rm -e PGPASSWORD="$(tr -d '
 ' < secrets/mlflow_db_password.txt)" postgres:16-alpine   psql "host=$MLFLOW_DB_HOST port=5432 dbname=postgres user=$MLFLOW_DB_USER"   -c "select run_uuid, status from mlflow.runs order by start_time desc limit 2"
 ```
 
-Artifacts are in the bucket (the `mlflow` container already holds the S3 keys):
+Artifacts are in the bucket (listed from inside the `mlflow` container, which has the S3 keys as secret files):
 
 ```bash
-docker exec mlflow python -c "import boto3, os; s3 = boto3.client('s3', endpoint_url=os.environ['MLFLOW_S3_ENDPOINT_URL']); print([o['Key'] for o in s3.list_objects_v2(Bucket='mlflow-artifacts', MaxKeys=20).get('Contents', [])])"
+docker exec mlflow python -c "import boto3, os; key, secret = (open('/run/secrets/' + n).read().strip() for n in ('s3_access_key', 's3_secret_key')); s3 = boto3.client('s3', endpoint_url=os.environ['MLFLOW_S3_ENDPOINT_URL'], aws_access_key_id=key, aws_secret_access_key=secret); print([o['Key'] for o in s3.list_objects_v2(Bucket='mlflow-artifacts', MaxKeys=20).get('Contents', [])])"
 ```
 
 They also show in the Supabase dashboard under Storage → `mlflow-artifacts`.

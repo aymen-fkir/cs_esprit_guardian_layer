@@ -76,6 +76,7 @@ export MLFLOW_AUTH_CONFIG_PATH
 exec mlflow server \
   --host 0.0.0.0 \
   --port 5000 \
+  --workers 2 \
   --app-name basic-auth \
   --backend-store-uri "$DB_URI" \
   --artifacts-destination "s3://${MLFLOW_ARTIFACT_BUCKET}" \
