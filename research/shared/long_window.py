@@ -222,8 +222,8 @@ def long_table_path(
     read = json.dumps(
         [
             get_research_settings().long_window.long_cache_version,
-            # where the readings are read from is no key: a Parquet copy gives the
-            # same readings as the raw files (#158)
+            # how the Parquet copy was written is no key: it gives the same
+            # readings whatever its part size (#158)
             get_dataset_settings()
             .long_window(window_seconds)
             .model_dump(mode="json", exclude={"parquet"}),

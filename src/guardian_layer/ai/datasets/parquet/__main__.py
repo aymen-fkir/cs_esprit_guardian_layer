@@ -1,9 +1,9 @@
 """Command line of the Parquet copies (#158), with config/datasets.yaml's settings.
 
     uv run python -m guardian_layer.ai.datasets.parquet export \\
-        --out ../datasets_parquet/full
+        --raw <raw datasets folder> --out ../datasets
     uv run python -m guardian_layer.ai.datasets.parquet cut \\
-        --full ../datasets_parquet/full --out ../datasets_parquet/shared
+        --full ../datasets --out ../datasets_shared
 """
 
 import argparse
@@ -18,7 +18,10 @@ from guardian_layer.utils.dataset_config import DatasetSettings, get_dataset_set
 
 def run_export(args: argparse.Namespace, settings: DatasetSettings) -> None:
     names = args.sources or DatasetFactory.names()
-    ParquetExporter(settings).export(names, args.out)
+    # datasets.root is the Parquet copy: the loaders read the raw folder instead,
+    # resolved here so a relative --raw means the working directory, like --out
+    raw = settings.model_copy(update={"root": str(args.raw.resolve())})
+    ParquetExporter(raw).export(names, args.out)
 
 
 def run_cut(args: argparse.Namespace, settings: DatasetSettings) -> None:
@@ -32,6 +35,9 @@ def parser() -> argparse.ArgumentParser:
     sub = commands.add_subparsers(dest="command", required=True)
     export = sub.add_parser("export", help="export sources to a full copy")
     export.set_defaults(run=run_export)
+    export.add_argument(
+        "--raw", type=Path, required=True, help="the folder of the raw dataset files"
+    )
     export.add_argument("--out", type=Path, required=True)
     export.add_argument(
         "--sources", nargs="+", help="sources to export (default: every source)"

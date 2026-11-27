@@ -724,9 +724,6 @@ class ParquetSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    # a Parquet copy's folder (relative to the project root, or absolute): research
-    # reads it instead of the raw files; null reads the raw files
-    root: str | None = None
     # readings per Parquet part file the export writes
     chunk_rows: PositiveInt = 5_000_000
     # the loaders that drop unsampled raw lines before parsing: they count
@@ -741,8 +738,8 @@ class ParquetSettings(BaseModel):
 class DatasetSettings(BaseSettings):
     model_config = SettingsConfigDict(extra="forbid")
 
-    # the shared datasets folder next to the repository; relative to the project root,
-    # or absolute
+    # the datasets folder next to the repository, relative to the project root or
+    # absolute: the Parquet copy research reads; the export points it at the raw files
     root: str = "../datasets"
     intel_lab: IntelLabSettings = IntelLabSettings()
     nab: NabSettings = NabSettings()

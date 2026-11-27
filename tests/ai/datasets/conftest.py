@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from guardian_layer.utils.dataset_config import DatasetSettings, ParquetSettings
+from guardian_layer.utils.dataset_config import DatasetSettings
 from guardian_layer.utils.schema import Anomalies, LabeledReading, Metadata, Sensor
 
 START = datetime(2004, 1, 1, tzinfo=UTC)
@@ -72,8 +72,7 @@ def assert_same(a: object, b: object) -> None:
 
 def set_root(settings: DatasetSettings, folder: Path) -> DatasetSettings:
     """The settings, reading the Parquet copy in ``folder``."""
-    parquet = ParquetSettings(**{**settings.parquet.model_dump(), "root": str(folder)})
-    return settings.model_copy(update={"parquet": parquet})
+    return settings.model_copy(update={"root": str(folder)})
 
 
 @pytest.fixture

@@ -40,7 +40,7 @@ def readme(manifest: ParquetManifest) -> str:
         "",
         "One folder per source, holding Parquet parts (zstd) with one row per reading",
         "in loader order. Read a source with `pl.scan_parquet('<source>/*.parquet')`,",
-        "or point `datasets.parquet.root` in `config/datasets.yaml` at this folder.",
+        "or point `datasets.root` in `config/datasets.yaml` at this folder.",
         "",
         "A source with cut pairs holds only the hours of those",
         "(every_hours, block_hours) sampling pairs: our code refuses to read it with",

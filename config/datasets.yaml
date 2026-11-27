@@ -2,8 +2,8 @@
 # GUARDIAN_DATASETS_CONFIG names another file. The defaults in that module equal
 # these values.
 
-# the shared datasets folder next to the repository; relative to the project root,
-# or absolute
+# the datasets folder next to the repository, relative to the project root or
+# absolute: the Parquet copy research reads; the export points it at the raw files
 root: ../datasets
 intel_lab:
   folder: intel_lab
@@ -530,9 +530,6 @@ long_injection:
 
 # the Parquet copies of the datasets (#158)
 parquet:
-  # a Parquet copy's folder (relative to the project root, or absolute): research
-  # reads it instead of the raw files; null reads the raw files
-  root: null
   # readings per Parquet part file the export writes
   chunk_rows: 5000000
   # the loaders that drop unsampled raw lines before parsing: they count

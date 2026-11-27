@@ -69,11 +69,8 @@ def read_key(name: str, settings: DatasetSettings) -> dict[str, Any]:
 
 
 def read_source(name: str, settings: DatasetSettings) -> SourceReadings:
-    """The source's readings from its Parquet copy when datasets.parquet.root is
-    set (#158), else from the raw files."""
+    """The source's readings from the Parquet copy at datasets.root (#158)."""
     windows = LabelledWindows(settings)
-    if settings.parquet.root is None:
-        return windows.read(name, DatasetFactory(settings).load(name))
     period, every_hours = windows.check_source(name)
     raw = ParquetReadings(settings).raw(name)
     return windows.finish(name, raw, period, every_hours)

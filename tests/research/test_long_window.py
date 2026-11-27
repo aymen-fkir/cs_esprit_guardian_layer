@@ -75,14 +75,14 @@ def test_long_cache_names_match_snapshot(
     assert_same_ordered(names, baseline["long_cache_names"])
 
 
-def test_reading_from_a_parquet_copy_keeps_the_long_cache_names(
+def test_the_parquet_settings_keep_the_long_cache_names(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # a Parquet copy gives the same readings (#158): its folder is no cache key
+    # the copy's part size does not change its readings (#158): no cache key
     sources = get_research_settings().long_window.long_sources
     before = long_table_path(86400.0, 0, sources).name
     settings = get_dataset_settings()
-    parquet = settings.parquet.model_copy(update={"root": "../datasets_parquet/full"})
+    parquet = settings.parquet.model_copy(update={"chunk_rows": 1000})
     pointed = settings.model_copy(update={"parquet": parquet})
     # a stand-in for the settings getter: a lambda is the shortest zero-arg callable
     monkeypatch.setattr(long_window, "get_dataset_settings", lambda: pointed)

@@ -16,7 +16,6 @@ from guardian_layer.ai.datasets.windows import LabelledWindows
 from guardian_layer.utils.dataset_config import (
     DatasetSettings,
     InjectionSettings,
-    ParquetSettings,
     get_dataset_settings,
 )
 from guardian_layer.utils.schema import LabeledReading, Metadata, Sensor
@@ -178,17 +177,23 @@ def no_raw_read(factory: DatasetFactory, name: str) -> list[LabeledReading]:
     raise AssertionError("the raw files were read")
 
 
-def test_source_readings_reads_parquet_when_configured(
+def exported(tmp_path: Path, readings: list[LabeledReading]) -> DatasetSettings:
+    """Settings whose root is a Parquet copy of ``readings`` as source ``src``."""
+    settings = DatasetSettings(
+        root=str(tmp_path / "pq"),
+        injection=InjectionSettings(sample_seconds={"src": 31.0}),
+    )
+    load = functools.partial(given_load, readings)
+    ParquetExporter(settings, load=load).export(["src"], tmp_path / "pq")
+    return settings
+
+
+def test_source_readings_reads_the_parquet_copy_only(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("GUARDIAN_DATA_DIR", str(tmp_path / "cache"))
     readings = parquet_readings()
-    settings = DatasetSettings(
-        injection=InjectionSettings(sample_seconds={"src": 31.0}),
-        parquet=ParquetSettings(root=str(tmp_path / "pq")),
-    )
-    load = functools.partial(given_load, readings)
-    ParquetExporter(settings, load=load).export(["src"], tmp_path / "pq")
+    settings = exported(tmp_path, readings)
     monkeypatch.setattr(DatasetFactory, "load", no_raw_read)
     got = data.source_readings("src", settings)
     expected = LabelledWindows(settings).read("src", readings)
@@ -197,19 +202,12 @@ def test_source_readings_reads_parquet_when_configured(
     np.testing.assert_array_equal(got.sensors.sensor_id, expected.sensors.sensor_id)
 
 
-def raw_readings_load(factory: DatasetFactory, name: str) -> list[LabeledReading]:
-    return parquet_readings()
-
-
 def test_source_readings_survives_info_logs(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     # the "Read source" info record carries sensors=<count>, not a list of names
     monkeypatch.setenv("GUARDIAN_DATA_DIR", str(tmp_path / "cache"))
     caplog.set_level(logging.INFO, logger="guardian_layer.ai.datasets.windows")
-    monkeypatch.setattr(DatasetFactory, "load", raw_readings_load)
-    settings = DatasetSettings(
-        injection=InjectionSettings(sample_seconds={"src": 31.0})
-    )
+    settings = exported(tmp_path, parquet_readings())
     data.source_readings("src", settings)
     assert get_readings_cache().fast_sensors["src"] == []

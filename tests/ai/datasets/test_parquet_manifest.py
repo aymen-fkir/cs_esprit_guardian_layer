@@ -16,8 +16,9 @@ from guardian_layer.models import ParquetManifest, SourceEntry
 from guardian_layer.utils.dataset_config import DatasetSettings
 
 
-def test_parquet_reading_is_off_by_default():
-    assert DatasetSettings().parquet.root is None
+def test_the_parquet_settings_have_no_root_of_their_own():
+    # datasets.root is the copy's folder: one root for every read
+    assert "root" not in DatasetSettings().parquet.model_dump()
 
 
 def test_a_manifest_round_trips_through_json():

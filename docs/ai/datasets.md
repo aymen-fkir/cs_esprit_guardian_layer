@@ -214,7 +214,7 @@ Module helpers:
 
 | Key | Default | Effect |
 |---|---|---|
-| `root` | `../datasets` | the datasets folder, relative to the project root or absolute |
+| `root` | `../datasets` | the Parquet copy research reads, relative to the project root or absolute; the export points the loaders at the raw files with `--raw` instead |
 | `<loader name>` | per loader | that loader's files, columns, units, missing-value markers, flag labels and skipped columns |
 
 `DatasetSettings.long_window(window_seconds: float) -> DatasetSettings` returns a copy with `long_injection` merged into `injection` and windows of `window_seconds`, for the long-window model.
@@ -270,7 +270,6 @@ This block holds only what the long-window model changes. Everything else comes 
 
 | Key | Default | Effect |
 |---|---|---|
-| `root` | `null` | a Parquet copy's folder (relative to the project root, or absolute) that research reads instead of the raw files; `null` reads the raw files |
 | `chunk_rows` | `5000000` | readings per Parquet part file the export writes |
 | `presampled` | `[array_of_things, grid_frequency, grid_frequency_100ms]` | loaders that drop unsampled raw lines before parsing; the reader recounts their `packet_order` over the sampled rows |
 
@@ -285,19 +284,18 @@ Parsing the raw files row by row is slow: a first read of a big source takes min
 | `reader` | `ParquetReadings(settings).raw(source)` filters to the sampled blocks, stops at `max_readings`, and recounts `packet_order` for the `presampled` sources. The result equals `collect` on a raw read. |
 | `manifest` | `manifest.json` (rows, sensors, time span, size, loader settings, cut pairs) and the `README.md` beside it. |
 
-There are two copies, both kept outside the repository next to `../datasets`:
+Research reads only Parquet: `datasets.root` (default `../datasets`) is the copy's folder, and `research/shared/data.py` reads it through `ParquetReadings`, caching the result in the same `.npz` cache. The raw files are needed only to export, so they can live elsewhere, such as an external drive.
 
-- **`../datasets_parquet/full`**: every reading of every source, for the owner. It reads with any sampling settings, so changing `sample_every_hours` or `block_hours` costs seconds instead of a raw read.
-- **`../datasets_parquet/shared`**: the same layout, with `array_of_things`, `grid_frequency` and `grid_frequency_100ms` cut to the recorded pairs. This is the copy to send to teammates.
+The copy holds every reading of every source, so it reads with any sampling settings: changing `sample_every_hours` or `block_hours` costs seconds instead of a raw read. The full copy of all 21 sources is 13.3 GB, so it can be shared as it is. If it ever grows too big to share, `cut` writes a smaller copy with `array_of_things`, `grid_frequency` and `grid_frequency_100ms` cut to the recorded pairs.
 
-Build them with:
+Build and cut it with (`--raw` and `--out` are relative to the working directory):
 
 ```powershell
-uv run python -m guardian_layer.ai.datasets.parquet export --out ../datasets_parquet/full
-uv run python -m guardian_layer.ai.datasets.parquet cut --full ../datasets_parquet/full --out ../datasets_parquet/shared
+uv run python -m guardian_layer.ai.datasets.parquet export --raw <raw datasets folder> --out ../datasets
+uv run python -m guardian_layer.ai.datasets.parquet cut --full ../datasets --out ../datasets_shared
 ```
 
-`export --sources jena nab` exports only those sources and keeps the others in the manifest. Then set `parquet.root` in `config/datasets.yaml` to the copy's folder. `research/shared/data.py` reads it through `ParquetReadings` and caches the result in the same `.npz` cache.
+`export --sources jena nab` exports only those sources and keeps the others in the manifest.
 
 A read fails loudly instead of building a different dataset:
 
@@ -312,6 +310,17 @@ Measured on 2026-11-26 (raw read with `collect` vs Parquet read, identical array
 | `jena` | 842,088 | 2.6 MB | 16.5 s | 0.08 s |
 | `intel_lab` | 6,630,162 | 28.8 MB | 126.1 s | 0.39 s |
 | `uci_household` | 12,295,680 | 31.5 MB | 165.2 s | 0.73 s |
+
+Measured on 2026-11-27 on the full copy, with the sampling in `config/datasets.yaml` (identical arrays):
+
+| Source, model | Readings | Raw read | Parquet read |
+|---|---|---|---|
+| `grid_frequency`, short | 3,589,248 | 98 s | 1.5 s |
+| `grid_frequency_100ms`, short | 7,718,483 | 190 s | 1.5 s |
+| `array_of_things`, short | 8,542,093 | 1,896 s | 10.2 s |
+| `array_of_things`, long | 44,279,527 | 2,839 s | 21.1 s |
+
+The full export took about 22 hours, nearly all of it for Array of Things (3.19 billion readings, 11.4 GB).
 
 ## How to add a dataset loader
 

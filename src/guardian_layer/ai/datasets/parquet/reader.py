@@ -34,11 +34,10 @@ logger = get_logger(__name__)
 
 
 def parquet_root(settings: DatasetSettings) -> Path:
-    """The Parquet copy's folder; a relative root is under the project root."""
-    if settings.parquet.root is None:
-        raise ValueError("datasets.parquet.root is not set: there is no copy to read")
+    """The Parquet copy's folder, datasets.root; a relative root is under the
+    project root."""
     # an absolute root replaces the project root (pathlib's join rule)
-    return (find_project_root() or Path.cwd()) / settings.parquet.root
+    return (find_project_root() or Path.cwd()) / settings.root
 
 
 def block_filter(pairs: Sequence[tuple[int, int]]) -> pl.Expr:

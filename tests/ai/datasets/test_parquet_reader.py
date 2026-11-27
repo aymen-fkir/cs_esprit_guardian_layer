@@ -180,8 +180,8 @@ def test_a_pair_the_copy_lacks_raises(tmp_path, make_readings, with_root):
 
 
 def test_relative_root_resolves_from_the_project_root(with_root):
-    settings = with_root(DatasetSettings(), Path("../datasets_parquet/full"))
-    expected = (find_project_root() or Path.cwd()) / "../datasets_parquet/full"
+    settings = with_root(DatasetSettings(), Path("../datasets"))
+    expected = (find_project_root() or Path.cwd()) / "../datasets"
     assert parquet_root(settings) == expected
 
 
@@ -189,9 +189,9 @@ def test_absolute_root_is_used_as_is(tmp_path, with_root):
     assert parquet_root(with_root(DatasetSettings(), tmp_path)) == tmp_path
 
 
-def test_no_root_raises():
-    with pytest.raises(ValueError, match="parquet.root"):
-        parquet_root(DatasetSettings())
+def test_the_default_root_is_the_datasets_folder():
+    expected = (find_project_root() or Path.cwd()) / "../datasets"
+    assert parquet_root(DatasetSettings()) == expected
 
 
 def jena_raw_exists() -> bool:
