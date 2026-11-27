@@ -530,7 +530,9 @@ long_injection:
 
 # the Parquet copies of the datasets (#158)
 parquet:
-  # readings per Parquet part file the export writes
+  # readings per Parquet part file the export writes; the export holds one chunk
+  # in memory, about 350 bytes a reading (1.7 GB at 5,000,000): lower it on a
+  # small machine
   chunk_rows: 5000000
   # the loaders that drop unsampled raw lines before parsing: they count
   # packet_order over the sampled lines only, so the reader recounts it

@@ -270,7 +270,7 @@ This block holds only what the long-window model changes. Everything else comes 
 
 | Key | Default | Effect |
 |---|---|---|
-| `chunk_rows` | `5000000` | readings per Parquet part file the export writes |
+| `chunk_rows` | `5000000` | readings per Parquet part file the export writes; the export holds one chunk in memory, about 350 bytes a reading (1.7 GB at the default), so lower it on a small machine |
 | `presampled` | `[array_of_things, grid_frequency, grid_frequency_100ms]` | loaders that drop unsampled raw lines before parsing; the reader recounts their `packet_order` over the sampled rows |
 
 ## Parquet copies (#158)
