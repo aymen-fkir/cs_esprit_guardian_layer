@@ -1,8 +1,7 @@
-from pathlib import Path
-
 from guardian_layer.ai.dataset_factory import DatasetFactory
 from guardian_layer.ai.datasets.parquet.__main__ import main
 from guardian_layer.ai.datasets.parquet.manifest import read_manifest
+from guardian_layer.utils.helpers import find_project_root
 from guardian_layer.utils.schema import LabeledReading
 
 READINGS: list[LabeledReading] = []
@@ -26,13 +25,16 @@ def test_export_then_cut_from_the_command_line(tmp_path, monkeypatch, make_readi
     assert read_manifest(shared).sources["src"].rows == len(READINGS)
 
 
-def test_export_reads_the_raw_folder_from_the_working_directory(
+def test_a_relative_path_is_under_the_project_root(
     tmp_path, monkeypatch, make_readings
 ):
-    # datasets.root is the Parquet copy: the loaders read the --raw folder instead
+    # as datasets.root, not the working directory: the docs' commands work anywhere
     READINGS[:] = make_readings()
     ROOTS.clear()
     monkeypatch.setattr(DatasetFactory, "load", fake_factory_load)
     monkeypatch.chdir(tmp_path)
-    assert main(["export", "--raw", "raw", "--out", "pq", "--sources", "src"]) == 0
-    assert ROOTS == [str(Path(tmp_path, "raw").resolve())]
+    out = ["--out", str(tmp_path / "pq"), "--sources", "src"]
+    assert main(["export", "--raw", "raw", *out]) == 0
+    root = find_project_root()
+    assert root is not None
+    assert ROOTS == [str(root / "raw")]

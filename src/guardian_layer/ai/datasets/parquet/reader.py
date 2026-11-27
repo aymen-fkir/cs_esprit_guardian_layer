@@ -33,11 +33,15 @@ from guardian_layer.utils.schema import Anomalies
 logger = get_logger(__name__)
 
 
+def project_path(path: str | Path) -> Path:
+    """The path, a relative one under the project root, as datasets.root."""
+    # an absolute path replaces the project root (pathlib's join rule)
+    return (find_project_root() or Path.cwd()) / path
+
+
 def parquet_root(settings: DatasetSettings) -> Path:
-    """The Parquet copy's folder, datasets.root; a relative root is under the
-    project root."""
-    # an absolute root replaces the project root (pathlib's join rule)
-    return (find_project_root() or Path.cwd()) / settings.root
+    """The Parquet copy's folder, datasets.root."""
+    return project_path(settings.root)
 
 
 def scan_parts(folder: Path) -> pl.LazyFrame:

@@ -288,7 +288,7 @@ Research reads only Parquet: `datasets.root` (default `../datasets`) is the copy
 
 The copy holds every reading of every source, so it reads with any sampling settings: changing `sample_every_hours` or `block_hours` costs seconds instead of a raw read. The full copy of all 21 sources is 13.3 GB, so it can be shared as it is. If it ever grows too big to share, `cut` writes a smaller copy with `array_of_things`, `grid_frequency` and `grid_frequency_100ms` cut to the recorded pairs.
 
-Build and cut it with (`--raw` and `--out` are relative to the working directory):
+Build and cut it with (a relative `--raw`, `--full` or `--out` is under the project root, as `datasets.root`):
 
 ```powershell
 uv run python -m guardian_layer.ai.datasets.parquet export --raw <raw datasets folder> --out ../datasets
