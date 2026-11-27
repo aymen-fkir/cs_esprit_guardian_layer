@@ -10,6 +10,7 @@ from guardian_layer.utils import (
 )
 from guardian_layer.utils.config import ElasticsearchSettings
 from guardian_layer.utils.elastic import AsyncElasticSearchHandler
+from guardian_layer.utils.log_format import JsonFormatter
 
 MOCK_PASSWORD = "x"
 
@@ -172,3 +173,23 @@ def test_close_flushes_queued_records_and_joins_worker(monkeypatch: Any) -> None
     assert sent.is_set()
     assert worker is not None and not worker.is_alive()
     assert handler._queue.unfinished_tasks == 0
+
+
+def _console_formatter() -> logging.Formatter | None:
+    handlers = logging.getLogger("guardian_layer").handlers
+    return next(h for h in handlers if type(h) is logging.StreamHandler).formatter
+
+
+def test_console_uses_json_when_format_env_is_json(monkeypatch: Any) -> None:
+    monkeypatch.delenv("ELASTICSEARCH_PASSWORD", raising=False)
+    monkeypatch.setenv("GUARDIAN_LAYER_LOG_FORMAT", "JSON")
+    monkeypatch.setenv("GUARDIAN_LAYER_LOG", "INFO")
+    configure("INFO")
+    assert isinstance(_console_formatter(), JsonFormatter)
+
+
+def test_console_stays_text_by_default(monkeypatch: Any) -> None:
+    monkeypatch.delenv("ELASTICSEARCH_PASSWORD", raising=False)
+    monkeypatch.delenv("GUARDIAN_LAYER_LOG_FORMAT", raising=False)
+    configure("INFO")
+    assert type(_console_formatter()) is logging.Formatter

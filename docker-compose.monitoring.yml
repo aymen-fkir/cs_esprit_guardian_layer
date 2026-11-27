@@ -4,11 +4,12 @@ x-wait-for-postgres: &wait-for-postgres
       condition: service_healthy
 
 x-logging: &default-logging
-  driver: fluentd
+  driver: json-file
   options:
-    fluentd-address: "127.0.0.1:24224"
-    fluentd-async: "true"
+    max-size: "10m"
+    max-file: "5"
     tag: "{{.Name}}"
+    labels: "com.docker.compose.service,com.docker.compose.project"
 
 name: monitoring
 services:
@@ -101,22 +102,36 @@ services:
     logging: *default-logging
 
   fluent-bit:
-    image: cr.fluentbit.io/fluent/fluent-bit:3.2
+    image: cr.fluentbit.io/fluent/fluent-bit:5.2.0
     container_name: fluent-bit
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:24224:24224"
-      - "127.0.0.1:24224:24224/udp"
+    mem_limit: 256m
     environment:
       ELASTICSEARCH_PASSWORD: ${ELASTICSEARCH_PASSWORD:?required}
+      OPENSEARCH_HOST: ${OPENSEARCH_HOST:?required}
+      OPENSEARCH_PORT: ${OPENSEARCH_PORT:?required}
+      OPENSEARCH_USER: ${OPENSEARCH_USER:?required}
+      GUARDIAN_ENVIRONMENT: ${ENVIRONMENT:-dev}
+      GUARDIAN_COMPOSE_PROJECT: root
+    secrets:
+      - opensearch_fluentbit_conf
+      - opensearch_ca
     volumes:
-      - ./fluent-bit/fluent-bit.conf:/fluent-bit/etc/fluent-bit.conf:ro
-      - ./fluent-bit/rewrite.lua:/fluent-bit/etc/rewrite.lua:ro
+      - ./fluent-bit:/fluent-bit/etc:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - fluent_bit_state:/fluent-bit/state
+      - airflow_logs:/airflow-logs:ro
     depends_on:
       elasticsearch:
         condition: service_healthy
     networks:
       - shared-backend
+    # Own logs stay plain json-file without tag/labels so the filter drops them.
+    # No healthcheck: the image is distroless (HTTP_Server/Health_Check are on for external probes).
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
 
   grafana:
     image: grafana/grafana:11.5.2
@@ -163,6 +178,8 @@ volumes:
   postgres_data:
   elasticsearch_data:
   grafana_data:
+  fluent_bit_state:
+  airflow_logs:
 
 secrets:
   postgres_password:
@@ -171,3 +188,7 @@ secrets:
     file: ./secrets/postgres_grafana_password.txt
   elastic_grafana_password:
     file: ./secrets/elastic_grafana_password.txt
+  opensearch_fluentbit_conf:
+    file: ./secrets/opensearch_fluentbit.conf
+  opensearch_ca:
+    file: ./secrets/opensearch_ca.pem

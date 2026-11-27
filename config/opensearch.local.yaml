@@ -1,0 +1,12 @@
+# for the host-run setup scripts (published 127.0.0.1:9201); Fluent Bit uses opensearch-local
+host: localhost
+port: 9201
+user: admin
+password_file: secrets/opensearch_admin_password.txt
+ca_file: secrets/opensearch_ca.pem
+retention_days: 14 # placeholder until the lead answers on #139
+policy_id: logs-retention
+template_name: logs
+index_pattern: "logs-*"
+max_attempts: 5 # per request, retrying connection errors, 429 and 5xx
+request_timeout_s: 30.0
