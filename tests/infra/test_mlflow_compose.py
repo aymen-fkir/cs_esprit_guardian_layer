@@ -181,13 +181,17 @@ def test_entrypoint_names_missing_settings(root: Path) -> None:
 def test_mlflow_fits_the_supabase_session_pool(
     root: Path, mlops: dict[str, Any]
 ) -> None:
-    # Supabase's pooler (session mode) refuses an 16th client for mlflow_user; past
-    # that, auth lookups failed and downloads got 401. Each worker opens two engines
-    # (tracking and auth), each up to pool size + overflow connections.
+    # Supabase's pooler (session mode) refuses a 16th client for mlflow_user; past
+    # that, auth lookups failed and downloads got 401. Each worker opens three
+    # engines (tracking, model registry, auth), each up to pool size + overflow
+    # connections; the parent `mlflow server` process keeps 2 more (tracking and
+    # registry, from its startup check). The job runner would add its own, so it
+    # stays off (the project runs no MLflow jobs).
     env = service(mlops, "mlflow")["environment"]
+    assert env["MLFLOW_SERVER_ENABLE_JOB_EXECUTION"] == "false"
     per_engine = int(env["MLFLOW_SQLALCHEMYSTORE_POOL_SIZE"]) + int(
         env["MLFLOW_SQLALCHEMYSTORE_MAX_OVERFLOW"]
     )
     text = (root / "mlflow/entrypoint.sh").read_text(encoding="utf-8")
     workers = int(text.split("--workers ", 1)[1].split()[0])
-    assert workers * 2 * per_engine <= 15
+    assert workers * 3 * per_engine + 2 <= 15

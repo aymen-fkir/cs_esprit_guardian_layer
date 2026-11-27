@@ -63,7 +63,7 @@ docker compose up -d --build mlflow mlflow-users-init
 
 `mlflow` starts first (it creates or upgrades its tables in schema `mlflow`), then `mlflow-users-init` once `mlflow` is healthy. Check with `docker inspect mlflow --format '{{.State.Health.Status}}'`, which should say `healthy`. The UI is at <http://127.0.0.1:5000>; the port is bound to `127.0.0.1` only.
 
-Supabase's pooler (session mode) allows 15 connections for `mlflow_user`. So MLflow runs 2 workers with at most 3 connections per database engine (2 engines each: runs and users), 12 in total. With the defaults it opened more, and requests failed with 401 once the pooler refused them.
+Supabase's pooler (session mode) allows 15 connections for `mlflow_user`. MLflow opens three database engines per worker (runs, model registry, users), and its parent process keeps 2 connections. So it runs 1 worker with at most 3 connections per engine, 11 in total, and its job runner is off (`MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false`; the project runs no MLflow jobs). With the defaults it opened more, and requests failed with 401 once the pooler refused them.
 
 ## 4. Users and permissions
 
@@ -108,12 +108,14 @@ Without `MLFLOW_TRACKING_URI`, `tests/mlops/test_mlflow_live.py` is skipped. Tha
 
 ## 7. Acceptance checks
 
-Run metadata is in schema `mlflow` (psql in a throwaway container, using the values from `.env`):
+Run metadata is in schema `mlflow` (psql in a throwaway container; the host and user come from `.env`):
 
 ```bash
-set -a; . ./.env; set +a
-docker run --rm -e PGPASSWORD="$(tr -d '
-' < secrets/mlflow_db_password.txt)" postgres:16-alpine   psql "host=$MLFLOW_DB_HOST port=5432 dbname=postgres user=$MLFLOW_DB_USER"   -c "select run_uuid, status from mlflow.runs order by start_time desc limit 2"
+MLFLOW_DB_HOST="$(grep '^MLFLOW_DB_HOST=' .env | cut -d= -f2- | tr -d '\r')"
+MLFLOW_DB_USER="$(grep '^MLFLOW_DB_USER=' .env | cut -d= -f2- | tr -d '\r')"
+docker run --rm -e PGPASSWORD="$(tr -d '\r\n' < secrets/mlflow_db_password.txt)" postgres:16-alpine \
+  psql "host=$MLFLOW_DB_HOST port=5432 dbname=postgres user=$MLFLOW_DB_USER" \
+  -c "select run_uuid, status from mlflow.runs order by start_time desc limit 2"
 ```
 
 Artifacts are in the bucket (listed from inside the `mlflow` container, which has the S3 keys as secret files):
