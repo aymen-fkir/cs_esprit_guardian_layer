@@ -182,3 +182,14 @@ mlflow:
   model_name: "smoke-test-model"  # registered, checked, then deleted by the test
   alias: "smoke"
   approval_tag: "approval_status"  # values: pending | approved | rejected
+dataset_builder:
+  # #140: features from transformed_windows → labeled Parquet → datasets bucket
+  source_table: transformed_windows
+  bucket: datasets
+  split_train: 0.70
+  split_val: 0.15
+  split_test: 0.15
+  min_coverage_short_hours: 4.0
+  min_coverage_long_hours: 72.0
+  short_model_dir: models/short_window
+  long_model_dir: models/long_window/24h

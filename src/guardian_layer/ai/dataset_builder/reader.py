@@ -1,0 +1,71 @@
+"""Fetch transformed_windows rows with an incremental cursor (#140)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import Engine, Select, and_, or_, select
+from sqlalchemy.orm import Session
+
+from guardian_layer.ai.dataset_builder.errors import MissingFeaturesError
+from guardian_layer.storage.models import TransformedWindow
+
+
+@dataclass(frozen=True, slots=True)
+class WindowRow:
+    id: int
+    sensor_id: str
+    window_start: datetime
+    window_end: datetime
+    features: dict[str, Any]
+
+
+def fetch_windows(
+    engine: Engine,
+    *,
+    end_time: datetime,
+    after_window_end: datetime | None = None,
+    after_id: int | None = None,
+) -> list[WindowRow]:
+    """Rows with window_end <= end_time, strictly after the checkpoint cursor."""
+    stmt: Select[tuple[TransformedWindow]] = (
+        select(TransformedWindow)
+        .where(TransformedWindow.window_end <= end_time)
+        .order_by(TransformedWindow.window_end.asc(), TransformedWindow.id.asc())
+    )
+    if after_window_end is not None and after_id is not None:
+        stmt = stmt.where(
+            or_(
+                TransformedWindow.window_end > after_window_end,
+                and_(
+                    TransformedWindow.window_end == after_window_end,
+                    TransformedWindow.id > after_id,
+                ),
+            )
+        )
+    elif after_window_end is not None:
+        stmt = stmt.where(TransformedWindow.window_end > after_window_end)
+
+    with Session(engine) as session:
+        rows = session.scalars(stmt).all()
+        return [
+            WindowRow(
+                id=row.id,
+                sensor_id=row.sensor_id,
+                window_start=row.window_start,
+                window_end=row.window_end,
+                features=dict(row.features),
+            )
+            for row in rows
+        ]
+
+
+def validate_features(rows: list[WindowRow], required_keys: list[str]) -> None:
+    """Fail clearly if any row is missing a required feature key."""
+    required = set(required_keys)
+    for row in rows:
+        missing = sorted(required - set(row.features))
+        if missing:
+            raise MissingFeaturesError(window_id=row.id, missing=missing)
