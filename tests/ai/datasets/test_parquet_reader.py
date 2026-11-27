@@ -66,6 +66,27 @@ def test_unsampled_source_equals_collect(tmp_path, make_readings, same, with_roo
     same(parquet, raw_path(settings, "src", readings))
 
 
+def test_a_copy_in_a_folder_with_glob_characters_reads(
+    tmp_path, make_readings, same, with_root
+):
+    # polars would read "[1]" in the folder's path as a glob and find no part
+    readings = make_readings()
+    settings = config()
+    copy = tmp_path / "copy [1]"
+    export_fake(settings, readings, copy)
+    parquet = ParquetReadings(with_root(settings, copy)).raw("src")
+    same(parquet, raw_path(settings, "src", readings))
+
+
+def test_a_source_folder_without_parts_is_missing(tmp_path, make_readings, with_root):
+    settings = config()
+    export_fake(settings, make_readings(), tmp_path)
+    for part in (tmp_path / "src").glob("*.parquet"):
+        part.unlink()
+    with pytest.raises(ParquetSourceMissing, match="no Parquet part"):
+        ParquetReadings(with_root(settings, tmp_path)).raw("src")
+
+
 def test_sampled_source_equals_collect(tmp_path, make_readings, same, with_root):
     readings = make_readings(slots=200, period=1800.0)
     settings = config(sample_every_hours={"src": 29}, block_hours=2)

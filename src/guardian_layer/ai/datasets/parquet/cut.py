@@ -16,7 +16,7 @@ from guardian_layer.ai.datasets.parquet.manifest import (
     read_manifest,
     write_manifest,
 )
-from guardian_layer.ai.datasets.parquet.reader import block_filter
+from guardian_layer.ai.datasets.parquet.reader import block_filter, scan_parts
 from guardian_layer.models import ParquetManifest, SourceEntry
 from guardian_layer.utils.dataset_config import DatasetSettings
 from guardian_layer.utils.logger import get_logger
@@ -61,10 +61,10 @@ def cut_source(
         )
     partial.mkdir(parents=True)
     path = partial / "part-00000.parquet"
-    scan = pl.scan_parquet(source / "*.parquet").filter(block_filter(pairs))
+    scan = scan_parts(source).filter(block_filter(pairs))
     scan.sink_parquet(path, compression="zstd", statistics=True)
     stats = (
-        pl.scan_parquet(path)
+        pl.scan_parquet(path, glob=False)
         .select(
             rows=pl.len(),
             sensors=pl.col("sensor_id").n_unique(),

@@ -40,6 +40,15 @@ def parquet_root(settings: DatasetSettings) -> Path:
     return (find_project_root() or Path.cwd()) / settings.root
 
 
+def scan_parts(folder: Path) -> pl.LazyFrame:
+    """The folder's parts in file order, listed by pathlib: polars would read
+    ``[`` or ``*`` in the folder's own path as a glob."""
+    parts = sorted(folder.glob("*.parquet"))
+    if not parts:
+        raise ParquetSourceMissing(f"no Parquet part in {folder}; export it again")
+    return pl.scan_parquet(parts, glob=False)
+
+
 def block_filter(pairs: Sequence[tuple[int, int]]) -> pl.Expr:
     """True for a reading in a sampled block of any (every_hours, block_hours) pair:
     common.in_sampled_block in polars."""
@@ -79,7 +88,7 @@ class ParquetReadings:
                 f"{source}: the manifest lists it but {parts} is missing; export it"
             )
         # from the part footers only: a lost or extra part would change the dataset
-        rows = pl.scan_parquet(parts / "*.parquet").select(pl.len()).collect().item()
+        rows = scan_parts(parts).select(pl.len()).collect().item()
         if rows != entry.rows:
             raise ParquetCopyIncomplete(
                 f"{source}: the manifest lists {entry.rows} rows but {parts} holds "
@@ -91,7 +100,7 @@ class ParquetReadings:
         """The query for the sampled rows in file order, one past max_readings."""
         injection = self.settings.injection
         every_hours, block_hours = current_pair(self.settings, source)
-        lazy = pl.scan_parquet(folder / "*.parquet")
+        lazy = scan_parts(folder)
         if every_hours > 1:
             lazy = lazy.filter(block_filter([(every_hours, block_hours)]))
         # the cap first: a window function blocks the limit, so recounting first
