@@ -139,3 +139,16 @@ def test_wide_builder_decouples_the_grid_long_features_does() -> None:
             long_preprocess, by_sensor[sensor_id], (preprocess.native_method,)
         )
         assert all(np.isclose(native[key], row[key]) for key in native_keys), sensor_id
+
+
+def other_data_key(names: tuple[str, ...], settings: object) -> dict[str, str]:
+    """A data_key stand-in for a new export of every source."""
+    return {name: "exported again" for name in names}
+
+
+def test_long_cache_key_follows_the_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    # a new export names another table (#158)
+    sources = get_research_settings().long_window.long_sources
+    before = long_table_path(86400.0, 0, sources)
+    monkeypatch.setattr(long_window, "data_key", other_data_key)
+    assert long_table_path(86400.0, 0, sources) != before

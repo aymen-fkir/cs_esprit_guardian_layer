@@ -1,28 +1,26 @@
 """The faster research builds give the cached tables bit for bit (#134).
 
 Each test rebuilds a table the real cache already holds into a scratch cache root and
-compares it field by field. The real cache is only read: the readings files the build
-needs are linked (else copied) into ``tmp_path``, and ``GUARDIAN_DATA_DIR`` points
-there. Every test skips when the real files are missing.
+compares it field by field. The real cache is only read: ``GUARDIAN_DATA_DIR`` points
+at ``tmp_path``, and the readings come from the Parquet copy (#158). Every test
+skips when the cached table or a source of the copy is missing.
 """
 
 import dataclasses
-import os
-import shutil
 from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from guardian_layer.ai.datasets.parquet.exceptions import ParquetManifestMissing
+from guardian_layer.ai.datasets.parquet.manifest import read_manifest
+from guardian_layer.ai.datasets.parquet.reader import parquet_root
 from guardian_layer.models.dataset import WindowDataset
-from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.dataset_config import get_dataset_settings
 from research.shared.cache import load_pickle
-from research.shared.data import read_key
 from research.shared.long_window import long_table, long_table_path
 from research.shared.parallel import reset_chunk_pool
-from research.shared.paths import cache_root
 from research.shared.settings import get_research_settings
 from research.shared.short_scoring import short_fit
 from research.shared.short_window import (
@@ -37,29 +35,13 @@ from research.shared.short_window import (
 pytestmark = pytest.mark.slow
 
 
-def short_reading_names() -> list[str]:
-    """The readings files the short build reads (its generator runs need none)."""
-    return list(get_research_settings().short_window.short_sources)
-
-
-def long_reading_names() -> list[str]:
-    """The readings files the long build reads: a source read another way for the
-    long windows (Array of Things) has its own ``.long`` file."""
-    dataset_settings = get_dataset_settings()
-    settings = dataset_settings.long_window(
-        get_settings().long_window.window_seconds[0]
-    )
-    return [
-        f"{name}.long"
-        if read_key(name, settings) != read_key(name, dataset_settings)
-        else name
-        for name in get_research_settings().long_window.long_sources
-    ]
-
-
-def missing_readings(names: list[str]) -> list[str]:
-    """The names with no readings file in the real cache."""
-    return [n for n in names if not (cache_root() / "readings" / f"{n}.npz").exists()]
+def missing_sources(names: tuple[str, ...]) -> list[str]:
+    """The sources the Parquet copy at datasets.root does not hold."""
+    try:
+        held = read_manifest(parquet_root(get_dataset_settings())).sources
+    except ParquetManifestMissing:
+        return list(names)
+    return [name for name in names if name not in held]
 
 
 def smallest_long_table() -> tuple[Path, int, bool] | None:
@@ -76,19 +58,6 @@ def smallest_long_table() -> tuple[Path, int, bool] | None:
         return None
     _, seed, wide = min(found)
     return long_table_path(86400.0, seed, sources, wide=wide), seed, wide
-
-
-def stage_readings(names: list[str], root: Path) -> None:
-    """Give ``root`` the real cache's readings files ``names`` and nothing else:
-    hard-linked (nothing here writes them), copied when a link is not possible."""
-    target = root / "readings"
-    target.mkdir(parents=True)
-    for name in names:
-        source = cache_root() / "readings" / f"{name}.npz"
-        try:
-            os.link(source, target / source.name)
-        except OSError:
-            shutil.copy2(source, target / source.name)
 
 
 def differing_fields(old: WindowDataset, new: WindowDataset) -> list[str]:
@@ -108,12 +77,11 @@ def short_pair(
     """The cached seed-0 short tables (clean=None) and the ones rebuilt from scratch
     (cached, rebuilt)."""
     real_path = table_cache_path(0)
-    missing = missing_readings(short_reading_names())
+    missing = missing_sources(get_research_settings().short_window.short_sources)
     if not real_path.exists() or missing:
-        pytest.skip(f"needs {real_path.name} and the readings {missing}")
+        pytest.skip(f"needs {real_path.name} and the sources {missing}")
     cached = ShortTables(**load_pickle(real_path))  # pyright: ignore[reportArgumentType, reportCallIssue]
     root = tmp_path_factory.mktemp("short_cache")
-    stage_readings(short_reading_names(), root)
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("GUARDIAN_DATA_DIR", str(root))
         assert not table_cache_path(0).exists()  # absent here: it gets built
@@ -152,12 +120,11 @@ def test_long_table_rebuild_matches_cache(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
     picked = smallest_long_table()
-    missing = missing_readings(long_reading_names())
+    missing = missing_sources(get_research_settings().long_window.long_sources)
     if picked is None or missing:
-        pytest.skip(f"needs a cached 24 h long table and the readings {missing}")
+        pytest.skip(f"needs a cached 24 h long table and the sources {missing}")
     real_path, seed, wide = picked
     root = tmp_path_factory.mktemp("long_cache")
-    stage_readings(long_reading_names(), root)
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("GUARDIAN_DATA_DIR", str(root))
         assert not long_table_path(

@@ -1,6 +1,7 @@
 import json
 import sys
 from collections.abc import Callable, Iterator
+from typing import Any
 
 import pytest
 from slow_opt_in import skip_slow_unless_selected
@@ -24,6 +25,25 @@ def pytest_collection_modifyitems(
     config: pytest.Config, items: list[pytest.Item]
 ) -> None:
     skip_slow_unless_selected(config.option.markexpr, items)
+
+
+def fixed_data_key(names: tuple[str, ...], settings: object) -> dict[str, Any]:
+    """A data_key stand-in: the same for every copy, so the cache-key tests run
+    without the Parquet copy and their pinned names do not follow a local export."""
+    return {name: "fixed" for name in names}
+
+
+@pytest.fixture(autouse=True)
+def no_parquet_copy_in_keys(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the slow tests rebuild the real cached tables: they key on the real copy
+    if request.node.get_closest_marker("slow") is not None:
+        return
+    from research.shared import long_window, short_window
+
+    monkeypatch.setattr(short_window, "data_key", fixed_data_key)
+    monkeypatch.setattr(long_window, "data_key", fixed_data_key)
 
 
 @pytest.fixture(autouse=True)

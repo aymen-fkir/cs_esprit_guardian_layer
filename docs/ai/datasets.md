@@ -284,7 +284,7 @@ Parsing the raw files row by row is slow: a first read of a big source takes min
 | `reader` | `ParquetReadings(settings).raw(source)` filters to the sampled blocks, stops at `max_readings`, and recounts `packet_order` for the `presampled` sources. The result equals `collect` on a raw read. |
 | `manifest` | `manifest.json` (rows, sensors, time span, size, loader settings, cut pairs) and the `README.md` beside it. |
 
-Research reads only Parquet: `datasets.root` (default `../datasets`) is the copy's folder, and `research/shared/data.py` reads it through `ParquetReadings`, caching the result in the same `.npz` cache. The raw files are needed only to export, so they can live elsewhere, such as an external drive.
+Research reads only Parquet: `datasets.root` (default `../datasets`) is the copy's folder, and `research/shared/data.py` reads it through `ParquetReadings` on every call, with no readings cache (a read takes seconds). The research feature-table caches key on `data_key`: each source's manifest entry and its loader settings, so a new export or a changed loader setting builds the tables again. The raw files are needed only to export, so they can live elsewhere, such as an external drive.
 
 The copy holds every reading of every source, so it reads with any sampling settings: changing `sample_every_hours` or `block_hours` costs seconds instead of a raw read. The full copy of all 21 sources is 13.3 GB, so it can be shared as it is. If it ever grows too big to share, `cut` writes a smaller copy with `array_of_things`, `grid_frequency` and `grid_frequency_100ms` cut to the recorded pairs.
 

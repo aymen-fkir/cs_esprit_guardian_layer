@@ -1,11 +1,9 @@
-"""Real datasets: cached source readings, dataset building and the datasets table
+"""Real datasets: source readings, dataset building and the datasets table
 (#9, #95)."""
 
 import dataclasses
-import json
 import logging
 import logging.handlers
-import os
 from collections.abc import Callable
 from threading import Lock
 from time import perf_counter
@@ -15,21 +13,21 @@ import numpy as np
 import pandas as pd
 
 from guardian_layer.ai.dataset_factory import DatasetFactory
-from guardian_layer.ai.datasets.parquet.manifest import loader_settings
-from guardian_layer.ai.datasets.parquet.reader import ParquetReadings
+from guardian_layer.ai.datasets.parquet.exceptions import ParquetSourceMissing
+from guardian_layer.ai.datasets.parquet.manifest import loader_settings, read_manifest
+from guardian_layer.ai.datasets.parquet.reader import ParquetReadings, parquet_root
 from guardian_layer.ai.datasets.windows import LabelledWindows, process_window
 from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.dataset_config import DatasetSettings, get_dataset_settings
 from guardian_layer.utils.schema import SourceReadings, WindowDataset
 from research.shared.parallel import sized_pool
-from research.shared.paths import cache_root
 from research.shared.report import frame_rows, markdown_table, rows_frame
 from research.shared.settings import get_research_settings
 
 
 class ReadingsCache:
-    """State of the readings cache: the sensors each source's read dropped as too
-    fast (the notebook's FAST_SENSORS global)."""
+    """The sensors each source's read dropped as too fast (the notebook's
+    FAST_SENSORS global), for the datasets table."""
 
     def __init__(self) -> None:
         self.fast_sensors: dict[str, list[str]] = {}  # source -> sensors dropped
@@ -55,22 +53,21 @@ def reset_readings_cache() -> None:
         _cache = None
 
 
-def read_key(name: str, settings: DatasetSettings) -> dict[str, Any]:
-    """The settings ``read`` depends on, as the cache file stores them."""
-    injection = settings.injection
-    every_hours = injection.sample_every_hours.get(name, 1)
-    wanted: dict[str, Any] = {
-        "sample_seconds": injection.sample_seconds.get(name),
-        # not in SourceReadings: stored next to it in the cache file
-        "max_readings": injection.max_readings,
-        "fast_sensor_share": injection.fast_sensor_share,
-        # the loader's own settings: a changed one must reach the Parquet read,
-        # which refuses a copy exported with other settings (#158)
-        "loader": json.dumps(loader_settings(settings, name), sort_keys=True),
+def data_key(names: tuple[str, ...], settings: DatasetSettings) -> dict[str, Any]:
+    """What a table built from these sources depends on in the data, for its cache
+    key: each source's Parquet copy entry (a new export changes its rows, size or
+    span) and its loader settings now (a change the copy would refuse) (#158)."""
+    sources = read_manifest(parquet_root(settings)).sources
+    missing = [name for name in names if name not in sources]
+    if missing:
+        raise ParquetSourceMissing(f"not in the Parquet copy: {missing}; export them")
+    return {
+        name: {
+            "copy": sources[name].model_dump(mode="json"),
+            "loader": loader_settings(settings, name),
+        }
+        for name in names
     }
-    if every_hours > 1:  # the blocks shape only a sampled read
-        wanted |= {"every_hours": every_hours, "block_hours": injection.block_hours}
-    return wanted
 
 
 def read_source(name: str, settings: DatasetSettings) -> SourceReadings:
@@ -82,27 +79,12 @@ def read_source(name: str, settings: DatasetSettings) -> SourceReadings:
 
 
 def source_readings(
-    name: str, settings: DatasetSettings | None = None, suffix: str = ""
+    name: str, settings: DatasetSettings | None = None
 ) -> SourceReadings:
-    """The source's readings, from the cache when read with these settings.
-
-    ``suffix`` names a second cache file, for a source read another way (section 9's
-    Array of Things in 24 h blocks): one file never holds two reads in turn.
-    ``settings`` defaults to the project's dataset settings.
-    """
+    """The source's readings, read from the Parquet copy each time: seconds, so no
+    cache to go stale (#158). ``settings`` defaults to the project's dataset
+    settings."""
     settings = settings or get_dataset_settings()
-    fast_sensors = get_readings_cache().fast_sensors
-    path = cache_root() / "readings" / f"{name}{suffix}.npz"
-    wanted = read_key(name, settings)
-    if path.exists():
-        with np.load(path) as cached:
-            if all(
-                key in cached and cached[key].item() == value
-                for key, value in wanted.items()
-            ):
-                fast_sensors[name] = cached["fast_sensors"].tolist()
-                return SourceReadings.from_arrays(cached)
-
     # read only logs the sensors it drops as too fast: catch them for the table
     caught = logging.handlers.BufferingHandler(capacity=1_000_000)
     windows_log = logging.getLogger("guardian_layer.ai.datasets.windows")
@@ -112,26 +94,12 @@ def source_readings(
     finally:
         windows_log.removeHandler(caught)
     # only the fast-sensor warning lists names: "Read source" logs a sensor count
-    fast_sensors[name] = [
+    get_readings_cache().fast_sensors[name] = [
         sensor
         for record in caught.buffer
         if isinstance(sensors := getattr(record, "sensors", None), list)
         for sensor in sensors
     ]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    partial_path = path.with_name(
-        path.name + ".part"
-    )  # an interrupted save is not cached
-    with partial_path.open("wb") as file:
-        np.savez(
-            file,
-            fast_sensors=np.array(fast_sensors[name], dtype=np.str_),
-            max_readings=np.array(settings.injection.max_readings),
-            fast_sensor_share=np.array(settings.injection.fast_sensor_share),
-            loader=np.array(wanted["loader"]),
-            **data.to_arrays(),
-        )
-    os.replace(partial_path, path)
     return data
 
 

@@ -134,7 +134,7 @@ def test_trained_tables_read_the_live_cleaning_and_keep_section_10_keys(
     # the cached section 10 tables (built before #66 added the cleaning settings);
     # update this name, and rebuild, only when a preprocess or dataset setting
     # really changes
-    assert table_cache_path(0, "none").name == "seed0_8126b35d3698.pkl"  # fft (#128)
+    assert table_cache_path(0, "none").name == "seed0_99571e186d60.pkl"  # #158 data key
     names = {name: table_cache_path(0, name) for name in CLEAN_REGISTRY}
     default = table_cache_path(0)
     # another default (no cleaning: the shipped one is kalman) names another table

@@ -196,7 +196,8 @@ def compare_main() -> None:
 
 
 def compare_load(datasets: tuple[str, ...]) -> None:
-    """Read the sources once, so the workers do not each read them."""
+    """Read each source once before the workers start: a missing or refused source
+    fails here, not in every worker (each worker reads the Parquet copy, #158)."""
     for name in datasets:
         source_readings(name)
 
@@ -289,7 +290,8 @@ def explore_main(method: str | None = None) -> None:
 
 
 def explore_load(datasets: tuple[str, ...]) -> None:
-    """Read the sources once, so the workers do not each read them."""
+    """Read each source once before the workers start: a missing or refused source
+    fails here, not in every worker (each worker reads the Parquet copy, #158)."""
     for name in datasets:
         source_readings(name)
 

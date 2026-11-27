@@ -26,7 +26,7 @@ from guardian_layer.utils.config import LongWindowSettings, get_settings
 from guardian_layer.utils.dataset_config import get_dataset_settings
 from guardian_layer.utils.schema import Sensor, SourceReadings, WindowDataset
 from research.shared.cache import load_pickle, save_pickle
-from research.shared.data import join_parts, read_key, source_readings
+from research.shared.data import data_key, join_parts, source_readings
 from research.shared.parallel import sized_pool
 from research.shared.paths import cache_root
 from research.shared.settings import get_research_settings
@@ -79,14 +79,12 @@ def window_name(window_seconds: float) -> str:
 
 
 def long_source(name: str) -> SourceReadings:
-    """The source read for the long windows: only Array of Things is read another way
-    (24 h blocks, every 1,801 h); the others reuse section 1's file."""
-    dataset_settings = get_dataset_settings()
-    settings = dataset_settings.long_window(
+    """The source read for the long windows: Array of Things in 24 h blocks, every
+    1,801 h; the others as section 1 reads them."""
+    settings = get_dataset_settings().long_window(
         get_settings().long_window.window_seconds[0]
     )
-    sampled = read_key(name, settings) != read_key(name, dataset_settings)
-    return source_readings(name, settings, ".long" if sampled else "")
+    return source_readings(name, settings)
 
 
 def long_and_base(
@@ -182,7 +180,7 @@ def long_part(
     """One source's long windows, faults injected with this seed, built with these
     long-window settings (their cleaning: section 12); None when it has no clean
     window to inject into (printed). Its window chunks run in the chunk pool; the
-    cached readings are trusted."""
+    copy's readings are trusted."""
     if long_window is None:
         long_window = get_settings().long_window
     long_preprocess = LongPreProcess(PreProcess(), Decompose(), long_window)
@@ -219,14 +217,15 @@ def long_table_path(
     """Where long_table is cached, keyed by everything it reads."""
     if long_window is None:
         long_window = get_settings().long_window
+    dataset_settings = get_dataset_settings().long_window(window_seconds)
     read = json.dumps(
         [
             get_research_settings().long_window.long_cache_version,
             # how the Parquet copy was written is no key: it gives the same
             # readings whatever its part size (#158)
-            get_dataset_settings()
-            .long_window(window_seconds)
-            .model_dump(mode="json", exclude={"parquet"}),
+            dataset_settings.model_dump(mode="json", exclude={"parquet"}),
+            # a new export of a source changes the readings under the same settings
+            data_key(sources, dataset_settings),
             long_window.model_dump(mode="json"),
             get_settings().preprocess.model_dump(mode="json"),
             sources,
