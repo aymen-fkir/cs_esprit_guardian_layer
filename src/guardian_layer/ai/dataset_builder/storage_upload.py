@@ -10,9 +10,11 @@ from typing import Protocol
 class Uploader(Protocol):
     def upload(self, *, path: str, data: bytes, content_type: str) -> str:
         """Upload bytes; return a URI string."""
+        ...
 
     def exists(self, *, path: str) -> bool:
         """True if the object is present (used to verify upload)."""
+        ...
 
 
 @dataclass

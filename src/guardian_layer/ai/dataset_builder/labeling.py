@@ -24,7 +24,9 @@ class LabeledRow:
 class Labeler(Protocol):
     model_name: str
     model_version: str
-    keys: list[str]
+
+    @property
+    def keys(self) -> list[str]: ...
 
     def label(self, rows: list[WindowRow]) -> list[LabeledRow]: ...
 

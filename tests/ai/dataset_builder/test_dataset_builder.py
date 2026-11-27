@@ -25,7 +25,6 @@ from guardian_layer.storage import (
     create_schema,
 )
 
-
 FEATURE_KEYS = ["f1", "f2", "sample_count"]
 
 
@@ -165,7 +164,7 @@ def test_single_class_counts_recorded(engine) -> None:
     end = _seed_windows(engine, n=12, step_hours=0.5)
     # force all-even ids → all normal via StubLabeler rule; re-seed with even ids only
     # StubLabeler: odd id → anomaly. Seeded ids are 1..12 so both classes exist.
-    # Override: use even-only by building with a custom labeler that always returns normal.
+    # Override: use a custom labeler that always returns normal.
     class AllNormal(StubLabeler):
         def label(self, rows):  # type: ignore[no-untyped-def]
             from guardian_layer.ai.dataset_builder.labeling import LabeledRow

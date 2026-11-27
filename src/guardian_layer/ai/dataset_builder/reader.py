@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Engine, Select, and_, or_, select
+from sqlalchemy import Engine, and_, or_, select
 from sqlalchemy.orm import Session
 
 from guardian_layer.ai.dataset_builder.errors import MissingFeaturesError
@@ -30,7 +30,7 @@ def fetch_windows(
     after_id: int | None = None,
 ) -> list[WindowRow]:
     """Rows with window_end <= end_time, strictly after the checkpoint cursor."""
-    stmt: Select[tuple[TransformedWindow]] = (
+    stmt = (
         select(TransformedWindow)
         .where(TransformedWindow.window_end <= end_time)
         .order_by(TransformedWindow.window_end.asc(), TransformedWindow.id.asc())
