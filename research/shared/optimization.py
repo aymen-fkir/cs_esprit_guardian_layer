@@ -629,7 +629,8 @@ def optimize_main() -> None:
 
 
 def optimize_load(datasets: tuple[str, ...]) -> None:
-    """Read the sources once, so the workers do not each read the sources."""
+    """Read each source once before the workers start: a missing or refused source
+    fails here, not in every worker (each worker reads the Parquet copy, #158)."""
     for name in datasets:
         source_readings(name)
 

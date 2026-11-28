@@ -8,14 +8,18 @@ from collections.abc import Callable
 import numpy as np
 import pytest
 
+from guardian_layer.ai.datasets.parquet.exceptions import ParquetManifestMissing
+from guardian_layer.ai.datasets.parquet.manifest import read_manifest
+from guardian_layer.ai.datasets.parquet.reader import parquet_root
 from guardian_layer.ai.datasets.windows import LabelledWindows, process_window
 from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.config import get_settings
+from guardian_layer.utils.dataset_config import get_dataset_settings
 from guardian_layer.utils.schema import Sensor, WindowDataset
 from research.shared import short_window
 from research.shared.data import join_parts, train_kinds
-from research.shared.paths import cache_root, research_root
+from research.shared.paths import research_root
 from research.shared.settings import get_research_settings
 from research.shared.short_scoring import keeps, short_fit
 from research.shared.short_window import (
@@ -102,7 +106,8 @@ def test_table_cache_key_changes_with_what_the_build_reads(
         short_window, "short_kinds", lambda: kinds[:-1]
     )  # lambda: a one-test stand-in
     assert table_cache_path(0) != path
-    monkeypatch.undo()
+    # not undo(): it would also drop the conftest's fixed data key
+    monkeypatch.setattr(short_window, "short_kinds", short_kinds)
     other = get_settings().preprocess.model_copy(update={"rolling_samples": 6})
     assert table_cache_path(0, preprocess=other) != path
     assert table_cache_path(0) == path
@@ -143,9 +148,18 @@ def test_generator_readings_windows_and_wide_columns() -> None:
     assert all(np.isfinite(list(wide[s].values())).all() for s in wide)
 
 
+def copy_holds(source: str) -> bool:
+    """Whether the Parquet copy at datasets.root holds the source."""
+    try:
+        manifest = read_manifest(parquet_root(get_dataset_settings()))
+    except ParquetManifestMissing:
+        return False
+    return source in manifest.sources
+
+
 @pytest.mark.skipif(
-    not (cache_root() / "readings" / "grid_frequency_100ms.npz").exists(),
-    reason="needs the cached grid_frequency_100ms readings",
+    not copy_holds("grid_frequency_100ms"),
+    reason="needs grid_frequency_100ms in the Parquet copy",
 )
 def test_latency_window_has_located_twin_sensors() -> None:
     rows = process_window(
@@ -323,3 +337,15 @@ def test_wide_window_unchanged(clean: str | None) -> None:
                 if not same_value(value, expected)
             ]
             assert not differ, (sensor_id, differ)
+
+
+def other_data_key(names: tuple[str, ...], settings: object) -> dict[str, str]:
+    """A data_key stand-in for a new export of every source."""
+    return {name: "exported again" for name in names}
+
+
+def test_table_cache_key_follows_the_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    # a new export or a changed loader setting names another table (#158)
+    path = table_cache_path(0)
+    monkeypatch.setattr(short_window, "data_key", other_data_key)
+    assert table_cache_path(0) != path

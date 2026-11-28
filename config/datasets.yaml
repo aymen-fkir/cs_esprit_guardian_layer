@@ -2,8 +2,8 @@
 # GUARDIAN_DATASETS_CONFIG names another file. The defaults in that module equal
 # these values.
 
-# the shared datasets folder next to the repository; relative to the project root,
-# or absolute
+# the datasets folder next to the repository, relative to the project root or
+# absolute: the Parquet copy research reads; the export points it at the raw files
 root: ../datasets
 intel_lab:
   folder: intel_lab
@@ -527,3 +527,13 @@ long_injection:
   # 168, so the blocks fall on every hour and weekday (about 10 days of the source)
   sample_every_hours:
     array_of_things: 1801
+
+# the Parquet copies of the datasets (#158)
+parquet:
+  # readings per Parquet part file the export writes; the export holds one chunk
+  # in memory, about 350 bytes a reading (1.7 GB at 5,000,000): lower it on a
+  # small machine
+  chunk_rows: 5000000
+  # the loaders that drop unsampled raw lines before parsing: they count
+  # packet_order over the sampled lines only, so the reader recounts it
+  presampled: [array_of_things, grid_frequency, grid_frequency_100ms]

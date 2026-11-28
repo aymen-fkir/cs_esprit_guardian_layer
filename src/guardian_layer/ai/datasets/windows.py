@@ -278,6 +278,12 @@ class LabelledWindows:
         """The source's readings as columns, on its sample-period time grid."""
         period, every_hours = self.check_source(source)
         raw = self.collect(source, readings, every_hours)
+        return self.finish(source, raw, period, every_hours)
+
+    def finish(
+        self, source: str, raw: RawReadings, period: float, every_hours: int
+    ) -> SourceReadings:
+        """The collected readings (or a Parquet copy's, #158) on the time grid."""
         keep = self.drop_fast(source, raw, period)
         ranked = self.rank_sensors(raw, keep)
         data = self.assemble(source, raw, keep, ranked, period, every_hours)

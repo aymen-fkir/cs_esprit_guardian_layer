@@ -1012,3 +1012,12 @@ def test_window_sensors_keep_the_validator():
     assert len(builder.window_sensors(data, rows, readings, START, 1.0)) == 4
     with pytest.raises(ValueError, match="value must be finite"):
         builder.window_sensors(data, rows, values, START, 1.0)
+
+
+def test_finish_on_collected_readings_equals_read():
+    readings = stream()
+    windows = LabelledWindows(settings())
+    period, every_hours = windows.check_source("src")
+    raw = windows.collect("src", readings, every_hours)
+    finished = windows.finish("src", raw, period, every_hours)
+    assert_same(finished, windows.read("src", readings))

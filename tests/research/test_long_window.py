@@ -10,7 +10,9 @@ from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.long_preprocess import LongPreProcess
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.config import get_settings
+from guardian_layer.utils.dataset_config import get_dataset_settings
 from guardian_layer.utils.schema import Sensor
+from research.shared import long_window
 from research.shared.cache import load_pickle
 from research.shared.long_scoring import budget_threshold
 from research.shared.long_window import (
@@ -73,6 +75,20 @@ def test_long_cache_names_match_snapshot(
     assert_same_ordered(names, baseline["long_cache_names"])
 
 
+def test_the_parquet_settings_keep_the_long_cache_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # the copy's part size does not change its readings (#158): no cache key
+    sources = get_research_settings().long_window.long_sources
+    before = long_table_path(86400.0, 0, sources).name
+    settings = get_dataset_settings()
+    parquet = settings.parquet.model_copy(update={"chunk_rows": 1000})
+    pointed = settings.model_copy(update={"parquet": parquet})
+    # a stand-in for the settings getter: a lambda is the shortest zero-arg callable
+    monkeypatch.setattr(long_window, "get_dataset_settings", lambda: pointed)
+    assert long_table_path(86400.0, 0, sources).name == before
+
+
 @pytest.mark.skipif(
     not (cache_root() / "long_tables" / "24h_seed0_dad043881295.pkl").exists(),
     reason="needs the cached 24 h long table of seed 0",
@@ -123,3 +139,16 @@ def test_wide_builder_decouples_the_grid_long_features_does() -> None:
             long_preprocess, by_sensor[sensor_id], (preprocess.native_method,)
         )
         assert all(np.isclose(native[key], row[key]) for key in native_keys), sensor_id
+
+
+def other_data_key(names: tuple[str, ...], settings: object) -> dict[str, str]:
+    """A data_key stand-in for a new export of every source."""
+    return {name: "exported again" for name in names}
+
+
+def test_long_cache_key_follows_the_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    # a new export names another table (#158)
+    sources = get_research_settings().long_window.long_sources
+    before = long_table_path(86400.0, 0, sources)
+    monkeypatch.setattr(long_window, "data_key", other_data_key)
+    assert long_table_path(86400.0, 0, sources) != before
