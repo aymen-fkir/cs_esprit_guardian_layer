@@ -15,7 +15,7 @@
       }
     ]
   },
-  "description": "Guardian Layer monitoring: Elasticsearch logs plus PostgreSQL processed_readings and model_outputs.",
+  "description": "Guardian Layer monitoring: OpenSearch logs plus Supabase PostgreSQL processed_readings and model_outputs.",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
@@ -38,10 +38,10 @@
     },
     {
       "datasource": {
-        "type": "elasticsearch",
-        "uid": "guardian-elasticsearch"
+        "type": "grafana-opensearch-datasource",
+        "uid": "guardian-opensearch"
       },
-      "description": "Documents in guardian-logs for the selected time range and log level.",
+      "description": "Documents in OpenSearch logs-* for the selected time range and log level.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -96,8 +96,8 @@
             }
           ],
           "datasource": {
-            "type": "elasticsearch",
-            "uid": "guardian-elasticsearch"
+            "type": "grafana-opensearch-datasource",
+            "uid": "guardian-opensearch"
           },
           "metrics": [
             {
@@ -115,8 +115,8 @@
     },
     {
       "datasource": {
-        "type": "elasticsearch",
-        "uid": "guardian-elasticsearch"
+        "type": "grafana-opensearch-datasource",
+        "uid": "guardian-opensearch"
       },
       "fieldConfig": {
         "defaults": {
@@ -176,8 +176,8 @@
             }
           ],
           "datasource": {
-            "type": "elasticsearch",
-            "uid": "guardian-elasticsearch"
+            "type": "grafana-opensearch-datasource",
+            "uid": "guardian-opensearch"
           },
           "metrics": [
             {
@@ -195,8 +195,8 @@
     },
     {
       "datasource": {
-        "type": "elasticsearch",
-        "uid": "guardian-elasticsearch"
+        "type": "grafana-opensearch-datasource",
+        "uid": "guardian-opensearch"
       },
       "fieldConfig": {
         "defaults": {
@@ -256,8 +256,8 @@
             }
           ],
           "datasource": {
-            "type": "elasticsearch",
-            "uid": "guardian-elasticsearch"
+            "type": "grafana-opensearch-datasource",
+            "uid": "guardian-opensearch"
           },
           "metrics": [
             {
@@ -275,8 +275,8 @@
     },
     {
       "datasource": {
-        "type": "elasticsearch",
-        "uid": "guardian-elasticsearch"
+        "type": "grafana-opensearch-datasource",
+        "uid": "guardian-opensearch"
       },
       "fieldConfig": {
         "defaults": {
@@ -336,8 +336,8 @@
             }
           ],
           "datasource": {
-            "type": "elasticsearch",
-            "uid": "guardian-elasticsearch"
+            "type": "grafana-opensearch-datasource",
+            "uid": "guardian-opensearch"
           },
           "metrics": [
             {
@@ -355,8 +355,8 @@
     },
     {
       "datasource": {
-        "type": "elasticsearch",
-        "uid": "guardian-elasticsearch"
+        "type": "grafana-opensearch-datasource",
+        "uid": "guardian-opensearch"
       },
       "description": "How many log lines per level (INFO / WARNING / ERROR / CRITICAL) in the selected time range.",
       "fieldConfig": {
@@ -419,8 +419,8 @@
             }
           ],
           "datasource": {
-            "type": "elasticsearch",
-            "uid": "guardian-elasticsearch"
+            "type": "grafana-opensearch-datasource",
+            "uid": "guardian-opensearch"
           },
           "metrics": [
             {
@@ -438,10 +438,10 @@
     },
     {
       "datasource": {
-        "type": "elasticsearch",
-        "uid": "guardian-elasticsearch"
+        "type": "grafana-opensearch-datasource",
+        "uid": "guardian-opensearch"
       },
-      "description": "Which loggers produced the most events.",
+      "description": "Which containers produced the most events.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -486,10 +486,10 @@
       },
       "targets": [
         {
-          "alias": "{{term logger}}",
+          "alias": "{{term container_name}}",
           "bucketAggs": [
             {
-              "field": "logger",
+              "field": "container_name",
               "id": "2",
               "settings": {
                 "min_doc_count": 1,
@@ -501,8 +501,8 @@
             }
           ],
           "datasource": {
-            "type": "elasticsearch",
-            "uid": "guardian-elasticsearch"
+            "type": "grafana-opensearch-datasource",
+            "uid": "guardian-opensearch"
           },
           "metrics": [
             {
@@ -515,15 +515,15 @@
           "timeField": "@timestamp"
         }
       ],
-      "title": "Top loggers",
+      "title": "Top containers",
       "type": "bargauge"
     },
     {
       "datasource": {
-        "type": "elasticsearch",
-        "uid": "guardian-elasticsearch"
+        "type": "grafana-opensearch-datasource",
+        "uid": "guardian-opensearch"
       },
-      "description": "Recent log lines from guardian-logs. Empty until Fluent Bit is shipping container stdout.",
+      "description": "Recent log lines from OpenSearch logs-*. Empty until Fluent Bit is shipping container stdout.",
       "gridPos": {
         "h": 9,
         "w": 24,
@@ -544,8 +544,8 @@
       "targets": [
         {
           "datasource": {
-            "type": "elasticsearch",
-            "uid": "guardian-elasticsearch"
+            "type": "grafana-opensearch-datasource",
+            "uid": "guardian-opensearch"
           },
           "metrics": [
             {

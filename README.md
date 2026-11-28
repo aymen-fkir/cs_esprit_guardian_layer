@@ -60,6 +60,8 @@ Key environment variables:
 | `ELASTICSEARCH_PASSWORD` | Password for Python asynchronous logging client | *Same as ELASTIC_PASSWORD* |
 | `GUARDIAN_ELASTICSEARCH_URL`| Endpoint for Elasticsearch audit logging | `http://localhost:9200` |
 | `OPENSEARCH_HOST` / `OPENSEARCH_PORT` / `OPENSEARCH_USER` | Aiven OpenSearch endpoint and user that Fluent Bit ships container logs to | *From the Aiven console* |
+| `OPENSEARCH_GRAFANA_USER` | OpenSearch read user for Grafana (`grafana_reader` locally) | `grafana_reader` |
+| `POSTGRES_GRAFANA_HOST` / `PORT` / `USER` / `DB` | Supabase session pooler for Grafana Postgres panels | *Mentor / Supabase console* |
 | `GF_SECURITY_ADMIN_PASSWORD` | Admin password for Grafana web dashboard | *Generated admin secret* |
 | `KAFKA_BOOTSTRAP_SERVERS` | Kafka cluster broker bootstrap addresses | `localhost:29094,localhost:29095,localhost:29096` |
 
@@ -75,6 +77,7 @@ for secret in \
   postgres_password.txt \
   postgres_grafana_password.txt \
   elastic_grafana_password.txt \
+  opensearch_grafana_password.txt \
   kafka_broker_password.txt \
   kafka_admin_password.txt \
   kafka_client_password.txt \
@@ -89,7 +92,7 @@ for secret in \
 done
 ```
 
-Fluent Bit also needs two files that the script above does not create, because their content comes from Aiven. `secrets/opensearch_fluentbit.conf` holds one line, `@SET OPENSEARCH_PASSWORD=<password>`, and `secrets/opensearch_ca.pem` is the Aiven project CA certificate used to verify the TLS connection.
+Fluent Bit / Grafana also need two files that the script above does not create, because their content comes from Aiven. `secrets/opensearch_fluentbit.conf` holds one line, `@SET OPENSEARCH_PASSWORD=<password>`, and `secrets/opensearch_ca.pem` is the Aiven project CA certificate used to verify the TLS connection. Put the Supabase `reader` password in `secrets/postgres_grafana_password.txt` and the OpenSearch Grafana reader password in `secrets/opensearch_grafana_password.txt`.
 
 > [!IMPORTANT]
 > The `secrets/` directory is excluded by `.gitignore`. Never commit plaintext credentials to Git. If a PostgreSQL data volume already exists, updating `secrets/postgres_password.txt` will not retroactively change the database credentials unless the volume is deleted or altered manually in PostgreSQL.
@@ -128,7 +131,7 @@ docker compose up -d
   ```bash
   docker compose -f docker-compose.broker.yml up -d
   ```
-- **Observability Stack (Elasticsearch, Fluent Bit, Grafana, Kafka UI):**
+- **Observability Stack (OpenSearch + Fluent Bit, Grafana, Kafka UI; local Elasticsearch optional for dual-ship):**
   ```bash
   docker compose -f docker-compose.monitoring.yml up -d
   ```
