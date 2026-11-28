@@ -39,10 +39,7 @@ EXPECTED_GROUPS = {
     "vault-agent": "other",
     "airflow-scheduler": "airflow",
     "mlflow": "mlflow",
-    "mlflow-postgres-init": "mlflow",
     "mlflow-users-init": "mlflow",
-    "seaweedfs": "other",
-    "seaweedfs-init": "other",
     "triton": "triton",
 }
 

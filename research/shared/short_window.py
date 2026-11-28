@@ -38,7 +38,7 @@ from guardian_layer.utils.schema import (
     WindowDataset,
 )
 from research.shared.cache import load_pickle, save_pickle
-from research.shared.data import join_parts, source_readings, train_kinds
+from research.shared.data import data_key, join_parts, source_readings, train_kinds
 from research.shared.exceptions import KindCoverageError, MissingMetadataError
 from research.shared.optimization import late_windows
 from research.shared.parallel import sized_pool
@@ -304,7 +304,7 @@ def grid_part(
 ) -> WindowDataset:
     """One grid source's 20 s sensor-windows (wide_keys), short-window kinds
     injected; ``preprocess``: settings other than the defaults (a cleaning setup).
-    Its window chunks run in the chunk pool; the cached readings are trusted."""
+    Its window chunks run in the chunk pool; the copy's readings are trusted."""
     builder = LabelledWindows(
         short_settings(),
         method="none",
@@ -424,6 +424,9 @@ def table_cache_path(
         [
             research.short_window.cache_version,
             short_settings().injection.model_dump(mode="json"),
+            # the grid sources' copy entries and loader settings: a new export or a
+            # changed loader changes the tables (#158)
+            data_key(research.short_window.short_sources, short_settings()),
             research.short_window.generator_train_seeds,
             research.evaluation.seeds,
             research.generator_duration,
@@ -444,8 +447,8 @@ def cached_short_tables(
     preprocess: PreprocessSettings | None = None,
 ) -> ShortTables:
     """short_tables of this seed, from the cache when built with the same settings.
-    Delete the cache folder after changing a loader or a data file; bump
-    cache_version after changing the build code: the key cannot see either."""
+    The key sees a new export and a changed loader setting (#158); bump
+    cache_version after changing the build code: it cannot see that."""
     path = table_cache_path(injection_seed, clean, preprocess)
     if path.exists():
         # the file holds the tables by field name: written by this function only

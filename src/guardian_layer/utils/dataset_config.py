@@ -719,11 +719,27 @@ class LongInjectionSettings(BaseModel):
     sample_every_hours: dict[str, PositiveInt] = {"array_of_things": 1801}
 
 
+class ParquetSettings(BaseModel):
+    """The Parquet copies of the datasets (#158)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # readings per Parquet part file the export writes
+    chunk_rows: PositiveInt = 5_000_000
+    # the loaders that drop unsampled raw lines before parsing: they count
+    # packet_order over the sampled lines only, so the reader recounts it
+    presampled: tuple[str, ...] = (
+        "array_of_things",
+        "grid_frequency",
+        "grid_frequency_100ms",
+    )
+
+
 class DatasetSettings(BaseSettings):
     model_config = SettingsConfigDict(extra="forbid")
 
-    # the shared datasets folder next to the repository; relative to the project root,
-    # or absolute
+    # the datasets folder next to the repository, relative to the project root or
+    # absolute: the Parquet copy research reads; the export points it at the raw files
     root: str = "../datasets"
     intel_lab: IntelLabSettings = IntelLabSettings()
     nab: NabSettings = NabSettings()
@@ -751,6 +767,7 @@ class DatasetSettings(BaseSettings):
     emergency_calls: EmergencyCallsSettings = EmergencyCallsSettings()
     injection: InjectionSettings = InjectionSettings()
     long_injection: LongInjectionSettings = LongInjectionSettings()
+    parquet: ParquetSettings = ParquetSettings()
 
     def long_window(self, window_seconds: float) -> "DatasetSettings":
         """A copy for the long-window model: ``long_injection`` applied to

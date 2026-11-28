@@ -214,7 +214,7 @@ Module helpers:
 
 | Key | Default | Effect |
 |---|---|---|
-| `root` | `../datasets` | the datasets folder, relative to the project root or absolute |
+| `root` | `../datasets` | the Parquet copy research reads, relative to the project root or absolute; the export points the loaders at the raw files with `--raw` instead |
 | `<loader name>` | per loader | that loader's files, columns, units, missing-value markers, flag labels and skipped columns |
 
 `DatasetSettings.long_window(window_seconds: float) -> DatasetSettings` returns a copy with `long_injection` merged into `injection` and windows of `window_seconds`, for the long-window model.
@@ -265,6 +265,62 @@ This block holds only what the long-window model changes. Everything else comes 
 | `fabricated_kinds` | `[sine, ramp, pattern, uniform]` | as in `injection` |
 | `block_hours` | `24` | a block must hold a whole 6 h or 24 h window |
 | `sample_every_hours` | `array_of_things: 1801` | merged into `injection.sample_every_hours` |
+
+### `parquet` (`ParquetSettings`)
+
+| Key | Default | Effect |
+|---|---|---|
+| `chunk_rows` | `5000000` | readings per Parquet part file the export writes; the export holds one chunk in memory, about 350 bytes a reading (1.7 GB at the default), so lower it on a small machine |
+| `presampled` | `[array_of_things, grid_frequency, grid_frequency_100ms]` | loaders that drop unsampled raw lines before parsing; the reader recounts their `packet_order` over the sampled rows |
+
+## Parquet copies (#158)
+
+Parsing the raw files row by row is slow: a first read of a big source takes minutes to hours. The `guardian_layer.ai.datasets.parquet` package exports each source once to Parquet, in the columns `LabelledWindows.collect` builds, and reads it back with polars into the same `RawReadings`.
+
+| Module | What it does |
+|---|---|
+| `export` | `ParquetExporter(settings).export(names, out)` runs the loaders with sampling off and writes `out/<source>/part-*.parquet` (zstd). A source's folder only appears once its export has finished. |
+| `cut` | `cut_copy(full, out, settings)` writes the shared copy: each source in `injection.sample_every_hours` keeps only the blocks of its short-model pair, plus its long-model pair when `long_injection.sample_every_hours` names it. Every other source is copied whole. |
+| `reader` | `ParquetReadings(settings).raw(source)` filters to the sampled blocks, stops at `max_readings`, and recounts `packet_order` for the `presampled` sources. The result equals `collect` on a raw read. |
+| `manifest` | `manifest.json` (rows, sensors, time span, size, loader settings, cut pairs) and the `README.md` beside it. |
+
+Research reads only Parquet: `datasets.root` (default `../datasets`) is the copy's folder, and `research/shared/data.py` reads it through `ParquetReadings` on every call, with no readings cache (a read takes seconds). The research feature-table caches key on `data_key`: each source's manifest entry and its loader settings, so a new export or a changed loader setting builds the tables again. The raw files are needed only to export, so they can live elsewhere, such as an external drive.
+
+The copy holds every reading of every source, so it reads with any sampling settings: changing `sample_every_hours` or `block_hours` costs seconds instead of a raw read. The full copy of all 21 sources is 13.3 GB, so it can be shared as it is. If it ever grows too big to share, `cut` writes a smaller copy with `array_of_things`, `grid_frequency` and `grid_frequency_100ms` cut to the recorded pairs.
+
+Build and cut it with (a relative `--raw`, `--full` or `--out` is under the project root, as `datasets.root`):
+
+```powershell
+uv run python -m guardian_layer.ai.datasets.parquet export --raw <raw datasets folder> --out ../datasets
+uv run python -m guardian_layer.ai.datasets.parquet cut --full ../datasets --out ../datasets_shared
+```
+
+`export --sources jena nab` exports only those sources and keeps the others in the manifest.
+
+A read fails loudly instead of building a different dataset:
+
+- `ParquetSettingsMismatch` when a source's loader settings changed since the export, or when a cut source is read with a sampling pair it was not cut to (for example `every_hours: 1` on the shared copy);
+- `ParquetSourceMissing` when the copy has no such source;
+- `ParquetManifestMissing` when the folder is not a Parquet copy.
+
+Measured on 2026-11-26 (raw read with `collect` vs Parquet read, identical arrays):
+
+| Source | Readings | Parquet size | Raw read | Parquet read |
+|---|---|---|---|---|
+| `jena` | 842,088 | 2.6 MB | 16.5 s | 0.08 s |
+| `intel_lab` | 6,630,162 | 28.8 MB | 126.1 s | 0.39 s |
+| `uci_household` | 12,295,680 | 31.5 MB | 165.2 s | 0.73 s |
+
+Measured on 2026-11-27 on the full copy, with the sampling in `config/datasets.yaml` (identical arrays):
+
+| Source, model | Readings | Raw read | Parquet read |
+|---|---|---|---|
+| `grid_frequency`, short | 3,589,248 | 98 s | 1.5 s |
+| `grid_frequency_100ms`, short | 7,718,483 | 190 s | 1.5 s |
+| `array_of_things`, short | 8,542,093 | 1,896 s | 10.2 s |
+| `array_of_things`, long | 44,279,527 | 2,839 s | 21.1 s |
+
+The full export took about 22 hours, nearly all of it for Array of Things (3.19 billion readings, 11.4 GB).
 
 ## How to add a dataset loader
 
