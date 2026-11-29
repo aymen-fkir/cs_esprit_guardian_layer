@@ -64,6 +64,14 @@ COPY src/guardian_layer/consumer_producer/__init__.py \
 # Kafka consumer: job, jobs, mcp_client
 COPY src/guardian_layer/consumer_producer/kafka_consumer/ \
     guardian_layer/consumer_producer/kafka_consumer/
+# AnomalyRecord, the message the static-check job publishes
+COPY src/guardian_layer/consumer_producer/action_taker/__init__.py \
+    src/guardian_layer/consumer_producer/action_taker/schema.py \
+    guardian_layer/consumer_producer/action_taker/
+
+# StaticCheck and the PreProcess spatial features it reads
+COPY src/guardian_layer/pipelines/ \
+    guardian_layer/pipelines/
 
 # Domain models
 COPY src/guardian_layer/models/ \
@@ -78,6 +86,7 @@ COPY src/guardian_layer/utils/__init__.py \
     src/guardian_layer/utils/config.py \
     src/guardian_layer/utils/elastic.py \
     src/guardian_layer/utils/helpers.py \
+    src/guardian_layer/utils/log_format.py \
     src/guardian_layer/utils/logger.py \
     src/guardian_layer/utils/schema.py \
     src/guardian_layer/utils/sensor_verification.py \
@@ -90,6 +99,13 @@ ENV PYTHON=/opt/venv/bin/python
 ENV PYFLINK_CLIENT_EXECUTABLE=/opt/venv/bin/python
 ENV PYTHONPATH=/opt/flink/usrlib
 ENV KAFKA_CONNECTOR_JAR=file:///opt/flink/lib/flink-sql-connector-kafka-3.3.0-1.20.jar
+
+# CI builds every Dockerfile: fail here, not at job submission, on a broken import
+RUN python -B -c "import guardian_layer.consumer_producer.kafka_consumer.job, \
+    guardian_layer.consumer_producer.action_taker.schema, \
+    guardian_layer.pipelines.preprocess, \
+    guardian_layer.pipelines.static_check, \
+    guardian_layer.consumer_producer.kafka_consumer.static_check_job"
 
 RUN chown -R flink:flink /opt/flink/usrlib /opt/venv /opt/flink/lib/flink-sql-connector-kafka-3.3.0-1.20.jar && \
     mkdir -p /opt/flink/checkpoints /opt/flink/savepoints && \

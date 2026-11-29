@@ -101,6 +101,7 @@ create_topic devices-metadata 3
 create_topic telemetry-anomaly 3
 create_topic telemetry-confirmation 6
 create_topic brain.events 2
+create_topic model-verification 6
 
 echo "Applying topic configurations..."
 set_topic_config telemetry-ingest \
@@ -124,6 +125,9 @@ set_topic_config telemetry-anomaly \
 set_topic_config telemetry-confirmation \
   "retention.ms=604800000,min.insync.replicas=2"
 
+set_topic_config model-verification \
+  "retention.ms=604800000,min.insync.replicas=2"
+
 echo "Granting Guardian input-topic permissions..."
 for topic in telemetry-ingest video-frames-ingest devices-metadata telemetry-validated; do
   /opt/kafka/bin/kafka-acls.sh \
@@ -137,7 +141,7 @@ for topic in telemetry-ingest video-frames-ingest devices-metadata telemetry-val
 done
 
 echo "Granting Guardian output-topic permissions..."
-for topic in telemetry-validated telemetry-dlq telemetry-anomaly telemetry-confirmation; do
+for topic in telemetry-validated telemetry-dlq telemetry-anomaly telemetry-confirmation model-verification; do
   /opt/kafka/bin/kafka-acls.sh \
     --bootstrap-server "$BOOTSTRAP" \
     --command-config "$ADMIN_CONFIG" \

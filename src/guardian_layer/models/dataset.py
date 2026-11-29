@@ -28,10 +28,11 @@ IntArray = npt.NDArray[np.int64]
 BoolArray = npt.NDArray[np.bool_]
 StrArray = npt.NDArray[np.str_]
 
-# the feature builder of one window: sensor_id -> feature key -> value; lazy, so the
-# TYPE_CHECKING-only pipeline types are never needed at runtime
-type Process = Callable[
-    [PreProcess, Decompose, str, list[Sensor]], dict[str, dict[str, float]]
+# the feature builder of one window: sensor_id -> feature key -> value. Not a `type`
+# statement, as the Flink image runs Python 3.11; quoted, as the pipeline types are
+# imported for type checking only
+Process = Callable[
+    ["PreProcess", "Decompose", str, list[Sensor]], dict[str, dict[str, float]]
 ]
 
 
