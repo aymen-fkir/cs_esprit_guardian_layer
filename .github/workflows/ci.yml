@@ -26,16 +26,6 @@ jobs:
       - name: Run tests
         run: uv run pytest tests -v
 
-      - name: Free disk space
-        shell: bash
-        run: |
-          set -euo pipefail
-          df -h
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
-            /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
-          sudo docker system prune -af || true
-          df -h
-
       - name: Build Dockerfiles
         shell: bash
         run: |
@@ -43,8 +33,7 @@ jobs:
 
           mapfile -t dockerfiles < <(
             find . -type f -iname 'Dockerfile*' \
-              -not -path './.git/*' \
-              -not -path './.venv/*' | sort
+              -not -path './.git/*' | sort
           )
 
           if [ "${#dockerfiles[@]}" -eq 0 ]; then
