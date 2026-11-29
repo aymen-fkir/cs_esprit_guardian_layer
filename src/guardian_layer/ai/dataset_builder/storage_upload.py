@@ -88,7 +88,7 @@ class SupabaseS3Uploader:
     region: str = "us-east-1"
 
     @classmethod
-    def from_env(cls, bucket: str) -> "SupabaseS3Uploader":
+    def from_env(cls, bucket: str) -> SupabaseS3Uploader:
         endpoint = (
             os.environ.get("SUPABASE_S3_ENDPOINT")
             or os.environ.get("S3_ENDPOINT")

@@ -14,7 +14,9 @@ class _FakeClient:
     def __init__(self) -> None:
         self.objects: dict[str, bytes] = {}
 
-    def put_object(self, *, Bucket: str, Key: str, Body: bytes, ContentType: str) -> None:
+    def put_object(
+        self, *, Bucket: str, Key: str, Body: bytes, ContentType: str
+    ) -> None:
         self.objects[f"{Bucket}/{Key}"] = Body
 
     def head_object(self, *, Bucket: str, Key: str) -> None:

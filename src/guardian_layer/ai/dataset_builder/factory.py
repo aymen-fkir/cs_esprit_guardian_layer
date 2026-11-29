@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime
 from importlib import import_module
 from typing import TYPE_CHECKING, ClassVar, Protocol, TypeVar
 
-from datetime import datetime
 from sqlalchemy import Engine
 
 from guardian_layer.ai.dataset_builder.labeling import Labeler
 from guardian_layer.ai.dataset_builder.storage_upload import Uploader
 
 if TYPE_CHECKING:
+    from guardian_layer.ai.dataset_builder.builder import Horizon
     from guardian_layer.ai.dataset_builder.schema import DatasetBuildResult
 
 
@@ -21,14 +22,14 @@ class DatasetBuilder(Protocol):
 
     def build(
         self,
-        horizon: str,
+        horizon: Horizon,
         end_time: datetime,
         *,
         engine: Engine,
         uploader: Uploader,
         labeler: Labeler | None = None,
         register_schema: bool = True,
-    ) -> "DatasetBuildResult":
+    ) -> DatasetBuildResult:
         ...
 
 

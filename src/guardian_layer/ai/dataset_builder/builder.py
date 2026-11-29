@@ -143,7 +143,9 @@ class DatasetBuildService:
             horizon=horizon, hash_prefix=artifact.hash_prefix, time_end=time_end
         )
         uri = uploader.upload(
-            path=object_path, data=artifact.data, content_type="application/octet-stream"
+            path=object_path,
+            data=artifact.data,
+            content_type="application/octet-stream",
         )
         if not uploader.exists(path=object_path):
             raise RuntimeError(f"upload verification failed for {object_path}")
