@@ -4,32 +4,72 @@ Builds a labeled Parquet dataset from Postgres feature windows and uploads it to
 
 Package: `guardian_layer.ai.dataset_builder`.
 
-## Architecture
+## Package map
 
-Builders are registered by **explicit name** (same style as `DatasetFactory` / `TransformerFactory`):
+```
+dataset_builder/
+  __init__.py          # public API + build_dataset facade
+  factory.py           # DatasetBuilderFactory registry
+  errors.py            # typed package errors
+  schema.py            # shared dataclasses (WindowRow, PreparedBatch, …)
+  interface/           # DatasetBuilder Protocol
+  builders/            # one registered builder per file (parquet.py)
+  pipeline/            # shared prepare/persist steps as classes
+  storage/             # upload adapters (memory / Supabase / S3)
+```
 
-| Piece | Role |
-|---|---|
-| `DatasetBuilderFactory` | Decorator registry + `create(name)` |
-| `ParquetDatasetBuilder` (`parquet`) | Default registered builder |
-| `DatasetBuildService` | Shared pipeline (fetch → label → split → parquet → upload → checkpoint) |
-| `schema.py` | Shared dataclasses (`WindowRow`, `LabeledRow`, `SplitRow`, `ParquetArtifact`, `Checkpoint`, `DatasetBuildResult`) |
-| `build_dataset(...)` | Compatibility facade; resolves `builder_name` then calls the builder |
+| Package | Owns | Why |
+|---|---|---|
+| `interface/` | Builder contract | Stable for the factory; implementations can change |
+| `builders/` | Format-specific work | A new output type is one module + `@register` |
+| `pipeline/` | Shared prepare/persist | Windows, features, label, split, checkpoints stay reusable |
+| `storage/` | Object upload | Swap Memory / Supabase / S3 without touching builders |
+| `schema.py` | Dataclasses only | Data shapes are not mixed into step modules |
 
-Add a new builder type with `@DatasetBuilderFactory.register("<name>")` on a class that implements `build(...)`. Do not edit the factory for each new type.
+Same registry idea as `DatasetFactory` + `ai/datasets/` and `TransformerFactory` + `data_transformer/transformer/`.
 
-## Flow
+## Ownership boundaries
 
-1. Load per-horizon checkpoint (`last_window_end`, `last_id`).
-2. Read new `transformed_windows` up to `end_time`.
-3. Resolve feature keys (`model_feature_sources`, else labeler keys).
-4. Validate features; label with the configured model.
-5. Require coverage (`short` ≥ 4h, `long` ≥ 72h).
-6. Chronological split 70 / 15 / 15.
-7. Write deterministic Parquet + SHA-256 (8-char prefix in object name).
-8. Upload + verify; then save artifact metadata and advance checkpoint.
+**Shared (`DatasetBuildService`)**
 
-Object keys are immutable (`{horizon}/{hash}_{timestamp}.parquet`). Overwrite is rejected by the S3 uploader.
+1. Resolve labeler + feature keys (`LabelerResolver`, `FeatureRegistry`)
+2. Load incremental windows (`WindowSource` + `CheckpointStore`)
+3. Validate features and coverage (`CoveragePolicy`)
+4. Label and chronological-split (`ChronologicalSplitter`)
+5. After a verified upload: save artifact + advance checkpoint
+
+**Parquet builder (`ParquetDatasetBuilder`)**
+
+1. Call `prepare(...)`
+2. Serialize with `ParquetSerializer`
+3. Build immutable object path `{horizon}/{hash}_{timestamp}.parquet`
+4. Upload + verify via injected `Uploader`
+5. Call `persist(...)`
+
+Other builders would reuse `prepare` / `persist` and replace only the serialize/upload path.
+
+## How to add a builder
+
+1. Add `builders/<name>.py` with `@DatasetBuilderFactory.register("<name>")`
+2. Implement `build(...)` per `interface.DatasetBuilder`
+3. Reuse `DatasetBuildService.prepare` / `persist` when the window→label→split path is the same
+4. Set `dataset_builder.builder_name` (or pass `builder_name=`) to select it
+
+Do not edit `factory.py` for each new type.
+
+## End-to-end flow (class names)
+
+```
+build_dataset
+  → DatasetBuilderFactory.create("parquet")
+  → ParquetDatasetBuilder.build
+       → DatasetBuildService.prepare
+            WindowSource / FeatureRegistry / Labeler / ChronologicalSplitter
+       → ParquetSerializer.serialize
+       → Uploader.upload + exists
+       → DatasetBuildService.persist
+            CheckpointStore.save_artifact + save
+```
 
 ## API
 
@@ -37,7 +77,7 @@ Object keys are immutable (`{horizon}/{hash}_{timestamp}.parquet`). Overwrite is
 from datetime import datetime, timezone
 
 from guardian_layer.ai.dataset_builder import build_dataset
-from guardian_layer.ai.dataset_builder.storage_upload import SupabaseS3Uploader
+from guardian_layer.ai.dataset_builder.storage import SupabaseS3Uploader
 from guardian_layer.storage.database import make_engine
 
 engine = make_engine()  # GUARDIAN_DATABASE_URL
@@ -48,15 +88,15 @@ result = build_dataset(
     datetime.now(timezone.utc),
     engine=engine,
     uploader=uploader,
-    # builder_name="parquet",  # optional; default from settings
+    # builder_name="parquet",
 )
 ```
 
-Uploaders:
+Uploaders in `dataset_builder.storage`:
 
 - `MemoryUploader` — unit tests
-- `SupabaseUploader` — Supabase Storage client API
-- `SupabaseS3Uploader` — S3-compatible endpoint (preferred for live bucket uploads)
+- `SupabaseUploader` — Storage client API
+- `SupabaseS3Uploader` — S3-compatible endpoint (preferred for live uploads)
 
 ## Config
 
@@ -85,32 +125,19 @@ Uploaders:
 
 Also accepted: `EndPoint` / `KeyId` / `SecretKey`, or `S3_ENDPOINT` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`.
 
-`SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` remain for `SupabaseUploader` (non-S3 client).
+`training_writer` has append-only access on `datasets` (see [SupabaseBucketConfig.md](../SupabaseBucketConfig.md)). Full per-role RLS checks need `DATABASE_URL` + `tests/supabase/`.
 
-Bucket access policy: `training_writer` has append-only `INSERT`/`SELECT` on `datasets` (see [SupabaseBucketConfig.md](../SupabaseBucketConfig.md)). Full per-role RLS checks need `DATABASE_URL` and `tests/supabase/`.
-
-## Schema
+## Schema (DB)
 
 Storage models: `src/guardian_layer/storage/models.py`.
 
-- **Source:** `transformed_windows` (`id`, `sensor_id`, `window_start`/`window_end`, `features`)
+- **Source:** `transformed_windows`
 - **Feature registry:** `model_feature_sources`
-- **Checkpoints:** `dataset_build_checkpoints` (one row per horizon)
-- **Artifacts:** `dataset_build_artifacts` (uri, hash, schema, counts, time span)
+- **Checkpoints:** `dataset_build_checkpoints`
+- **Artifacts:** `dataset_build_artifacts`
 
 ## Tests
-
-Offline (SQLite + `MemoryUploader`):
 
 ```bash
 uv run pytest tests/ai/dataset_builder/ -q
 ```
-
-Live S3 smoke (creds in `.env`):
-
-```powershell
-# load SUPABASE_S3_* from .env into the process, then:
-uv run python -c "from datetime import datetime, timezone; from guardian_layer.ai.dataset_builder.storage_upload import SupabaseS3Uploader; u=SupabaseS3Uploader.from_env('datasets'); k=f'verify/{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}_smoke.txt'; print(u.upload(path=k, data=b'ok', content_type='text/plain')); print(u.exists(path=k))"
-```
-
-Expect a `s3://datasets/verify/...` URI, `exists=True`, and a `FileExistsError` on re-upload of the same key.

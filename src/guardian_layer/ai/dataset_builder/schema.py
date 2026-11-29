@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
+
+Horizon = Literal["short", "long"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +45,20 @@ class Checkpoint:
     horizon: str
     last_window_end: datetime | None
     last_id: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedBatch:
+    """Labeled/split windows ready for a builder-specific serialize + upload step."""
+
+    horizon: Horizon
+    feature_keys: list[str]
+    windows: list[WindowRow]
+    split_rows: list[SplitRow]
+    label_model: str
+    label_model_version: str
+    time_start: datetime
+    time_end: datetime
 
 
 @dataclass(frozen=True, slots=True)

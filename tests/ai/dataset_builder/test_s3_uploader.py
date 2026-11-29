@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from guardian_layer.ai.dataset_builder.storage_upload import SupabaseS3Uploader
+from guardian_layer.ai.dataset_builder.storage import SupabaseS3Uploader
 
 
 class _NotFound(Exception):

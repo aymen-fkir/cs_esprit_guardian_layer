@@ -13,10 +13,10 @@ from guardian_layer.ai.dataset_builder import (
     MissingFeaturesError,
     build_dataset,
 )
-from guardian_layer.ai.dataset_builder.labeling import StubLabeler
-from guardian_layer.ai.dataset_builder.parquet_io import rows_to_parquet
-from guardian_layer.ai.dataset_builder.split import chronological_split
-from guardian_layer.ai.dataset_builder.storage_upload import MemoryUploader
+from guardian_layer.ai.dataset_builder.pipeline.labeling import StubLabeler
+from guardian_layer.ai.dataset_builder.pipeline.parquet_io import ParquetSerializer
+from guardian_layer.ai.dataset_builder.pipeline.split import ChronologicalSplitter
+from guardian_layer.ai.dataset_builder.storage import MemoryUploader
 from guardian_layer.storage import (
     DatasetBuildArtifact,
     DatasetBuildCheckpoint,
@@ -148,7 +148,7 @@ def test_chronological_test_after_train_val() -> None:
                 model_version="stub-v1",
             )
         )
-    split_rows = chronological_split(rows)
+    split_rows = ChronologicalSplitter().split(rows)
     train_val_max = max(
         r.labeled.window.window_end
         for r in split_rows
@@ -161,9 +161,7 @@ def test_chronological_test_after_train_val() -> None:
 
 def test_single_class_counts_recorded(engine) -> None:
     end = _seed_windows(engine, n=12, step_hours=0.5)
-    # force all-even ids → all normal via StubLabeler rule; re-seed with even ids only
-    # StubLabeler: odd id → anomaly. Seeded ids are 1..12 so both classes exist.
-    # Override: use a custom labeler that always returns normal.
+
     class AllNormal(StubLabeler):
         def label(self, rows):  # type: ignore[no-untyped-def]
             from guardian_layer.ai.dataset_builder.schema import LabeledRow
@@ -299,8 +297,9 @@ def test_parquet_hash_prefix_stable() -> None:
                 model_version="v1",
             )
         )
-    split = chronological_split(labeled)
-    a = rows_to_parquet(split, FEATURE_KEYS)
-    b = rows_to_parquet(list(reversed(split)), FEATURE_KEYS)
+    split = ChronologicalSplitter().split(labeled)
+    serializer = ParquetSerializer()
+    a = serializer.serialize(split, FEATURE_KEYS)
+    b = serializer.serialize(list(reversed(split)), FEATURE_KEYS)
     assert a.content_hash == b.content_hash
     assert len(a.hash_prefix) == 8

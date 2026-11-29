@@ -3,17 +3,16 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
-from guardian_layer.ai.dataset_builder.builder import build_dataset
+from guardian_layer.ai.dataset_builder import build_dataset
 from guardian_layer.ai.dataset_builder.factory import DatasetBuilderFactory
-from guardian_layer.ai.dataset_builder.labeling import StubLabeler
-from guardian_layer.ai.dataset_builder.storage_upload import MemoryUploader
+from guardian_layer.ai.dataset_builder.pipeline.labeling import StubLabeler
+from guardian_layer.ai.dataset_builder.storage import MemoryUploader
 from guardian_layer.storage import TransformedWindow, create_schema
 
 
 def _seed_short_windows(engine) -> datetime:
-    from sqlalchemy.orm import Session
-
     start = datetime(2026, 1, 1, tzinfo=UTC)
     rows = []
     latest = start
