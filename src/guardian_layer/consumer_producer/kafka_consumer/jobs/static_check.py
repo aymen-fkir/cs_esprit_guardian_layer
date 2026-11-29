@@ -244,6 +244,7 @@ class StaticCheckWindow(KeyedProcessFunction):
     def _set_timer(self, ctx: KeyedProcessFunction.Context) -> None:
         """A processing-time timer at the next window boundary."""
         now = ctx.timer_service().current_processing_time()
-        boundary = (now // self._window_ms + 1) * self._window_ms
+        # PyFlink declares no return type, so the type checker sees None, not int
+        boundary = (now // self._window_ms + 1) * self._window_ms  # pyright: ignore
         ctx.timer_service().register_processing_time_timer(boundary)
         self._timer.update(boundary)
