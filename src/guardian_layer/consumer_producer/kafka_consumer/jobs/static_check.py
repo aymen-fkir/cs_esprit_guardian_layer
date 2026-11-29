@@ -23,7 +23,6 @@ from pyflink.datastream.state import (
     ValueStateDescriptor,
 )
 
-from guardian_layer.consumer_producer.action_taker.schema import AnomalyRecord
 from guardian_layer.consumer_producer.kafka_consumer.jobs.functions import (
     REJECTED,
     reject,
@@ -34,6 +33,7 @@ from guardian_layer.utils.logger import get_logger
 from guardian_layer.utils.schema import (
     SENSOR_RULES,
     Anomalies,
+    AnomalyRecord,
     Sensor,
     SensorSummary,
     SensorType,
@@ -42,6 +42,8 @@ from guardian_layer.utils.schema import (
 logger = get_logger(__name__)
 
 ANOMALY = OutputTag("anomaly", Types.STRING())
+
+TRUSTED = {"trusted": True}
 
 
 def anomaly_record(
@@ -59,7 +61,8 @@ def anomaly_record(
 def value_range_of(
     preprocessor: PreProcess, own: list[Sensor], cluster: list[Sensor]
 ) -> tuple[float, float] | None:
-    """The range out_of_range judges, picked as Orchestrator.process_pipeline does."""
+    """The sensor's range, picked as Orchestrator.process_pipeline does: its own or
+    its cluster's (PreProcess.find_range), else the rule of its type."""
     value_range = preprocessor.find_range(own, cluster)
     if value_range is None and own[0].metadata is not None:
         try:
@@ -71,13 +74,16 @@ def value_range_of(
     return value_range
 
 
-def spoof_features(
+def spatial_deltas(
     preprocessor: PreProcess, readings: list[Sensor]
 ) -> dict[str, dict[str, float]]:
-    """The features StaticCheck.spoofed_data reads, per sensor of one cluster window.
+    """How far each sensor of one cluster window is from its nearest neighbours:
+    has_range, spatial_delta_mean, spatial_delta_last and neighbor_count, the values
+    StaticCheck.spoofed_data reads.
 
-    The spatial part of ai.datasets.windows.process_window, without the model
-    features, which would pull the datasets package into the Flink image.
+    Computed as ai.datasets.windows.process_window does, without its model features
+    (they would pull the datasets package into the Flink image), and with the range
+    of value_range_of, so a type rule counts as a range here as in out_of_range.
     """
     unique, _ = preprocessor.deduplicate(preprocessor.finite(readings))
     by_sensor: dict[str, list[Sensor]] = {}
@@ -87,7 +93,7 @@ def spoof_features(
     summaries: list[SensorSummary] = []
     has_range: dict[str, float] = {}
     for sensor_id, own in by_sensor.items():
-        value_range = preprocessor.find_range(own, unique)
+        value_range = value_range_of(preprocessor, own, unique)
         _, raw = preprocessor.sensor_series(own)
         values = preprocessor.normalize(raw, value_range)
         lat, lon = preprocessor.location(own)
@@ -119,12 +125,17 @@ def check_window(
         result = checker.out_of_range(own, value_range)
         if value_range is not None and result is Anomalies.OUT_OF_RANGE:
             low, high = value_range
-            first = next(r for r in own if not low <= r.value <= high)
+            # out_of_range judges finite values only, so a NaN is never the culprit
+            first = next(
+                r
+                for r in own
+                if math.isfinite(r.value) and (r.value < low or r.value > high)
+            )
             records.append(
                 anomaly_record(sensor_id, Anomalies.OUT_OF_RANGE, first.reading_id)
             )
 
-    for sensor_id, features in spoof_features(preprocessor, readings).items():
+    for sensor_id, features in spatial_deltas(preprocessor, readings).items():
         if checker.spoofed_data(sensor_id, features) is Anomalies.SPOOFED_DATA:
             records.append(anomaly_record(sensor_id, Anomalies.SPOOFED_DATA))
     return records
@@ -174,12 +185,14 @@ class StaticCheckWindow(KeyedProcessFunction):
         self._checker = StaticCheck()
         self._preprocessor = PreProcess()
         down_after_ms = self._checker.settings.down_after_seconds * 1000
-        # windows without a reading a sensor may have before it counts as down
+        # a sensor is down at its (max_silent + 1)th close without a reading: the
+        # close that ends its last reading's own window counts too, so that is never
+        # less than down_after_seconds after the reading
         self._max_silent = math.ceil(down_after_ms / self._window_ms)
         self._readings = runtime_context.get_list_state(
             ListStateDescriptor("window_readings", Types.STRING())
         )
-        self._silent = runtime_context.get_map_state(  # sensor_id -> silent windows
+        self._silent = runtime_context.get_map_state(  # sensor_id -> closes counted
             MapStateDescriptor("silent_windows", Types.STRING(), Types.INT())
         )
         self._timer = runtime_context.get_state(
@@ -189,7 +202,7 @@ class StaticCheckWindow(KeyedProcessFunction):
     def process_element(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, value: str, ctx: KeyedProcessFunction.Context
     ) -> Iterator[tuple[OutputTag, str]]:
-        sensor = Sensor.model_validate_json(value)  # validated by ParseSensor
+        sensor = Sensor.model_validate_json(value, context=TRUSTED)
         sensor_id = sensor.sensor_id
         if (
             self._silent.contains(sensor_id)
@@ -218,7 +231,9 @@ class StaticCheckWindow(KeyedProcessFunction):
             self._timer.clear()
 
     def _check(self, window: list[str]) -> Iterator[tuple[OutputTag, str] | str]:
-        readings = [Sensor.model_validate_json(value) for value in window]
+        readings = [
+            Sensor.model_validate_json(value, context=TRUSTED) for value in window
+        ]
         records = check_window(self._checker, self._preprocessor, readings)
         for record in records:
             yield ANOMALY, record.model_dump_json()
@@ -228,6 +243,8 @@ class StaticCheckWindow(KeyedProcessFunction):
                 yield value
 
     def _count_silence(self) -> Iterator[tuple[OutputTag, str]]:
+        """Count this close for every sensor not down yet, including those that sent
+        in the window it ends (see open)."""
         down_after = self._checker.settings.down_after_seconds
         for sensor_id, count in list(self._silent.items()):
             if count > self._max_silent:  # already reported

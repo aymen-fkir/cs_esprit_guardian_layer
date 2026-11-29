@@ -6,16 +6,22 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from guardian_layer.ai.datasets.windows import process_window
+from guardian_layer.consumer_producer.action_taker.schema import (
+    AnomalyRecord as ActionTakerRecord,
+)
 from guardian_layer.consumer_producer.kafka_consumer.jobs.functions import REJECTED
 from guardian_layer.consumer_producer.kafka_consumer.jobs.static_check import (
     ANOMALY,
     ParseSensor,
     StaticCheckWindow,
-    spoof_features,
+    anomaly_record,
+    check_window,
+    spatial_deltas,
 )
 from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.preprocess import PreProcess
-from guardian_layer.utils.schema import Metadata, Sensor
+from guardian_layer.pipelines.static_check import StaticCheck
+from guardian_layer.utils.schema import Anomalies, Metadata, Sensor
 
 
 class FakeList:
@@ -80,7 +86,10 @@ class FakeContext:
         self.timers.append(timestamp)
 
 
-def reading(sensor_id: str, value: float, order: int = 0) -> Sensor:
+def reading(
+    sensor_id: str, value: float, order: int = 0, ranged: bool = True
+) -> Sensor:
+    """A water level reading; ``ranged=False`` leaves out the metadata range."""
     return Sensor(
         sensor_id=sensor_id,
         cluster_id="water_level",
@@ -93,8 +102,8 @@ def reading(sensor_id: str, value: float, order: int = 0) -> Sensor:
             lon=10.3,
             packet_order=order,
             type="water_level",
-            lower_range=0.0,
-            upper_range=12.0,
+            lower_range=0.0 if ranged else None,
+            upper_range=12.0 if ranged else None,
         ),
     )
 
@@ -118,7 +127,7 @@ def send(window: StaticCheckWindow, context: FakeContext, sensor: Sensor) -> lis
     return list(window.process_element(sensor.model_dump_json(), context))
 
 
-def test_spoof_features_match_process_window():
+def test_spatial_deltas_match_process_window():
     preprocessor = PreProcess()
     readings = [
         reading(f"s{sensor}", 1.0 + sensor + 0.1 * order, order)
@@ -127,10 +136,10 @@ def test_spoof_features_match_process_window():
     ]
     full = process_window(preprocessor, Decompose(), preprocessor.method, readings)
 
-    features = spoof_features(preprocessor, readings)
+    deltas = spatial_deltas(preprocessor, readings)
 
-    assert features.keys() == full.keys()
-    for sensor_id, row in features.items():
+    assert deltas.keys() == full.keys()
+    for sensor_id, row in deltas.items():
         assert row == {key: full[sensor_id][key] for key in row}
 
 
@@ -180,11 +189,13 @@ def test_window_splits_anomalies_from_clean_readings():
     assert sorted(r["sensor_id"] for r in clean) == [f"ok{i}" for i in range(5)]
 
 
-def test_spoofed_sensor_inside_its_range_is_flagged():
+@pytest.mark.parametrize("ranged", [True, False])
+def test_spoofed_sensor_inside_its_range_is_flagged(ranged: bool):
+    # without a metadata range, water_level's type rule (0 to 12 m) is the range
     window, context = operator()
     for sensor in range(5):
-        send(window, context, reading(f"ok{sensor}", 3.0))
-    send(window, context, reading("spoofed", 7.0))
+        send(window, context, reading(f"ok{sensor}", 3.0, ranged=ranged))
+    send(window, context, reading("spoofed", 7.0, ranged=ranged))
 
     anomalies, clean = tick(window, context)
 
@@ -192,6 +203,19 @@ def test_spoofed_sensor_inside_its_range_is_flagged():
         ("spoofed", "spoofed_data")
     ]
     assert len(clean) == 5
+
+
+def test_out_of_range_never_names_a_non_finite_reading():
+    nan = Sensor.model_validate(
+        {**reading("s1", 5.0).model_dump(), "value": float("nan")},
+        context={"trusted": True},  # the validator would reject a NaN
+    )
+
+    records = check_window(StaticCheck(), PreProcess(), [nan, reading("s1", 13.0, 1)])
+
+    assert [(r.label, r.reading_id) for r in records] == [
+        (Anomalies.OUT_OF_RANGE, "r-s1-1")
+    ]
 
 
 def test_silent_sensor_is_reported_once_then_recovers():
@@ -216,6 +240,21 @@ def test_silent_sensor_is_reported_once_then_recovers():
     assert window._timer.value() is not None
 
 
+def test_reading_just_before_a_close_still_waits_the_full_silence():
+    window, context = operator()
+    context.now = 19_999  # 1 ms before the first close, at 20 s
+    send(window, context, reading("s1", 5.0))
+
+    down_at = []
+    for close in (20_000, 40_000, 60_000, 80_000):
+        context.now = close
+        if any(isinstance(item, tuple) for item in window.on_timer(close, context)):
+            down_at.append(close)
+
+    # reported at the 80 s close: 60.001 s after the reading, never earlier
+    assert down_at == [80_000]
+
+
 def test_live_sensor_keeps_ticking_and_is_never_reported_down():
     window, context = operator()
     for order in range(8):
@@ -223,3 +262,12 @@ def test_live_sensor_keeps_ticking_and_is_never_reported_down():
         anomalies, clean = tick(window, context)
         assert anomalies == []
         assert len(clean) == 1
+
+
+@pytest.mark.parametrize("label", [Anomalies.OUT_OF_RANGE, None])
+def test_action_taker_reads_the_anomaly_record(label: Anomalies | None):
+    record = anomaly_record("s1", label, "r-s1-0")
+
+    parsed = ActionTakerRecord.model_validate_json(record.model_dump_json())
+
+    assert parsed.model_dump() == record.model_dump()

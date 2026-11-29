@@ -64,10 +64,6 @@ COPY src/guardian_layer/consumer_producer/__init__.py \
 # Kafka consumer: job, jobs, mcp_client
 COPY src/guardian_layer/consumer_producer/kafka_consumer/ \
     guardian_layer/consumer_producer/kafka_consumer/
-# AnomalyRecord, the message the static-check job publishes
-COPY src/guardian_layer/consumer_producer/action_taker/__init__.py \
-    src/guardian_layer/consumer_producer/action_taker/schema.py \
-    guardian_layer/consumer_producer/action_taker/
 
 # StaticCheck and the PreProcess spatial features it reads
 COPY src/guardian_layer/pipelines/ \
@@ -102,7 +98,6 @@ ENV KAFKA_CONNECTOR_JAR=file:///opt/flink/lib/flink-sql-connector-kafka-3.3.0-1.
 
 # CI builds every Dockerfile: fail here, not at job submission, on a broken import
 RUN python -B -c "import guardian_layer.consumer_producer.kafka_consumer.job, \
-    guardian_layer.consumer_producer.action_taker.schema, \
     guardian_layer.pipelines.preprocess, \
     guardian_layer.pipelines.static_check, \
     guardian_layer.consumer_producer.kafka_consumer.static_check_job"

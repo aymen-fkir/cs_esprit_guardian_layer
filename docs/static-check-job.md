@@ -26,7 +26,7 @@ The rules themselves are described in [ai/pipelines.md](ai/pipelines.md#staticch
 | `spoofed_data` | the sensor's average differs from that of its 5 nearest neighbours by more than 20 % of the range | there is no range, or fewer than 3 neighbours in the window | empty |
 | `sensor_is_down` | no reading for 60 s | | empty |
 
-- **Range:** taken from the sensor's metadata, otherwise from another sensor of the same
+- **Range** (both checks): taken from the sensor's metadata, otherwise from another sensor of the same
   cluster in the window, otherwise from the type's rule (only `water_level` has one:
   0 to 12 m).
 - **Neighbours:** the nearest sensors of the same cluster by GPS position, or the whole
@@ -63,7 +63,8 @@ Input, on `telemetry-validated`, and output on `model-verification`, is the `Sen
  "metadata":{"packet_order":1,"type":"water_level","lower_range":0,"upper_range":12}}
 ```
 
-`telemetry-anomaly` carries `AnomalyRecord` (`label` is `null` when a sensor is back):
+`telemetry-anomaly` carries `AnomalyRecord` from `utils/schema.py`, with the fields
+`action_taker` reads (`label` is `null` when a sensor is back):
 
 ```json
 {"device_id":"demo-1","reading_id":"r-demo-1","label":"out_of_range","detected_at":"2026-11-29T17:25:16.598555Z"}
@@ -132,9 +133,10 @@ static_check:
 | --- | --- |
 | [jobs/static_check.py](../src/guardian_layer/consumer_producer/kafka_consumer/jobs/static_check.py) | operators: input check, windows, checks, "down" and "back" |
 | [static_check_job.py](../src/guardian_layer/consumer_producer/kafka_consumer/static_check_job.py) | Kafka source and sinks, job wiring |
-| [Dockerfile.flink](../src/guardian_layer/consumer_producer/kafka_consumer/Dockerfile.flink) | copies `pipelines/`, `AnomalyRecord` and `log_format.py`; imports the jobs at build time |
+| [Dockerfile.flink](../src/guardian_layer/consumer_producer/kafka_consumer/Dockerfile.flink) | copies `pipelines/` and `log_format.py`; imports the jobs at build time |
 | `kafka_consumer/requirements.txt` | adds `polars` and `pywavelets` |
 | `models/dataset.py` | type alias that Python 3.11 can read |
+| `models/sensor.py`, `utils/schema.py` | `AnomalyRecord`, the message on `telemetry-anomaly` |
 | [scripts/kafka-init.sh](../scripts/kafka-init.sh) | `model-verification` topic and permission |
 | [docker-compose.processing.yml](../docker-compose.processing.yml) | `static-check-submitter`, 3 TaskManagers |
 | `fluent-bit/enrich.lua`, `tests/infra/test_fluent_bit_filters.py` | log routing for the new service |
@@ -185,8 +187,8 @@ later. Stop with Ctrl+C.
 uv run pytest tests/consumer_producer/test_static_check_job.py
 ```
 
-They use fake Flink state, so no cluster is needed: the spoof numbers match
-`process_window`, bad input gets the right DLQ code, anomalies are separated from clean
+They use fake Flink state, so no cluster is needed: the neighbour deltas match
+`process_window`, `action_taker` can parse the anomaly record, bad input gets the right DLQ code, anomalies are separated from clean
 readings, and a silent sensor is reported once and then back.
 
 **Two Python versions.** The repository uses Python 3.12, but the Flink image runs 3.11
