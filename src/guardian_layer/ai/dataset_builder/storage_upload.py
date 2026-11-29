@@ -75,3 +75,85 @@ class SupabaseUploader:
         directory, _, name = path.rpartition("/")
         entries = client.storage.from_(self.bucket).list(directory or "")
         return any(entry.get("name") == name for entry in entries)
+
+
+@dataclass
+class SupabaseS3Uploader:
+    """Uploads to Supabase Storage through its S3-compatible endpoint."""
+
+    bucket: str
+    endpoint: str
+    key_id: str
+    secret_key: str
+    region: str = "us-east-1"
+
+    @classmethod
+    def from_env(cls, bucket: str) -> "SupabaseS3Uploader":
+        endpoint = (
+            os.environ.get("SUPABASE_S3_ENDPOINT")
+            or os.environ.get("S3_ENDPOINT")
+            or os.environ.get("EndPoint")
+            or ""
+        ).rstrip("/")
+        key_id = (
+            os.environ.get("SUPABASE_S3_KEY_ID")
+            or os.environ.get("AWS_ACCESS_KEY_ID")
+            or os.environ.get("KeyId")
+            or ""
+        )
+        secret_key = (
+            os.environ.get("SUPABASE_S3_SECRET_KEY")
+            or os.environ.get("AWS_SECRET_ACCESS_KEY")
+            or os.environ.get("SecretKey")
+            or ""
+        )
+        region = os.environ.get("SUPABASE_S3_REGION", "us-east-1")
+        if not endpoint or not key_id or not secret_key:
+            raise ValueError(
+                "SUPABASE_S3_ENDPOINT, SUPABASE_S3_KEY_ID and SUPABASE_S3_SECRET_KEY "
+                "(or S3_ENDPOINT/KeyId/SecretKey) are required for S3 uploads"
+            )
+        return cls(
+            bucket=bucket,
+            endpoint=endpoint,
+            key_id=key_id,
+            secret_key=secret_key,
+            region=region,
+        )
+
+    def _client(self):  # type: ignore[no-untyped-def]
+        try:
+            import boto3
+        except ModuleNotFoundError as exc:
+            raise RuntimeError("boto3 is required for SupabaseS3Uploader") from exc
+        return boto3.client(
+            "s3",
+            endpoint_url=self.endpoint,
+            aws_access_key_id=self.key_id,
+            aws_secret_access_key=self.secret_key,
+            region_name=self.region,
+        )
+
+    def upload(self, *, path: str, data: bytes, content_type: str) -> str:
+        if self.exists(path=path):
+            raise FileExistsError(f"object already exists: s3://{self.bucket}/{path}")
+        client = self._client()
+        client.put_object(
+            Bucket=self.bucket,
+            Key=path,
+            Body=data,
+            ContentType=content_type,
+        )
+        return f"s3://{self.bucket}/{path}"
+
+    def exists(self, *, path: str) -> bool:
+        client = self._client()
+        try:
+            client.head_object(Bucket=self.bucket, Key=path)
+            return True
+        except Exception as exc:  # botocore ClientError in production, fakes in tests
+            response = getattr(exc, "response", {})
+            code = str(response.get("Error", {}).get("Code", ""))
+            if code in {"404", "NoSuchKey", "NotFound"}:
+                return False
+            raise

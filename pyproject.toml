@@ -23,6 +23,7 @@ dependencies = [
     "alembic>=1.20.1",
     "pyarrow>=16.1.0",
     "supabase>=2.34.1",
+    "boto3>=1.35.0",
     "polars>=2.2.0",
 ]
 
