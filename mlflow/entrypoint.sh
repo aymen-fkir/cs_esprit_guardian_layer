@@ -56,7 +56,7 @@ export MLFLOW_FLASK_SERVER_SECRET_KEY
 # would make this SQLAlchemy pick psycopg (v3), which the image lacks
 # Tracking and auth share this URI: mlflow_user's search_path puts both sets of tables
 # in schema `mlflow`, and their names don't clash (auth has its own alembic table)
-DB_URI="postgresql+psycopg2://${MLFLOW_DB_USER}:${DB_PASSWORD}@${MLFLOW_DB_HOST}:${MLFLOW_DB_PORT}/${MLFLOW_DB_NAME}"
+DB_URI="postgresql+psycopg2://${MLFLOW_DB_USER}:${DB_PASSWORD}@${MLFLOW_DB_HOST}:${MLFLOW_DB_PORT}/${MLFLOW_DB_NAME}?sslmode=require"
 
 # The auth config holds passwords, so only this user can read it. admin_password is
 # used only on the first start, to create the admin; MLflow ignores it afterwards.
