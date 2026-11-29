@@ -2,15 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
-from guardian_layer.ai.dataset_builder.labeling import LabeledRow
-
-
-@dataclass(frozen=True, slots=True)
-class SplitRow:
-    labeled: LabeledRow
-    split: str  # train | val | test
+from guardian_layer.ai.dataset_builder.schema import LabeledRow, SplitRow
 
 
 def chronological_split(

@@ -126,8 +126,7 @@ def test_insufficient_and_empty(engine) -> None:
 
 
 def test_chronological_test_after_train_val() -> None:
-    from guardian_layer.ai.dataset_builder.labeling import LabeledRow
-    from guardian_layer.ai.dataset_builder.reader import WindowRow
+    from guardian_layer.ai.dataset_builder.schema import LabeledRow, WindowRow
 
     rows = []
     base = datetime(2026, 1, 1, tzinfo=UTC)
@@ -167,7 +166,7 @@ def test_single_class_counts_recorded(engine) -> None:
     # Override: use a custom labeler that always returns normal.
     class AllNormal(StubLabeler):
         def label(self, rows):  # type: ignore[no-untyped-def]
-            from guardian_layer.ai.dataset_builder.labeling import LabeledRow
+            from guardian_layer.ai.dataset_builder.schema import LabeledRow
 
             return [
                 LabeledRow(
@@ -278,8 +277,7 @@ def test_feature_schema_from_registry(engine) -> None:
 
 
 def test_parquet_hash_prefix_stable() -> None:
-    from guardian_layer.ai.dataset_builder.labeling import LabeledRow
-    from guardian_layer.ai.dataset_builder.reader import WindowRow
+    from guardian_layer.ai.dataset_builder.schema import LabeledRow, WindowRow
 
     base = datetime(2026, 1, 1, tzinfo=UTC)
     labeled = []

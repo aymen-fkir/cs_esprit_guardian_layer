@@ -2,24 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
 
 from sqlalchemy import Engine, and_, or_, select
 from sqlalchemy.orm import Session
 
 from guardian_layer.ai.dataset_builder.errors import MissingFeaturesError
+from guardian_layer.ai.dataset_builder.schema import WindowRow
 from guardian_layer.storage.models import TransformedWindow
-
-
-@dataclass(frozen=True, slots=True)
-class WindowRow:
-    id: int
-    sensor_id: str
-    window_start: datetime
-    window_end: datetime
-    features: dict[str, Any]
 
 
 def fetch_windows(

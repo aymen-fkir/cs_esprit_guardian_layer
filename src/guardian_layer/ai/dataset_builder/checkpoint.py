@@ -2,20 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
+from guardian_layer.ai.dataset_builder.schema import Checkpoint
 from guardian_layer.storage.models import DatasetBuildArtifact, DatasetBuildCheckpoint
-
-
-@dataclass(frozen=True, slots=True)
-class Checkpoint:
-    horizon: str
-    last_window_end: datetime | None
-    last_id: int | None
 
 
 def load_checkpoint(engine: Engine, horizon: str) -> Checkpoint:

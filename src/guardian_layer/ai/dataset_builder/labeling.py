@@ -8,17 +8,8 @@ from typing import Protocol
 
 import numpy as np
 
-from guardian_layer.ai.dataset_builder.reader import WindowRow
+from guardian_layer.ai.dataset_builder.schema import LabeledRow, WindowRow
 from guardian_layer.ai.inference.model import BaselineModel
-
-
-@dataclass(frozen=True, slots=True)
-class LabeledRow:
-    window: WindowRow
-    score: float
-    label: str  # "normal" or anomaly class name
-    model_name: str
-    model_version: str
 
 
 class Labeler(Protocol):

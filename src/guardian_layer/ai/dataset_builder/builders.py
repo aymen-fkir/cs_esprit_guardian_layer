@@ -7,12 +7,12 @@ from datetime import datetime
 from sqlalchemy import Engine
 
 from guardian_layer.ai.dataset_builder.builder import (
-    DatasetBuildResult,
     DatasetBuildService,
     Horizon,
 )
 from guardian_layer.ai.dataset_builder.factory import DatasetBuilderFactory
 from guardian_layer.ai.dataset_builder.labeling import Labeler
+from guardian_layer.ai.dataset_builder.schema import DatasetBuildResult
 from guardian_layer.ai.dataset_builder.storage_upload import Uploader
 
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -26,28 +25,13 @@ from guardian_layer.ai.dataset_builder.labeling import (
 )
 from guardian_layer.ai.dataset_builder.parquet_io import rows_to_parquet
 from guardian_layer.ai.dataset_builder.reader import fetch_windows, validate_features
+from guardian_layer.ai.dataset_builder.schema import DatasetBuildResult
 from guardian_layer.ai.dataset_builder.split import chronological_split
 from guardian_layer.ai.dataset_builder.storage_upload import Uploader
 from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.helpers import find_project_root
 
 Horizon = Literal["short", "long"]
-
-
-@dataclass(frozen=True, slots=True)
-class DatasetBuildResult:
-    uri: str
-    content_hash: str
-    horizon: str
-    feature_schema: list[str]
-    label_model: str
-    label_model_version: str
-    row_counts_split: dict[str, int]
-    row_counts_class: dict[str, int]
-    time_start: datetime
-    time_end: datetime
-    artifact_id: int
-    row_count: int
 
 
 class LabelerResolver:

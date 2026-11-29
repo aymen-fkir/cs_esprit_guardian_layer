@@ -13,6 +13,7 @@ Builders are registered by **explicit name** (same style as `DatasetFactory` / `
 | `DatasetBuilderFactory` | Decorator registry + `create(name)` |
 | `ParquetDatasetBuilder` (`parquet`) | Default registered builder |
 | `DatasetBuildService` | Shared pipeline (fetch → label → split → parquet → upload → checkpoint) |
+| `schema.py` | Shared dataclasses (`WindowRow`, `LabeledRow`, `SplitRow`, `ParquetArtifact`, `Checkpoint`, `DatasetBuildResult`) |
 | `build_dataset(...)` | Compatibility facade; resolves `builder_name` then calls the builder |
 
 Add a new builder type with `@DatasetBuilderFactory.register("<name>")` on a class that implements `build(...)`. Do not edit the factory for each new type.

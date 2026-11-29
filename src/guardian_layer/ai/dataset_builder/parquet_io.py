@@ -3,19 +3,11 @@
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from guardian_layer.ai.dataset_builder.split import SplitRow
-
-
-@dataclass(frozen=True, slots=True)
-class ParquetArtifact:
-    data: bytes
-    content_hash: str  # full sha256 hex
-    hash_prefix: str  # first 8 chars
+from guardian_layer.ai.dataset_builder.schema import ParquetArtifact, SplitRow
 
 
 def rows_to_parquet(rows: list[SplitRow], feature_keys: list[str]) -> ParquetArtifact:

@@ -13,7 +13,7 @@ from guardian_layer.ai.dataset_builder.labeling import Labeler
 from guardian_layer.ai.dataset_builder.storage_upload import Uploader
 
 if TYPE_CHECKING:
-    from guardian_layer.ai.dataset_builder.builder import DatasetBuildResult
+    from guardian_layer.ai.dataset_builder.schema import DatasetBuildResult
 
 
 class DatasetBuilder(Protocol):
