@@ -162,6 +162,14 @@ echo "Granting Guardian consumer-group permissions..."
   --group guardian-processor \
   --resource-pattern-type PREFIXED
 
+/opt/kafka/bin/kafka-acls.sh \
+  --bootstrap-server "$BOOTSTRAP" \
+  --command-config "$ADMIN_CONFIG" \
+  --add \
+  --allow-principal User:guardian \
+  --operation Read \
+  --group raw-ingestor
+
 # action_taker only reads: it must never get Write on any topic
 echo "Granting action_taker read permissions..."
 for topic in telemetry-dlq telemetry-anomaly; do
