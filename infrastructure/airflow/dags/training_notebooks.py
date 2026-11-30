@@ -8,11 +8,10 @@ from datetime import timedelta
 from pathlib import Path
 
 import pendulum
+from airflow import DAG
 from airflow.operators.python import PythonOperator
 from airflow.providers.docker.operators.docker import DockerOperator
 from docker.types import Mount
-
-from airflow import DAG
 
 PROJECT_GIT_DIR = Path("/opt/guardian-layer")
 TRAINING_IMAGE = "guardian-training:local"
