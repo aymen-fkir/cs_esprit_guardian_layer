@@ -48,6 +48,8 @@ jobs:
               "./src/Dockerfile.action_taker") context="./src" ;;
               "./src/guardian_layer/consumer_producer/Dockerfile.producer") context="./src" ;;
               "./mlflow/Dockerfile") context="." ;;
+              "./infrastructure/airflow/Dockerfile") context="." ;;
+              "./infrastructure/airflow/training/Dockerfile") context="." ;;
               *) context="." ;;
             esac
 
