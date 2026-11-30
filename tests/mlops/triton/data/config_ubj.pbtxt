@@ -33,6 +33,10 @@ parameters [
   {
     key: "predict_proba"
     value: { string_value: "true" }
+  },
+  {
+    key: "threshold"
+    value: { string_value: "0.5" }
   }
 ]
 dynamic_batching { }

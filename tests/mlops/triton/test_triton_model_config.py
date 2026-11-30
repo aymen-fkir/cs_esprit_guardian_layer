@@ -27,6 +27,8 @@ def test_build_shapes() -> None:
     assert config["parameters"]["model_type"] == {"string_value": "xgboost_ubj"}
     assert config["parameters"]["predict_proba"] == {"string_value": "true"}
     assert config["parameters"]["output_class"] == {"string_value": "true"}
+    # FIL refuses the config without it once auto-complete is off (spike, 26.10)
+    assert config["parameters"]["threshold"] == {"string_value": "0.5"}
     assert config["instance_group"] == [{"kind": "KIND_CPU"}]
     assert "dynamic_batching" in config
 

@@ -43,6 +43,8 @@ class ModelConfigRenderer:
                 "model_type": {"string_value": fmt.model_type},
                 "output_class": {"string_value": "true"},
                 "predict_proba": {"string_value": "true"},
+                # required by FIL without auto-complete; unused with predict_proba
+                "threshold": {"string_value": "0.5"},
             },
             "dynamic_batching": {},
         }
