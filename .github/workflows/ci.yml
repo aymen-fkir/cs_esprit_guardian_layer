@@ -42,6 +42,10 @@ jobs:
           fi
 
           for dockerfile in "${dockerfiles[@]}"; do
+            # Free the previous image and build cache to fit on the hosted runner.
+            docker image rm guardian-layer-ci >/dev/null 2>&1 || true
+            docker builder prune --all --force
+
             # Must match the build contexts in docker-compose.processing.yml (checked by tests/ci).
             case "$dockerfile" in
               "./mocks/twin/Dockerfile.mcp") context="./mocks/twin" ;;
