@@ -41,6 +41,7 @@ EXPECTED_GROUPS = {
     "mlflow": "mlflow",
     "mlflow-users-init": "mlflow",
     "triton": "triton",
+    "triton-validate": "triton",
 }
 
 
