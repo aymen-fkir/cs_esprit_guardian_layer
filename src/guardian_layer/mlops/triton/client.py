@@ -110,12 +110,16 @@ class TritonClient:
                 "Content-Type": "application/octet-stream",
             },
         )
-        size = int(response.headers[HEADER_LENGTH])
-        output = json.loads(response.content[:size])["outputs"][0]
-        data = response.content[size : size + output["parameters"]["binary_data_size"]]
-        return (
-            np.frombuffer(data, dtype="<f4").reshape(output["shape"]).astype(np.float32)
-        )
+        try:
+            size = int(response.headers[HEADER_LENGTH])
+            output = json.loads(response.content[:size])["outputs"][0]
+            end = size + int(output["parameters"]["binary_data_size"])
+            data = np.frombuffer(response.content[size:end], dtype="<f4")
+            return data.reshape(output["shape"]).astype(np.float32)
+        except (KeyError, IndexError, ValueError) as error:
+            raise TritonLoadError(
+                f"unreadable infer answer from {model_name}: {error!r}"
+            ) from error
 
     def unload(self, model_name: str) -> None:
         """Never raises: it runs after a possibly failed load, in a `finally`."""

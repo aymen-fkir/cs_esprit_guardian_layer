@@ -1,5 +1,6 @@
 """TritonExporter: step order, no-op on validated, failure tagging (#144)."""
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -9,6 +10,7 @@ import numpy as np
 import numpy.typing as npt
 import polars as pl
 import pytest
+from mlflow.exceptions import MlflowException
 
 from guardian_layer.mlops.exceptions import (
     PredictionMismatchError,
@@ -16,6 +18,7 @@ from guardian_layer.mlops.exceptions import (
 )
 from guardian_layer.mlops.triton.export import TritonExporter, build_exporter
 from guardian_layer.mlops.triton.model_config import ModelConfigRenderer
+from guardian_layer.mlops.triton.publish import ExportPublisher
 from guardian_layer.models import (
     Comparison,
     ExportSample,
@@ -61,9 +64,12 @@ class FakeSource:
 @dataclass
 class FakeSampler:
     log: Recorder
+    fail: bool = False
 
     def sample(self, dataset_uri: str, num_feature: int) -> ExportSample:
         self.log.calls.append("sample")
+        if self.fail:
+            raise OSError("disk full")
         return ExportSample(
             np.zeros((2, 2), dtype=np.float32),
             pl.Series("label", ["a", "b"]),
@@ -86,25 +92,31 @@ class FakeBuilder:
 class FakeTriton:
     log: Recorder
     fail_infer: bool = False
+    names: list[str] = field(default_factory=list)
 
     def load(
         self, model_name: str, config_json: str, files: Mapping[str, bytes]
     ) -> None:
         assert files == {"3/model.ubj": b"model"}
+        assert json.loads(config_json)["name"] == model_name
+        self.names.append(model_name)
         self.log.calls.append("load")
 
     def wait_ready(self, model_name: str) -> None:
+        self.names.append(model_name)
         self.log.calls.append("wait_ready")
 
     def infer(
         self, model_name: str, features: npt.NDArray[np.float32], max_batch_size: int
     ) -> npt.NDArray[np.float32]:
+        self.names.append(model_name)
         self.log.calls.append("infer")
         if self.fail_infer:
             raise TritonUnavailableError("gone")
         return PROBA.copy()
 
     def unload(self, model_name: str) -> None:
+        self.names.append(model_name)
         self.log.calls.append("unload")
 
 
@@ -159,13 +171,14 @@ class FakePublisher:
 
 def exporter(
     log: Recorder,
-    publisher: FakePublisher | None = None,
+    publisher: object | None = None,
     triton: FakeTriton | None = None,
     comparer: FakeComparer | None = None,
+    sampler: FakeSampler | None = None,
 ) -> TritonExporter:
     return TritonExporter(
         source=FakeSource(log),  # type: ignore[arg-type]
-        sampler=FakeSampler(log),  # type: ignore[arg-type]
+        sampler=sampler or FakeSampler(log),  # type: ignore[arg-type]
         builder=FakeBuilder(log),  # type: ignore[arg-type]
         renderer=ModelConfigRenderer(1024),
         triton=triton or FakeTriton(log),  # type: ignore[arg-type]
@@ -235,3 +248,50 @@ def test_build_exporter_wires_settings(
     assert built.renderer.max_batch_size == 8
     assert built.max_batch_size == 8
     assert str(built.triton.http.base_url) == "http://triton.test:8000"
+
+
+def test_unexpected_error_marks_failed_and_reraises() -> None:
+    log = Recorder()
+    publisher = FakePublisher(log)
+    with pytest.raises(OSError, match="disk full"):
+        exporter(log, publisher=publisher, sampler=FakeSampler(log, fail=True)).export(
+            "short_window", "3"
+        )
+    assert isinstance(publisher.failed[0], OSError)
+
+
+def test_validation_name_is_unique_per_export() -> None:
+    log = Recorder()
+    first, second = FakeTriton(log), FakeTriton(log)
+    exporter(log, triton=first).export("short_window", "3")
+    exporter(log, triton=second).export("short_window", "3")
+    assert len(set(first.names)) == 1  # load, ready, infer and unload share it
+    assert first.names[0].startswith("short_window")
+    assert first.names[0] != second.names[0]
+
+
+@dataclass
+class FailingTagClient:
+    """An MLflow client whose tag writes fail."""
+
+    def get_model_version(self, name: str, version: str) -> object:
+        return type("Version", (), {"tags": {}, "run_id": "run-1"})()
+
+    def set_model_version_tag(self, *args: object) -> None:
+        raise MlflowException("server gone")
+
+
+def test_failed_tagging_keeps_the_original_error() -> None:
+    log = Recorder()
+    publisher = ExportPublisher(
+        FailingTagClient(),  # type: ignore[arg-type]
+        "triton",
+        "triton_export",
+        "triton_export_sha256",
+        "triton_export_atol",
+        "triton_export_error",
+    )
+    with pytest.raises(PredictionMismatchError):
+        exporter(
+            log, publisher=publisher, comparer=FakeComparer(log, fail=True)
+        ).export("short_window", "3")

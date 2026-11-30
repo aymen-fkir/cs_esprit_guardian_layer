@@ -11,6 +11,7 @@ import argparse
 from collections.abc import Sequence
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 import httpx
 import numpy as np
@@ -76,7 +77,8 @@ class TritonExporter:
         try:
             with TemporaryDirectory() as tmp:
                 return self.run(model_name, version, Path(tmp))
-        except EXPORT_ERRORS as error:
+        except Exception as error:
+            # any failure, expected or not, must leave the version tagged failed
             self.publisher.mark_failed(model_name, version, error)
             raise
 
@@ -98,8 +100,12 @@ class TritonExporter:
     def predict(
         self, source: SourceModel, features: npt.NDArray[np.float32]
     ) -> npt.NDArray[np.float32]:
-        """Load the model into the validation Triton, infer, always unload."""
-        name = source.ref.model_name
+        """Load the model into the validation Triton, infer, always unload.
+
+        The name in Triton is unique per export: two exports of one model running
+        at once would otherwise replace and unload each other's model.
+        """
+        name = f"{source.ref.model_name}-v{source.ref.version}-{uuid4().hex[:8]}"
         fmt = triton_format(source.file.model_format)
         config = self.renderer.build(
             name, fmt, source.file.num_feature, source.file.num_class

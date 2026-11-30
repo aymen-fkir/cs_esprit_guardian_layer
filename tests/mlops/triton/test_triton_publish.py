@@ -5,8 +5,12 @@ from pathlib import Path
 
 import pytest
 from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
 
-from guardian_layer.mlops.exceptions import PredictionMismatchError
+from guardian_layer.mlops.exceptions import (
+    ModelVersionNotFoundError,
+    PredictionMismatchError,
+)
 from guardian_layer.mlops.triton.publish import ExportPublisher
 from guardian_layer.models import ModelRef
 
@@ -35,6 +39,7 @@ class FakeClient:
     calls: list[tuple[str, ...]] = field(default_factory=list)
     fail_upload: bool = False
     fail_tags: bool = False
+    missing: bool = False
 
     def log_artifacts(self, run_id: str, local_dir: str, artifact_path: str) -> None:
         if self.fail_upload:
@@ -50,6 +55,8 @@ class FakeClient:
         self.tags[key] = value
 
     def get_model_version(self, name: str, version: str) -> FakeVersion:
+        if self.missing:
+            raise MlflowException("not found", error_code=RESOURCE_DOES_NOT_EXIST)
         return FakeVersion(tags=dict(self.tags))
 
     def get_run(self, run_id: str) -> FakeRun:
@@ -115,3 +122,8 @@ def test_mark_failed_swallows_mlflow_error() -> None:
     publisher(FakeClient(fail_tags=True)).mark_failed(
         "short_window", "3", PredictionMismatchError("x")
     )
+
+
+def test_stored_maps_missing_version() -> None:
+    with pytest.raises(ModelVersionNotFoundError, match="no version 3"):
+        publisher(FakeClient(missing=True)).stored("short_window", "3")

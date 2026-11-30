@@ -13,11 +13,11 @@ From Python (for example, a DAG task): `from guardian_layer.mlops.triton.export 
 1. Reads the version from the registry. If it is already tagged `triton_export=validated`, it returns the stored result and does nothing else.
 2. Downloads the MLflow model and checks it was logged with `mlflow.xgboost` as an `XGBClassifier`.
 3. Reads the run's `dataset_uri` tag and takes a sample from that Parquet file's `test` split. The sample is deterministic: time order, at least `min_rows_per_class` rows per label, up to `sample_rows` rows.
-4. Builds the repository folder and loads it into `triton-validate`. The config and model file travel in the load request, so no folder is shared.
-5. Runs the sample through Triton and through the MLflow model. Every probability must be within `atol`, and the top class must match on every row (unless the row is a near-tie).
+4. Builds the repository folder and loads it into `triton-validate`, under a name unique to this export (two exports of one model can run at once). The config and model file travel in the load request, so no folder is shared.
+5. Runs the sample through Triton and through the MLflow model. Triton must answer no NaN, every probability must be within `atol`, and the top class must match on every row (unless the row is a near-tie).
 6. Unloads the model. Then it uploads the folder and the expected results to the run, and sets the tags.
 
-Any failure tags the version `triton_export=failed`, with the reason in `triton_export_error`, then raises the error again.
+Any failure after the version is found tags it `triton_export=failed`, with the reason in `triton_export_error`, then raises the error again.
 
 ## Format
 

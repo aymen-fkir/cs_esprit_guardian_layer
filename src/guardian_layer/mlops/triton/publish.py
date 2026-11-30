@@ -9,6 +9,7 @@ from pathlib import Path
 from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
+from guardian_layer.mlops.triton.source import model_version
 from guardian_layer.models import ExportStatus, ModelRef, TritonExport
 from guardian_layer.utils.logger import get_logger
 
@@ -38,14 +39,14 @@ class ExportPublisher:
 
     def stored(self, model_name: str, version: str) -> TritonExport | None:
         """The earlier result when this version is already validated."""
-        model_version = self.client.get_model_version(model_name, version)
-        tags = model_version.tags
+        found = model_version(self.client, model_name, version)
+        tags = found.tags
         if tags.get(self.export_tag) != ExportStatus.VALIDATED:
             return None
         return self.result(
             model_name,
             version,
-            str(model_version.run_id),
+            str(found.run_id),
             tags.get(self.sha_tag, ""),
             reused=True,
         )

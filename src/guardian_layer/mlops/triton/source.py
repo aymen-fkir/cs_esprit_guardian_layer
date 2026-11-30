@@ -9,6 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import mlflow.artifacts
+from mlflow.entities.model_registry import ModelVersion
 from mlflow.exceptions import MlflowException
 from mlflow.models import Model
 from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST, ErrorCode
@@ -38,6 +39,18 @@ def download_artifacts(uri: str, dst: Path) -> Path:
     return Path(
         mlflow.artifacts.download_artifacts(artifact_uri=uri, dst_path=str(dst))
     )
+
+
+def model_version(client: MlflowClient, model_name: str, version: str) -> ModelVersion:
+    """The registry entry; a missing version raises ModelVersionNotFoundError."""
+    try:
+        return client.get_model_version(model_name, version)
+    except MlflowException as error:
+        if error.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
+            raise ModelVersionNotFoundError(
+                f"model {model_name!r} has no version {version}"
+            ) from error
+        raise
 
 
 class ModelSource:
@@ -77,14 +90,7 @@ class ModelSource:
         return SourceModel(ref=ref, file=file, classifier=classifier)
 
     def run_id(self, model_name: str, version: str) -> str:
-        try:
-            return str(self.client.get_model_version(model_name, version).run_id)
-        except MlflowException as error:
-            if error.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
-                raise ModelVersionNotFoundError(
-                    f"model {model_name!r} has no version {version}"
-                ) from error
-            raise
+        return str(model_version(self.client, model_name, version).run_id)
 
     def model_file(self, model_dir: Path) -> tuple[Path, str]:
         """The XGBoost file and its format, from the MLmodel flavor."""

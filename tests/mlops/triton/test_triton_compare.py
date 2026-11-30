@@ -69,3 +69,12 @@ def test_worst_row_reported() -> None:
     with pytest.raises(PredictionMismatchError) as caught:
         PredictionComparer(ATOL).compare(expected, actual)
     assert "row 7" in str(caught.value)
+
+
+@pytest.mark.parametrize("column", [0, 1])
+def test_nan_output_fails(column: int) -> None:
+    expected = probabilities()
+    actual = expected.copy()
+    actual[5, column] = np.nan  # column 0 is the row's top class
+    with pytest.raises(PredictionMismatchError, match="row 5.*NaN"):
+        PredictionComparer(ATOL).compare(expected, actual)

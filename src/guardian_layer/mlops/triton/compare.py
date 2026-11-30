@@ -29,6 +29,11 @@ class PredictionComparer:
             raise PredictionMismatchError(
                 f"shape {actual.shape} from Triton, {expected.shape} expected"
             )
+        missing = np.flatnonzero(~np.isfinite(actual).all(axis=1))
+        if missing.size:
+            raise PredictionMismatchError(
+                f"row {int(missing[0])}: Triton answered NaN or inf"
+            )
         diff = np.abs(expected - actual).max(axis=1)
         worst = int(diff.argmax())
         max_abs_diff = float(diff[worst])

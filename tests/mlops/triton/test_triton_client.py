@@ -159,3 +159,28 @@ def test_unload_failure_is_swallowed() -> None:
         return httpx.Response(400, json={"error": "not loaded"})
 
     assert client(httpx.MockTransport(handler)).unload("m") is None
+
+
+def test_unreadable_infer_answer_is_a_triton_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"outputs": []})  # JSON, not binary
+
+    with pytest.raises(TritonLoadError, match="infer"):
+        client(httpx.MockTransport(handler)).infer(
+            "m", np.zeros((1, 2), dtype=np.float32), 1024
+        )
+
+
+def test_429_retries_with_doubling_backoff() -> None:
+    slept: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429)
+
+    http = httpx.Client(base_url=URL, transport=httpx.MockTransport(handler))
+    triton = TritonClient(
+        http, 3, backoff_s=0.5, load_timeout_s=1.0, sleep=slept.append
+    )
+    with pytest.raises(TritonUnavailableError):
+        triton.load("m", "{}", {})
+    assert slept == [0.5, 1.0, 2.0]

@@ -76,6 +76,14 @@ def test_class_smaller_than_minimum(tmp_path: Path) -> None:
     sample = sampler(50, 5).sample(uri, 2)
     assert sample.labels.to_list().count("drift") == 2
     assert sample.features.shape[0] == 50
+    assert len(np.unique(sample.features[:, 0])) == 50  # no row twice
+
+
+def test_one_class_only(tmp_path: Path) -> None:
+    uri = write(tmp_path / "d.parquet", ["normal"] * 300)
+    sample = sampler(50, 5).sample(uri, 2)
+    assert sample.features.shape[0] == 50
+    assert len(np.unique(sample.features[:, 0])) == 50
 
 
 def test_rows_in_window_end_order(tmp_path: Path) -> None:
