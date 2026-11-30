@@ -8,13 +8,13 @@ x-logging: &default-logging
     tag: "{{.Name}}"
     labels: "com.docker.compose.service,com.docker.compose.project"
 
-name: root
+name: airflow
 services:
   training-runner:
     image: guardian-training:local
     build:
-      context: .
-      dockerfile: training/Dockerfile
+      context: ../..
+      dockerfile: infrastructure/airflow/training/Dockerfile
     profiles:
       - training-build
 
@@ -58,8 +58,8 @@ services:
   airflow:
     image: guardian-airflow:2.10.5
     build:
-      context: .
-      dockerfile: airflow/Dockerfile
+      context: ../..
+      dockerfile: infrastructure/airflow/Dockerfile
     container_name: airflow
     command: standalone
     restart: unless-stopped
@@ -80,8 +80,8 @@ services:
     volumes:
       - airflow_home:/opt/airflow
       - airflow_logs:/opt/airflow/logs
-      - ./airflow/dags:/opt/airflow/dags:ro
-      - ./.git:/opt/guardian-layer/.git:ro
+      - ../../infrastructure/airflow/dags:/opt/airflow/dags:ro
+      - ../../.git:/opt/guardian-layer/.git:ro
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       training-secrets-init:
@@ -98,18 +98,18 @@ networks:
 
 volumes:
   airflow_home:
-    name: root_airflow_home
+    name: airflow_home
   airflow_logs:
-    name: root_airflow_logs
+    name: airflow_logs
   training_secrets:
-    name: root_training_secrets
+    name: airflow_training_secrets
   training_artifacts:
-    name: root_training_artifacts
+    name: airflow_training_artifacts
 
 secrets:
   mlflow_airflow_password:
-    file: ./secrets/mlflow_airflow_password.txt
+    file: ../../secrets/mlflow_airflow_password.txt
   s3_access_key:
-    file: ./secrets/s3_access_key.txt
+    file: ../../secrets/s3_access_key.txt
   s3_secret_key:
-    file: ./secrets/s3_secret_key.txt
+    file: ../../secrets/s3_secret_key.txt

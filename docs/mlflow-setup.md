@@ -108,7 +108,8 @@ Without `MLFLOW_TRACKING_URI`, `tests/mlops/test_mlflow_live.py` is skipped. Tha
 
 ## 7. Training notebooks (#141)
 
-The short- and long-window notebooks are in `training/`. Install their runtime
+The short- and long-window Python training modules are in
+`infrastructure/airflow/training/`. Install their runtime
 dependencies with `uv sync --group training`, then open and run either notebook
 with the repository's `.venv` Python kernel.
 
@@ -149,8 +150,8 @@ missing-dataset error.
 ```powershell
 docker network create shared-backend
 docker compose -f docker-compose.mlops.yml up -d --build mlflow mlflow-users-init
-docker compose -f docker-compose.airflow.yml --profile training-build build airflow training-runner
-docker compose -f docker-compose.airflow.yml up -d airflow
+docker compose -f infrastructure/airflow/docker-compose.yml --profile training-build build airflow training-runner
+docker compose -f infrastructure/airflow/docker-compose.yml up -d airflow
 ```
 
 Open <http://127.0.0.1:8080> and unpause both DAGs after the datasets are ready.

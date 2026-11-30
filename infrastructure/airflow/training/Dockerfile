@@ -8,7 +8,7 @@ RUN uv sync --frozen --no-dev --group training --no-install-project
 COPY config/ ./config/
 COPY models/ ./models/
 COPY src/ ./src/
-COPY training/ ./training/
+COPY infrastructure/airflow/training/ ./infrastructure/airflow/training/
 RUN uv sync --frozen --no-dev --group training \
     && uv run --no-sync python -m ipykernel install --sys-prefix \
     && useradd --create-home --uid 10001 trainer \

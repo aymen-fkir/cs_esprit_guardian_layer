@@ -1,4 +1,4 @@
-"""Daily Airflow entry points for the short- and long-window notebooks."""
+"""Daily Airflow entry points for the short- and long-window training modules."""
 
 from __future__ import annotations
 
@@ -17,8 +17,8 @@ from airflow import DAG
 PROJECT_GIT_DIR = Path("/opt/guardian-layer")
 TRAINING_IMAGE = "guardian-training:local"
 NETWORK_NAME = "shared-backend"
-SECRETS_VOLUME = "root_training_secrets"
-ARTIFACTS_VOLUME = "root_training_artifacts"
+SECRETS_VOLUME = "airflow_training_secrets"
+ARTIFACTS_VOLUME = "airflow_training_artifacts"
 
 
 def _source_commit() -> str:

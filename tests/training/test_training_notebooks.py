@@ -1,21 +1,21 @@
 import json
 import re
+import runpy
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
-import nbformat
 import polars as pl
 import pytest
-from nbclient import NotebookClient
 
 ROOT = Path(__file__).resolve().parents[2]
-TRAINING_DIR = ROOT / "training"
+TRAINING_DIR = ROOT / "infrastructure" / "airflow" / "training"
 NOTEBOOKS = (
-    ("short", "short_window_training.ipynb", "short_window", "models/short_window"),
+    ("short", "short_window_training.py", "short_window", "models/short_window"),
     (
         "long",
-        "long_window_training.ipynb",
+        "long_window_training.py",
         "long_window_24h",
         "models/long_window/24h",
     ),
@@ -40,8 +40,8 @@ REQUIRED_ARTIFACTS = {
 }
 
 
-def load_notebook(filename: str) -> nbformat.NotebookNode:
-    return nbformat.read(TRAINING_DIR / filename, as_version=4)
+def load_module(filename: str) -> str:
+    return (TRAINING_DIR / filename).read_text(encoding="utf-8")
 
 
 def normalized_source(source: str) -> str:
@@ -60,15 +60,8 @@ def normalized_source(source: str) -> str:
     return re.sub(r"short|long", "<horizon>", source, flags=re.IGNORECASE)
 
 
-def notebook_structure(notebook: nbformat.NotebookNode) -> list[tuple[str, str, str]]:
-    return [
-        (
-            cell.cell_type,
-            normalized_source(cell.id),
-            normalized_source(cell.source),
-        )
-        for cell in notebook.cells
-    ]
+def module_structure(module: str) -> list[tuple[str, str]]:
+    return [("code", normalized_source(module))]
 
 
 def make_dataset(path: Path, model_dir: Path, model_name: str) -> None:
@@ -102,18 +95,18 @@ def make_dataset(path: Path, model_dir: Path, model_name: str) -> None:
     pl.DataFrame(rows).write_parquet(path)
 
 
-def test_short_and_long_notebooks_have_identical_structure() -> None:
-    short = load_notebook(NOTEBOOKS[0][1])
-    long = load_notebook(NOTEBOOKS[1][1])
+def test_short_and_long_modules_have_identical_structure() -> None:
+    short = load_module(NOTEBOOKS[0][1])
+    long = load_module(NOTEBOOKS[1][1])
 
-    assert notebook_structure(short) == notebook_structure(long)
+    assert module_structure(short) == module_structure(long)
 
 
 @pytest.mark.parametrize(
     ("horizon", "filename", "model_name", "model_dir"),
     NOTEBOOKS,
 )
-def test_training_notebook_smoke(
+def test_training_module_smoke(
     horizon: str,
     filename: str,
     model_name: str,
@@ -127,38 +120,32 @@ def test_training_notebook_smoke(
     monkeypatch.setenv("GUARDIAN_TRAINING_DATASET", str(dataset_path))
     monkeypatch.setenv("GUARDIAN_TRAINING_OUTPUT_ROOT", str(output_root))
 
-    notebook = load_notebook(filename)
-    notebook.cells.insert(
-        -1,
-        nbformat.v4.new_code_cell(
-            "from types import SimpleNamespace\n"
-            "import guardian_layer.mlops.training_tracking as tracking\n"
-            "def offline_publish_training_run(**kwargs):\n"
-            "    Path(os.environ['GUARDIAN_TRAINING_TRACKING_RECORD']).write_text(\n"
-            "        json.dumps({\n"
-            "            'horizon': kwargs['horizon'],\n"
-            "            'dataset_uri': kwargs['dataset_uri'],\n"
-            "            'split_sizes': kwargs['split_sizes'],\n"
-            "            'metrics': sorted(kwargs['metrics']),\n"
-            "        }),\n"
-            "        encoding='utf-8',\n"
-            "    )\n"
-            "    return SimpleNamespace(\n"
-            "        run_id='offline-run',\n"
-            "        model_name='offline-model',\n"
-            "        model_version='1',\n"
-            "    )\n"
-            "tracking.publish_training_run = offline_publish_training_run"
-        ),
-    )
     tracking_record = tmp_path / "tracking.json"
     monkeypatch.setenv("GUARDIAN_TRAINING_TRACKING_RECORD", str(tracking_record))
-    NotebookClient(
-        notebook,
-        timeout=180,
-        kernel_name="python3",
-        resources={"metadata": {"path": str(ROOT)}},
-    ).execute()
+    import guardian_layer.mlops.training_tracking as tracking
+
+    def offline_publish_training_run(**kwargs: Any) -> SimpleNamespace:
+        tracking_record.write_text(
+            json.dumps(
+                {
+                    "horizon": kwargs["horizon"],
+                    "dataset_uri": kwargs["dataset_uri"],
+                    "split_sizes": kwargs["split_sizes"],
+                    "metrics": sorted(kwargs["metrics"]),
+                }
+            ),
+            encoding="utf-8",
+        )
+        return SimpleNamespace(
+            run_id="offline-run",
+            model_name="offline-model",
+            model_version="1",
+        )
+
+    monkeypatch.setattr(
+        tracking, "publish_training_run", offline_publish_training_run
+    )
+    runpy.run_path(str(TRAINING_DIR / filename), run_name="__main__")
 
     run_dirs = list((output_root / horizon).iterdir())
     assert len(run_dirs) == 1

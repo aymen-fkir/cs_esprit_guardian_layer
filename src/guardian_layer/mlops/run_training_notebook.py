@@ -1,8 +1,9 @@
-"""Execute a model-specific training notebook in an isolated training container."""
+"""Execute a model-specific Python training module in an isolated container."""
 
 from __future__ import annotations
 
 import argparse
+import runpy
 from pathlib import Path
 
 import nbformat
@@ -11,6 +12,10 @@ from nbclient import NotebookClient
 from guardian_layer.mlops.training_tracking import configure_mlflow_authentication
 from guardian_layer.utils.helpers import find_project_root
 
+TRAINING_MODULES = {
+    "short": "short_window_training.py",
+    "long": "long_window_training.py",
+}
 NOTEBOOKS = {
     "short": "short_window_training.ipynb",
     "long": "long_window_training.ipynb",
@@ -18,16 +23,24 @@ NOTEBOOKS = {
 
 
 def execute_training_notebook(horizon: str) -> None:
-    if horizon not in NOTEBOOKS:
+    if horizon not in TRAINING_MODULES:
         raise ValueError(f"Unsupported training horizon: {horizon!r}")
 
     root = find_project_root(Path.cwd())
     if root is None:
         raise FileNotFoundError("Could not locate the Guardian project root.")
     configure_mlflow_authentication(root)
+    module_path = (
+        root / "infrastructure" / "airflow" / "training" / TRAINING_MODULES[horizon]
+    )
+    if module_path.is_file():
+        runpy.run_path(str(module_path), run_name="__main__")
+        return
+
+    # Compatibility for repository checkouts that still contain the notebook.
     notebook_path = root / "training" / NOTEBOOKS[horizon]
     if not notebook_path.is_file():
-        raise FileNotFoundError(f"Training notebook does not exist: {notebook_path}")
+        raise FileNotFoundError(f"Training module does not exist: {module_path}")
 
     notebook = nbformat.read(notebook_path, as_version=4)
     executed_notebook = NotebookClient(
