@@ -1,0 +1,95 @@
+# Triton export of a registered model (#144)
+
+The exporter turns one registered MLflow model version into the folder Triton's FIL backend serves. It then checks a running Triton predicts what the MLflow model predicts, and stores the result on the version's run. #145 deploys only versions this step tagged `validated`.
+
+```powershell
+uv run python -m guardian_layer.mlops.triton.export <model_name> <version>
+```
+
+From Python (for example, a DAG task): `from guardian_layer.mlops.triton.export import export_to_triton`, then call `export_to_triton(model_name, version)`.
+
+## What it does
+
+1. Reads the version from the registry. If it is already tagged `triton_export=validated`, it returns the stored result and does nothing else.
+2. Downloads the MLflow model and checks it was logged with `mlflow.xgboost` as an `XGBClassifier`.
+3. Reads the run's `dataset_uri` tag and takes a sample from that Parquet file's `test` split. The sample is deterministic: time order, at least `min_rows_per_class` rows per label, up to `sample_rows` rows.
+4. Builds the repository folder and loads it into `triton-validate`. The config and model file travel in the load request, so no folder is shared.
+5. Runs the sample through Triton and through the MLflow model. Every probability must be within `atol`, and the top class must match on every row (unless the row is a near-tie).
+6. Unloads the model. Then it uploads the folder and the expected results to the run, and sets the tags.
+
+Any failure tags the version `triton_export=failed`, with the reason in `triton_export_error`, then raises the error again.
+
+## Format
+
+MLflow 3.18 saves XGBoost models as UBJ (`model.ubj`, `model_format: ubj` in `MLmodel`). Triton's FIL backend reads it as `model_type: "xgboost_ubj"`. JSON models (`model_format="json"`) map to `xgboost_json`. Any other format is refused before any work.
+
+The config is written with auto-complete off (`--disable-auto-complete-config`), so what Triton serves is exactly the file. FIL then requires a `threshold` parameter: it is set to `0.5` and has no effect, because `predict_proba` returns the probabilities of every class.
+
+## Hand-over for #145
+
+On the version's run, under the artifact path `triton`:
+
+| Path | Contents |
+|---|---|
+| `triton/repository/<model_name>/config.pbtxt` | The FIL config: CPU, `input__0` FP32 `[num_feature]`, `output__0` FP32 `[num_class]` |
+| `triton/repository/<model_name>/<version>/model.ubj` | The model file, byte for byte |
+| `triton/expected/sample.parquet` | The validation sample: `feat_*` (float32, training column order), `proba_0..proba_<n-1>` (the MLflow model's probabilities), `predicted_class`, `label` |
+
+Model version tags:
+
+| Tag | Value |
+|---|---|
+| `triton_export` | `validated` (set last) or `failed` |
+| `triton_export_sha256` | One hash over every file's path and bytes under `triton/` |
+| `triton_export_atol` | The tolerance the check used, for example `1e-05` |
+| `triton_export_error` | On failure: the error class and message, at most 250 characters |
+
+To check a production Triton, send it the `feat_*` columns and compare its output with the `proba_*` columns within `triton_export_atol`. NaN in a feature means missing: send it as binary data, because JSON cannot carry NaN.
+
+A rerun on a validated version ignores settings changes and returns the stored result. To export again, delete the `triton_export` tag first.
+
+## Settings
+
+The `triton_export` group in `config/settings.yaml`, with the defaults:
+
+| Key | Default | |
+|---|---|---|
+| `validation_url` | `http://triton-validate:8000` | Use `http://127.0.0.1:8000` from the host |
+| `sample_rows` / `min_rows_per_class` | `1000` / `20` | Size of the validation sample |
+| `atol` | `1e-5` | Allowed difference per probability |
+| `max_batch_size` | `1024` | In the config and per inference request |
+| `load_timeout_s` / `request_timeout_s` | `120` / `30` | |
+| `retries` / `backoff_s` | `3` / `1.0` | For connection errors, 429 and 5xx only |
+
+The Parquet test data is read with the S3 settings the `mlflow` service uses: `MLFLOW_S3_ENDPOINT_URL`, `AWS_DEFAULT_REGION`, and the key files `/run/secrets/s3_access_key` and `/run/secrets/s3_secret_key`.
+
+## The validation Triton
+
+`triton-validate` is in `docker-compose.mlops.yml`. It runs `nvcr.io/nvidia/tritonserver:26.10-py3` on CPU, with explicit model control and an empty in-memory `/models` folder (the image has none, and Triton exits without one). It listens on `127.0.0.1:8000` only. Its logs go to the `logs-triton` index.
+
+```powershell
+docker compose -f docker-compose.mlops.yml up -d triton-validate
+```
+
+```powershell
+curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:8000/v2/health/ready
+```
+
+The second command prints `200` once the service is ready. The image is about 10 GB, so the first pull takes a while.
+
+## Live tests
+
+`tests/mlops/triton/test_triton_export_live.py` registers small XGBoost models and runs the export against the real Triton. The tests are skipped unless both URLs are set, and a local MLflow store is enough. Run them from an empty folder, because a local store writes `mlruns/` in the current folder:
+
+```powershell
+$env:MLFLOW_TRACKING_URI = "sqlite:///$((Get-Location).Path -replace '\\','/')/mlflow.db"
+$env:TRITON_VALIDATE_URL = "http://127.0.0.1:8000"
+uv run --project <repo> pytest <repo>/tests/mlops/triton/test_triton_export_live.py -v
+```
+
+They check five things:
+- a version gets exported, validated and published;
+- a rerun is a no-op;
+- Triton serves the config as written;
+- a model whose predictions diverge fails;
+- a corrupted model file fails.
