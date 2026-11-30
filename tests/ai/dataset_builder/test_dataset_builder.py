@@ -16,7 +16,10 @@ from guardian_layer.ai.dataset_builder import (
 from guardian_layer.ai.dataset_builder.pipeline.labeling import StubLabeler
 from guardian_layer.ai.dataset_builder.pipeline.parquet_io import ParquetSerializer
 from guardian_layer.ai.dataset_builder.pipeline.split import ChronologicalSplitter
-from guardian_layer.ai.dataset_builder.storage import MemoryUploader
+from guardian_layer.ai.dataset_builder.storage import (
+    MemoryObjectVerifier,
+    MemoryUploader,
+)
 from guardian_layer.storage import (
     DatasetBuildArtifact,
     DatasetBuildCheckpoint,
@@ -26,6 +29,11 @@ from guardian_layer.storage import (
 )
 
 FEATURE_KEYS = ["f1", "f2", "sample_count"]
+
+
+def _memory(*, fail_next: bool = False) -> tuple[MemoryUploader, MemoryObjectVerifier]:
+    uploader = MemoryUploader(fail_next=fail_next)
+    return uploader, MemoryObjectVerifier(uploader.objects)
 
 
 @pytest.fixture
@@ -66,12 +74,13 @@ def _seed_windows(
 
 def test_build_happy_path_and_metadata(engine) -> None:
     end = _seed_windows(engine, n=20, step_hours=0.5)  # 10h span
-    uploader = MemoryUploader()
+    uploader, verifier = _memory()
     result = build_dataset(
         "short",
         end,
         engine=engine,
         uploader=uploader,
+        verifier=verifier,
         labeler=StubLabeler(keys=FEATURE_KEYS),
     )
     assert result.row_count == 20
@@ -100,12 +109,13 @@ def test_missing_features_raises(engine) -> None:
             end,
             engine=engine,
             uploader=MemoryUploader(),
+            verifier=MemoryObjectVerifier({}),
             labeler=StubLabeler(keys=FEATURE_KEYS),
         )
 
 
 def test_insufficient_and_empty(engine) -> None:
-    uploader = MemoryUploader()
+    uploader, verifier = _memory()
     labeler = StubLabeler(keys=FEATURE_KEYS)
     with pytest.raises(InsufficientDataError) as empty:
         build_dataset(
@@ -113,6 +123,7 @@ def test_insufficient_and_empty(engine) -> None:
             datetime(2026, 1, 2, tzinfo=UTC),
             engine=engine,
             uploader=uploader,
+            verifier=verifier,
             labeler=labeler,
         )
     assert empty.value.available == timedelta(0)
@@ -120,7 +131,12 @@ def test_insufficient_and_empty(engine) -> None:
     end = _seed_windows(engine, n=4, step_hours=0.5)  # 2h < 4h
     with pytest.raises(InsufficientDataError) as short:
         build_dataset(
-            "short", end, engine=engine, uploader=uploader, labeler=labeler
+            "short",
+            end,
+            engine=engine,
+            uploader=uploader,
+            verifier=verifier,
+            labeler=labeler,
         )
     assert short.value.available < short.value.required
 
@@ -150,9 +166,7 @@ def test_chronological_test_after_train_val() -> None:
         )
     split_rows = ChronologicalSplitter().split(rows)
     train_val_max = max(
-        r.labeled.window.window_end
-        for r in split_rows
-        if r.split in ("train", "val")
+        r.labeled.window.window_end for r in split_rows if r.split in ("train", "val")
     )
     for r in split_rows:
         if r.split == "test":
@@ -177,11 +191,13 @@ def test_single_class_counts_recorded(engine) -> None:
                 for r in rows
             ]
 
+    uploader, verifier = _memory()
     result = build_dataset(
         "short",
         end,
         engine=engine,
-        uploader=MemoryUploader(),
+        uploader=uploader,
+        verifier=verifier,
         labeler=AllNormal(keys=FEATURE_KEYS),
     )
     assert result.row_counts_class == {"normal": 12}
@@ -189,13 +205,14 @@ def test_single_class_counts_recorded(engine) -> None:
 
 def test_checkpoint_not_advanced_on_failed_upload(engine) -> None:
     end = _seed_windows(engine, n=12, step_hours=0.5)
-    uploader = MemoryUploader(fail_next=True)
+    uploader, verifier = _memory(fail_next=True)
     with pytest.raises(RuntimeError, match="upload failed"):
         build_dataset(
             "short",
             end,
             engine=engine,
             uploader=uploader,
+            verifier=verifier,
             labeler=StubLabeler(keys=FEATURE_KEYS),
         )
     with Session(engine) as session:
@@ -205,15 +222,25 @@ def test_checkpoint_not_advanced_on_failed_upload(engine) -> None:
 
 def test_incremental_resume_no_duplicates(engine) -> None:
     end = _seed_windows(engine, n=16, step_hours=0.5)
-    uploader = MemoryUploader()
+    uploader, verifier = _memory()
     labeler = StubLabeler(keys=FEATURE_KEYS)
     first = build_dataset(
-        "short", end, engine=engine, uploader=uploader, labeler=labeler
+        "short",
+        end,
+        engine=engine,
+        uploader=uploader,
+        verifier=verifier,
+        labeler=labeler,
     )
     # same end_time again → no new windows after checkpoint
     with pytest.raises(InsufficientDataError):
         build_dataset(
-            "short", end, engine=engine, uploader=uploader, labeler=labeler
+            "short",
+            end,
+            engine=engine,
+            uploader=uploader,
+            verifier=verifier,
+            labeler=labeler,
         )
 
     # add newer windows and resume
@@ -224,7 +251,12 @@ def test_incremental_resume_no_duplicates(engine) -> None:
         step_hours=0.5,
     )
     second = build_dataset(
-        "short", later_end, engine=engine, uploader=uploader, labeler=labeler
+        "short",
+        later_end,
+        engine=engine,
+        uploader=uploader,
+        verifier=verifier,
+        labeler=labeler,
     )
     assert second.row_count == 12
     assert first.content_hash != second.content_hash
@@ -242,11 +274,13 @@ def test_same_inputs_same_hash(engine) -> None:
     create_schema(eng_b)
     _seed_windows(eng_b, n=12, step_hours=0.5)
 
+    up_a, ver_a = _memory()
+    up_b, ver_b = _memory()
     a = build_dataset(
-        "short", end, engine=eng_a, uploader=MemoryUploader(), labeler=labeler
+        "short", end, engine=eng_a, uploader=up_a, verifier=ver_a, labeler=labeler
     )
     b = build_dataset(
-        "short", end, engine=eng_b, uploader=MemoryUploader(), labeler=labeler
+        "short", end, engine=eng_b, uploader=up_b, verifier=ver_b, labeler=labeler
     )
     assert a.content_hash == b.content_hash
 
@@ -263,11 +297,13 @@ def test_feature_schema_from_registry(engine) -> None:
             )
         )
         session.commit()
+    uploader, verifier = _memory()
     result = build_dataset(
         "short",
         end,
         engine=engine,
-        uploader=MemoryUploader(),
+        uploader=uploader,
+        verifier=verifier,
         labeler=StubLabeler(keys=["ignored"]),
         register_schema=False,
     )

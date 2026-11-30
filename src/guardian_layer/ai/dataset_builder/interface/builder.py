@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from guardian_layer.ai.dataset_builder.pipeline.labeling import Labeler
     from guardian_layer.ai.dataset_builder.schema import DatasetBuildResult
     from guardian_layer.ai.dataset_builder.storage.upload import Uploader
+    from guardian_layer.ai.dataset_builder.storage.verify import ObjectVerifier
 
 
 class DatasetBuilder(Protocol):
@@ -25,6 +26,7 @@ class DatasetBuilder(Protocol):
         *,
         engine: Engine,
         uploader: Uploader,
+        verifier: ObjectVerifier,
         labeler: Labeler | None = None,
         register_schema: bool = True,
     ) -> DatasetBuildResult: ...

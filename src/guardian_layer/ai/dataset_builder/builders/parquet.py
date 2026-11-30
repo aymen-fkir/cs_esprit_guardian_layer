@@ -12,6 +12,7 @@ from guardian_layer.ai.dataset_builder.pipeline.parquet_io import ParquetSeriali
 from guardian_layer.ai.dataset_builder.pipeline.service import DatasetBuildService
 from guardian_layer.ai.dataset_builder.schema import DatasetBuildResult, Horizon
 from guardian_layer.ai.dataset_builder.storage.upload import Uploader
+from guardian_layer.ai.dataset_builder.storage.verify import ObjectVerifier
 
 
 @DatasetBuilderFactory.register("parquet")
@@ -33,6 +34,7 @@ class ParquetDatasetBuilder:
         *,
         engine: Engine,
         uploader: Uploader,
+        verifier: ObjectVerifier,
         labeler: Labeler | None = None,
         register_schema: bool = True,
     ) -> DatasetBuildResult:
@@ -49,12 +51,14 @@ class ParquetDatasetBuilder:
             hash_prefix=artifact.hash_prefix,
             time_end=batch.time_end,
         )
+        if verifier.exists(path=object_path):
+            raise FileExistsError(f"object already exists: {object_path}")
         uri = uploader.upload(
             path=object_path,
             data=artifact.data,
             content_type="application/octet-stream",
         )
-        if not uploader.exists(path=object_path):
+        if not verifier.exists(path=object_path):
             raise RuntimeError(f"upload verification failed for {object_path}")
         return self._service.persist(
             engine,
@@ -64,9 +68,7 @@ class ParquetDatasetBuilder:
         )
 
     @staticmethod
-    def _object_path(
-        *, horizon: Horizon, hash_prefix: str, time_end: datetime
-    ) -> str:
+    def _object_path(*, horizon: Horizon, hash_prefix: str, time_end: datetime) -> str:
         # Immutable object names preserve append-only dataset history.
         stamp = time_end.strftime("%Y%m%dT%H%M%SZ")
         return f"{horizon}/{hash_prefix}_{stamp}.parquet"

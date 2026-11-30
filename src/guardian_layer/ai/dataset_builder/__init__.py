@@ -15,6 +15,7 @@ from guardian_layer.ai.dataset_builder.pipeline.labeling import Labeler
 from guardian_layer.ai.dataset_builder.pipeline.service import DatasetBuildService
 from guardian_layer.ai.dataset_builder.schema import DatasetBuildResult, Horizon
 from guardian_layer.ai.dataset_builder.storage.upload import Uploader
+from guardian_layer.ai.dataset_builder.storage.verify import ObjectVerifier
 from guardian_layer.utils.config import get_settings
 
 
@@ -24,6 +25,7 @@ def build_dataset(
     *,
     engine: Engine,
     uploader: Uploader,
+    verifier: ObjectVerifier,
     labeler: Labeler | None = None,
     register_schema: bool = True,
     builder_name: str | None = None,
@@ -37,6 +39,7 @@ def build_dataset(
         end_time,
         engine=engine,
         uploader=uploader,
+        verifier=verifier,
         labeler=labeler,
         register_schema=register_schema,
     )

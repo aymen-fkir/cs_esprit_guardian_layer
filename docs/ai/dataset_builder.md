@@ -15,7 +15,7 @@ dataset_builder/
   interface/           # DatasetBuilder Protocol
   builders/            # one registered builder per file (parquet.py)
   pipeline/            # shared prepare/persist steps as classes
-  storage/             # upload adapters (memory / Supabase / S3)
+  storage/             # settings, clients, uploaders, verifiers
 ```
 
 | Package | Owns | Why |
@@ -23,7 +23,7 @@ dataset_builder/
 | `interface/` | Builder contract | Stable for the factory; implementations can change |
 | `builders/` | Format-specific work | A new output type is one module + `@register` |
 | `pipeline/` | Shared prepare/persist | Windows, features, label, split, checkpoints stay reusable |
-| `storage/` | Object upload | Swap Memory / Supabase / S3 without touching builders |
+| `storage/` | Settings, clients, upload, verify | Credentials / clients / upload / presence checks stay separate |
 | `schema.py` | Dataclasses only | Data shapes are not mixed into step modules |
 
 Same registry idea as `DatasetFactory` + `ai/datasets/` and `TransformerFactory` + `data_transformer/transformer/`.
@@ -43,7 +43,7 @@ Same registry idea as `DatasetFactory` + `ai/datasets/` and `TransformerFactory`
 1. Call `prepare(...)`
 2. Serialize with `ParquetSerializer`
 3. Build immutable object path `{horizon}/{hash}_{timestamp}.parquet`
-4. Upload + verify via injected `Uploader`
+4. Upload via injected `Uploader`, verify via injected `ObjectVerifier`
 5. Call `persist(...)`
 
 Other builders would reuse `prepare` / `persist` and replace only the serialize/upload path.
@@ -66,7 +66,7 @@ build_dataset
        → DatasetBuildService.prepare
             WindowSource / FeatureRegistry / Labeler / ChronologicalSplitter
        → ParquetSerializer.serialize
-       → Uploader.upload + exists
+       → Uploader.upload + ObjectVerifier.exists
        → DatasetBuildService.persist
             CheckpointStore.save_artifact + save
 ```
@@ -77,26 +77,33 @@ build_dataset
 from datetime import datetime, timezone
 
 from guardian_layer.ai.dataset_builder import build_dataset
-from guardian_layer.ai.dataset_builder.storage import SupabaseS3Uploader
+from guardian_layer.ai.dataset_builder.storage import (
+    SupabaseS3Settings,
+    SupabaseS3Uploader,
+)
 from guardian_layer.storage.database import make_engine
 
 engine = make_engine()  # GUARDIAN_DATABASE_URL
-uploader = SupabaseS3Uploader.from_env("datasets")
+uploader, verifier = SupabaseS3Uploader.from_settings(
+    SupabaseS3Settings(bucket="datasets")
+)
 
 result = build_dataset(
     "short",  # or "long"
     datetime.now(timezone.utc),
     engine=engine,
     uploader=uploader,
+    verifier=verifier,
     # builder_name="parquet",
 )
 ```
 
-Uploaders in `dataset_builder.storage`:
+Storage pieces in `dataset_builder.storage`:
 
-- `MemoryUploader` — unit tests
-- `SupabaseUploader` — Storage client API
-- `SupabaseS3Uploader` — S3-compatible endpoint (preferred for live uploads)
+- `SupabaseS3Settings` / `SupabaseStorageSettings` — Pydantic settings (env aliases)
+- `build_s3_client` / `build_supabase_client` — client factories
+- `MemoryUploader` / `SupabaseUploader` / `SupabaseS3Uploader` — upload only
+- `MemoryObjectVerifier` / `SupabaseObjectVerifier` / `S3ObjectVerifier` — presence checks
 
 ## Config
 

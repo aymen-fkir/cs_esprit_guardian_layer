@@ -8,7 +8,10 @@ from sqlalchemy.orm import Session
 from guardian_layer.ai.dataset_builder import build_dataset
 from guardian_layer.ai.dataset_builder.factory import DatasetBuilderFactory
 from guardian_layer.ai.dataset_builder.pipeline.labeling import StubLabeler
-from guardian_layer.ai.dataset_builder.storage import MemoryUploader
+from guardian_layer.ai.dataset_builder.storage import (
+    MemoryObjectVerifier,
+    MemoryUploader,
+)
 from guardian_layer.storage import TransformedWindow, create_schema
 
 
@@ -41,11 +44,13 @@ def test_build_uses_registered_builder() -> None:
     engine = create_engine("sqlite+pysqlite:///:memory:")
     create_schema(engine)
     end = _seed_short_windows(engine)
+    uploader = MemoryUploader()
     result = build_dataset(
         "short",
         end,
         engine=engine,
-        uploader=MemoryUploader(),
+        uploader=uploader,
+        verifier=MemoryObjectVerifier(uploader.objects),
         labeler=StubLabeler(keys=["f1", "f2", "sample_count"]),
         builder_name="parquet",
     )

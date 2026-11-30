@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
@@ -22,13 +21,19 @@ class Labeler(Protocol):
     def label(self, rows: list[WindowRow]) -> list[LabeledRow]: ...
 
 
-@dataclass(slots=True)
 class StubLabeler:
     """Deterministic labeler for unit tests (no model files required)."""
 
-    model_name: str = "stub"
-    model_version: str = "stub-v1"
-    keys: list[str] = field(default_factory=lambda: ["f1", "f2", "sample_count"])
+    def __init__(
+        self,
+        *,
+        model_name: str = "stub",
+        model_version: str = "stub-v1",
+        keys: list[str] | None = None,
+    ) -> None:
+        self.model_name = model_name
+        self.model_version = model_version
+        self.keys = keys if keys is not None else ["f1", "f2", "sample_count"]
 
     def label(self, rows: list[WindowRow]) -> list[LabeledRow]:
         out: list[LabeledRow] = []
@@ -47,13 +52,15 @@ class StubLabeler:
         return out
 
 
-@dataclass(slots=True)
 class BaselineModelLabeler:
     """Wraps disk BaselineModel; records model_name + model_version."""
 
-    model: BaselineModel
-    model_name: str
-    model_version: str
+    def __init__(
+        self, model: BaselineModel, model_name: str, model_version: str
+    ) -> None:
+        self.model = model
+        self.model_name = model_name
+        self.model_version = model_version
 
     @property
     def keys(self) -> list[str]:

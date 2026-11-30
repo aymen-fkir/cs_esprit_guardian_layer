@@ -1,8 +1,13 @@
 from __future__ import annotations
 
 import pytest
+from pydantic import ValidationError
 
-from guardian_layer.ai.dataset_builder.storage import SupabaseS3Uploader
+from guardian_layer.ai.dataset_builder.storage import (
+    S3ObjectVerifier,
+    SupabaseS3Settings,
+    SupabaseS3Uploader,
+)
 
 
 class _NotFound(Exception):
@@ -24,52 +29,44 @@ class _FakeClient:
             raise _NotFound()
 
 
-def test_s3_from_env_reads_supabase_names(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_s3_settings_reads_supabase_names(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("EndPoint", "https://example.supabase.co/storage/v1/s3")
     monkeypatch.setenv("KeyId", "abc")
     monkeypatch.setenv("SecretKey", "def")
-    uploader = SupabaseS3Uploader.from_env("datasets")
-    assert uploader.endpoint == "https://example.supabase.co/storage/v1/s3"
-    assert uploader.key_id == "abc"
-    assert uploader.secret_key == "def"
+    settings = SupabaseS3Settings(bucket="datasets")
+    assert settings.endpoint == "https://example.supabase.co/storage/v1/s3"
+    assert settings.key_id == "abc"
+    assert settings.secret_key == "def"
+    assert settings.bucket == "datasets"
 
 
-def test_s3_upload_and_exists(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_s3_settings_require_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SUPABASE_S3_ENDPOINT", raising=False)
+    monkeypatch.delenv("S3_ENDPOINT", raising=False)
+    monkeypatch.delenv("EndPoint", raising=False)
+    monkeypatch.delenv("SUPABASE_S3_KEY_ID", raising=False)
+    monkeypatch.delenv("AWS_ACCESS_KEY_ID", raising=False)
+    monkeypatch.delenv("KeyId", raising=False)
+    monkeypatch.delenv("SUPABASE_S3_SECRET_KEY", raising=False)
+    monkeypatch.delenv("AWS_SECRET_ACCESS_KEY", raising=False)
+    monkeypatch.delenv("SecretKey", raising=False)
+    with pytest.raises(ValidationError):
+        SupabaseS3Settings()
+
+
+def test_s3_upload_and_exists() -> None:
     fake = _FakeClient()
-    uploader = SupabaseS3Uploader(
-        bucket="datasets",
-        endpoint="https://example",
-        key_id="id",
-        secret_key="secret",
-    )
-    monkeypatch.setattr(uploader, "_client", lambda: fake)
+    uploader = SupabaseS3Uploader(fake, "datasets")
+    verifier = S3ObjectVerifier(fake, "datasets")
 
     uri = uploader.upload(
         path="short/a.parquet", data=b"123", content_type="application/octet-stream"
     )
     assert uri == "s3://datasets/short/a.parquet"
-    assert uploader.exists(path="short/a.parquet") is True
+    assert verifier.exists(path="short/a.parquet") is True
 
 
-def test_s3_upload_rejects_overwrite(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_s3_verifier_rejects_missing() -> None:
     fake = _FakeClient()
-    fake.put_object(
-        Bucket="datasets",
-        Key="short/existing.parquet",
-        Body=b"old",
-        ContentType="application/octet-stream",
-    )
-    uploader = SupabaseS3Uploader(
-        bucket="datasets",
-        endpoint="https://example",
-        key_id="id",
-        secret_key="secret",
-    )
-    monkeypatch.setattr(uploader, "_client", lambda: fake)
-
-    with pytest.raises(FileExistsError):
-        uploader.upload(
-            path="short/existing.parquet",
-            data=b"new",
-            content_type="application/octet-stream",
-        )
+    verifier = S3ObjectVerifier(fake, "datasets")
+    assert verifier.exists(path="short/missing.parquet") is False
