@@ -223,7 +223,11 @@ def test_unload_runs_on_infer_failure() -> None:
     assert log.calls[-2:] == ["unload", "mark_failed"]
 
 
-def test_build_exporter_wires_settings() -> None:
+def test_build_exporter_wires_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # MlflowClient() without a tracking URI creates mlflow.db in the working folder
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{tmp_path.as_posix()}/m.db")
     settings = TritonExportSettings(
         max_batch_size=8, validation_url="http://triton.test:8000"
     )
