@@ -28,7 +28,16 @@ from guardian_layer.models.dataset import (
     WindowDataset,
     WindowGroups,
 )
-from guardian_layer.models.mlops import ApprovalStatus
+from guardian_layer.models.mlops import (
+    ApprovalStatus,
+    Comparison,
+    ExportSample,
+    ExportStatus,
+    ModelFile,
+    ModelRef,
+    SourceModel,
+    TritonExport,
+)
 from guardian_layer.models.processing import (
     BoolArray,
     CheckResult,
@@ -61,6 +70,13 @@ __all__ = [
     "Ack",
     "Anomalies",
     "ApprovalStatus",
+    "Comparison",
+    "ExportSample",
+    "ExportStatus",
+    "ModelFile",
+    "ModelRef",
+    "SourceModel",
+    "TritonExport",
     "BoolArray",
     "Buffer",
     "CheckResult",
