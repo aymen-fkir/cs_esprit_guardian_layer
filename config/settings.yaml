@@ -182,3 +182,4 @@ mlflow:
   model_name: "smoke-test-model"  # registered, checked, then deleted by the test
   alias: "smoke"
   approval_tag: "approval_status"  # values: pending | approved | rejected
+  training_experiment_prefix: "guardian-training"

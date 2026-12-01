@@ -310,6 +310,10 @@ class MLflowSettings(BaseModel):
     approval_tag: str = Field(
         default="approval_status", description="Model version tag reviewers edit"
     )
+    training_experiment_prefix: str = Field(
+        default="guardian-training",
+        description="Prefix for the short- and long-window training experiments",
+    )
 
 
 class KafkaSettings(BaseModel):
