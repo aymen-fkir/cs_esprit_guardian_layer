@@ -142,9 +142,7 @@ def test_training_module_smoke(
             model_version="1",
         )
 
-    monkeypatch.setattr(
-        tracking, "publish_training_run", offline_publish_training_run
-    )
+    monkeypatch.setattr(tracking, "publish_training_run", offline_publish_training_run)
     runpy.run_path(str(TRAINING_DIR / filename), run_name="__main__")
 
     run_dirs = list((output_root / horizon).iterdir())

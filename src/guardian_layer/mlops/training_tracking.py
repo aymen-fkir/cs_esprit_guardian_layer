@@ -23,9 +23,7 @@ from guardian_layer.mlops.schema import TrainingPublication
 from guardian_layer.models import ApprovalStatus
 from guardian_layer.utils.config import get_settings
 
-HORIZON_MODEL_NAMES = {
-    name: horizon.model_name for name, horizon in HORIZONS.items()
-}
+HORIZON_MODEL_NAMES = {name: horizon.model_name for name, horizon in HORIZONS.items()}
 
 
 def _build_parameters(

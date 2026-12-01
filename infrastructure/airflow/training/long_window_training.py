@@ -288,8 +288,7 @@ publication = publish_training_run(
     dataset_hash=dataset_hash,
     split_sizes=split_sizes,
     hyperparameters=(
-        MODEL_PARAMS
-        | {"random_state": RANDOM_SEED, "threshold": model.threshold}
+        MODEL_PARAMS | {"random_state": RANDOM_SEED, "threshold": model.threshold}
     ),
     metrics=metrics | {"model_size_mb": model_size_mb},
 )

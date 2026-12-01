@@ -28,10 +28,7 @@ def log_run(
             for name, value in spec.hyperparameters.items()
         },
     }
-    tags = {
-        str(name): str(value)
-        for name, value in (spec.tags or {}).items()
-    }
+    tags = {str(name): str(value) for name, value in (spec.tags or {}).items()}
     model_info = None
     run_id: str | None = None
     with mlflow.start_run(run_name=spec.run_name) as active_run:

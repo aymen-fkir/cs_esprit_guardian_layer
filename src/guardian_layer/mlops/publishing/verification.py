@@ -41,10 +41,7 @@ def verify_run(client: MlflowClient, run_id: str, spec: RunSpec) -> None:
             for name, value in spec.hyperparameters.items()
         },
     }
-    tags = {
-        str(name): str(value)
-        for name, value in (spec.tags or {}).items()
-    }
+    tags = {str(name): str(value) for name, value in (spec.tags or {}).items()}
     missing_metrics = sorted(REQUIRED_METRICS - run.data.metrics.keys())
     missing_params = sorted(parameters.keys() - run.data.params.keys())
     missing_tags = sorted(

@@ -18,9 +18,7 @@ class DatasetObject:
     size: int
 
 
-def list_candidates(
-    client: S3Client, horizon: str
-) -> list[DatasetObject]:
+def list_candidates(client: S3Client, horizon: str) -> list[DatasetObject]:
     paginator = client.get_paginator("list_objects_v2")
     candidates: list[DatasetObject] = []
     prefix = f"{horizon}/"
