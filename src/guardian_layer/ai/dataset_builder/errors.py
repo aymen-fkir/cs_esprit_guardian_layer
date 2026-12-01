@@ -39,3 +39,13 @@ class UploadVerificationError(RuntimeError):
     def __init__(self, *, path: str) -> None:
         self.path = path
         super().__init__(f"upload verification failed for {path}")
+
+
+class UnsplittableDataError(ValueError):
+    """Raised when no timestamp is left for test after train/val (#140)."""
+
+    def __init__(self, *, rows: int) -> None:
+        self.rows = rows
+        super().__init__(
+            f"cannot split {rows} rows: test needs a timestamp later than train/val"
+        )

@@ -404,3 +404,49 @@ def test_unverified_upload_raises(engine) -> None:
             labeler=StubLabeler(keys=FEATURE_KEYS),
         )
     assert _row_count(engine, DatasetBuildCheckpoint) == 0
+
+
+def _rows_at(stamps: int, sensors: int) -> list:
+    from guardian_layer.ai.dataset_builder.schema import LabeledRow, WindowRow
+
+    base = datetime(2026, 1, 1, tzinfo=UTC)
+    rows = []
+    for t in range(stamps):
+        end = base + timedelta(hours=t)
+        for s in range(sensors):
+            window = WindowRow(
+                id=t * sensors + s + 1,
+                sensor_id=f"s{s}",
+                window_start=end - timedelta(seconds=20),
+                window_end=end,
+                features={"f1": 1.0, "f2": 2.0, "sample_count": 10.0},
+            )
+            rows.append(
+                LabeledRow(
+                    window=window,
+                    score=0.1,
+                    label="normal",
+                    model_name="stub",
+                    model_version="stub-v1",
+                )
+            )
+    return rows
+
+
+def test_split_never_shares_a_timestamp_across_splits() -> None:
+    # 4 sensors x 5 stamps: the 70% cut (row 14) lands inside the 4th stamp
+    split_rows = ChronologicalSplitter().split(_rows_at(stamps=5, sensors=4))
+    ends = {
+        name: {r.labeled.window.window_end for r in split_rows if r.split == name}
+        for name in ("train", "val", "test")
+    }
+    assert ends["test"]
+    assert max(ends["train"] | ends["val"]) < min(ends["test"])
+    assert not ends["train"] & ends["val"]
+
+
+def test_split_one_timestamp_raises() -> None:
+    from guardian_layer.ai.dataset_builder.errors import UnsplittableDataError
+
+    with pytest.raises(UnsplittableDataError):
+        ChronologicalSplitter().split(_rows_at(stamps=1, sensors=4))

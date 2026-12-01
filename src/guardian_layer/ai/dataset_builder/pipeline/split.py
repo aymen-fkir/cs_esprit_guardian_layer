@@ -2,7 +2,28 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
+from guardian_layer.ai.dataset_builder.errors import UnsplittableDataError
 from guardian_layer.ai.dataset_builder.schema import LabeledRow, SplitRow
+
+
+def _is_boundary(ends: list[datetime], i: int) -> bool:
+    return i in (0, len(ends)) or ends[i] != ends[i - 1]
+
+
+def _boundary_after(ends: list[datetime], i: int) -> int:
+    """First cut at or after ``i`` that does not split a timestamp."""
+    while not _is_boundary(ends, i):
+        i += 1
+    return i
+
+
+def _boundary_before(ends: list[datetime], i: int) -> int:
+    """Last cut at or before ``i`` that does not split a timestamp."""
+    while not _is_boundary(ends, i):
+        i -= 1
+    return i
 
 
 class ChronologicalSplitter:
@@ -26,6 +47,16 @@ class ChronologicalSplitter:
             val_end = train_end + 1
         if val_end >= n and n > 1:
             val_end = n - 1
+        # rows sharing a window_end (one per sensor) must stay in one split, so
+        # test timestamps are strictly later than train/val (#140)
+        ends = [row.window.window_end for row in rows]
+        train_end = _boundary_after(ends, train_end)
+        val_end = _boundary_after(ends, max(val_end, train_end))
+        if val_end >= n:
+            val_end = _boundary_before(ends, n - 1)
+            if val_end == 0:
+                raise UnsplittableDataError(rows=n)
+            train_end = min(train_end, val_end)
 
         out: list[SplitRow] = []
         for i, row in enumerate(rows):
