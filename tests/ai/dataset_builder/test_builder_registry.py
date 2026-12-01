@@ -2,16 +2,12 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+from dataset_builder_fakes import MemoryObjectVerifier, MemoryUploader, StubLabeler
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from guardian_layer.ai.dataset_builder import build_dataset
 from guardian_layer.ai.dataset_builder.factory import DatasetBuilderFactory
-from guardian_layer.ai.dataset_builder.pipeline.labeling import StubLabeler
-from guardian_layer.ai.dataset_builder.storage import (
-    MemoryObjectVerifier,
-    MemoryUploader,
-)
 from guardian_layer.storage import TransformedWindow, create_schema
 
 

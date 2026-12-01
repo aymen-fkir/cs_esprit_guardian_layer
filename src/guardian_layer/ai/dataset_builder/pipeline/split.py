@@ -37,18 +37,3 @@ class ChronologicalSplitter:
                 split = "test"
             out.append(SplitRow(labeled=row, split=split))
         return out
-
-    def assert_test_after_train_val(self, rows: list[SplitRow]) -> None:
-        """Every test timestamp is later than all train+val timestamps."""
-        train_val_ends = [
-            r.labeled.window.window_end for r in rows if r.split in ("train", "val")
-        ]
-        test_ends = [r.labeled.window.window_end for r in rows if r.split == "test"]
-        if not train_val_ends or not test_ends:
-            return
-        max_tv = max(train_val_ends)
-        for end in test_ends:
-            if end < max_tv:
-                raise AssertionError(
-                    f"test window_end {end} is not later than train/val max {max_tv}"
-                )

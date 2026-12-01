@@ -21,37 +21,6 @@ class Labeler(Protocol):
     def label(self, rows: list[WindowRow]) -> list[LabeledRow]: ...
 
 
-class StubLabeler:
-    """Deterministic labeler for unit tests (no model files required)."""
-
-    def __init__(
-        self,
-        *,
-        model_name: str = "stub",
-        model_version: str = "stub-v1",
-        keys: list[str] | None = None,
-    ) -> None:
-        self.model_name = model_name
-        self.model_version = model_version
-        self.keys = keys if keys is not None else ["f1", "f2", "sample_count"]
-
-    def label(self, rows: list[WindowRow]) -> list[LabeledRow]:
-        out: list[LabeledRow] = []
-        for row in rows:
-            # even window ids → normal; odd → anomaly (stable for tests)
-            is_anomaly = row.id % 2 == 1
-            out.append(
-                LabeledRow(
-                    window=row,
-                    score=0.9 if is_anomaly else 0.1,
-                    label="sensor_malfunction" if is_anomaly else "normal",
-                    model_name=self.model_name,
-                    model_version=self.model_version,
-                )
-            )
-        return out
-
-
 class BaselineModelLabeler:
     """Wraps disk BaselineModel; records model_name + model_version."""
 

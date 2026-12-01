@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from dataset_builder_fakes import MemoryObjectVerifier, MemoryUploader, StubLabeler
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
@@ -13,13 +14,8 @@ from guardian_layer.ai.dataset_builder import (
     MissingFeaturesError,
     build_dataset,
 )
-from guardian_layer.ai.dataset_builder.pipeline.labeling import StubLabeler
 from guardian_layer.ai.dataset_builder.pipeline.parquet_io import ParquetSerializer
 from guardian_layer.ai.dataset_builder.pipeline.split import ChronologicalSplitter
-from guardian_layer.ai.dataset_builder.storage import (
-    MemoryObjectVerifier,
-    MemoryUploader,
-)
 from guardian_layer.storage import (
     DatasetBuildArtifact,
     DatasetBuildCheckpoint,

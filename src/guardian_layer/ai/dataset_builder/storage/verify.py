@@ -21,16 +21,6 @@ class ObjectVerifier(ABC):
         """True if the object at ``path`` is present."""
 
 
-class MemoryObjectVerifier(ObjectVerifier):
-    """In-memory presence checks for unit tests."""
-
-    def __init__(self, objects: dict[str, bytes]) -> None:
-        self.objects = objects
-
-    def exists(self, *, path: str) -> bool:
-        return path in self.objects
-
-
 class S3ObjectVerifier(ObjectVerifier):
     """Presence checks via S3 ``head_object``: one object, no listing limits."""
 
