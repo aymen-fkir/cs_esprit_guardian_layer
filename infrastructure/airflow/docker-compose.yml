@@ -1,0 +1,115 @@
+# Local Airflow entry points for the training notebooks (#141).
+# Training itself runs in short-lived Docker containers, not in this scheduler.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+    tag: "{{.Name}}"
+    labels: "com.docker.compose.service,com.docker.compose.project"
+
+name: airflow
+services:
+  training-runner:
+    image: guardian-training:local
+    build:
+      context: ../..
+      dockerfile: infrastructure/airflow/training/Dockerfile
+    profiles:
+      - training-build
+
+  training-secrets-init:
+    image: alpine:3.20.3
+    restart: "no"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        cp /run/secrets/mlflow_airflow_password /training-secrets/mlflow_airflow_password.txt
+        cp /run/secrets/s3_access_key /training-secrets/s3_access_key.txt
+        cp /run/secrets/s3_secret_key /training-secrets/s3_secret_key.txt
+        chmod 0444 /training-secrets/*.txt
+        echo "Training runtime secrets staged."
+    secrets:
+      - mlflow_airflow_password
+      - s3_access_key
+      - s3_secret_key
+    volumes:
+      - training_secrets:/training-secrets
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+  training-artifacts-init:
+    image: guardian-training:local
+    user: "0:0"
+    restart: "no"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        mkdir -p /artifacts
+        chown -R 10001:0 /artifacts
+        echo "Training artifact volume prepared."
+    volumes:
+      - training_artifacts:/artifacts
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+  airflow:
+    image: guardian-airflow:2.10.5
+    build:
+      context: ../..
+      dockerfile: infrastructure/airflow/Dockerfile
+    container_name: airflow
+    command: standalone
+    restart: unless-stopped
+    user: "${AIRFLOW_UID:-50000}:0"
+    group_add:
+      - "0"
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      AIRFLOW__CORE__EXECUTOR: SequentialExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+      AIRFLOW__WEBSERVER__WEB_SERVER_HOST: "0.0.0.0"
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MLFLOW_TRACKING_USERNAME: airflow
+      MLFLOW_S3_ENDPOINT_URL: ${MLFLOW_S3_ENDPOINT_URL:-}
+      MLFLOW_S3_REGION: ${MLFLOW_S3_REGION:-}
+    volumes:
+      - airflow_home:/opt/airflow
+      - airflow_logs:/opt/airflow/logs
+      - ../../infrastructure/airflow/dags:/opt/airflow/dags:ro
+      - ../../.git:/opt/guardian-layer/.git:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      training-secrets-init:
+        condition: service_completed_successfully
+      training-artifacts-init:
+        condition: service_completed_successfully
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+networks:
+  shared-backend:
+    external: true
+
+volumes:
+  airflow_home:
+    name: airflow_home
+  airflow_logs:
+    name: airflow_logs
+  training_secrets:
+    name: airflow_training_secrets
+  training_artifacts:
+    name: airflow_training_artifacts
+
+secrets:
+  mlflow_airflow_password:
+    file: ../../secrets/mlflow_airflow_password.txt
+  s3_access_key:
+    file: ../../secrets/s3_access_key.txt
+  s3_secret_key:
+    file: ../../secrets/s3_secret_key.txt

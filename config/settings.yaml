@@ -182,6 +182,7 @@ mlflow:
   model_name: "smoke-test-model"  # registered, checked, then deleted by the test
   alias: "smoke"
   approval_tag: "approval_status"  # values: pending | approved | rejected
+  training_experiment_prefix: "guardian-training"
 dataset_builder:
   # #140: features from transformed_windows → labeled Parquet → datasets bucket
   source_table: transformed_windows

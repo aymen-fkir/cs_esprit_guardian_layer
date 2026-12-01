@@ -4,8 +4,9 @@ Every Docker Compose container in the `root` project writes its stdout and
 stderr to Docker's `json-file` log files. The `fluent-bit` service tails those
 files from the host, adds metadata, masks credentials and sends each line to
 OpenSearch (Aiven in the target setup). Applications never talk to OpenSearch
-themselves. The local Elasticsearch output (`guardian-logs`) is still fed, so
-the Grafana log panels keep working.
+themselves. The local Elasticsearch output (`guardian-logs`) is still fed for
+dual-ship/debug. Grafana log panels read **OpenSearch** (`logs-*`) via the
+`grafana-opensearch-datasource` plugin (#159).
 
 ## What goes where
 
@@ -144,17 +145,18 @@ docker network create shared-backend   # once, if missing
 ```
 
 The monitoring services also need `secrets/postgres_password.txt`,
-`secrets/postgres_grafana_password.txt` and
-`secrets/elastic_grafana_password.txt`. For a local run, random values work:
+`secrets/postgres_grafana_password.txt` (Supabase reader password for Grafana),
+`secrets/elastic_grafana_password.txt` (local ES dual-ship only), and
+`secrets/opensearch_grafana_password.txt`. For a local run, random values work:
 
 ```bash
-for f in postgres_password.txt postgres_grafana_password.txt elastic_grafana_password.txt; do
+for f in postgres_password.txt postgres_grafana_password.txt elastic_grafana_password.txt opensearch_grafana_password.txt; do
   [ -e secrets/$f ] || openssl rand -hex 24 | tr -d '\n' > secrets/$f
 done
 ```
 
-Start OpenSearch, then create the least-privilege `fluentbit` user and role, and
-apply the ISM policy and template:
+Start OpenSearch, then create the least-privilege `fluentbit` ingest user,
+`grafana_reader` read user, and apply the ISM policy and template:
 
 ```bash
 docker compose -f docker-compose.opensearch-local.yml up -d
@@ -165,8 +167,9 @@ GUARDIAN_LAYER_LOG=INFO GUARDIAN_OPENSEARCH_CONFIG=config/opensearch.local.yaml 
 ```
 
 Expected output ends with lines like
-`opensearch fluentbit_ingest updated`, `opensearch logs-retention updated` and
-`opensearch logs updated` (`created` on the first run).
+`opensearch fluentbit_ingest updated`, `opensearch grafana_reader updated`,
+`opensearch logs-retention updated` and `opensearch logs updated`
+(`created` on the first run).
 
 The local OpenSearch publishes `127.0.0.1:9201` on the host (the main
 stack's `elasticsearch` already has 9200). Inside the `shared-backend` network
@@ -179,8 +182,10 @@ the three passwords in your shell first, for example with
 ```bash
 export ELASTICSEARCH_PASSWORD=$ELASTIC_PASSWORD
 export OPENSEARCH_HOST=opensearch-local OPENSEARCH_PORT=9200 OPENSEARCH_USER=fluentbit
-docker compose up -d \
-  postgres elasticsearch grafana-postgres-init grafana-elasticsearch-init grafana fluent-bit
+export OPENSEARCH_GRAFANA_USER=grafana_reader
+# Supabase session pooler for Grafana Postgres panels (or local values for smoke tests)
+export POSTGRES_GRAFANA_HOST=... POSTGRES_GRAFANA_USER=reader.<project-ref>
+docker compose up -d grafana fluent-bit
 ```
 
 To query the local OpenSearch from the host (Windows curl needs
@@ -299,14 +304,14 @@ docker rm -f $(docker ps -aq --filter label=acceptance-139=probe)
    Both inputs scan for new files every 5 s, so a new task-log file shows up
    within seconds (6 s in the last run).
 
-8. **Grafana.** The `guardian-logs` index (Grafana's Elasticsearch datasource)
-   still gets the new lines with its four fields (`@timestamp`, `level`,
-   `logger`, `message`). Query it through Grafana itself:
+8. **Grafana.** OpenSearch `logs-*` (Grafana uid `guardian-opensearch`) holds
+   the lines with `@timestamp`, `level`, `container_name`, and `message`.
+   Query through Grafana itself:
 
    ```bash
    curl -s -u "admin:$GF_SECURITY_ADMIN_PASSWORD" -H 'Content-Type: application/json' \
      http://localhost:3000/api/ds/query -d '{"from":"now-1h","to":"now","queries":[{"refId":"A",
-     "datasource":{"uid":"guardian-elasticsearch"},"query":"message:acceptance-139",
+     "datasource":{"uid":"guardian-opensearch"},"query":"message:acceptance-139",
      "metrics":[{"type":"logs","id":"1"}],"bucketAggs":[],"timeField":"@timestamp"}]}'
    ```
 

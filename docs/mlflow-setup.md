@@ -33,7 +33,7 @@ Settings go in `.env` at the repo root, next to `docker-compose.yml` (git-ignore
 | Variable | Value |
 |---|---|
 | `MLFLOW_DB_HOST` | the Supabase pooler host (`aws-...pooler.supabase.com`) |
-| `MLFLOW_DB_PORT` | `5432` (pooler, session mode), the default |
+| `MLFLOW_DB_PORT` | `5432` (pooler, session mode), the default; MLflow requires SSL |
 | `MLFLOW_DB_USER` | `mlflow_user.<project-ref>` (the pooler needs the project ref in the user name) |
 | `MLFLOW_DB_NAME` | `postgres`, the default |
 | `MLFLOW_S3_ENDPOINT_URL` | `https://<project-ref>.storage.supabase.co/storage/v1/s3` |
@@ -106,7 +106,72 @@ uv run pytest tests/mlops/test_mlflow_live.py -v         # 4 passed
 
 Without `MLFLOW_TRACKING_URI`, `tests/mlops/test_mlflow_live.py` is skipped. That's why CI, which has no MLflow service, stays green.
 
-## 7. Acceptance checks
+## 7. Training notebooks (#141)
+
+The short- and long-window Python training modules are in
+`infrastructure/airflow/training/`. Install their runtime
+dependencies with `uv sync --group training`, then open and run either notebook
+with the repository's `.venv` Python kernel.
+
+Set the tracking variables in the notebook's environment before running all
+cells. In PowerShell:
+
+```powershell
+$env:MLFLOW_TRACKING_URI = "http://127.0.0.1:5000"
+$env:MLFLOW_TRACKING_USERNAME = "airflow"
+$env:MLFLOW_TRACKING_PASSWORD = (Get-Content secrets\mlflow_airflow_password.txt -Raw).Trim()
+```
+
+Set `GUARDIAN_TRAINING_DATASET` to a local Parquet file to override dataset
+discovery. Otherwise, each notebook selects the latest Parquet under its
+`short/` or `long/` prefix in the `datasets` bucket. The selected file must
+contain the training schema and non-empty chronological train, validation, and
+test splits.
+
+Each successful run logs its parameters, evaluation metrics, plots, dataset and
+source tags, local `BaselineModel` files, and the XGBoost MLflow model flavor.
+The registered candidates are `short_window` and `long_window_24h`; each new
+version is tagged `approval_status=pending`. The MLflow experiments are named
+`guardian-training-short` and `guardian-training-long`.
+
+For multiclass evaluation, the ROC and precision-recall plots are one-vs-rest:
+each class is plotted against all remaining classes.
+
+The local Airflow Compose file exposes two daily DAGs,
+`train_short_models` and `train_long_models`. Each launches its notebook in a
+short-lived training container, sharing the MLflow and training-secret volumes.
+The scheduler is local-development infrastructure; its Docker socket access
+grants control over the local Docker daemon.
+
+Make sure valid Parquets are already available under both horizon prefixes
+before unpausing the DAGs; otherwise the notebook task fails with a clear
+missing-dataset error.
+
+```powershell
+docker network create shared-backend
+docker compose -f docker-compose.mlops.yml up -d --build mlflow mlflow-users-init
+docker compose -f infrastructure/airflow/docker-compose.yml --profile training-build build airflow training-runner
+docker compose -f infrastructure/airflow/docker-compose.yml up -d airflow
+```
+
+Open <http://127.0.0.1:8080> and unpause both DAGs after the datasets are ready.
+Airflow's standalone command creates its local admin account; retrieve its generated
+password from the Airflow container logs and keep it private. The
+`training-secrets-init` service copies the MLflow `airflow` API password and
+Supabase S3 keys into a local named volume for task containers; it never logs
+their values.
+
+Both DAGs pass their actual DAG/run IDs and the source commit to the isolated
+training container. If the task fails, inspect the Airflow task log and the
+training container output. When running a notebook manually, set
+`GUARDIAN_TRAINING_DATASET` to a local Parquet path to bypass S3 discovery.
+
+The daily DAGs provide notebook execution for #141. Dataset building,
+incremental checkpoints, per-model dynamic mapping, comparison gates, and
+failure notifications remain in the broader orchestration scope of #146. A
+manually run notebook records `manual` for the Airflow DAG/run tags.
+
+## 8. Acceptance checks
 
 Run metadata is in schema `mlflow` (psql in a throwaway container; the host and user come from `.env`):
 
@@ -141,7 +206,7 @@ curl -s -o /dev/null -w "%{http_code}\n" "http://127.0.0.1:5000/api/2.0/mlflow/e
 4. Refresh the page: the tag shows `approved`.
 5. Delete `uat-tag-model` (Models → ⋮ → Delete).
 
-## 8. Open points for the lead
+## 9. Open points for the lead
 
 - Supabase S3 access keys bypass RLS and can reach every bucket, not only `mlflow-artifacts` ([Supabase docs](https://supabase.com/docs/guides/storage/s3/authentication)). So the append-only rule in `infra/supabase/bucket_access.sql` doesn't bind MLflow, which uses those keys.
 - `airflow` owns the model versions it registers, so it can also set `approval_status=approved` itself. If only humans may approve, that needs a rule in #142/#145 or separate permissions.

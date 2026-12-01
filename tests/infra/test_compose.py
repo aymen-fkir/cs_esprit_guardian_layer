@@ -15,6 +15,7 @@ SECRET_FILES = (
     "postgres_password",
     "postgres_grafana_password",
     "elastic_grafana_password",
+    "opensearch_grafana_password",
     "kafka_broker_password",
     "kafka_admin_password",
     "kafka_client_password",
@@ -28,6 +29,11 @@ ALL_ENV_VARS = (
     "OPENSEARCH_HOST",
     "OPENSEARCH_PORT",
     "OPENSEARCH_USER",
+    "OPENSEARCH_GRAFANA_USER",
+    "POSTGRES_GRAFANA_HOST",
+    "POSTGRES_GRAFANA_PORT",
+    "POSTGRES_GRAFANA_USER",
+    "POSTGRES_GRAFANA_DB",
     "GUARDIAN_ELASTICSEARCH_URL",
     "GUARDIAN_LAYER_LOG",
     "GF_SECURITY_ADMIN_PASSWORD",
@@ -186,29 +192,46 @@ def test_kafka_init_service_exists(compose):
     assert "kafka-init" in compose["services"]
 
 
-def test_grafana_is_local_only_and_waits_for_data_backends(compose: dict[str, Any]):
+def test_grafana_is_local_only_and_uses_remote_backends(compose: dict[str, Any]):
     grafana = compose["services"]["grafana"]
     assert grafana["ports"] == ["127.0.0.1:3000:3000"]
     assert grafana["environment"]["GF_SECURITY_ADMIN_PASSWORD"].startswith(
         "${GF_SECURITY_ADMIN_PASSWORD:?"
     )
+    assert grafana["environment"]["GF_INSTALL_PLUGINS"] == (
+        "grafana-opensearch-datasource"
+    )
     assert "postgres_grafana_password" in grafana["secrets"]
+    assert "opensearch_grafana_password" in grafana["secrets"]
+    assert "opensearch_ca" in grafana["secrets"]
     assert "postgres_password" not in grafana["secrets"]
-    depends_on = grafana["depends_on"]
-    assert depends_on["postgres"]["condition"] == "service_healthy"
-    assert depends_on["grafana-postgres-init"]["condition"] == (
-        "service_completed_successfully"
-    )
-    assert depends_on["grafana-elasticsearch-init"]["condition"] == (
-        "service_completed_successfully"
-    )
-    assert depends_on["elasticsearch"]["condition"] == "service_healthy"
+    assert "elastic_grafana_password" not in grafana["secrets"]
+    assert "depends_on" not in grafana
     assert "grafana_data" in compose["volumes"]
 
 
-def test_grafana_postgres_role_is_provisioned_with_separate_credentials(
+def test_grafana_postgres_datasource_points_at_supabase(
     root: Path, compose: dict[str, Any]
 ):
+    grafana = compose["services"]["grafana"]["environment"]
+    assert grafana["POSTGRES_GRAFANA_HOST"].startswith("${POSTGRES_GRAFANA_HOST:?")
+    assert grafana["POSTGRES_GRAFANA_USER"].startswith("${POSTGRES_GRAFANA_USER:?")
+    assert grafana["POSTGRES_GRAFANA_DB"].startswith("${POSTGRES_GRAFANA_DB")
+
+    datasource = yaml.safe_load(
+        (root / "grafana/provisioning/datasources/datasources.yml").read_text(
+            encoding="utf-8"
+        )
+    )["datasources"][1]
+    assert datasource["uid"] == "guardian-postgres"
+    assert datasource["url"] == "$POSTGRES_GRAFANA_HOST:$POSTGRES_GRAFANA_PORT"
+    assert datasource["user"] == "$POSTGRES_GRAFANA_USER"
+    assert datasource["jsonData"]["database"] == "$POSTGRES_GRAFANA_DB"
+    assert datasource["jsonData"]["sslmode"] == "require"
+    assert datasource["secureJsonData"]["password"] == "$POSTGRES_GRAFANA_PASSWORD"
+
+    # Local Compose Postgres reader init remains for other stack uses; Grafana
+    # no longer depends on it.
     service = compose["services"]["grafana-postgres-init"]
     assert service["environment"]["POSTGRES_GRAFANA_USER"] == "grafana_reader"
     assert set(service["secrets"]) == {
@@ -216,58 +239,38 @@ def test_grafana_postgres_role_is_provisioned_with_separate_credentials(
         "postgres_grafana_password",
     }
 
-    datasource = yaml.safe_load(
-        (root / "grafana/provisioning/datasources/datasources.yml").read_text(
-            encoding="utf-8"
-        )
-    )["datasources"][1]
-    assert datasource["user"] == "$POSTGRES_GRAFANA_USER"
-    assert datasource["secureJsonData"]["password"] == "$POSTGRES_GRAFANA_PASSWORD"
 
-    provisioner = (root / "scripts/provision-grafana-reader.sh").read_text(
-        encoding="utf-8"
-    )
-    assert "NOSUPERUSER NOCREATEDB NOCREATEROLE" in provisioner
-    assert 'if [ "$POSTGRES_USER" = "$POSTGRES_GRAFANA_USER" ]' in provisioner
-    assert (
-        "GRANT SELECT ON TABLE public.raw_readings, public.processed_readings, "
-        "public.transformed_windows, public.model_outputs TO" in provisioner
-    )
-    assert "GRANT SELECT ON ALL TABLES IN SCHEMA public TO" in provisioner
-    assert "ALTER DEFAULT PRIVILEGES FOR ROLE" in provisioner
-    assert "REVOKE SELECT ON TABLES FROM" in provisioner
-    assert "--set=ON_ERROR_STOP=1" in provisioner
-
-    runtime_schema = (root / "scripts/create-runtime-schema.sql").read_text(
-        encoding="utf-8"
-    )
-    for table in ("sensors", "sensor_summaries", "verdicts"):
-        assert f"public.{table}" in runtime_schema
-    assert "data JSONB NOT NULL" in runtime_schema
-
-
-def test_grafana_elasticsearch_role_is_index_scoped(
+def test_grafana_opensearch_datasource_is_provisioned(
     root: Path, compose: dict[str, Any]
 ):
-    service = compose["services"]["grafana-elasticsearch-init"]
-    assert "elastic_grafana_password" in service["secrets"]
-    assert "ELASTIC_PASSWORD" not in compose["services"]["grafana"]["environment"]
+    grafana = compose["services"]["grafana"]["environment"]
+    assert grafana["OPENSEARCH_GRAFANA_URL"].startswith("https://${OPENSEARCH_HOST")
+    assert "OPENSEARCH_GRAFANA_USER" in grafana
+    assert "ELASTIC_PASSWORD" not in grafana
+    assert "ELASTIC_GRAFANA_USER" not in grafana
 
     datasources = yaml.safe_load(
         (root / "grafana/provisioning/datasources/datasources.yml").read_text(
             encoding="utf-8"
         )
     )["datasources"]
-    assert datasources[0]["basicAuthUser"] == "$ELASTIC_GRAFANA_USER"
+    assert datasources[0]["type"] == "grafana-opensearch-datasource"
+    assert datasources[0]["uid"] == "guardian-opensearch"
+    assert datasources[0]["basicAuthUser"] == "$OPENSEARCH_GRAFANA_USER"
     assert (
         datasources[0]["secureJsonData"]["basicAuthPassword"]
-        == "$ELASTIC_GRAFANA_PASSWORD"
+        == "$OPENSEARCH_GRAFANA_PASSWORD"
     )
-    provisioner = (
-        root / "scripts/provision-grafana-elasticsearch-reader.py"
+    assert datasources[0]["jsonData"]["database"] == "logs-*"
+    assert datasources[0]["jsonData"]["tlsAuthWithCACert"] is True
+    assert "__OPENSEARCH_TLS_CA_CERT__" in (
+        root / "grafana/provisioning/datasources/datasources.yml"
     ).read_text(encoding="utf-8")
-    assert '"names": ["guardian-logs"]' in provisioner
-    assert '"privileges": ["read", "view_index_metadata"]' in provisioner
+
+    entrypoint = (root / "grafana/entrypoint.sh").read_text(encoding="utf-8")
+    assert "opensearch_grafana_password" in entrypoint
+    assert "opensearch_ca" in entrypoint
+    assert "__OPENSEARCH_TLS_CA_CERT__" in entrypoint
 
 
 def test_dashboard_review_fixes(root: Path):
@@ -283,10 +286,12 @@ def test_dashboard_review_fixes(root: Path):
     assert level_target["bucketAggs"][0]["field"] == "level"
     assert level_target["alias"] == "{{term level}}"
     assert all(agg["type"] != "date_histogram" for agg in level_target["bucketAggs"])
-    top_loggers = panels["Top loggers"]["targets"][0]
-    assert top_loggers["bucketAggs"][0]["field"] == "logger"
-    assert top_loggers["alias"] == "{{term logger}}"
-    assert panels["Top loggers"]["options"]["reduceOptions"]["values"]
+    top_containers = panels["Top containers"]["targets"][0]
+    assert top_containers["bucketAggs"][0]["field"] == "container_name"
+    assert top_containers["alias"] == "{{term container_name}}"
+    assert panels["Top containers"]["options"]["reduceOptions"]["values"]
+    assert logs_by_level["datasource"]["uid"] == "guardian-opensearch"
+    assert logs_by_level["datasource"]["type"] == "grafana-opensearch-datasource"
 
     assert dashboard["time"] == {
         "from": "2004-02-01T00:00:00.000Z",
@@ -336,8 +341,12 @@ def test_dashboard_review_fixes(root: Path):
     dashboard_docs = (root / "docs/dashboard.md").read_text(encoding="utf-8")
     assert "processed_readings" in dashboard_docs
     assert "model_outputs" in dashboard_docs
+    assert "OpenSearch" in dashboard_docs
+    assert "Supabase" in dashboard_docs
+    assert "container_name" in dashboard_docs
     assert "Needs attention" not in dashboard_docs
     assert "Attention detail" not in dashboard_docs
+    assert "guardian-elasticsearch" not in dashboard_docs
     variables = {variable["name"] for variable in dashboard["templating"]["list"]}
     assert "time_basis" not in variables
     for panel in dashboard["panels"]:
