@@ -450,3 +450,65 @@ def test_split_one_timestamp_raises() -> None:
 
     with pytest.raises(UnsplittableDataError):
         ChronologicalSplitter().split(_rows_at(stamps=1, sensors=4))
+
+
+def _late_window(engine, end: datetime) -> None:
+    with Session(engine) as session:
+        session.add(
+            TransformedWindow(
+                sensor_id="late",
+                window_start=end - timedelta(seconds=20),
+                window_end=end,
+                features={"f1": 1.0, "f2": 0.1, "sample_count": 20.0},
+            )
+        )
+        session.commit()
+
+
+def test_late_window_is_picked_up_by_next_build(engine) -> None:
+    first_end = _seed_windows(engine, n=20, step_hours=0.5)
+    labeler = StubLabeler(keys=FEATURE_KEYS)
+    uploader, verifier = _memory()
+    build_dataset(
+        "short",
+        first_end,
+        engine=engine,
+        uploader=uploader,
+        verifier=verifier,
+        labeler=labeler,
+    )
+    # a sensor that flushes late: inserted after the build, window_end before it
+    _late_window(engine, first_end - timedelta(hours=1, minutes=10))
+    second_end = _seed_windows(engine, n=20, step_hours=0.5, start=first_end)
+    second = build_dataset(
+        "short",
+        second_end,
+        engine=engine,
+        uploader=uploader,
+        verifier=verifier,
+        labeler=labeler,
+    )
+    assert second.row_count == 21
+
+
+def test_concurrent_build_is_rejected(engine) -> None:
+    from guardian_layer.ai.dataset_builder.errors import ConcurrentBuildError
+    from guardian_layer.ai.dataset_builder.pipeline.service import default_service
+
+    end = _seed_windows(engine, n=20, step_hours=0.5)
+    labeler = StubLabeler(keys=FEATURE_KEYS)
+    service = default_service()
+    stale = service.prepare("short", end, engine=engine, labeler=labeler)
+    uploader, verifier = _memory()
+    # another run commits between this run's read and its save
+    build_dataset(
+        "short",
+        end,
+        engine=engine,
+        uploader=uploader,
+        verifier=verifier,
+        labeler=labeler,
+    )
+    with pytest.raises(ConcurrentBuildError):
+        service.persist(engine, stale, uri="memory://x", content_hash="0" * 64)
+    assert _row_count(engine, DatasetBuildArtifact) == 1

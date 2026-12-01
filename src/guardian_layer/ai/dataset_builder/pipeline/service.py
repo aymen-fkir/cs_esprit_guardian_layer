@@ -100,7 +100,10 @@ class DatasetBuildService:
         feature_keys = self._resolve_features(
             engine, active=active, register_schema=register_schema
         )
-        windows = self._load_windows(engine, horizon=horizon, end_time=end_time)
+        start_id = self._checkpoints.load(engine, horizon).last_id
+        windows = self._load_windows(
+            engine, horizon=horizon, end_time=end_time, after_id=start_id
+        )
         self._windows.validate_features(windows, feature_keys)
         time_start, time_end = self._ensure_coverage(horizon, windows)
         split_rows = self._label_and_split(active, windows)
@@ -114,6 +117,7 @@ class DatasetBuildService:
             label_model_version=active.model_version,
             time_start=time_start,
             time_end=time_end,
+            start_id=start_id,
         )
 
     def persist(
@@ -159,14 +163,9 @@ class DatasetBuildService:
         *,
         horizon: Horizon,
         end_time: datetime,
+        after_id: int | None,
     ) -> list[WindowRow]:
-        checkpoint = self._checkpoints.load(engine, horizon)
-        windows = self._windows.fetch(
-            engine,
-            end_time=end_time,
-            after_window_end=checkpoint.last_window_end,
-            after_id=checkpoint.last_id,
-        )
+        windows = self._windows.fetch(engine, end_time=end_time, after_id=after_id)
         if not windows:
             raise InsufficientDataError(
                 horizon=horizon,

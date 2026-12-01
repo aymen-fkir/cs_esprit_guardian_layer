@@ -112,6 +112,8 @@ Test doubles (`MemoryUploader`, `MemoryObjectVerifier`, `StubLabeler`) live in `
 - The object name is `{horizon}/{hash8}_{time_end}.parquet`, so the same windows give the same name.
 - If that object already exists (a run that crashed after uploading), the builder reuses it instead of uploading again. This also keeps the S3 keys, which bypass the bucket's append-only RLS rule, from overwriting a file.
 - The artifact row and the checkpoint are written in one transaction (`CheckpointStore.commit_build`): both or neither.
+- The checkpoint cursor is the last row id read, not `window_end`, so a window a sensor flushes late is picked up by the next build.
+- Two builds of the same horizon at once: the save locks the checkpoint row and checks it has not moved since the batch was read. The second build raises `ConcurrentBuildError` and records nothing; rerun it.
 - An upload that is not visible afterwards raises `UploadVerificationError`; nothing is recorded.
 - The label model version is a 12-character SHA-256 of the model folder's files (`model_version_of`): it changes only when the model does.
 

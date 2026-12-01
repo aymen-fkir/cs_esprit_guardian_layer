@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Engine, and_, or_, select
+from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from guardian_layer.ai.dataset_builder.errors import MissingFeaturesError
@@ -20,27 +20,23 @@ class WindowSource:
         engine: Engine,
         *,
         end_time: datetime,
-        after_window_end: datetime | None = None,
         after_id: int | None = None,
     ) -> list[WindowRow]:
-        """Rows with window_end <= end_time, strictly after the checkpoint cursor."""
+        """Rows with window_end <= end_time inserted after the checkpoint cursor.
+
+        The cursor is the row id (insert order), not window_end: a sensor that
+        flushes late inserts a row whose window_end is older than rows already
+        built, and a window_end cursor would skip it forever.
+        """
+        # shortcut: a row whose transaction commits after a build has read a higher
+        # id is skipped; fine while one orchestrator inserts in short transactions
         stmt = (
             select(TransformedWindow)
             .where(TransformedWindow.window_end <= end_time)
             .order_by(TransformedWindow.window_end.asc(), TransformedWindow.id.asc())
         )
-        if after_window_end is not None and after_id is not None:
-            stmt = stmt.where(
-                or_(
-                    TransformedWindow.window_end > after_window_end,
-                    and_(
-                        TransformedWindow.window_end == after_window_end,
-                        TransformedWindow.id > after_id,
-                    ),
-                )
-            )
-        elif after_window_end is not None:
-            stmt = stmt.where(TransformedWindow.window_end > after_window_end)
+        if after_id is not None:
+            stmt = stmt.where(TransformedWindow.id > after_id)
 
         with Session(engine) as session:
             rows = session.scalars(stmt).all()

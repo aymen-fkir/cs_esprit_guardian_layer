@@ -59,6 +59,7 @@ class PreparedBatch:
     label_model_version: str
     time_start: datetime
     time_end: datetime
+    start_id: int | None  # the cursor this batch was read after
 
 
 @dataclass(frozen=True, slots=True)

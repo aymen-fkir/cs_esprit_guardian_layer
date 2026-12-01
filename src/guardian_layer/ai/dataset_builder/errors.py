@@ -41,6 +41,16 @@ class UploadVerificationError(RuntimeError):
         super().__init__(f"upload verification failed for {path}")
 
 
+class ConcurrentBuildError(RuntimeError):
+    """Raised when another build moved the cursor while this one was running."""
+
+    def __init__(self, *, horizon: str) -> None:
+        self.horizon = horizon
+        super().__init__(
+            f"another {horizon!r} build saved first; rerun to build the next batch"
+        )
+
+
 class UnsplittableDataError(ValueError):
     """Raised when no timestamp is left for test after train/val (#140)."""
 
