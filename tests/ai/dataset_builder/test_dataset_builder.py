@@ -30,9 +30,12 @@ from guardian_layer.ai.dataset_builder.errors import (
 )
 from guardian_layer.ai.dataset_builder.pipeline.checkpoint import CheckpointStore
 from guardian_layer.ai.dataset_builder.pipeline.parquet_io import ParquetSerializer
-from guardian_layer.ai.dataset_builder.pipeline.service import default_service
+from guardian_layer.ai.dataset_builder.pipeline.service import (
+    LabelerResolver,
+    default_service,
+)
 from guardian_layer.ai.dataset_builder.pipeline.split import ChronologicalSplitter
-from guardian_layer.ai.dataset_builder.schema import LabeledRow, WindowRow
+from guardian_layer.ai.dataset_builder.schema import Horizon, LabeledRow, WindowRow
 from guardian_layer.storage import (
     DatasetBuildArtifact,
     DatasetBuildCheckpoint,
@@ -96,6 +99,7 @@ def test_build_happy_path_and_metadata(engine) -> None:
     with Session(engine) as session:
         cp = session.scalars(select(DatasetBuildCheckpoint)).one()
         assert cp.horizon == "short"
+        assert cp.last_window_end is not None
         assert _utc(cp.last_window_end) == end
         arts = session.scalars(select(DatasetBuildArtifact)).all()
         assert len(arts) == 1
@@ -347,3 +351,82 @@ def test_parquet_hash_prefix_stable() -> None:
     b = serializer.serialize(list(reversed(split)), FEATURE_KEYS)
     assert a.content_hash == b.content_hash
     assert len(a.hash_prefix) == 8
+
+
+def test_unknown_horizon_raises(engine) -> None:
+    with pytest.raises(ValueError, match="horizon"):
+        _build(engine, START + timedelta(days=1), horizon="medium")
+
+
+@pytest.mark.parametrize(
+    ("horizon", "window_seconds"), [("short", 20.0), ("long", 86400.0)]
+)
+def test_default_labeler_is_the_shipped_model(
+    horizon: Horizon, window_seconds: float
+) -> None:
+    labeler = LabelerResolver().default_for(horizon)
+    assert labeler.window_seconds == window_seconds
+    assert labeler.keys
+    assert len(labeler.model_version) == 12
+
+
+def _insert_second_checkpoint(
+    self: CheckpointStore,
+    session: Session,
+    *,
+    horizon: str,
+    start_window_end: datetime | None,
+    last_window_end: datetime,
+) -> None:
+    # what a first build sees when another first build inserts the row meanwhile
+    session.add(
+        DatasetBuildCheckpoint(
+            horizon=horizon, last_window_end=last_window_end, updated_at=START
+        )
+    )
+
+
+def test_two_first_builds_racing_raise_concurrent_build(engine) -> None:
+    end = seed_readings(engine, hours=6)
+    service = default_service()
+    batch = service.prepare("short", end, engine=engine, labeler=StubLabeler())
+    with Session(engine) as session:
+        session.add(
+            DatasetBuildCheckpoint(horizon="short", last_window_end=end, updated_at=end)
+        )
+        session.commit()
+    with (
+        patch.object(CheckpointStore, "_advance", _insert_second_checkpoint),
+        pytest.raises(ConcurrentBuildError),
+    ):
+        service.persist(engine, batch, uri="memory://x", content_hash="0" * 64)
+    assert _row_count(engine, DatasetBuildArtifact) == 0
+
+
+@pytest.mark.parametrize("stamps", [2, 3, 4, 7])
+def test_split_of_few_timestamps_keeps_test_last_and_non_empty(stamps: int) -> None:
+    split_rows = ChronologicalSplitter().split(_rows_at(stamps=stamps, sensors=2))
+    assert len(split_rows) == stamps * 2
+    by_split = {
+        name: [r.labeled.window.window_end for r in split_rows if r.split == name]
+        for name in ("train", "val", "test")
+    }
+    assert by_split["train"]
+    assert by_split["test"]
+    assert max(by_split["train"] + by_split["val"]) < min(by_split["test"])
+
+
+def test_split_of_no_rows_is_empty() -> None:
+    assert ChronologicalSplitter().split([]) == []
+
+
+def test_split_of_a_single_row_raises() -> None:
+    with pytest.raises(UnsplittableDataError):
+        ChronologicalSplitter().split(_rows_at(stamps=1, sensors=1))
+
+
+def test_split_ratios_that_fill_everything_still_leave_a_test_split() -> None:
+    split_rows = ChronologicalSplitter().split(
+        _rows_at(stamps=10, sensors=1), train_ratio=0.9, val_ratio=0.1
+    )
+    assert [r.split for r in split_rows].count("test") == 1

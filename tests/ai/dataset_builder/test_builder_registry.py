@@ -49,3 +49,13 @@ def test_factory_injects_service() -> None:
 def test_unknown_builder_name() -> None:
     with pytest.raises(ValueError, match="unknown dataset builder"):
         DatasetBuilderFactory(default_service()).create("nope")
+
+
+class _OtherParquet(ParquetDatasetBuilder):
+    """A different class trying to take the ``parquet`` name."""
+
+
+def test_a_name_cannot_be_registered_twice() -> None:
+    with pytest.raises(ValueError, match="already registered"):
+        DatasetBuilderFactory.register("parquet")(_OtherParquet)
+    assert DatasetBuilderFactory.registry["parquet"] is ParquetDatasetBuilder
