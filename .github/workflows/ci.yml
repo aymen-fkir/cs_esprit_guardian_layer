@@ -5,11 +5,26 @@ on:
     branches:
       - main
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DISK_THRESHOLD: 80   # percent used; above this, caches are emptied
+
 jobs:
+  # ------------------------------------------------------------------
+  # 1. Lint, types, tests
+  # ------------------------------------------------------------------
   lint-and-test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Free disk space (baseline)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
 
       - uses: astral-sh/setup-uv@v5
 
@@ -28,38 +43,150 @@ jobs:
       - name: Run tests
         run: uv run pytest tests -v
 
-      - name: Build Dockerfiles
+      - name: Empty caches if disk is nearly full
+        if: always()
+        run: |
+          usage=$(df --output=pcent / | tail -1 | tr -dc '0-9')
+          echo "Disk usage: ${usage}%"
+          if [ "$usage" -ge "$DISK_THRESHOLD" ]; then
+            uv cache clean || true
+            sudo apt-get clean || true
+            sudo rm -rf /var/lib/apt/lists/* || true
+            docker system prune -af --volumes || true
+            df -h /
+          fi
+
+  # ------------------------------------------------------------------
+  # 2. Find every compose file that has a build: section (+ the HCL file)
+  #    Each one becomes a parallel matrix job below.
+  # ------------------------------------------------------------------
+  discover:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.find.outputs.matrix }}
+      has_targets: ${{ steps.find.outputs.has_targets }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: find
         shell: bash
         run: |
           set -euo pipefail
 
-          mapfile -t dockerfiles < <(
-            find . -type f -iname 'Dockerfile*' \
+          files=()
+          while IFS= read -r f; do
+            # only compose files that actually build an image
+            if grep -qE '^[[:space:]]+build:' "$f"; then
+              files+=("$f")
+            fi
+          done < <(
+            find . -type f \
+              \( -name 'docker-compose*.yml' -o -name 'docker-compose*.yaml' \
+                 -o -name 'compose*.yml'        -o -name 'compose*.yaml' \) \
               -not -path './.git/*' | sort
           )
 
-          if [ "${#dockerfiles[@]}" -eq 0 ]; then
-            echo "No Dockerfiles found; Docker build skipped."
+          # extra Dockerfiles that are not part of any compose file
+          if [ -f docker-bake.hcl ]; then
+            files+=("./docker-bake.hcl")
+          fi
+
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "has_targets=false" >> "$GITHUB_OUTPUT"
+            echo 'matrix={"file":[]}' >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          for dockerfile in "${dockerfiles[@]}"; do
-            # Must match the build contexts in docker-compose.processing.yml (checked by tests/ci).
-            case "$dockerfile" in
-              "./mocks/twin/Dockerfile.mcp") context="./mocks/twin" ;;
-              "./src/Dockerfile.action_taker") context="./src" ;;
-              "./src/guardian_layer/consumer_producer/Dockerfile.producer") context="./src" ;;
-              "./mlflow/Dockerfile") context="." ;;
-              *) context="." ;;
-            esac
+          matrix=$(printf '%s\n' "${files[@]}" | jq -R . | jq -sc '{file: .}')
+          echo "has_targets=true" >> "$GITHUB_OUTPUT"
+          echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
+          echo "Build matrix: ${matrix}"
 
-            echo "========================================"
-            echo "Building ${dockerfile}"
-            echo "Context: ${context}"
-            echo "========================================"
+  # ------------------------------------------------------------------
+  # 3. Build every container, one parallel job per compose / HCL file
+  # ------------------------------------------------------------------
+  build:
+    needs: discover
+    if: needs.discover.outputs.has_targets == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.discover.outputs.matrix) }}
+    name: build (${{ matrix.file }})
+    steps:
+      - uses: actions/checkout@v4
 
-            docker build \
-              --file "$dockerfile" \
-              --tag guardian-layer-ci \
-              "$context"
+      - name: Free disk space (baseline)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build containers
+        shell: bash
+        run: |
+          set -euo pipefail
+          # If a compose file needs env vars (${VAR:?}), export dummies here:
+          # export SOME_VAR=ci
+          docker buildx bake --file "${{ matrix.file }}" --print
+          docker buildx bake --file "${{ matrix.file }}"
+
+      - name: Empty caches if disk is nearly full
+        if: always()
+        run: |
+          usage=$(df --output=pcent / | tail -1 | tr -dc '0-9')
+          echo "Disk usage: ${usage}%"
+          if [ "$usage" -ge "$DISK_THRESHOLD" ]; then
+            docker builder prune -af || true
+            docker system prune -af --volumes || true
+            df -h /
+          fi
+
+      - name: Disk report on failure
+        if: failure()
+        run: |
+          df -h
+          docker system df || true
+
+  # ------------------------------------------------------------------
+  # 4. Guard: every Dockerfile in the repo must be built by something
+  # ------------------------------------------------------------------
+  dockerfile-coverage:
+    needs: discover
+    if: needs.discover.outputs.has_targets == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Check all Dockerfiles are covered
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          covered_file=$(mktemp)
+          for f in $(echo '${{ needs.discover.outputs.matrix }}' | jq -r '.file[]'); do
+            docker buildx bake --file "$f" --print \
+              | jq -r '.target[] | "\(.context)\t\(.dockerfile // "Dockerfile")"' \
+              | while IFS=$'\t' read -r ctx df; do
+                  # bake dockerfile paths are relative to the context
+                  realpath -m "$ctx/$df"
+                done >> "$covered_file"
           done
+          sort -u "$covered_file" -o "$covered_file"
+
+          found_file=$(mktemp)
+          find . -type f -iname 'Dockerfile*' -not -path './.git/*' \
+            | xargs -r -n1 realpath | sort -u > "$found_file"
+
+          missing=$(comm -13 "$covered_file" "$found_file")
+
+          if [ -n "$missing" ]; then
+            echo "::error::These Dockerfiles are not built by any compose file or docker-bake.hcl:"
+            echo "$missing"
+            echo "Add a build: section to a compose file, or a target to docker-bake.hcl."
+            exit 1
+          fi
+          echo "All Dockerfiles are covered."
