@@ -109,7 +109,7 @@ After that the DAG uses only the container's name, through Docker's API, never t
 
 1. `start_triton` starts `triton-validate` and waits up to 120 s until `/v2/health/ready` answers `200`. If the container was never created, it fails and names the `create` command above.
 2. `export_model` runs the export in the `guardian-training:local` image on `shared-backend`. The MLflow password and S3 keys come from the read-only `airflow_training_secrets` volume.
-3. `stop_triton` stops Triton. It runs even when the export failed (`trigger_rule="all_done"`).
+3. `stop_triton` stops Triton. It is a teardown task: it runs even when the export failed, and the run still ends `failed` when the export failed.
 
 If `model_name` was never registered, MLflow 3.18 answers `403 Permission denied`, not "not found": its auth check refuses any version of a model that does not exist. A missing version of a registered model fails with `ModelVersionNotFoundError`.
 

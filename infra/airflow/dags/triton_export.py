@@ -108,10 +108,10 @@ with DAG(
         working_dir="/app",
         execution_timeout=timedelta(minutes=30),
     )
+    # a teardown runs whether the export passed or failed, and is left out of the
+    # run's state, so a failed export still fails the run
     stop_triton = PythonOperator(
         task_id="stop_triton",
         python_callable=_stop_triton,
-        # stop Triton whether the export passed or failed
-        trigger_rule="all_done",
-    )
+    ).as_teardown(setups=start_triton)
     start_triton >> export_model >> stop_triton
