@@ -30,9 +30,7 @@ def execute_training_notebook(horizon: str) -> None:
     if root is None:
         raise FileNotFoundError("Could not locate the Guardian project root.")
     configure_mlflow_authentication(root)
-    module_path = (
-        root / "infrastructure" / "airflow" / "training" / TRAINING_MODULES[horizon]
-    )
+    module_path = root / "infra" / "airflow" / "training" / TRAINING_MODULES[horizon]
     if module_path.is_file():
         runpy.run_path(str(module_path), run_name="__main__")
         return

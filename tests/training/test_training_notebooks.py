@@ -10,7 +10,7 @@ import polars as pl
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-TRAINING_DIR = ROOT / "infrastructure" / "airflow" / "training"
+TRAINING_DIR = ROOT / "infra" / "airflow" / "training"
 NOTEBOOKS = (
     ("short", "short_window_training.py", "short_window", "models/short_window"),
     (

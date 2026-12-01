@@ -13,8 +13,8 @@ services:
   training-runner:
     image: guardian-training:local
     build:
-      context: ../..
-      dockerfile: infrastructure/airflow/training/Dockerfile
+      context: .
+      dockerfile: infra/airflow/training/Dockerfile
     profiles:
       - training-build
 
@@ -58,8 +58,8 @@ services:
   airflow:
     image: guardian-airflow:2.10.5
     build:
-      context: ../..
-      dockerfile: infrastructure/airflow/Dockerfile
+      context: .
+      dockerfile: infra/airflow/Dockerfile
     container_name: airflow
     command: standalone
     restart: unless-stopped
@@ -80,8 +80,8 @@ services:
     volumes:
       - airflow_home:/opt/airflow
       - airflow_logs:/opt/airflow/logs
-      - ../../infrastructure/airflow/dags:/opt/airflow/dags:ro
-      - ../../.git:/opt/guardian-layer/.git:ro
+      - ./infra/airflow/dags:/opt/airflow/dags:ro
+      - ./.git:/opt/guardian-layer/.git:ro
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       training-secrets-init:
@@ -108,8 +108,8 @@ volumes:
 
 secrets:
   mlflow_airflow_password:
-    file: ../../secrets/mlflow_airflow_password.txt
+    file: ./secrets/mlflow_airflow_password.txt
   s3_access_key:
-    file: ../../secrets/s3_access_key.txt
+    file: ./secrets/s3_access_key.txt
   s3_secret_key:
-    file: ../../secrets/s3_secret_key.txt
+    file: ./secrets/s3_secret_key.txt
