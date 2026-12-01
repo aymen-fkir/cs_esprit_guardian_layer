@@ -118,13 +118,9 @@ class DatasetBuildService:
         uri: str,
         content_hash: str,
     ) -> DatasetBuildResult:
-        return self._persist_success(
-            engine, batch, uri=uri, content_hash=content_hash
-        )
+        return self._persist_success(engine, batch, uri=uri, content_hash=content_hash)
 
-    def _resolve_labeler(
-        self, horizon: Horizon, labeler: Labeler | None
-    ) -> Labeler:
+    def _resolve_labeler(self, horizon: Horizon, labeler: Labeler | None) -> Labeler:
         return labeler or self._labelers.default_for(horizon)
 
     def _resolve_features(

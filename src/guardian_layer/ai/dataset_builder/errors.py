@@ -30,6 +30,4 @@ class MissingFeaturesError(ValueError):
     def __init__(self, *, window_id: int, missing: list[str]) -> None:
         self.window_id = window_id
         self.missing = missing
-        super().__init__(
-            f"window id={window_id} missing required features: {missing}"
-        )
+        super().__init__(f"window id={window_id} missing required features: {missing}")
