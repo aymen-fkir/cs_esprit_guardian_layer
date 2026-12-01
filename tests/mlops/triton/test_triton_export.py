@@ -295,3 +295,24 @@ def test_failed_tagging_keeps_the_original_error() -> None:
         exporter(
             log, publisher=publisher, comparer=FakeComparer(log, fail=True)
         ).export("short_window", "3")
+
+
+def test_main_logs_in_to_mlflow_before_exporting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from guardian_layer.mlops.triton import export
+
+    calls: list[object] = []
+
+    def fake_login(root: Path) -> None:
+        calls.append("login")
+
+    monkeypatch.setattr(export, "configure_mlflow_authentication", fake_login)
+
+    def fake_export(model_name: str, version: str) -> TritonExport:
+        calls.append(("export", model_name, version))
+        return RESULT
+
+    monkeypatch.setattr(export, "export_to_triton", fake_export)
+    assert export.main(["short_window", "3"]) == 0
+    assert calls == ["login", ("export", "short_window", "3")]

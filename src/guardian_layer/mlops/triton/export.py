@@ -19,6 +19,7 @@ import numpy.typing as npt
 from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
+from guardian_layer.mlops.auth import configure_mlflow_authentication
 from guardian_layer.mlops.exceptions import TritonExportError
 from guardian_layer.mlops.triton.client import TritonClient
 from guardian_layer.mlops.triton.compare import PredictionComparer
@@ -35,6 +36,7 @@ from guardian_layer.utils.config import (
     TritonExportSettings,
     get_settings,
 )
+from guardian_layer.utils.helpers import find_project_root
 from guardian_layer.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -171,6 +173,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_argument("model_name")
     commands.add_argument("version")
     args = commands.parse_args(argv)
+    root = find_project_root(Path.cwd())
+    if root is None:
+        raise FileNotFoundError("Run the export inside the repository.")
+    # same login as the training runner: the airflow user, password from secrets/
+    configure_mlflow_authentication(root)
     try:
         result = export_to_triton(args.model_name, args.version)
     except EXPORT_ERRORS as error:
