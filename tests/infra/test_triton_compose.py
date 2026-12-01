@@ -56,5 +56,7 @@ def test_has_memory_limit(triton: dict[str, Any]) -> None:
     assert triton["mem_limit"]
 
 
-def test_restarts(triton: dict[str, Any]) -> None:
-    assert triton["restart"] == "unless-stopped"
+def test_starts_only_with_its_profile(triton: dict[str, Any]) -> None:
+    # lead on #144: "service started only when an export runs"; the caller starts it
+    assert triton["profiles"] == ["triton-validate"]
+    assert triton["restart"] == "no"

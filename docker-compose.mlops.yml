@@ -1,6 +1,6 @@
 # MLOps services (#138, #144): the MLflow tracking server and model registry, the
 # one-shot helper that creates its `airflow` user, and the validation Triton the
-# Triton export checks models on. Runs through docker-compose.yml's
+# Triton export checks models on, started only while an export runs. Runs through docker-compose.yml's
 # include. Its stores are on Supabase: schema `mlflow` in the `postgres` database
 # and the `mlflow-artifacts` bucket (docs/mlflow-setup.md).
 
@@ -88,10 +88,13 @@ services:
   # Validation-only Triton (#144): the exporter sends a model in the load request,
   # checks Triton predicts what MLflow predicts, then unloads it. #145 runs the
   # production Triton from the triton-models bucket.
+  # Started by whoever runs an export and stopped after it (lead, #144): the profile
+  # keeps a plain `up` from starting it, and it never restarts by itself.
   triton-validate:
     image: nvcr.io/nvidia/tritonserver:26.10-py3
     container_name: triton-validate
-    restart: unless-stopped
+    profiles: ["triton-validate"]
+    restart: "no"
     command:
       - tritonserver
       - --model-repository=/models

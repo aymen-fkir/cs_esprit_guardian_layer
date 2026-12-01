@@ -67,19 +67,33 @@ The Parquet test data is read with the S3 settings the `mlflow` service uses: `M
 
 `triton-validate` is in `docker-compose.mlops.yml`. It runs `nvcr.io/nvidia/tritonserver:26.10-py3` on CPU, with explicit model control and an empty in-memory `/models` folder (the image has none, and Triton exits without one). It listens on `127.0.0.1:8000` only. Its logs go to the `logs-triton` index.
 
+It does not run by default: it sits behind the `triton-validate` compose profile, so a plain `docker compose up` leaves it off. Whoever runs an export starts it first and stops it after. Start it (`--wait` returns once the healthcheck passes):
+
 ```powershell
-docker compose -f docker-compose.mlops.yml up -d triton-validate
+docker compose -f docker-compose.mlops.yml up -d --wait triton-validate
 ```
+
+Check it is ready (prints `200`):
 
 ```powershell
 curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:8000/v2/health/ready
 ```
 
-The second command prints `200` once the service is ready. The image is about 10 GB, so the first pull takes a while.
+Stop it after the export:
+
+```powershell
+docker compose -f docker-compose.mlops.yml stop triton-validate
+```
+
+Use `stop`, not `down`: `down` on this file stops `mlflow` too. The image is about 10 GB, so the first pull takes a while.
+
+An export run while it is stopped fails with `TritonUnavailableError` and tags the version `failed`. Start it and run the export again.
+
+For #145: in Airflow, the DAG starts `triton-validate` before the export task and stops it in a final task that always runs, using the Docker Python client. `DockerOperator` doesn't fit, because Triton never exits.
 
 ## Live tests
 
-`tests/mlops/triton/test_triton_export_live.py` registers small XGBoost models and runs the export against the real Triton. The tests are skipped unless both URLs are set, and a local MLflow store is enough. Run them from an empty folder, because a local store writes `mlruns/` in the current folder:
+`tests/mlops/triton/test_triton_export_live.py` registers small XGBoost models and runs the export against the real Triton. The tests are skipped unless both URLs are set, and a local MLflow store is enough. Start `triton-validate` first (see above) and stop it after. Run them from an empty folder, because a local store writes `mlruns/` in the current folder:
 
 ```powershell
 $env:MLFLOW_TRACKING_URI = "sqlite:///$((Get-Location).Path -replace '\\','/')/mlflow.db"
