@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from importlib import import_module
-from typing import ClassVar, TypeVar
+from typing import TYPE_CHECKING, ClassVar, TypeVar
 
 from guardian_layer.ai.dataset_builder.interface.builder import DatasetBuilder
+
+if TYPE_CHECKING:
+    from guardian_layer.ai.dataset_builder.pipeline.service import DatasetBuildService
 
 T = TypeVar("T", bound=DatasetBuilder)
 
@@ -19,6 +22,9 @@ class DatasetBuilderFactory:
     """
 
     registry: ClassVar[dict[str, type[DatasetBuilder]]] = {}
+
+    def __init__(self, service: DatasetBuildService) -> None:
+        self.service = service
 
     @classmethod
     def register(cls, name: str) -> Callable[[type[T]], type[T]]:
@@ -46,12 +52,12 @@ class DatasetBuilderFactory:
         cls._discover()
         return sorted(cls.registry)
 
-    @classmethod
-    def create(cls, name: str) -> DatasetBuilder:
-        cls._discover()
-        builder_cls = cls.registry.get(name)
+    def create(self, name: str) -> DatasetBuilder:
+        """The named builder, built with this factory's service."""
+        self._discover()
+        builder_cls = self.registry.get(name)
         if builder_cls is None:
             raise ValueError(
-                f"unknown dataset builder: {name} (known: {sorted(cls.registry)})"
+                f"unknown dataset builder: {name} (known: {sorted(self.registry)})"
             )
-        return builder_cls()
+        return builder_cls(self.service)

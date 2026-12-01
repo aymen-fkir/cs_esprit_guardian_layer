@@ -12,7 +12,10 @@ from guardian_layer.ai.dataset_builder.errors import (
 )
 from guardian_layer.ai.dataset_builder.factory import DatasetBuilderFactory
 from guardian_layer.ai.dataset_builder.pipeline.labeling import Labeler
-from guardian_layer.ai.dataset_builder.pipeline.service import DatasetBuildService
+from guardian_layer.ai.dataset_builder.pipeline.service import (
+    DatasetBuildService,
+    default_service,
+)
 from guardian_layer.ai.dataset_builder.schema import DatasetBuildResult, Horizon
 from guardian_layer.ai.dataset_builder.storage.upload import Uploader
 from guardian_layer.ai.dataset_builder.storage.verify import ObjectVerifier
@@ -33,7 +36,7 @@ def build_dataset(
     """Compatibility entrypoint routed through the builder registry."""
     settings = get_settings().dataset_builder
     selected = builder_name or settings.builder_name
-    builder = DatasetBuilderFactory.create(selected)
+    builder = DatasetBuilderFactory(default_service()).create(selected)
     return builder.build(
         horizon,
         end_time,

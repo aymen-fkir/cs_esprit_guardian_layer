@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from operator import attrgetter
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -19,7 +20,7 @@ class ParquetSerializer:
         """Stable column order and row order → same inputs give the same hash."""
         ordered = sorted(
             rows,
-            key=lambda r: (r.labeled.window.window_end, r.labeled.window.id),
+            key=attrgetter("labeled.window.window_end", "labeled.window.id"),
         )
         columns: dict[str, list[object]] = {
             "id": [],

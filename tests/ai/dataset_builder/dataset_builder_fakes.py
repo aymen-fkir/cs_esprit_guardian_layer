@@ -6,6 +6,7 @@ The basename is unique on purpose: pytest's default import mode puts this folder
 
 from __future__ import annotations
 
+from guardian_layer.ai.dataset_builder.pipeline.labeling import Labeler
 from guardian_layer.ai.dataset_builder.schema import LabeledRow, WindowRow
 from guardian_layer.ai.dataset_builder.storage import ObjectVerifier, Uploader
 
@@ -44,7 +45,7 @@ class MemoryObjectVerifier(ObjectVerifier):
         return path in self.objects
 
 
-class StubLabeler:
+class StubLabeler(Labeler):
     """Deterministic labeler (no model files): odd window ids are anomalies."""
 
     def __init__(
@@ -54,9 +55,12 @@ class StubLabeler:
         model_version: str = "stub-v1",
         keys: list[str] | None = None,
     ) -> None:
-        self.model_name = model_name
-        self.model_version = model_version
-        self.keys = keys if keys is not None else ["f1", "f2", "sample_count"]
+        super().__init__(model_name, model_version)
+        self._keys = keys if keys is not None else ["f1", "f2", "sample_count"]
+
+    @property
+    def keys(self) -> list[str]:
+        return self._keys
 
     def label(self, rows: list[WindowRow]) -> list[LabeledRow]:
         return [

@@ -8,6 +8,7 @@ from sqlalchemy import Engine
 
 from guardian_layer.ai.dataset_builder.errors import UploadVerificationError
 from guardian_layer.ai.dataset_builder.factory import DatasetBuilderFactory
+from guardian_layer.ai.dataset_builder.interface.builder import DatasetBuilder
 from guardian_layer.ai.dataset_builder.pipeline.labeling import Labeler
 from guardian_layer.ai.dataset_builder.pipeline.parquet_io import ParquetSerializer
 from guardian_layer.ai.dataset_builder.pipeline.service import DatasetBuildService
@@ -17,16 +18,13 @@ from guardian_layer.ai.dataset_builder.storage.verify import ObjectVerifier
 
 
 @DatasetBuilderFactory.register("parquet")
-class ParquetDatasetBuilder:
+class ParquetDatasetBuilder(DatasetBuilder):
     """Labeled windows → immutable Parquet object in storage."""
 
-    def __init__(
-        self,
-        service: DatasetBuildService | None = None,
-        serializer: ParquetSerializer | None = None,
-    ) -> None:
-        self._service = service or DatasetBuildService()
-        self._serializer = serializer or ParquetSerializer()
+    def __init__(self, service: DatasetBuildService) -> None:
+        super().__init__(service)
+        # the format is this builder's own concern, so it owns its serializer
+        self._serializer = ParquetSerializer()
 
     def build(
         self,

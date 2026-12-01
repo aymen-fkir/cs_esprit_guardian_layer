@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from operator import attrgetter
 
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
@@ -44,7 +45,7 @@ class CheckpointStore:
         Both or neither: an artifact without its checkpoint would be rebuilt and
         recorded twice on the next run.
         """
-        last = max(batch.windows, key=lambda w: (w.window_end, w.id))
+        last = max(batch.windows, key=attrgetter("window_end", "id"))
         with Session(engine) as session:
             artifact = self._add_artifact(
                 session,

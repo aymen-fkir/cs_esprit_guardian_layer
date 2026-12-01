@@ -64,19 +64,19 @@ class DatasetBuildService:
     def __init__(
         self,
         *,
-        labelers: LabelerResolver | None = None,
-        coverage: CoveragePolicy | None = None,
-        windows: WindowSource | None = None,
-        features: FeatureRegistry | None = None,
-        splitter: ChronologicalSplitter | None = None,
-        checkpoints: CheckpointStore | None = None,
+        labelers: LabelerResolver,
+        coverage: CoveragePolicy,
+        windows: WindowSource,
+        features: FeatureRegistry,
+        splitter: ChronologicalSplitter,
+        checkpoints: CheckpointStore,
     ) -> None:
-        self._labelers = labelers or LabelerResolver()
-        self._coverage = coverage or CoveragePolicy()
-        self._windows = windows or WindowSource()
-        self._features = features or FeatureRegistry()
-        self._splitter = splitter or ChronologicalSplitter()
-        self._checkpoints = checkpoints or CheckpointStore()
+        self._labelers = labelers
+        self._coverage = coverage
+        self._windows = windows
+        self._features = features
+        self._splitter = splitter
+        self._checkpoints = checkpoints
 
     def prepare(
         self,
@@ -226,3 +226,15 @@ class DatasetBuildService:
             artifact_id=artifact_id,
             row_count=len(batch.split_rows),
         )
+
+
+def default_service() -> DatasetBuildService:
+    """The production service: the one place its collaborators are built."""
+    return DatasetBuildService(
+        labelers=LabelerResolver(),
+        coverage=CoveragePolicy(),
+        windows=WindowSource(),
+        features=FeatureRegistry(),
+        splitter=ChronologicalSplitter(),
+        checkpoints=CheckpointStore(),
+    )

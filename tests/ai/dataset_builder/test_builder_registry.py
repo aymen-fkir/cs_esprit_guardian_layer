@@ -2,12 +2,16 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from dataset_builder_fakes import MemoryObjectVerifier, MemoryUploader, StubLabeler
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from guardian_layer.ai.dataset_builder import build_dataset
+from guardian_layer.ai.dataset_builder.builders.parquet import ParquetDatasetBuilder
 from guardian_layer.ai.dataset_builder.factory import DatasetBuilderFactory
+from guardian_layer.ai.dataset_builder.interface.builder import DatasetBuilder
+from guardian_layer.ai.dataset_builder.pipeline.service import default_service
 from guardian_layer.storage import TransformedWindow, create_schema
 
 
@@ -51,3 +55,16 @@ def test_build_uses_registered_builder() -> None:
         builder_name="parquet",
     )
     assert result.row_count == 12
+
+
+def test_factory_injects_service() -> None:
+    service = default_service()
+    builder = DatasetBuilderFactory(service).create("parquet")
+    assert isinstance(builder, ParquetDatasetBuilder)
+    assert isinstance(builder, DatasetBuilder)
+    assert builder._service is service
+
+
+def test_unknown_builder_name() -> None:
+    with pytest.raises(ValueError, match="unknown dataset builder"):
+        DatasetBuilderFactory(default_service()).create("nope")

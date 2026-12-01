@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Protocol
 
 import numpy as np
 
@@ -11,25 +11,31 @@ from guardian_layer.ai.dataset_builder.schema import LabeledRow, WindowRow
 from guardian_layer.ai.inference.model import BaselineModel
 
 
-class Labeler(Protocol):
-    model_name: str
-    model_version: str
+class Labeler(ABC):
+    """Labels windows; records which model (name + version) gave the labels."""
+
+    def __init__(self, model_name: str, model_version: str) -> None:
+        self.model_name = model_name
+        self.model_version = model_version
 
     @property
-    def keys(self) -> list[str]: ...
+    @abstractmethod
+    def keys(self) -> list[str]:
+        """Feature keys the labeler reads, in model order."""
 
-    def label(self, rows: list[WindowRow]) -> list[LabeledRow]: ...
+    @abstractmethod
+    def label(self, rows: list[WindowRow]) -> list[LabeledRow]:
+        """One labeled row per input row, same order."""
 
 
-class BaselineModelLabeler:
+class BaselineModelLabeler(Labeler):
     """Wraps disk BaselineModel; records model_name + model_version."""
 
     def __init__(
         self, model: BaselineModel, model_name: str, model_version: str
     ) -> None:
+        super().__init__(model_name, model_version)
         self.model = model
-        self.model_name = model_name
-        self.model_version = model_version
 
     @property
     def keys(self) -> list[str]:
