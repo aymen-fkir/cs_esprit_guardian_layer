@@ -12,10 +12,10 @@ dataset_builder/
   factory.py           # DatasetBuilderFactory registry
   errors.py            # typed package errors
   schema.py            # shared dataclasses (WindowRow, PreparedBatch, …)
-  interface/           # DatasetBuilder Protocol
+  interface/           # DatasetBuilder ABC
   builders/            # one registered builder per file (parquet.py)
   pipeline/            # shared prepare/persist steps as classes
-  storage/             # settings, clients, uploaders, verifiers
+  storage/             # uploaders, verifiers (client comes from training.datasets)
 ```
 
 | Package | Owns | Why |
@@ -23,7 +23,7 @@ dataset_builder/
 | `interface/` | Builder contract | Stable for the factory; implementations can change |
 | `builders/` | Format-specific work | A new output type is one module + `@register` |
 | `pipeline/` | Shared prepare/persist | Windows, features, label, split, checkpoints stay reusable |
-| `storage/` | Settings, clients, upload, verify | Credentials / clients / upload / presence checks stay separate |
+| `storage/` | Upload, verify | The client and its settings are shared with the training task (`training.datasets`) |
 | `schema.py` | Dataclasses only | Data shapes are not mixed into step modules |
 
 Same registry idea as `DatasetFactory` + `ai/datasets/` and `TransformerFactory` + `data_transformer/transformer/`.
@@ -36,14 +36,14 @@ Same registry idea as `DatasetFactory` + `ai/datasets/` and `TransformerFactory`
 2. Load incremental windows (`WindowSource` + `CheckpointStore`)
 3. Validate features and coverage (`CoveragePolicy`)
 4. Label and chronological-split (`ChronologicalSplitter`)
-5. After a verified upload: save artifact + advance checkpoint
+5. After a verified upload: save artifact + advance checkpoint in one transaction
 
 **Parquet builder (`ParquetDatasetBuilder`)**
 
 1. Call `prepare(...)`
 2. Serialize with `ParquetSerializer`
 3. Build immutable object path `{horizon}/{hash}_{timestamp}.parquet`
-4. Upload via injected `Uploader`, verify via injected `ObjectVerifier`
+4. Upload via injected `Uploader` (skipped when the object already exists), verify via injected `ObjectVerifier`
 5. Call `persist(...)`
 
 Other builders would reuse `prepare` / `persist` and replace only the serialize/upload path.
@@ -61,49 +61,59 @@ Do not edit `factory.py` for each new type.
 
 ```
 build_dataset
-  → DatasetBuilderFactory.create("parquet")
+  → DatasetBuilderFactory(default_service()).create("parquet")
   → ParquetDatasetBuilder.build
        → DatasetBuildService.prepare
             WindowSource / FeatureRegistry / Labeler / ChronologicalSplitter
        → ParquetSerializer.serialize
-       → Uploader.upload + ObjectVerifier.exists
+       → ObjectVerifier.exists → Uploader.upload (skipped if present) → ObjectVerifier.exists
        → DatasetBuildService.persist
-            CheckpointStore.save_artifact + save
+            CheckpointStore.commit_build (artifact + checkpoint, one transaction)
 ```
 
 ## API
 
 ```python
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from guardian_layer.ai.dataset_builder import build_dataset
-from guardian_layer.ai.dataset_builder.storage import (
-    SupabaseS3Settings,
-    SupabaseS3Uploader,
-)
+from guardian_layer.ai.dataset_builder.storage import S3ObjectVerifier, S3Uploader
 from guardian_layer.storage.database import make_engine
+from guardian_layer.training.datasets.client import create_s3_client
+from guardian_layer.training.datasets.config import load_s3_settings
+from guardian_layer.utils.config import get_settings
+from guardian_layer.utils.helpers import find_project_root
 
 engine = make_engine()  # GUARDIAN_DATABASE_URL
-uploader, verifier = SupabaseS3Uploader.from_settings(
-    SupabaseS3Settings(bucket="datasets")
-)
+# the same S3 client and settings the training task reads the bucket with
+client = create_s3_client(load_s3_settings(find_project_root()))
+bucket = get_settings().dataset_builder.bucket
 
 result = build_dataset(
     "short",  # or "long"
-    datetime.now(timezone.utc),
+    datetime.now(UTC),
     engine=engine,
-    uploader=uploader,
-    verifier=verifier,
+    uploader=S3Uploader(client, bucket),
+    verifier=S3ObjectVerifier(client, bucket),
     # builder_name="parquet",
 )
 ```
 
 Storage pieces in `dataset_builder.storage`:
 
-- `SupabaseS3Settings` / `SupabaseStorageSettings` — Pydantic settings (env aliases)
-- `build_s3_client` / `build_supabase_client` — client factories
-- `MemoryUploader` / `SupabaseUploader` / `SupabaseS3Uploader` — upload only
-- `MemoryObjectVerifier` / `SupabaseObjectVerifier` / `S3ObjectVerifier` — presence checks
+- `Uploader` (ABC) / `S3Uploader` — upload, and `uri(path)` without uploading
+- `ObjectVerifier` (ABC) / `S3ObjectVerifier` — presence check with `head_object`; a 404 is "missing", any other error (403, 5xx) is raised
+- `S3WriteClient` — the two client calls used; a boto3 client from `create_s3_client` fits
+
+Test doubles (`MemoryUploader`, `MemoryObjectVerifier`, `StubLabeler`) live in `tests/ai/dataset_builder/dataset_builder_fakes.py`.
+
+## Reruns and idempotency
+
+- The object name is `{horizon}/{hash8}_{time_end}.parquet`, so the same windows give the same name.
+- If that object already exists (a run that crashed after uploading), the builder reuses it instead of uploading again. This also keeps the S3 keys, which bypass the bucket's append-only RLS rule, from overwriting a file.
+- The artifact row and the checkpoint are written in one transaction (`CheckpointStore.commit_build`): both or neither.
+- An upload that is not visible afterwards raises `UploadVerificationError`; nothing is recorded.
+- The label model version is a 12-character SHA-256 of the model folder's files (`model_version_of`): it changes only when the model does.
 
 ## Config
 
@@ -112,7 +122,6 @@ Storage pieces in `dataset_builder.storage`:
 | Key | Default | Meaning |
 |---|---|---|
 | `builder_name` | `parquet` | Registered builder name |
-| `source_table` | `transformed_windows` | Feature table |
 | `bucket` | `datasets` | Storage bucket |
 | `split_train` / `split_val` / `split_test` | 0.70 / 0.15 / 0.15 | Chronological ratios |
 | `min_coverage_short_hours` | 4.0 | Min span for `short` |
@@ -126,11 +135,9 @@ Storage pieces in `dataset_builder.storage`:
 |---|---|
 | `GUARDIAN_DATABASE_URL` | Prefer `training_writer` |
 | `SUPABASE_S3_ENDPOINT` | S3 endpoint (`…/storage/v1/s3`) |
-| `SUPABASE_S3_KEY_ID` | Access key |
-| `SUPABASE_S3_SECRET_KEY` | Secret key |
-| `SUPABASE_S3_REGION` | Region (default `us-east-1`) |
+| `SUPABASE_S3_REGION` | Region |
 
-Also accepted: `EndPoint` / `KeyId` / `SecretKey`, or `S3_ENDPOINT` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`.
+The S3 keys are read from mounted secret files, not the environment: `secrets/s3_access_key.txt` and `secrets/s3_secret_key.txt` (`load_s3_settings`, shared with the training task).
 
 `training_writer` has append-only access on `datasets` (see [SupabaseBucketConfig.md](../SupabaseBucketConfig.md)). Full per-role RLS checks need `DATABASE_URL` + `tests/supabase/`.
 
