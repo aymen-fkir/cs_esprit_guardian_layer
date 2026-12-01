@@ -1,62 +1,37 @@
 from __future__ import annotations
 
 import pytest
-from pydantic import ValidationError
+from botocore.exceptions import ClientError
 
-from guardian_layer.ai.dataset_builder.storage import (
-    S3ObjectVerifier,
-    SupabaseS3Settings,
-    SupabaseS3Uploader,
-)
+from guardian_layer.ai.dataset_builder.storage import S3ObjectVerifier, S3Uploader
 
 
-class _NotFound(Exception):
-    def __init__(self) -> None:
-        self.response = {"Error": {"Code": "404"}}
+def _client_error(code: str) -> ClientError:
+    return ClientError({"Error": {"Code": code}}, "HeadObject")
 
 
 class _FakeClient:
-    def __init__(self) -> None:
+    def __init__(self, head_error: str | None = None) -> None:
         self.objects: dict[str, bytes] = {}
+        self.head_error = head_error
 
     def put_object(
         self, *, Bucket: str, Key: str, Body: bytes, ContentType: str
-    ) -> None:
+    ) -> object:
         self.objects[f"{Bucket}/{Key}"] = Body
+        return {}
 
-    def head_object(self, *, Bucket: str, Key: str) -> None:
+    def head_object(self, *, Bucket: str, Key: str) -> object:
+        if self.head_error is not None:
+            raise _client_error(self.head_error)
         if f"{Bucket}/{Key}" not in self.objects:
-            raise _NotFound()
-
-
-def test_s3_settings_reads_supabase_names(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("EndPoint", "https://example.supabase.co/storage/v1/s3")
-    monkeypatch.setenv("KeyId", "abc")
-    monkeypatch.setenv("SecretKey", "def")
-    settings = SupabaseS3Settings(bucket="datasets")
-    assert settings.endpoint == "https://example.supabase.co/storage/v1/s3"
-    assert settings.key_id == "abc"
-    assert settings.secret_key == "def"
-    assert settings.bucket == "datasets"
-
-
-def test_s3_settings_require_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("SUPABASE_S3_ENDPOINT", raising=False)
-    monkeypatch.delenv("S3_ENDPOINT", raising=False)
-    monkeypatch.delenv("EndPoint", raising=False)
-    monkeypatch.delenv("SUPABASE_S3_KEY_ID", raising=False)
-    monkeypatch.delenv("AWS_ACCESS_KEY_ID", raising=False)
-    monkeypatch.delenv("KeyId", raising=False)
-    monkeypatch.delenv("SUPABASE_S3_SECRET_KEY", raising=False)
-    monkeypatch.delenv("AWS_SECRET_ACCESS_KEY", raising=False)
-    monkeypatch.delenv("SecretKey", raising=False)
-    with pytest.raises(ValidationError):
-        SupabaseS3Settings()
+            raise _client_error("404")
+        return {}
 
 
 def test_s3_upload_and_exists() -> None:
     fake = _FakeClient()
-    uploader = SupabaseS3Uploader(fake, "datasets")
+    uploader = S3Uploader(fake, "datasets")
     verifier = S3ObjectVerifier(fake, "datasets")
 
     uri = uploader.upload(
@@ -66,7 +41,21 @@ def test_s3_upload_and_exists() -> None:
     assert verifier.exists(path="short/a.parquet") is True
 
 
-def test_s3_verifier_rejects_missing() -> None:
+def test_s3_uri_without_upload() -> None:
     fake = _FakeClient()
-    verifier = S3ObjectVerifier(fake, "datasets")
+    assert S3Uploader(fake, "datasets").uri("short/a.parquet") == (
+        "s3://datasets/short/a.parquet"
+    )
+    assert fake.objects == {}
+
+
+def test_s3_verifier_rejects_missing() -> None:
+    verifier = S3ObjectVerifier(_FakeClient(), "datasets")
     assert verifier.exists(path="short/missing.parquet") is False
+
+
+def test_s3_verifier_raises_on_other_errors() -> None:
+    # a permission error must not be read as "the object is missing"
+    verifier = S3ObjectVerifier(_FakeClient(head_error="403"), "datasets")
+    with pytest.raises(ClientError):
+        verifier.exists(path="short/a.parquet")

@@ -1,31 +1,35 @@
-"""Upload adapters for dataset artifacts (injectable for tests) (#140)."""
+"""Upload adapters for dataset artifacts (#140)."""
 
 from __future__ import annotations
 
-from typing import Any, Protocol
-
-from guardian_layer.ai.dataset_builder.storage.clients import (
-    build_s3_client,
-    build_supabase_client,
-)
-from guardian_layer.ai.dataset_builder.storage.settings import (
-    SupabaseS3Settings,
-    SupabaseStorageSettings,
-)
-from guardian_layer.ai.dataset_builder.storage.verify import (
-    ObjectVerifier,
-    S3ObjectVerifier,
-    SupabaseObjectVerifier,
-)
+from abc import ABC, abstractmethod
+from typing import Protocol
 
 
-class Uploader(Protocol):
+class S3WriteClient(Protocol):
+    """The two S3 calls the builder needs; a boto3 client from main's
+    ``training.datasets.create_s3_client`` satisfies it."""
+
+    def put_object(
+        self, *, Bucket: str, Key: str, Body: bytes, ContentType: str
+    ) -> object: ...
+
+    def head_object(self, *, Bucket: str, Key: str) -> object: ...
+
+
+class Uploader(ABC):
+    """Writes dataset bytes to storage and names where they live."""
+
+    @abstractmethod
+    def uri(self, path: str) -> str:
+        """The URI of ``path``, whether or not it has been uploaded."""
+
+    @abstractmethod
     def upload(self, *, path: str, data: bytes, content_type: str) -> str:
-        """Upload bytes; return a URI string."""
-        ...
+        """Upload bytes; return ``self.uri(path)``."""
 
 
-class MemoryUploader:
+class MemoryUploader(Uploader):
     """In-memory uploader for unit tests."""
 
     def __init__(
@@ -37,61 +41,30 @@ class MemoryUploader:
         self.objects = objects if objects is not None else {}
         self.fail_next = fail_next
 
+    def uri(self, path: str) -> str:
+        return f"memory://{path}"
+
     def upload(self, *, path: str, data: bytes, content_type: str) -> str:
-        del content_type  # unused; kept for Uploader protocol parity
+        del content_type  # unused; kept for Uploader parity
         if self.fail_next:
             self.fail_next = False
             raise RuntimeError("upload failed")
         self.objects[path] = data
-        return f"memory://{path}"
+        return self.uri(path)
 
 
-class SupabaseUploader:
-    """Uploads to a Supabase Storage bucket via an injected client."""
+class S3Uploader(Uploader):
+    """Uploads to the Supabase Storage S3 endpoint through an injected client."""
 
-    def __init__(self, client: Any, bucket: str) -> None:
+    def __init__(self, client: S3WriteClient, bucket: str) -> None:
         self._client = client
         self._bucket = bucket
 
-    @classmethod
-    def from_settings(
-        cls, settings: SupabaseStorageSettings | None = None
-    ) -> tuple[SupabaseUploader, ObjectVerifier]:
-        resolved = settings or SupabaseStorageSettings()  # type: ignore[call-arg]
-        client = build_supabase_client(resolved)
-        return cls(client, resolved.bucket), SupabaseObjectVerifier(
-            client, resolved.bucket
-        )
-
-    def upload(self, *, path: str, data: bytes, content_type: str) -> str:
-        self._client.storage.from_(self._bucket).upload(
-            path,
-            data,
-            file_options={"content-type": content_type, "upsert": "false"},
-        )
-        return f"supabase://{self._bucket}/{path}"
-
-
-class SupabaseS3Uploader:
-    """Uploads to Supabase Storage through an injected S3 client."""
-
-    def __init__(self, client: Any, bucket: str) -> None:
-        self._client = client
-        self._bucket = bucket
-
-    @classmethod
-    def from_settings(
-        cls, settings: SupabaseS3Settings | None = None
-    ) -> tuple[SupabaseS3Uploader, ObjectVerifier]:
-        resolved = settings or SupabaseS3Settings()  # type: ignore[call-arg]
-        client = build_s3_client(resolved)
-        return cls(client, resolved.bucket), S3ObjectVerifier(client, resolved.bucket)
+    def uri(self, path: str) -> str:
+        return f"s3://{self._bucket}/{path}"
 
     def upload(self, *, path: str, data: bytes, content_type: str) -> str:
         self._client.put_object(
-            Bucket=self._bucket,
-            Key=path,
-            Body=data,
-            ContentType=content_type,
+            Bucket=self._bucket, Key=path, Body=data, ContentType=content_type
         )
-        return f"s3://{self._bucket}/{path}"
+        return self.uri(path)
