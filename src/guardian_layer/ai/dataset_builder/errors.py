@@ -31,3 +31,11 @@ class MissingFeaturesError(ValueError):
         self.window_id = window_id
         self.missing = missing
         super().__init__(f"window id={window_id} missing required features: {missing}")
+
+
+class UploadVerificationError(RuntimeError):
+    """Raised when an uploaded object is not visible in storage afterwards."""
+
+    def __init__(self, *, path: str) -> None:
+        self.path = path
+        super().__init__(f"upload verification failed for {path}")

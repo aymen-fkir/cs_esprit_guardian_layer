@@ -6,6 +6,7 @@ from datetime import datetime
 
 from sqlalchemy import Engine
 
+from guardian_layer.ai.dataset_builder.errors import UploadVerificationError
 from guardian_layer.ai.dataset_builder.factory import DatasetBuilderFactory
 from guardian_layer.ai.dataset_builder.pipeline.labeling import Labeler
 from guardian_layer.ai.dataset_builder.pipeline.parquet_io import ParquetSerializer
@@ -51,15 +52,19 @@ class ParquetDatasetBuilder:
             hash_prefix=artifact.hash_prefix,
             time_end=batch.time_end,
         )
+        # the name carries the content hash, so an object already there holds these
+        # bytes (a run that crashed after uploading): reuse it. This also keeps S3
+        # keys, which bypass the bucket's append-only RLS rule, from overwriting it.
         if verifier.exists(path=object_path):
-            raise FileExistsError(f"object already exists: {object_path}")
-        uri = uploader.upload(
-            path=object_path,
-            data=artifact.data,
-            content_type="application/octet-stream",
-        )
+            uri = uploader.uri(object_path)
+        else:
+            uri = uploader.upload(
+                path=object_path,
+                data=artifact.data,
+                content_type="application/octet-stream",
+            )
         if not verifier.exists(path=object_path):
-            raise RuntimeError(f"upload verification failed for {object_path}")
+            raise UploadVerificationError(path=object_path)
         return self._service.persist(
             engine,
             batch,
@@ -67,8 +72,9 @@ class ParquetDatasetBuilder:
             content_hash=artifact.content_hash,
         )
 
-    @staticmethod
-    def _object_path(*, horizon: Horizon, hash_prefix: str, time_end: datetime) -> str:
+    def _object_path(
+        self, *, horizon: Horizon, hash_prefix: str, time_end: datetime
+    ) -> str:
         # Immutable object names preserve append-only dataset history.
         stamp = time_end.strftime("%Y%m%dT%H%M%SZ")
         return f"{horizon}/{hash_prefix}_{stamp}.parquet"

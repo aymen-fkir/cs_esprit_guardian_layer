@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from guardian_layer.ai.dataset_builder.schema import Checkpoint
+from guardian_layer.ai.dataset_builder.schema import Checkpoint, PreparedBatch
 from guardian_layer.storage.models import DatasetBuildArtifact, DatasetBuildCheckpoint
 
 
@@ -29,65 +29,90 @@ class CheckpointStore:
                 last_id=row.last_id,
             )
 
-    def save(
+    def commit_build(
         self,
         engine: Engine,
+        batch: PreparedBatch,
+        *,
+        uri: str,
+        content_hash: str,
+        row_counts_split: dict[str, int],
+        row_counts_class: dict[str, int],
+    ) -> int:
+        """Save the artifact row and advance the cursor in one transaction.
+
+        Both or neither: an artifact without its checkpoint would be rebuilt and
+        recorded twice on the next run.
+        """
+        last = max(batch.windows, key=lambda w: (w.window_end, w.id))
+        with Session(engine) as session:
+            artifact = self._add_artifact(
+                session,
+                batch,
+                uri=uri,
+                content_hash=content_hash,
+                row_counts_split=row_counts_split,
+                row_counts_class=row_counts_class,
+            )
+            self._advance(
+                session,
+                horizon=batch.horizon,
+                last_window_end=last.window_end,
+                last_id=last.id,
+            )
+            session.commit()
+            return int(artifact.id)
+
+    def _add_artifact(
+        self,
+        session: Session,
+        batch: PreparedBatch,
+        *,
+        uri: str,
+        content_hash: str,
+        row_counts_split: dict[str, int],
+        row_counts_class: dict[str, int],
+    ) -> DatasetBuildArtifact:
+        artifact = DatasetBuildArtifact(
+            uri=uri,
+            content_hash=content_hash,
+            horizon=batch.horizon,
+            feature_schema=batch.feature_keys,
+            label_model=batch.label_model,
+            label_model_version=batch.label_model_version,
+            row_counts_split=row_counts_split,
+            row_counts_class=row_counts_class,
+            time_start=batch.time_start,
+            time_end=batch.time_end,
+        )
+        session.add(artifact)
+        session.flush()  # assigns the id before commit
+        return artifact
+
+    def _advance(
+        self,
+        session: Session,
         *,
         horizon: str,
         last_window_end: datetime,
         last_id: int,
     ) -> None:
         now = datetime.now(UTC)
-        with Session(engine) as session:
-            row = session.scalars(
-                select(DatasetBuildCheckpoint).where(
-                    DatasetBuildCheckpoint.horizon == horizon
-                )
-            ).first()
-            if row is None:
-                session.add(
-                    DatasetBuildCheckpoint(
-                        horizon=horizon,
-                        last_window_end=last_window_end,
-                        last_id=last_id,
-                        updated_at=now,
-                    )
-                )
-            else:
-                row.last_window_end = last_window_end
-                row.last_id = last_id
-                row.updated_at = now
-            session.commit()
-
-    def save_artifact(
-        self,
-        engine: Engine,
-        *,
-        uri: str,
-        content_hash: str,
-        horizon: str,
-        feature_schema: list[str],
-        label_model: str,
-        label_model_version: str,
-        row_counts_split: dict[str, int],
-        row_counts_class: dict[str, int],
-        time_start: datetime,
-        time_end: datetime,
-    ) -> int:
-        with Session(engine) as session:
-            artifact = DatasetBuildArtifact(
-                uri=uri,
-                content_hash=content_hash,
-                horizon=horizon,
-                feature_schema=feature_schema,
-                label_model=label_model,
-                label_model_version=label_model_version,
-                row_counts_split=row_counts_split,
-                row_counts_class=row_counts_class,
-                time_start=time_start,
-                time_end=time_end,
+        row = session.scalars(
+            select(DatasetBuildCheckpoint).where(
+                DatasetBuildCheckpoint.horizon == horizon
             )
-            session.add(artifact)
-            session.commit()
-            session.refresh(artifact)
-            return int(artifact.id)
+        ).first()
+        if row is None:
+            session.add(
+                DatasetBuildCheckpoint(
+                    horizon=horizon,
+                    last_window_end=last_window_end,
+                    last_id=last_id,
+                    updated_at=now,
+                )
+            )
+        else:
+            row.last_window_end = last_window_end
+            row.last_id = last_id
+            row.updated_at = now

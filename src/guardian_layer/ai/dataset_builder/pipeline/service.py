@@ -204,25 +204,13 @@ class DatasetBuildService:
     ) -> DatasetBuildResult:
         row_counts_split = dict(Counter(r.split for r in batch.split_rows))
         row_counts_class = dict(Counter(r.labeled.label for r in batch.split_rows))
-        artifact_id = self._checkpoints.save_artifact(
+        artifact_id = self._checkpoints.commit_build(
             engine,
+            batch,
             uri=uri,
             content_hash=content_hash,
-            horizon=batch.horizon,
-            feature_schema=batch.feature_keys,
-            label_model=batch.label_model,
-            label_model_version=batch.label_model_version,
             row_counts_split=row_counts_split,
             row_counts_class=row_counts_class,
-            time_start=batch.time_start,
-            time_end=batch.time_end,
-        )
-        last = max(batch.windows, key=lambda w: (w.window_end, w.id))
-        self._checkpoints.save(
-            engine,
-            horizon=batch.horizon,
-            last_window_end=last.window_end,
-            last_id=last.id,
         )
         return DatasetBuildResult(
             uri=uri,

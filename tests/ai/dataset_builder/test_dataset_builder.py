@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 import pytest
 from dataset_builder_fakes import MemoryObjectVerifier, MemoryUploader, StubLabeler
@@ -14,6 +15,8 @@ from guardian_layer.ai.dataset_builder import (
     MissingFeaturesError,
     build_dataset,
 )
+from guardian_layer.ai.dataset_builder.errors import UploadVerificationError
+from guardian_layer.ai.dataset_builder.pipeline.checkpoint import CheckpointStore
 from guardian_layer.ai.dataset_builder.pipeline.parquet_io import ParquetSerializer
 from guardian_layer.ai.dataset_builder.pipeline.split import ChronologicalSplitter
 from guardian_layer.storage import (
@@ -335,3 +338,69 @@ def test_parquet_hash_prefix_stable() -> None:
     b = serializer.serialize(list(reversed(split)), FEATURE_KEYS)
     assert a.content_hash == b.content_hash
     assert len(a.hash_prefix) == 8
+
+
+class _NeverSeen(MemoryObjectVerifier):
+    """A store whose uploads never become visible."""
+
+    def exists(self, *, path: str) -> bool:
+        return False
+
+
+def _row_count(engine, model) -> int:
+    with Session(engine) as session:
+        return len(session.scalars(select(model)).all())
+
+
+def test_rerun_after_crash_between_upload_and_persist(engine) -> None:
+    end = _seed_windows(engine, n=12, step_hours=0.5)
+    uploader, verifier = _memory()
+    labeler = StubLabeler(keys=FEATURE_KEYS)
+    args = {"engine": engine, "uploader": uploader, "verifier": verifier}
+    with (
+        patch.object(
+            CheckpointStore, "commit_build", side_effect=ConnectionError("db")
+        ),
+        pytest.raises(ConnectionError),
+    ):
+        build_dataset("short", end, labeler=labeler, **args)
+    assert len(uploader.objects) == 1
+
+    build_dataset("short", end, labeler=labeler, **args)
+    assert len(uploader.objects) == 1
+    assert _row_count(engine, DatasetBuildArtifact) == 1
+    assert _row_count(engine, DatasetBuildCheckpoint) == 1
+
+
+def test_artifact_and_checkpoint_commit_together(engine) -> None:
+    end = _seed_windows(engine, n=12, step_hours=0.5)
+    uploader, verifier = _memory()
+    with (
+        patch.object(CheckpointStore, "_advance", side_effect=ConnectionError("db")),
+        pytest.raises(ConnectionError),
+    ):
+        build_dataset(
+            "short",
+            end,
+            engine=engine,
+            uploader=uploader,
+            verifier=verifier,
+            labeler=StubLabeler(keys=FEATURE_KEYS),
+        )
+    assert _row_count(engine, DatasetBuildArtifact) == 0
+    assert _row_count(engine, DatasetBuildCheckpoint) == 0
+
+
+def test_unverified_upload_raises(engine) -> None:
+    end = _seed_windows(engine, n=12, step_hours=0.5)
+    uploader = MemoryUploader()
+    with pytest.raises(UploadVerificationError):
+        build_dataset(
+            "short",
+            end,
+            engine=engine,
+            uploader=uploader,
+            verifier=_NeverSeen(uploader.objects),
+            labeler=StubLabeler(keys=FEATURE_KEYS),
+        )
+    assert _row_count(engine, DatasetBuildCheckpoint) == 0
