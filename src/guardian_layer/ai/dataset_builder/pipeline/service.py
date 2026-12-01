@@ -14,6 +14,7 @@ from guardian_layer.ai.dataset_builder.pipeline.feature_schema import FeatureReg
 from guardian_layer.ai.dataset_builder.pipeline.labeling import (
     BaselineModelLabeler,
     Labeler,
+    model_version_of,
 )
 from guardian_layer.ai.dataset_builder.pipeline.reader import WindowSource
 from guardian_layer.ai.dataset_builder.pipeline.split import ChronologicalSplitter
@@ -24,6 +25,7 @@ from guardian_layer.ai.dataset_builder.schema import (
     SplitRow,
     WindowRow,
 )
+from guardian_layer.storage.models import TransformedWindow
 from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.helpers import find_project_root
 
@@ -37,11 +39,15 @@ class LabelerResolver:
         if horizon == "short":
             directory = root / settings.short_model_dir
             return BaselineModelLabeler.from_directory(
-                directory, model_name="short_window", model_version="short_window"
+                directory,
+                model_name="short_window",
+                model_version=model_version_of(directory),
             )
         directory = root / settings.long_model_dir
         return BaselineModelLabeler.from_directory(
-            directory, model_name="long_window_24h", model_version="long_window_24h"
+            directory,
+            model_name="long_window_24h",
+            model_version=model_version_of(directory),
         )
 
 
@@ -130,12 +136,11 @@ class DatasetBuildService:
         active: Labeler,
         register_schema: bool,
     ) -> list[str]:
-        settings = get_settings().dataset_builder
         feature_keys = self._features.resolve(
             engine,
             model_name=active.model_name,
             model_version=active.model_version,
-            source_table=settings.source_table,
+            source_table=TransformedWindow.__tablename__,
             fallback_keys=list(active.keys),
         )
         if register_schema:
@@ -143,7 +148,7 @@ class DatasetBuildService:
                 engine,
                 model_name=active.model_name,
                 model_version=active.model_version,
-                source_table=settings.source_table,
+                source_table=TransformedWindow.__tablename__,
                 feature_keys=feature_keys,
             )
         return feature_keys

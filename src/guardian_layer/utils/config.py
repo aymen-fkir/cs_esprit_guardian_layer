@@ -321,7 +321,6 @@ class DatasetBuilderSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     builder_name: str = "parquet"
-    source_table: str = "transformed_windows"
     bucket: str = "datasets"
     split_train: float = Field(default=0.70, gt=0, lt=1)
     split_val: float = Field(default=0.15, gt=0, lt=1)

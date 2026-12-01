@@ -185,7 +185,6 @@ mlflow:
   training_experiment_prefix: "guardian-training"
 dataset_builder:
   # #140: features from transformed_windows → labeled Parquet → datasets bucket
-  source_table: transformed_windows
   bucket: datasets
   split_train: 0.70
   split_val: 0.15

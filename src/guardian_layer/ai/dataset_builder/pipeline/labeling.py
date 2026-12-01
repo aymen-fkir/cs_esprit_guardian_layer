@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from abc import ABC, abstractmethod
 from pathlib import Path
 
@@ -9,6 +10,19 @@ import numpy as np
 
 from guardian_layer.ai.dataset_builder.schema import LabeledRow, WindowRow
 from guardian_layer.ai.inference.model import BaselineModel
+
+
+def model_version_of(directory: Path) -> str:
+    """A short hash of a model folder's files: it changes only when the model does.
+
+    Model folders carry no version of their own, so the files are the version.
+    """
+    digest = hashlib.sha256()
+    for path in sorted(directory.iterdir()):
+        if path.is_file():
+            digest.update(path.name.encode())
+            digest.update(path.read_bytes())
+    return digest.hexdigest()[:12]
 
 
 class Labeler(ABC):
