@@ -11,7 +11,8 @@ Horizon = Literal["short", "long"]
 
 @dataclass(frozen=True, slots=True)
 class WindowRow:
-    id: int
+    """One sensor's features over one window, computed from processed_readings."""
+
     sensor_id: str
     window_start: datetime
     window_end: datetime
@@ -43,8 +44,7 @@ class ParquetArtifact:
 @dataclass(frozen=True, slots=True)
 class Checkpoint:
     horizon: str
-    last_window_end: datetime | None
-    last_id: int | None
+    last_window_end: datetime | None  # end of the last window built
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,7 +59,7 @@ class PreparedBatch:
     label_model_version: str
     time_start: datetime
     time_end: datetime
-    start_id: int | None  # the cursor this batch was read after
+    start_window_end: datetime | None  # the cursor this batch was read after
 
 
 @dataclass(frozen=True, slots=True)

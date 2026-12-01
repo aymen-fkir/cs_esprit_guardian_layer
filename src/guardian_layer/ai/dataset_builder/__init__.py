@@ -1,4 +1,4 @@
-"""Dataset builder (#140): labeled Parquet from ``transformed_windows``."""
+"""Dataset builder (#140): labeled Parquet from ``processed_readings``."""
 
 from __future__ import annotations
 

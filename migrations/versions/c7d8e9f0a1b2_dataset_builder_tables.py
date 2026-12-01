@@ -32,7 +32,6 @@ def upgrade() -> None:
         sa.Column("id", sa.BigInteger(), autoincrement=True, nullable=False),
         sa.Column("horizon", sa.String(length=32), nullable=False),
         sa.Column("last_window_end", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("last_id", sa.BigInteger(), nullable=True),
         sa.Column(
             "updated_at",
             sa.DateTime(timezone=True),

@@ -14,7 +14,12 @@ from guardian_layer.storage.models import DatasetBuildArtifact, DatasetBuildChec
 
 
 class CheckpointStore:
-    """Persists per-horizon cursors and successful build artifacts."""
+    """Persists per-horizon cursors and successful build artifacts.
+
+    The cursor is the end of the last window built. Every sensor's window ending
+    there is built in the same run, so readings that share a timestamp are never
+    split across the cursor.
+    """
 
     def load(self, engine: Engine, horizon: str) -> Checkpoint:
         with Session(engine) as session:
@@ -24,12 +29,8 @@ class CheckpointStore:
                 )
             ).first()
             if row is None:
-                return Checkpoint(horizon=horizon, last_window_end=None, last_id=None)
-            return Checkpoint(
-                horizon=row.horizon,
-                last_window_end=row.last_window_end,
-                last_id=row.last_id,
-            )
+                return Checkpoint(horizon=horizon, last_window_end=None)
+            return Checkpoint(horizon=row.horizon, last_window_end=row.last_window_end)
 
     def commit_build(
         self,
@@ -59,9 +60,8 @@ class CheckpointStore:
             self._advance(
                 session,
                 horizon=batch.horizon,
-                start_id=batch.start_id,
-                last_window_end=max(w.window_end for w in batch.windows),
-                last_id=max(w.id for w in batch.windows),
+                start_window_end=batch.start_window_end,
+                last_window_end=batch.time_end,
             )
             try:
                 session.commit()
@@ -101,9 +101,8 @@ class CheckpointStore:
         session: Session,
         *,
         horizon: str,
-        start_id: int | None,
+        start_window_end: datetime | None,
         last_window_end: datetime,
-        last_id: int,
     ) -> None:
         now = datetime.now(UTC)
         # the row lock makes a second build wait here, then see the moved cursor
@@ -112,18 +111,16 @@ class CheckpointStore:
             .where(DatasetBuildCheckpoint.horizon == horizon)
             .with_for_update()
         ).first()
-        if (row.last_id if row is not None else None) != start_id:
+        if (row.last_window_end if row is not None else None) != start_window_end:
             raise ConcurrentBuildError(horizon=horizon)
         if row is None:
             session.add(
                 DatasetBuildCheckpoint(
                     horizon=horizon,
                     last_window_end=last_window_end,
-                    last_id=last_id,
                     updated_at=now,
                 )
             )
         else:
             row.last_window_end = last_window_end
-            row.last_id = last_id
             row.updated_at = now

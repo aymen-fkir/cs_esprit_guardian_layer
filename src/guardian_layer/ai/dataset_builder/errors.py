@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 
 class InsufficientDataError(ValueError):
@@ -27,10 +27,16 @@ class InsufficientDataError(ValueError):
 class MissingFeaturesError(ValueError):
     """Raised when a window is missing required feature keys."""
 
-    def __init__(self, *, window_id: int, missing: list[str]) -> None:
-        self.window_id = window_id
+    def __init__(
+        self, *, sensor_id: str, window_end: datetime, missing: list[str]
+    ) -> None:
+        self.sensor_id = sensor_id
+        self.window_end = window_end
         self.missing = missing
-        super().__init__(f"window id={window_id} missing required features: {missing}")
+        super().__init__(
+            f"window of {sensor_id} ending {window_end.isoformat()} "
+            f"missing required features: {missing}"
+        )
 
 
 class UploadVerificationError(RuntimeError):

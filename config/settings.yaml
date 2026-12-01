@@ -184,7 +184,7 @@ mlflow:
   approval_tag: "approval_status"  # values: pending | approved | rejected
   training_experiment_prefix: "guardian-training"
 dataset_builder:
-  # #140: features from transformed_windows → labeled Parquet → datasets bucket
+  # #140: processed_readings → window features → labeled Parquet → datasets bucket
   bucket: datasets
   split_train: 0.70
   split_val: 0.15

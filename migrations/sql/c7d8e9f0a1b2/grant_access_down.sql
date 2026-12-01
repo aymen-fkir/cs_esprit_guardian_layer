@@ -2,7 +2,7 @@
 -- grant_access_down.sql  (revision c7d8e9f0a1b2)
 -- =============================================================================
 
-REVOKE SELECT ON TABLE public.transformed_windows FROM training_writer;
+REVOKE SELECT ON TABLE public.processed_readings FROM training_writer;
 
 REVOKE INSERT, SELECT, UPDATE ON TABLE public.dataset_build_checkpoints FROM training_writer;
 REVOKE INSERT, SELECT ON TABLE public.dataset_build_artifacts FROM training_writer;

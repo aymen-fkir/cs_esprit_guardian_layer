@@ -1,6 +1,6 @@
 # Dataset builder
 
-Builds a labeled Parquet dataset from Postgres feature windows and uploads it to the Supabase `datasets` bucket. Checkpoint advances only after upload verification.
+Builds a labeled Parquet dataset from the cleaned readings in Postgres (`processed_readings`) and uploads it to the Supabase `datasets` bucket. Checkpoint advances only after upload verification.
 
 Package: `guardian_layer.ai.dataset_builder`.
 
@@ -33,7 +33,7 @@ Same registry idea as `DatasetFactory` + `ai/datasets/` and `TransformerFactory`
 **Shared (`DatasetBuildService`)**
 
 1. Resolve labeler + feature keys (`LabelerResolver`, `FeatureRegistry`)
-2. Load incremental windows (`WindowSource` + `CheckpointStore`)
+2. Read the readings after the checkpoint (`ReadingSource` + `CheckpointStore`) and cut them into windows with their features (`WindowFeatures`)
 3. Validate features and coverage (`CoveragePolicy`)
 4. Label and chronological-split (`ChronologicalSplitter`)
 5. After a verified upload: save artifact + advance checkpoint in one transaction
@@ -64,12 +64,22 @@ build_dataset
   → DatasetBuilderFactory(default_service()).create("parquet")
   → ParquetDatasetBuilder.build
        → DatasetBuildService.prepare
-            WindowSource / FeatureRegistry / Labeler / ChronologicalSplitter
+            ReadingSource / WindowFeatures / FeatureRegistry / Labeler / ChronologicalSplitter
        → ParquetSerializer.serialize
        → ObjectVerifier.exists → Uploader.upload (skipped if present) → ObjectVerifier.exists
        → DatasetBuildService.persist
             CheckpointStore.commit_build (artifact + checkpoint, one transaction)
 ```
+
+## Windows and features
+
+The builder computes features the way training does (`LabelledWindows` in `ai/datasets/windows.py`), so the labels and features match what the models saw:
+
+- Tumbling, non-overlapping windows of the label model's length (`window_seconds` in its `meta.json`: 20 s short, 24 h long).
+- Windows sit on a fixed UTC grid (multiples of the length since the epoch), so every run cuts the same windows.
+- One window holds every sensor's readings in its time range, because the spatial features compare a sensor with its peers.
+- Features: `process_window` for `short`, `process_long_window` for `long`, with the same `PreProcess` / `Decompose` / `LongPreProcess` settings as the live pipeline.
+- Only whole windows are built: a window still open at `end_time` is left for the next run. The first window may be partial if the data starts mid-window.
 
 ## API
 
@@ -112,7 +122,8 @@ Test doubles (`MemoryUploader`, `MemoryObjectVerifier`, `StubLabeler`) live in `
 - The object name is `{horizon}/{hash8}_{time_end}.parquet`, so the same windows give the same name.
 - If that object already exists (a run that crashed after uploading), the builder reuses it instead of uploading again. This also keeps the S3 keys, which bypass the bucket's append-only RLS rule, from overwriting a file.
 - The artifact row and the checkpoint are written in one transaction (`CheckpointStore.commit_build`): both or neither.
-- The checkpoint cursor is the last row id read, not `window_end`, so a window a sensor flushes late is picked up by the next build.
+- The checkpoint cursor is the end of the last window built. Every sensor's window ending there is built in the same run, so the next build starts exactly where this one stopped.
+- A reading stored after its window was built is not included in any dataset. Pass an `end_time` far enough in the past for late readings to have landed (for example the Airflow logical date).
 - Two builds of the same horizon at once: the save locks the checkpoint row and checks it has not moved since the batch was read. The second build raises `ConcurrentBuildError` and records nothing; rerun it.
 - An upload that is not visible afterwards raises `UploadVerificationError`; nothing is recorded.
 - The label model version is a 12-character SHA-256 of the model folder's files (`model_version_of`): it changes only when the model does.
@@ -147,7 +158,7 @@ The S3 keys are read from mounted secret files, not the environment: `secrets/s3
 
 Storage models: `src/guardian_layer/storage/models.py`.
 
-- **Source:** `transformed_windows`
+- **Source:** `processed_readings` (`training_writer` gets `SELECT` and an RLS policy on it)
 - **Feature registry:** `model_feature_sources`
 - **Checkpoints:** `dataset_build_checkpoints`
 - **Artifacts:** `dataset_build_artifacts`

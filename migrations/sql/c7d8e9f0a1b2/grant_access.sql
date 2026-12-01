@@ -1,12 +1,12 @@
 -- =============================================================================
 -- grant_access.sql  (revision c7d8e9f0a1b2)
--- Dataset builder tables + training_writer SELECT on transformed_windows (#140).
+-- Dataset builder tables + training_writer SELECT on processed_readings (#140).
 -- =============================================================================
 
 ALTER TABLE public.dataset_build_checkpoints OWNER TO schema_owner;
 ALTER TABLE public.dataset_build_artifacts OWNER TO schema_owner;
 
-GRANT SELECT ON TABLE public.transformed_windows TO training_writer;
+GRANT SELECT ON TABLE public.processed_readings TO training_writer;
 
 GRANT SELECT ON TABLE
   public.dataset_build_checkpoints,

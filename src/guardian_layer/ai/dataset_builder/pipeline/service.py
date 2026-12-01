@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 
 from sqlalchemy import Engine
@@ -16,8 +17,9 @@ from guardian_layer.ai.dataset_builder.pipeline.labeling import (
     Labeler,
     model_version_of,
 )
-from guardian_layer.ai.dataset_builder.pipeline.reader import WindowSource
+from guardian_layer.ai.dataset_builder.pipeline.reader import ReadingSource
 from guardian_layer.ai.dataset_builder.pipeline.split import ChronologicalSplitter
+from guardian_layer.ai.dataset_builder.pipeline.windowing import WindowFeatures
 from guardian_layer.ai.dataset_builder.schema import (
     DatasetBuildResult,
     Horizon,
@@ -25,7 +27,11 @@ from guardian_layer.ai.dataset_builder.schema import (
     SplitRow,
     WindowRow,
 )
-from guardian_layer.storage.models import TransformedWindow
+from guardian_layer.ai.datasets.windows import process_window
+from guardian_layer.pipelines.decompose import Decompose
+from guardian_layer.pipelines.long_preprocess import LongPreProcess, process_long_window
+from guardian_layer.pipelines.preprocess import PreProcess
+from guardian_layer.storage.models import ProcessedReading
 from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.helpers import find_project_root
 
@@ -72,13 +78,15 @@ class DatasetBuildService:
         *,
         labelers: LabelerResolver,
         coverage: CoveragePolicy,
-        windows: WindowSource,
+        readings: ReadingSource,
+        windows: WindowFeatures,
         features: FeatureRegistry,
         splitter: ChronologicalSplitter,
         checkpoints: CheckpointStore,
     ) -> None:
         self._labelers = labelers
         self._coverage = coverage
+        self._readings = readings
         self._windows = windows
         self._features = features
         self._splitter = splitter
@@ -100,9 +108,9 @@ class DatasetBuildService:
         feature_keys = self._resolve_features(
             engine, active=active, register_schema=register_schema
         )
-        start_id = self._checkpoints.load(engine, horizon).last_id
+        start = self._checkpoints.load(engine, horizon).last_window_end
         windows = self._load_windows(
-            engine, horizon=horizon, end_time=end_time, after_id=start_id
+            engine, horizon=horizon, active=active, start=start, end_time=end_time
         )
         self._windows.validate_features(windows, feature_keys)
         time_start, time_end = self._ensure_coverage(horizon, windows)
@@ -117,7 +125,7 @@ class DatasetBuildService:
             label_model_version=active.model_version,
             time_start=time_start,
             time_end=time_end,
-            start_id=start_id,
+            start_window_end=start,
         )
 
     def persist(
@@ -144,7 +152,7 @@ class DatasetBuildService:
             engine,
             model_name=active.model_name,
             model_version=active.model_version,
-            source_table=TransformedWindow.__tablename__,
+            source_table=ProcessedReading.__tablename__,
             fallback_keys=list(active.keys),
         )
         if register_schema:
@@ -152,7 +160,7 @@ class DatasetBuildService:
                 engine,
                 model_name=active.model_name,
                 model_version=active.model_version,
-                source_table=TransformedWindow.__tablename__,
+                source_table=ProcessedReading.__tablename__,
                 feature_keys=feature_keys,
             )
         return feature_keys
@@ -162,10 +170,17 @@ class DatasetBuildService:
         engine: Engine,
         *,
         horizon: Horizon,
+        active: Labeler,
+        start: datetime | None,
         end_time: datetime,
-        after_id: int | None,
     ) -> list[WindowRow]:
-        windows = self._windows.fetch(engine, end_time=end_time, after_id=after_id)
+        readings = self._readings.fetch(engine, start=start, end=end_time)
+        windows = self._windows.build(
+            horizon,
+            readings,
+            window_seconds=active.window_seconds,
+            end_time=end_time,
+        )
         if not windows:
             raise InsufficientDataError(
                 horizon=horizon,
@@ -177,7 +192,7 @@ class DatasetBuildService:
     def _ensure_coverage(
         self, horizon: Horizon, windows: list[WindowRow]
     ) -> tuple[datetime, datetime]:
-        time_start = min(w.window_end for w in windows)
+        time_start = min(w.window_start for w in windows)
         time_end = max(w.window_end for w in windows)
         available = time_end - time_start
         required = self._coverage.minimum_for(horizon)
@@ -234,10 +249,25 @@ class DatasetBuildService:
 
 def default_service() -> DatasetBuildService:
     """The production service: the one place its collaborators are built."""
+    settings = get_settings()
+    # the same preprocessing the models were trained and run with
+    preprocessor = PreProcess(settings=settings.preprocess)
+    decompose = Decompose()
+    long_preprocess = LongPreProcess(
+        preprocessor=preprocessor, decompose=decompose, settings=settings.long_window
+    )
     return DatasetBuildService(
         labelers=LabelerResolver(),
         coverage=CoveragePolicy(),
-        windows=WindowSource(),
+        readings=ReadingSource(),
+        windows=WindowFeatures(
+            preprocessor,
+            decompose,
+            {
+                "short": process_window,
+                "long": partial(process_long_window, long_preprocess),
+            },
+        ),
         features=FeatureRegistry(),
         splitter=ChronologicalSplitter(),
         checkpoints=CheckpointStore(),

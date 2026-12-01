@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+import io
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
+import pyarrow.parquet as pq
 import pytest
-from dataset_builder_fakes import MemoryObjectVerifier, MemoryUploader, StubLabeler
+from dataset_builder_fakes import (
+    START,
+    MemoryObjectVerifier,
+    MemoryUploader,
+    StubLabeler,
+    seed_readings,
+)
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
@@ -15,19 +23,24 @@ from guardian_layer.ai.dataset_builder import (
     MissingFeaturesError,
     build_dataset,
 )
-from guardian_layer.ai.dataset_builder.errors import UploadVerificationError
+from guardian_layer.ai.dataset_builder.errors import (
+    ConcurrentBuildError,
+    UnsplittableDataError,
+    UploadVerificationError,
+)
 from guardian_layer.ai.dataset_builder.pipeline.checkpoint import CheckpointStore
 from guardian_layer.ai.dataset_builder.pipeline.parquet_io import ParquetSerializer
+from guardian_layer.ai.dataset_builder.pipeline.service import default_service
 from guardian_layer.ai.dataset_builder.pipeline.split import ChronologicalSplitter
+from guardian_layer.ai.dataset_builder.schema import LabeledRow, WindowRow
 from guardian_layer.storage import (
     DatasetBuildArtifact,
     DatasetBuildCheckpoint,
     ModelFeatureSource,
-    TransformedWindow,
     create_schema,
 )
 
-FEATURE_KEYS = ["f1", "f2", "sample_count"]
+FEATURE_KEYS = ["mean", "sample_count"]
 
 
 def _memory(*, fail_next: bool = False) -> tuple[MemoryUploader, MemoryObjectVerifier]:
@@ -42,302 +55,181 @@ def engine():
     return eng
 
 
-def _seed_windows(
-    engine,
-    *,
-    n: int = 20,
-    start: datetime | None = None,
-    step_hours: float = 0.5,
-    missing_feature: bool = False,
-) -> datetime:
-    start = start or datetime(2026, 1, 1, tzinfo=UTC)
-    rows = []
-    for i in range(n):
-        end = start + timedelta(hours=step_hours * (i + 1))
-        features = {"f1": float(i), "f2": float(i) * 0.1, "sample_count": 20.0}
-        if missing_feature:
-            features.pop("f2")
-        rows.append(
-            TransformedWindow(
-                sensor_id=f"s{i % 3}",
-                window_start=end - timedelta(seconds=20),
-                window_end=end,
-                features=features,
-            )
-        )
-    with Session(engine) as session:
-        session.add_all(rows)
-        session.commit()
-    return start + timedelta(hours=step_hours * n)
-
-
-def test_build_happy_path_and_metadata(engine) -> None:
-    end = _seed_windows(engine, n=20, step_hours=0.5)  # 10h span
-    uploader, verifier = _memory()
-    result = build_dataset(
-        "short",
+def _build(engine, end: datetime, **kwargs):
+    """build_dataset("short", ...) with in-memory storage and the stub labeler."""
+    uploader, verifier = kwargs.pop("storage", None) or _memory()
+    kwargs.setdefault("labeler", StubLabeler(keys=FEATURE_KEYS))
+    return build_dataset(
+        kwargs.pop("horizon", "short"),
         end,
         engine=engine,
         uploader=uploader,
         verifier=verifier,
-        labeler=StubLabeler(keys=FEATURE_KEYS),
+        **kwargs,
     )
-    assert result.row_count == 20
+
+
+def _row_count(engine, model) -> int:
+    with Session(engine) as session:
+        return len(session.scalars(select(model)).all())
+
+
+def _utc(moment: datetime) -> datetime:
+    # SQLite hands timestamps back without a zone; they were written as UTC
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+def test_build_happy_path_and_metadata(engine) -> None:
+    end = seed_readings(engine, hours=10)  # 20 half-hour windows x 3 sensors
+    uploader, verifier = _memory()
+    result = _build(engine, end, storage=(uploader, verifier))
+    assert result.row_count == 60
     assert result.label_model == "stub"
     assert result.label_model_version == "stub-v1"
-    assert set(result.feature_schema) == set(FEATURE_KEYS)
-    assert sum(result.row_counts_split.values()) == 20
+    assert result.feature_schema == FEATURE_KEYS
+    assert sum(result.row_counts_split.values()) == 60
     assert "normal" in result.row_counts_class
+    assert (result.time_start, result.time_end) == (START, end)
     assert result.uri.startswith("memory://")
     assert len(uploader.objects) == 1
 
     with Session(engine) as session:
         cp = session.scalars(select(DatasetBuildCheckpoint)).one()
         assert cp.horizon == "short"
-        assert cp.last_id is not None
+        assert _utc(cp.last_window_end) == end
         arts = session.scalars(select(DatasetBuildArtifact)).all()
         assert len(arts) == 1
         assert arts[0].content_hash == result.content_hash
 
 
-def test_missing_features_raises(engine) -> None:
-    end = _seed_windows(engine, n=10, step_hours=1.0, missing_feature=True)
-    with pytest.raises(MissingFeaturesError):
-        build_dataset(
-            "short",
-            end,
-            engine=engine,
-            uploader=MemoryUploader(),
-            verifier=MemoryObjectVerifier({}),
-            labeler=StubLabeler(keys=FEATURE_KEYS),
+def test_features_come_from_processed_readings(engine) -> None:
+    end = seed_readings(engine, hours=4)
+    uploader, verifier = _memory()
+    _build(engine, end, storage=(uploader, verifier))
+    table = pq.read_table(io.BytesIO(next(iter(uploader.objects.values()))))
+    assert table.num_rows == 24  # 8 windows x 3 sensors
+    assert set(table.column("sensor_id").to_pylist()) == {"s0", "s1", "s2"}
+    # 30 readings a minute apart in each half-hour window
+    assert set(table.column("feat_sample_count").to_pylist()) == {30.0}
+    # s2 reads around 3.0, s0 around 1.0: the features are the real readings'
+    means = dict(
+        zip(
+            table.column("sensor_id").to_pylist(),
+            table.column("feat_mean").to_pylist(),
+            strict=True,
         )
+    )
+    assert means["s2"] != means["s0"]
+
+
+def test_unfinished_window_is_left_for_the_next_build(engine) -> None:
+    seed_readings(engine, hours=10)
+    result = _build(engine, START + timedelta(hours=9, minutes=45))
+    assert result.row_count == 57  # 19 whole windows x 3 sensors
+    assert result.time_end == START + timedelta(hours=9, minutes=30)
+
+
+def test_long_horizon_uses_long_features(engine) -> None:
+    end = seed_readings(engine, hours=72, sensors=2, step_seconds=600.0)
+    labeler = StubLabeler(
+        keys=["lw_trend_scatter_ratio", "sample_count"], window_seconds=86400.0
+    )
+    result = _build(engine, end, horizon="long", labeler=labeler)
+    assert result.row_count == 6  # 3 days x 2 sensors
+    assert result.time_end - result.time_start == timedelta(hours=72)
+
+
+def test_missing_features_raises(engine) -> None:
+    end = seed_readings(engine, hours=5)
+    with pytest.raises(MissingFeaturesError) as missing:
+        _build(engine, end, labeler=StubLabeler(keys=["mean", "no_such_feature"]))
+    assert missing.value.missing == ["no_such_feature"]
 
 
 def test_insufficient_and_empty(engine) -> None:
-    uploader, verifier = _memory()
-    labeler = StubLabeler(keys=FEATURE_KEYS)
     with pytest.raises(InsufficientDataError) as empty:
-        build_dataset(
-            "short",
-            datetime(2026, 1, 2, tzinfo=UTC),
-            engine=engine,
-            uploader=uploader,
-            verifier=verifier,
-            labeler=labeler,
-        )
+        _build(engine, START + timedelta(days=1))
     assert empty.value.available == timedelta(0)
 
-    end = _seed_windows(engine, n=4, step_hours=0.5)  # 2h < 4h
+    end = seed_readings(engine, hours=2)  # 2h < 4h
     with pytest.raises(InsufficientDataError) as short:
-        build_dataset(
-            "short",
-            end,
-            engine=engine,
-            uploader=uploader,
-            verifier=verifier,
-            labeler=labeler,
-        )
+        _build(engine, end)
+    assert short.value.available == timedelta(hours=2)
     assert short.value.available < short.value.required
 
 
-def test_chronological_test_after_train_val() -> None:
-    from guardian_layer.ai.dataset_builder.schema import LabeledRow, WindowRow
-
-    rows = []
-    base = datetime(2026, 1, 1, tzinfo=UTC)
-    for i in range(10):
-        end = base + timedelta(hours=i)
-        w = WindowRow(
-            id=i + 1,
-            sensor_id="s0",
-            window_start=end - timedelta(seconds=20),
-            window_end=end,
-            features={"f1": 1.0, "f2": 2.0, "sample_count": 10.0},
-        )
-        rows.append(
+class _AllNormal(StubLabeler):
+    def label(self, rows: list[WindowRow]) -> list[LabeledRow]:
+        return [
             LabeledRow(
-                window=w,
-                score=0.1,
+                window=r,
+                score=0.05,
                 label="normal",
-                model_name="stub",
-                model_version="stub-v1",
+                model_name=self.model_name,
+                model_version=self.model_version,
             )
-        )
-    split_rows = ChronologicalSplitter().split(rows)
-    train_val_max = max(
-        r.labeled.window.window_end for r in split_rows if r.split in ("train", "val")
-    )
-    for r in split_rows:
-        if r.split == "test":
-            assert r.labeled.window.window_end >= train_val_max
+            for r in rows
+        ]
 
 
 def test_single_class_counts_recorded(engine) -> None:
-    end = _seed_windows(engine, n=12, step_hours=0.5)
-
-    class AllNormal(StubLabeler):
-        def label(self, rows):  # type: ignore[no-untyped-def]
-            from guardian_layer.ai.dataset_builder.schema import LabeledRow
-
-            return [
-                LabeledRow(
-                    window=r,
-                    score=0.05,
-                    label="normal",
-                    model_name=self.model_name,
-                    model_version=self.model_version,
-                )
-                for r in rows
-            ]
-
-    uploader, verifier = _memory()
-    result = build_dataset(
-        "short",
-        end,
-        engine=engine,
-        uploader=uploader,
-        verifier=verifier,
-        labeler=AllNormal(keys=FEATURE_KEYS),
-    )
-    assert result.row_counts_class == {"normal": 12}
+    end = seed_readings(engine, hours=6)
+    result = _build(engine, end, labeler=_AllNormal(keys=FEATURE_KEYS))
+    assert result.row_counts_class == {"normal": 36}
 
 
 def test_checkpoint_not_advanced_on_failed_upload(engine) -> None:
-    end = _seed_windows(engine, n=12, step_hours=0.5)
-    uploader, verifier = _memory(fail_next=True)
+    end = seed_readings(engine, hours=6)
     with pytest.raises(RuntimeError, match="upload failed"):
-        build_dataset(
-            "short",
-            end,
-            engine=engine,
-            uploader=uploader,
-            verifier=verifier,
-            labeler=StubLabeler(keys=FEATURE_KEYS),
-        )
-    with Session(engine) as session:
-        assert session.scalars(select(DatasetBuildCheckpoint)).first() is None
-        assert session.scalars(select(DatasetBuildArtifact)).first() is None
+        _build(engine, end, storage=_memory(fail_next=True))
+    assert _row_count(engine, DatasetBuildCheckpoint) == 0
+    assert _row_count(engine, DatasetBuildArtifact) == 0
 
 
 def test_incremental_resume_no_duplicates(engine) -> None:
-    end = _seed_windows(engine, n=16, step_hours=0.5)
-    uploader, verifier = _memory()
-    labeler = StubLabeler(keys=FEATURE_KEYS)
-    first = build_dataset(
-        "short",
-        end,
-        engine=engine,
-        uploader=uploader,
-        verifier=verifier,
-        labeler=labeler,
-    )
-    # same end_time again → no new windows after checkpoint
+    end = seed_readings(engine, hours=8)
+    storage = _memory()
+    first = _build(engine, end, storage=storage)
+    assert first.row_count == 48
+    # same end_time again → no window after the checkpoint
     with pytest.raises(InsufficientDataError):
-        build_dataset(
-            "short",
-            end,
-            engine=engine,
-            uploader=uploader,
-            verifier=verifier,
-            labeler=labeler,
-        )
+        _build(engine, end, storage=storage)
 
-    # add newer windows and resume
-    later_end = _seed_windows(
-        engine,
-        n=12,
-        start=end,
-        step_hours=0.5,
-    )
-    second = build_dataset(
-        "short",
-        later_end,
-        engine=engine,
-        uploader=uploader,
-        verifier=verifier,
-        labeler=labeler,
-    )
-    assert second.row_count == 12
+    # newer readings: only their windows are built, every sensor of each
+    later_end = seed_readings(engine, hours=6, start=end)
+    second = _build(engine, later_end, storage=storage)
+    assert second.row_count == 36
+    assert second.time_start == end
     assert first.content_hash != second.content_hash
-    assert len(uploader.objects) == 2
+    assert len(storage[0].objects) == 2
 
 
-def test_same_inputs_same_hash(engine) -> None:
-    end = _seed_windows(engine, n=12, step_hours=0.5)
-    labeler = StubLabeler(keys=FEATURE_KEYS)
-    # build twice from fresh DBs with identical seeds
-    eng_a = create_engine("sqlite+pysqlite:///:memory:")
-    create_schema(eng_a)
-    _seed_windows(eng_a, n=12, step_hours=0.5)
-    eng_b = create_engine("sqlite+pysqlite:///:memory:")
-    create_schema(eng_b)
-    _seed_windows(eng_b, n=12, step_hours=0.5)
-
-    up_a, ver_a = _memory()
-    up_b, ver_b = _memory()
-    a = build_dataset(
-        "short", end, engine=eng_a, uploader=up_a, verifier=ver_a, labeler=labeler
-    )
-    b = build_dataset(
-        "short", end, engine=eng_b, uploader=up_b, verifier=ver_b, labeler=labeler
-    )
-    assert a.content_hash == b.content_hash
+def test_same_inputs_same_hash() -> None:
+    hashes = []
+    for _ in range(2):
+        eng = create_engine("sqlite+pysqlite:///:memory:")
+        create_schema(eng)
+        end = seed_readings(eng, hours=6)
+        hashes.append(_build(eng, end).content_hash)
+    assert hashes[0] == hashes[1]
 
 
 def test_feature_schema_from_registry(engine) -> None:
-    end = _seed_windows(engine, n=12, step_hours=0.5)
+    end = seed_readings(engine, hours=6)
     with Session(engine) as session:
         session.add(
             ModelFeatureSource(
                 model_name="stub",
                 model_version="stub-v1",
-                source_table="transformed_windows",
+                source_table="processed_readings",
                 feature_keys=FEATURE_KEYS,
             )
         )
         session.commit()
-    uploader, verifier = _memory()
-    result = build_dataset(
-        "short",
-        end,
-        engine=engine,
-        uploader=uploader,
-        verifier=verifier,
-        labeler=StubLabeler(keys=["ignored"]),
-        register_schema=False,
+    result = _build(
+        engine, end, labeler=StubLabeler(keys=["ignored"]), register_schema=False
     )
     assert result.feature_schema == FEATURE_KEYS
-
-
-def test_parquet_hash_prefix_stable() -> None:
-    from guardian_layer.ai.dataset_builder.schema import LabeledRow, WindowRow
-
-    base = datetime(2026, 1, 1, tzinfo=UTC)
-    labeled = []
-    for i in range(5):
-        end = base + timedelta(hours=i)
-        w = WindowRow(
-            id=i + 1,
-            sensor_id="s0",
-            window_start=end - timedelta(seconds=20),
-            window_end=end,
-            features={"f1": float(i), "f2": 1.0, "sample_count": 10.0},
-        )
-        labeled.append(
-            LabeledRow(
-                window=w,
-                score=0.1,
-                label="normal",
-                model_name="stub",
-                model_version="v1",
-            )
-        )
-    split = ChronologicalSplitter().split(labeled)
-    serializer = ParquetSerializer()
-    a = serializer.serialize(split, FEATURE_KEYS)
-    b = serializer.serialize(list(reversed(split)), FEATURE_KEYS)
-    assert a.content_hash == b.content_hash
-    assert len(a.hash_prefix) == 8
 
 
 class _NeverSeen(MemoryObjectVerifier):
@@ -347,79 +239,65 @@ class _NeverSeen(MemoryObjectVerifier):
         return False
 
 
-def _row_count(engine, model) -> int:
-    with Session(engine) as session:
-        return len(session.scalars(select(model)).all())
-
-
 def test_rerun_after_crash_between_upload_and_persist(engine) -> None:
-    end = _seed_windows(engine, n=12, step_hours=0.5)
-    uploader, verifier = _memory()
-    labeler = StubLabeler(keys=FEATURE_KEYS)
-    args = {"engine": engine, "uploader": uploader, "verifier": verifier}
+    end = seed_readings(engine, hours=6)
+    storage = _memory()
     with (
         patch.object(
             CheckpointStore, "commit_build", side_effect=ConnectionError("db")
         ),
         pytest.raises(ConnectionError),
     ):
-        build_dataset("short", end, labeler=labeler, **args)
-    assert len(uploader.objects) == 1
+        _build(engine, end, storage=storage)
+    assert len(storage[0].objects) == 1
 
-    build_dataset("short", end, labeler=labeler, **args)
-    assert len(uploader.objects) == 1
+    _build(engine, end, storage=storage)
+    assert len(storage[0].objects) == 1
     assert _row_count(engine, DatasetBuildArtifact) == 1
     assert _row_count(engine, DatasetBuildCheckpoint) == 1
 
 
 def test_artifact_and_checkpoint_commit_together(engine) -> None:
-    end = _seed_windows(engine, n=12, step_hours=0.5)
-    uploader, verifier = _memory()
+    end = seed_readings(engine, hours=6)
     with (
         patch.object(CheckpointStore, "_advance", side_effect=ConnectionError("db")),
         pytest.raises(ConnectionError),
     ):
-        build_dataset(
-            "short",
-            end,
-            engine=engine,
-            uploader=uploader,
-            verifier=verifier,
-            labeler=StubLabeler(keys=FEATURE_KEYS),
-        )
+        _build(engine, end)
     assert _row_count(engine, DatasetBuildArtifact) == 0
     assert _row_count(engine, DatasetBuildCheckpoint) == 0
 
 
 def test_unverified_upload_raises(engine) -> None:
-    end = _seed_windows(engine, n=12, step_hours=0.5)
+    end = seed_readings(engine, hours=6)
     uploader = MemoryUploader()
     with pytest.raises(UploadVerificationError):
-        build_dataset(
-            "short",
-            end,
-            engine=engine,
-            uploader=uploader,
-            verifier=_NeverSeen(uploader.objects),
-            labeler=StubLabeler(keys=FEATURE_KEYS),
-        )
+        _build(engine, end, storage=(uploader, _NeverSeen(uploader.objects)))
     assert _row_count(engine, DatasetBuildCheckpoint) == 0
 
 
-def _rows_at(stamps: int, sensors: int) -> list:
-    from guardian_layer.ai.dataset_builder.schema import LabeledRow, WindowRow
+def test_concurrent_build_is_rejected(engine) -> None:
+    end = seed_readings(engine, hours=6)
+    labeler = StubLabeler(keys=FEATURE_KEYS)
+    service = default_service()
+    stale = service.prepare("short", end, engine=engine, labeler=labeler)
+    # another run commits between this run's read and its save
+    _build(engine, end, labeler=labeler)
+    with pytest.raises(ConcurrentBuildError):
+        service.persist(engine, stale, uri="memory://x", content_hash="0" * 64)
+    assert _row_count(engine, DatasetBuildArtifact) == 1
 
-    base = datetime(2026, 1, 1, tzinfo=UTC)
+
+def _rows_at(stamps: int, sensors: int) -> list[LabeledRow]:
     rows = []
     for t in range(stamps):
-        end = base + timedelta(hours=t)
+        end = START + timedelta(hours=t)
         for s in range(sensors):
             window = WindowRow(
-                id=t * sensors + s + 1,
                 sensor_id=f"s{s}",
                 window_start=end - timedelta(seconds=20),
                 window_end=end,
-                features={"f1": 1.0, "f2": 2.0, "sample_count": 10.0},
+                features={"mean": 1.0, "sample_count": 10.0},
             )
             rows.append(
                 LabeledRow(
@@ -431,6 +309,18 @@ def _rows_at(stamps: int, sensors: int) -> list:
                 )
             )
     return rows
+
+
+def test_chronological_test_after_train_val() -> None:
+    split_rows = ChronologicalSplitter().split(_rows_at(stamps=10, sensors=1))
+    train_val_max = max(
+        r.labeled.window.window_end for r in split_rows if r.split in ("train", "val")
+    )
+    assert all(
+        r.labeled.window.window_end > train_val_max
+        for r in split_rows
+        if r.split == "test"
+    )
 
 
 def test_split_never_shares_a_timestamp_across_splits() -> None:
@@ -446,69 +336,14 @@ def test_split_never_shares_a_timestamp_across_splits() -> None:
 
 
 def test_split_one_timestamp_raises() -> None:
-    from guardian_layer.ai.dataset_builder.errors import UnsplittableDataError
-
     with pytest.raises(UnsplittableDataError):
         ChronologicalSplitter().split(_rows_at(stamps=1, sensors=4))
 
 
-def _late_window(engine, end: datetime) -> None:
-    with Session(engine) as session:
-        session.add(
-            TransformedWindow(
-                sensor_id="late",
-                window_start=end - timedelta(seconds=20),
-                window_end=end,
-                features={"f1": 1.0, "f2": 0.1, "sample_count": 20.0},
-            )
-        )
-        session.commit()
-
-
-def test_late_window_is_picked_up_by_next_build(engine) -> None:
-    first_end = _seed_windows(engine, n=20, step_hours=0.5)
-    labeler = StubLabeler(keys=FEATURE_KEYS)
-    uploader, verifier = _memory()
-    build_dataset(
-        "short",
-        first_end,
-        engine=engine,
-        uploader=uploader,
-        verifier=verifier,
-        labeler=labeler,
-    )
-    # a sensor that flushes late: inserted after the build, window_end before it
-    _late_window(engine, first_end - timedelta(hours=1, minutes=10))
-    second_end = _seed_windows(engine, n=20, step_hours=0.5, start=first_end)
-    second = build_dataset(
-        "short",
-        second_end,
-        engine=engine,
-        uploader=uploader,
-        verifier=verifier,
-        labeler=labeler,
-    )
-    assert second.row_count == 21
-
-
-def test_concurrent_build_is_rejected(engine) -> None:
-    from guardian_layer.ai.dataset_builder.errors import ConcurrentBuildError
-    from guardian_layer.ai.dataset_builder.pipeline.service import default_service
-
-    end = _seed_windows(engine, n=20, step_hours=0.5)
-    labeler = StubLabeler(keys=FEATURE_KEYS)
-    service = default_service()
-    stale = service.prepare("short", end, engine=engine, labeler=labeler)
-    uploader, verifier = _memory()
-    # another run commits between this run's read and its save
-    build_dataset(
-        "short",
-        end,
-        engine=engine,
-        uploader=uploader,
-        verifier=verifier,
-        labeler=labeler,
-    )
-    with pytest.raises(ConcurrentBuildError):
-        service.persist(engine, stale, uri="memory://x", content_hash="0" * 64)
-    assert _row_count(engine, DatasetBuildArtifact) == 1
+def test_parquet_hash_prefix_stable() -> None:
+    split = ChronologicalSplitter().split(_rows_at(stamps=5, sensors=2))
+    serializer = ParquetSerializer()
+    a = serializer.serialize(split, FEATURE_KEYS)
+    b = serializer.serialize(list(reversed(split)), FEATURE_KEYS)
+    assert a.content_hash == b.content_hash
+    assert len(a.hash_prefix) == 8

@@ -28,9 +28,13 @@ def model_version_of(directory: Path) -> str:
 class Labeler(ABC):
     """Labels windows; records which model (name + version) gave the labels."""
 
-    def __init__(self, model_name: str, model_version: str) -> None:
+    def __init__(
+        self, model_name: str, model_version: str, window_seconds: float
+    ) -> None:
         self.model_name = model_name
         self.model_version = model_version
+        # the window length the model was trained on: the dataset is cut to match
+        self.window_seconds = window_seconds
 
     @property
     @abstractmethod
@@ -48,7 +52,9 @@ class BaselineModelLabeler(Labeler):
     def __init__(
         self, model: BaselineModel, model_name: str, model_version: str
     ) -> None:
-        super().__init__(model_name, model_version)
+        if model.window_seconds is None:
+            raise ValueError(f"model {model_name} records no window_seconds")
+        super().__init__(model_name, model_version, model.window_seconds)
         self.model = model
 
     @property

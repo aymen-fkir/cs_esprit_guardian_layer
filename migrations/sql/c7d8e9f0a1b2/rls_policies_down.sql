@@ -2,8 +2,8 @@
 -- rls_policies_down.sql  (revision c7d8e9f0a1b2)
 -- =============================================================================
 
-DROP POLICY IF EXISTS transformed_windows_training_writer_select
-  ON public.transformed_windows;
+DROP POLICY IF EXISTS processed_readings_training_writer_select
+  ON public.processed_readings;
 
 DROP POLICY IF EXISTS dataset_build_checkpoints_reader_select
   ON public.dataset_build_checkpoints;

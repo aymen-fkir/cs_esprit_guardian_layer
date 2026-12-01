@@ -20,10 +20,9 @@ class ParquetSerializer:
         """Stable column order and row order → same inputs give the same hash."""
         ordered = sorted(
             rows,
-            key=attrgetter("labeled.window.window_end", "labeled.window.id"),
+            key=attrgetter("labeled.window.window_end", "labeled.window.sensor_id"),
         )
         columns: dict[str, list[object]] = {
-            "id": [],
             "sensor_id": [],
             "window_start": [],
             "window_end": [],
@@ -38,7 +37,6 @@ class ParquetSerializer:
 
         for row in ordered:
             w = row.labeled.window
-            columns["id"].append(w.id)
             columns["sensor_id"].append(w.sensor_id)
             columns["window_start"].append(w.window_start.isoformat())
             columns["window_end"].append(w.window_end.isoformat())
