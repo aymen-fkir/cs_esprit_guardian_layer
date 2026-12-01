@@ -8,3 +8,7 @@
 **/.git
 **/node_modules
 **/*.log
+.env
+.env.*
+secrets/
+datasets/
