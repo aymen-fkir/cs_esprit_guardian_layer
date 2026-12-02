@@ -120,7 +120,7 @@ services:
       vault-agent:
         condition: service_healthy
     deploy:
-      replicas: 2 # 2 x 3 slots = 6 slots = env.set_parallelism(6)
+      replicas: 3 # 9 slots: 6 for sensor validation + 3 for static check
 
   job-submitter:
     <<: *flink-common
@@ -160,6 +160,23 @@ services:
       - ./src/guardian_layer/consumer_producer/kafka_producer:/app/src/guardian_layer/consumer_producer/kafka_producer
     networks:
       - shared-backend
+  static-check-submitter:
+    <<: *flink-common
+    restart: "no"
+    command: >
+      flink run -d -m jobmanager:8081
+      -py /opt/flink/usrlib/guardian_layer/consumer_producer/kafka_consumer/static_check_job.py
+    environment:
+      <<: *flink-env
+      KAFKA_USERNAME: guardian
+      KAFKA_PASSWORD_FILE: /run/secrets/kafka_client_password
+    secrets:
+      - kafka_client_password
+    depends_on:
+      jobmanager:
+        condition: service_healthy
+      taskmanager:
+        condition: service_started
 
   action-taker:
     build:

@@ -59,12 +59,10 @@ from guardian_layer.utils.config import Settings, get_settings
 from guardian_layer.utils.helpers import find_project_root
 from guardian_layer.utils.logger import enable, get_logger
 from guardian_layer.utils.schema import (
-    SENSOR_RULES,
     Ack,
     Anomalies,
     FlushedBatch,
     Sensor,
-    SensorType,
     Verdict,
 )
 
@@ -475,15 +473,7 @@ class Orchestrator:
             by_sensor.setdefault(r.sensor_id, []).append(r)
 
         for sensor_id, s_readings in by_sensor.items():
-            value_range = self.preprocessor.find_range(s_readings, readings)
-            if value_range is None and s_readings[0].metadata is not None:
-                try:
-                    s_type = SensorType(s_readings[0].metadata.type)
-                    rule = SENSOR_RULES.get(s_type)
-                    if rule is not None:
-                        value_range = (rule.lower, rule.upper)
-                except (ValueError, TypeError):
-                    pass
+            value_range = self.preprocessor.resolve_range(s_readings, readings)
 
             range_res = self.static_checker.out_of_range(s_readings, value_range)
             if isinstance(range_res, Anomalies):
