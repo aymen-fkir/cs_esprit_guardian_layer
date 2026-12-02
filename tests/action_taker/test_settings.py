@@ -65,7 +65,9 @@ def test_client_config_reads_password_file(tmp_path):
     assert config["sasl.password"] == "ab12"
     assert config["sasl.username"] == "action_taker"
     assert config["group.id"] == "action-taker-processor"
-    assert config["security.protocol"] == "SASL_PLAINTEXT"
+    assert config["security.protocol"] == "SASL_SSL"
+    # str(Path) so the expected separator matches the OS (\ on Windows, / on Linux)
+    assert config["ssl.ca.location"] == str(Path("/etc/kafka/secrets/ca.crt"))
     assert config["sasl.mechanism"] == "PLAIN"
     assert config["enable.auto.commit"] is False
     assert config["auto.offset.reset"] == "earliest"

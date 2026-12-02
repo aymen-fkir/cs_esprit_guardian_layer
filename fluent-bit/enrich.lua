@@ -9,6 +9,8 @@ local ROUTES = {
   { "^jobmanager$", "flink" },
   { "^taskmanager$", "flink" },
   { "^job%-submitter$", "flink" },
+  { "^raw%-ingestor%-submitter$", "flink" },
+  { "^static%-check%-submitter$", "flink" },
   { "^airflow", "airflow" },
   { "^mlflow", "mlflow" },
   { "^triton", "triton" },

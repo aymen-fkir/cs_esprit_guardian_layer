@@ -53,6 +53,7 @@ from guardian_layer.models.processing import (
 from guardian_layer.models.sensor import (
     SENSOR_RULES,
     Anomalies,
+    AnomalyRecord,
     Metadata,
     Sensor,
     SensorRule,
@@ -69,6 +70,7 @@ __all__ = [
     "SENSOR_RULES",
     "Ack",
     "Anomalies",
+    "AnomalyRecord",
     "ApprovalStatus",
     "Comparison",
     "ExportSample",

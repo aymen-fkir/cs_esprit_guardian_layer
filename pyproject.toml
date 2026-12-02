@@ -18,9 +18,12 @@ dependencies = [
     "hvac>=2.4.0",
     "apache-flink==2.3.0",
     "fastmcp>=4.1.4",
+    "influxdb-client>=1.49,<2",
+    "urllib3>=1.26,<3",
     "confluent-kafka>=2.16.1",
     "tenacity>=9.2.1",
     "alembic>=1.20.1",
+    "pyarrow>=16.1.0",
     "boto3>=1.35.0",
     "polars>=2.2.0",
 ]
@@ -33,6 +36,10 @@ requires = ["uv_build>=0.12.20,<0.13.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
+deploy = [
+    "pulumi>=3.130.0",
+    "pulumi-openstack>=4.0.0",
+]
 dev = [
     "basedpyright>=1.40.2",
     "commitizen>=4.19.1",

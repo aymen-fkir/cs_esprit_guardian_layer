@@ -59,12 +59,10 @@ from guardian_layer.utils.config import Settings, get_settings
 from guardian_layer.utils.helpers import find_project_root
 from guardian_layer.utils.logger import enable, get_logger
 from guardian_layer.utils.schema import (
-    SENSOR_RULES,
     Ack,
     Anomalies,
     FlushedBatch,
     Sensor,
-    SensorType,
     Verdict,
 )
 
@@ -475,15 +473,7 @@ class Orchestrator:
             by_sensor.setdefault(r.sensor_id, []).append(r)
 
         for sensor_id, s_readings in by_sensor.items():
-            value_range = self.preprocessor.find_range(s_readings, readings)
-            if value_range is None and s_readings[0].metadata is not None:
-                try:
-                    s_type = SensorType(s_readings[0].metadata.type)
-                    rule = SENSOR_RULES.get(s_type)
-                    if rule is not None:
-                        value_range = (rule.lower, rule.upper)
-                except (ValueError, TypeError):
-                    pass
+            value_range = self.preprocessor.resolve_range(s_readings, readings)
 
             range_res = self.static_checker.out_of_range(s_readings, value_range)
             if isinstance(range_res, Anomalies):
@@ -1560,6 +1550,18 @@ def main() -> None:
                 return default_path.read_text().strip()
         return ""
 
+    def _get_kafka_ssl_ca() -> str:
+        env_ca = os.getenv("KAFKA_SSL_CA_LOCATION")
+        if env_ca:
+            return env_ca
+        for default_path in (
+            Path("secrets/kafka/ca.crt"),
+            Path("/etc/kafka/secrets/ca.crt"),
+        ):
+            if default_path.exists():
+                return str(default_path)
+        return ""
+
     bootstrap = os.getenv("KAFKA_BOOTSTRAP") or settings.kafka.bootstrap_servers
     username = os.getenv("KAFKA_USERNAME") or os.getenv("KAFKA_USER", "guardian")
     password = _get_kafka_password()
@@ -1571,19 +1573,22 @@ def main() -> None:
         "bootstrap.servers": bootstrap,
     }
     if username and password:
+        security_protocol = os.getenv("KAFKA_SECURITY_PROTOCOL", "SASL_SSL")
         kafka_common_conf.update(
             {
-                "security.protocol": os.getenv(
-                    "KAFKA_SECURITY_PROTOCOL", "SASL_PLAINTEXT"
-                ),
+                "security.protocol": security_protocol,
                 "sasl.mechanism": os.getenv("KAFKA_SASL_MECHANISM", "PLAIN"),
                 "sasl.username": username,
                 "sasl.password": password,
             }
         )
+        if "SSL" in security_protocol:
+            ca_location = _get_kafka_ssl_ca()
+            if ca_location:
+                kafka_common_conf["ssl.ca.location"] = ca_location
     else:
         logger.warning(
-            "No Kafka password found. If connecting to SASL_PLAINTEXT broker, "
+            "No Kafka password found. If connecting to SASL_SSL broker, "
             "Kafka will close the connection."
         )
 

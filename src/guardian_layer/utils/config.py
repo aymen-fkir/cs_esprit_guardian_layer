@@ -344,6 +344,28 @@ class TritonExportSettings(BaseModel):
     )
 
 
+class DatasetBuilderSettings(BaseModel):
+    """Offline dataset builder (#140): windows → labeled Parquet → Supabase Storage."""
+
+    model_config = ConfigDict(extra="forbid")
+    builder_name: str = "parquet"
+    bucket: str = "datasets"
+    split_train: float = Field(default=0.70, gt=0, lt=1)
+    split_val: float = Field(default=0.15, gt=0, lt=1)
+    split_test: float = Field(default=0.15, gt=0, lt=1)
+    min_coverage_short_hours: float = Field(default=4.0, gt=0)
+    min_coverage_long_hours: float = Field(default=72.0, gt=0)
+    short_model_dir: str = "models/short_window"
+    long_model_dir: str = "models/long_window/24h"
+
+    @model_validator(mode="after")
+    def check_splits(self) -> Self:
+        total = self.split_train + self.split_val + self.split_test
+        if abs(total - 1.0) > 1e-9:
+            raise ValueError("split_train + split_val + split_test must equal 1.0")
+        return self
+
+
 class KafkaSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     bootstrap_servers: str = Field(
@@ -372,6 +394,9 @@ class Settings(BaseSettings):
     mcp: MCPSettings = Field(default_factory=MCPSettings)
     mlflow: MLflowSettings = Field(default_factory=MLflowSettings)
     triton_export: TritonExportSettings = Field(default_factory=TritonExportSettings)
+    dataset_builder: DatasetBuilderSettings = Field(
+        default_factory=DatasetBuilderSettings
+    )
 
     @model_validator(mode="after")
     def check_long_window(self) -> Self:

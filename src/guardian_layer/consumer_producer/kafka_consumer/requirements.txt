@@ -3,6 +3,10 @@ apache-flink==1.20.1
 cryptography
 pydantic
 fastmcp>=4.1.4
+influxdb-client>=1.49,<2
+urllib3>=1.26,<3
 numpy<2.2.0
 pydantic-settings[yaml]
 httpx
+polars
+pywavelets

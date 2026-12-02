@@ -26,6 +26,8 @@ x-flink-common: &flink-common
     KAFKA_VALIDATED_TOPIC: telemetry-validated
     KAFKA_DLQ_TOPIC: telemetry-dlq
     KAFKA_GROUP_ID: guardian-processor-raw
+    KAFKA_SECURITY_PROTOCOL: SASL_SSL
+    KAFKA_SSL_CA_LOCATION: /etc/kafka/secrets/ca.crt
     MCP_URL: http://twin_layer:8000/sse
     ENVIRONMENT: ${ENVIRONMENT:-dev}
     GUARDIAN_LAYER_LOG_FORMAT: json
@@ -42,7 +44,7 @@ x-flink-common: &flink-common
       jobmanager.rpc.address: jobmanager
       jobmanager.memory.process.size: 1024m
       taskmanager.memory.process.size: 2048m
-      taskmanager.numberOfTaskSlots: 3
+      taskmanager.numberOfTaskSlots: 6
       parallelism.default: 6
       python.executable: /opt/venv/bin/python
       python.client.executable: /opt/venv/bin/python
@@ -56,6 +58,7 @@ x-flink-common: &flink-common
     - flink_checkpoints:/opt/flink/checkpoints
     - flink_savepoints:/opt/flink/savepoints
     - vault_keys:/vault/secrets:ro
+    - ./secrets/kafka/ca.crt:/etc/kafka/secrets/ca.crt:ro
   networks:
     - shared-backend
 
@@ -114,13 +117,21 @@ services:
   taskmanager:
     <<: *flink-common
     command: taskmanager
+    environment:
+      <<: *flink-env
+      INFLUXDB_URL: http://influxdb:8086
+      INFLUXDB_ORG: ${INFLUXDB_ORG:-guardian}
+      INFLUXDB_BUCKET: ${INFLUXDB_BUCKET:-telemetry}
+      INFLUXDB_TOKEN_FILE: /run/secrets/influxdb_token
+    secrets:
+      - influxdb_token
     depends_on:
       jobmanager:
         condition: service_healthy
       vault-agent:
         condition: service_healthy
     deploy:
-      replicas: 2 # 2 x 3 slots = 6 slots = env.set_parallelism(6)
+      replicas: 3 # 18 slots (3 x 6): 6 sensor validation + 6 influxdb ingestor + 3 static check
 
   job-submitter:
     <<: *flink-common
@@ -140,6 +151,32 @@ services:
       taskmanager:
         condition: service_started
 
+  raw-ingestor-submitter:
+    <<: *flink-common
+    restart: "no"
+    command: >
+      flink run -d -m jobmanager:8081
+      -py /opt/flink/usrlib/guardian_layer/consumer_producer/kafka_consumer/raw_ingestor_job.py
+    environment:
+      <<: *flink-env
+      KAFKA_USERNAME: guardian
+      KAFKA_PASSWORD_FILE: /run/secrets/kafka_client_password
+      KAFKA_GROUP_ID: raw-ingestor
+      RAW_INGESTOR_INPUT_TOPIC: telemetry-validated
+      JWE_DECRYPT: "false"
+      INFLUXDB_URL: http://influxdb:8086
+      INFLUXDB_ORG: ${INFLUXDB_ORG:-guardian}
+      INFLUXDB_BUCKET: ${INFLUXDB_BUCKET:-telemetry}
+      INFLUXDB_TOKEN_FILE: /run/secrets/influxdb_token
+    secrets:
+      - kafka_client_password
+      - influxdb_token
+    depends_on:
+      jobmanager:
+        condition: service_healthy
+      taskmanager:
+        condition: service_started
+
   device-metadata-producer:
     build:
       context: ./src
@@ -152,14 +189,34 @@ services:
       GUARDIAN_LAYER_LOG_FORMAT: json
       KAFKA_PASSWORD: /run/secrets/kafka_broadcast_password
       KAFKA_BOOTSTRAP: kafka-1:19094,kafka-2:19094,kafka-3:19094
+      KAFKA_SECURITY_PROTOCOL: SASL_SSL
+      KAFKA_SSL_CA_LOCATION: /etc/kafka/secrets/ca.crt
       MCP_URL: http://twin_layer:8000/sse
     logging: *default-logging
     secrets:
       - kafka_broadcast_password
     volumes:
       - ./src/guardian_layer/consumer_producer/kafka_producer:/app/src/guardian_layer/consumer_producer/kafka_producer
+      - ./secrets/kafka/ca.crt:/etc/kafka/secrets/ca.crt:ro
     networks:
       - shared-backend
+  static-check-submitter:
+    <<: *flink-common
+    restart: "no"
+    command: >
+      flink run -d -m jobmanager:8081
+      -py /opt/flink/usrlib/guardian_layer/consumer_producer/kafka_consumer/static_check_job.py
+    environment:
+      <<: *flink-env
+      KAFKA_USERNAME: guardian
+      KAFKA_PASSWORD_FILE: /run/secrets/kafka_client_password
+    secrets:
+      - kafka_client_password
+    depends_on:
+      jobmanager:
+        condition: service_healthy
+      taskmanager:
+        condition: service_started
 
   action-taker:
     build:
@@ -179,6 +236,7 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./src/guardian_layer:/app/src/guardian_layer:ro
+      - ./secrets/kafka/ca.crt:/etc/kafka/secrets/ca.crt:ro
     networks:
       - shared-backend
     logging: *default-logging
@@ -227,6 +285,8 @@ volumes:
 secrets:
   kafka_client_password:
     file: ./secrets/kafka_client_password.txt
+  influxdb_token:
+    file: ./secrets/influxdb_token.txt
   kafka_broadcast_password:
     file: ./secrets/kafka_broadcast_password.txt
   kafka_action_taker_password:

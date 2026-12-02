@@ -101,6 +101,36 @@ services:
       - shared-backend
     logging: *default-logging
 
+  influxdb:
+    image: influxdb:2.7-alpine
+    container_name: influxdb
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8086:8086"
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME_FILE: /run/secrets/influxdb_username
+      DOCKER_INFLUXDB_INIT_PASSWORD_FILE: /run/secrets/influxdb_password
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN_FILE: /run/secrets/influxdb_token
+      DOCKER_INFLUXDB_INIT_ORG: ${INFLUXDB_ORG:-guardian}
+      DOCKER_INFLUXDB_INIT_BUCKET: ${INFLUXDB_BUCKET:-telemetry}
+    secrets:
+      - influxdb_username
+      - influxdb_password
+      - influxdb_token
+    volumes:
+      - influxdb_data:/var/lib/influxdb2
+      - influxdb_config:/etc/influxdb2
+    healthcheck:
+      test: ["CMD", "influx", "ping", "--host", "http://localhost:8086"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    networks:
+      - shared-backend
+    logging: *default-logging
+
   fluent-bit:
     image: cr.fluentbit.io/fluent/fluent-bit:5.2.0
     container_name: fluent-bit
@@ -173,11 +203,19 @@ networks:
 volumes:
   postgres_data:
   elasticsearch_data:
+  influxdb_data:
+  influxdb_config:
   grafana_data:
   fluent_bit_state:
   airflow_logs:
 
 secrets:
+  influxdb_username:
+    file: ./secrets/influxdb_username.txt
+  influxdb_password:
+    file: ./secrets/influxdb_password.txt
+  influxdb_token:
+    file: ./secrets/influxdb_token.txt
   postgres_password:
     file: ./secrets/postgres_password.txt
   postgres_grafana_password:

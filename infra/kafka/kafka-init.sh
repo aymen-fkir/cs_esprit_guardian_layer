@@ -25,7 +25,9 @@ ADMIN_CONFIG=/tmp/kafka-admin.properties
 trap 'exit 1' HUP INT TERM
 
 cat > "$ADMIN_CONFIG" <<PROPERTIES
-security.protocol=SASL_PLAINTEXT
+security.protocol=SASL_SSL
+ssl.truststore.type=PEM
+ssl.truststore.location=/etc/kafka/secrets/ca.crt
 sasl.mechanism=PLAIN
 sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username="admin" password="${ADMIN_PASSWORD}";
 PROPERTIES
@@ -101,6 +103,7 @@ create_topic devices-metadata 3
 create_topic telemetry-anomaly 3
 create_topic telemetry-confirmation 6
 create_topic brain.events 2
+create_topic model-verification 6
 
 echo "Applying topic configurations..."
 set_topic_config telemetry-ingest \
@@ -124,6 +127,9 @@ set_topic_config telemetry-anomaly \
 set_topic_config telemetry-confirmation \
   "retention.ms=604800000,min.insync.replicas=2"
 
+set_topic_config model-verification \
+  "retention.ms=604800000,min.insync.replicas=2"
+
 echo "Granting Guardian input-topic permissions..."
 for topic in telemetry-ingest video-frames-ingest devices-metadata telemetry-validated; do
   /opt/kafka/bin/kafka-acls.sh \
@@ -137,7 +143,7 @@ for topic in telemetry-ingest video-frames-ingest devices-metadata telemetry-val
 done
 
 echo "Granting Guardian output-topic permissions..."
-for topic in telemetry-validated telemetry-dlq telemetry-anomaly telemetry-confirmation; do
+for topic in telemetry-validated telemetry-dlq telemetry-anomaly telemetry-confirmation model-verification; do
   /opt/kafka/bin/kafka-acls.sh \
     --bootstrap-server "$BOOTSTRAP" \
     --command-config "$ADMIN_CONFIG" \
@@ -157,6 +163,14 @@ echo "Granting Guardian consumer-group permissions..."
   --operation Read \
   --group guardian-processor \
   --resource-pattern-type PREFIXED
+
+/opt/kafka/bin/kafka-acls.sh \
+  --bootstrap-server "$BOOTSTRAP" \
+  --command-config "$ADMIN_CONFIG" \
+  --add \
+  --allow-principal User:guardian \
+  --operation Read \
+  --group raw-ingestor
 
 # action_taker only reads: it must never get Write on any topic
 echo "Granting action_taker read permissions..."
