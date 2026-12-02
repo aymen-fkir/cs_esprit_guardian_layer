@@ -3,6 +3,7 @@ from pydantic import ValidationError
 
 from guardian_layer.utils.config import (
     EXPECTED_KEYS,
+    DatasetBuilderSettings,
     ElasticsearchSettings,
     InferenceSettings,
     KalmanSettings,
@@ -37,6 +38,7 @@ def test_the_shipped_yaml_equals_the_class_defaults():
     assert Settings().static_check == StaticCheckSettings()
     assert Settings().elasticsearch == ElasticsearchSettings()
     assert Settings().long_window == LongWindowSettings()
+    assert Settings().dataset_builder == DatasetBuilderSettings()
 
 
 def test_yaml_overrides_a_value(tmp_path, monkeypatch):

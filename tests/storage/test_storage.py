@@ -11,6 +11,8 @@ from sqlalchemy.schema import CreateTable
 
 from guardian_layer.storage import (
     Base,
+    DatasetBuildArtifact,
+    DatasetBuildCheckpoint,
     ModelFeatureSource,
     ModelOutput,
     ProcessedReading,
@@ -50,7 +52,11 @@ def test_five_table_schema_and_batch_writes() -> None:
         "transformed_windows",
         "model_outputs",
         "model_feature_sources",
+        "dataset_build_checkpoints",
+        "dataset_build_artifacts",
     }
+    assert DatasetBuildCheckpoint.__tablename__ == "dataset_build_checkpoints"
+    assert DatasetBuildArtifact.__tablename__ == "dataset_build_artifacts"
 
     start = parse_iso_timestamp("2026-10-02T12:00:00Z")
     end = parse_iso_timestamp("2026-10-02T12:00:20Z")
@@ -235,6 +241,8 @@ def test_recreate_schema_replaces_an_existing_table() -> None:
         "transformed_windows",
         "model_outputs",
         "model_feature_sources",
+        "dataset_build_checkpoints",
+        "dataset_build_artifacts",
     }
 
     assert {column["name"] for column in schema.get_columns("raw_readings")} == {
