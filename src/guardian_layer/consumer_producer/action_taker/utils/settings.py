@@ -25,6 +25,8 @@ class KafkaSettings(BaseModel):
     username: str = "action_taker"
     # the password itself is never in the YAML: only the path of the mounted secret
     password_file: Path = Path("/run/secrets/kafka_action_taker_password")
+    security_protocol: str = "SASL_SSL"
+    ssl_ca_location: Path = Path("/etc/kafka/secrets/ca.crt")
     group_id: str = "action-taker-processor"
     dlq_topic: str = "telemetry-dlq"
     anomaly_topic: str = "telemetry-anomaly"
@@ -34,10 +36,10 @@ class KafkaSettings(BaseModel):
     def client_config(self) -> dict[str, Any]:
         """confluent-kafka Consumer config; never log it, it holds the password."""
         password = SecretStr(self.password_file.read_text(encoding="utf-8").strip())
-        return {
+        config: dict[str, Any] = {
             "bootstrap.servers": self.bootstrap_servers,
             "group.id": self.group_id,
-            "security.protocol": "SASL_PLAINTEXT",
+            "security.protocol": self.security_protocol,
             "sasl.mechanism": "PLAIN",
             "sasl.username": self.username,
             "sasl.password": password.get_secret_value(),
@@ -45,6 +47,9 @@ class KafkaSettings(BaseModel):
             "enable.auto.commit": False,
             "auto.offset.reset": self.auto_offset_reset,
         }
+        if "SSL" in self.security_protocol:
+            config["ssl.ca.location"] = str(self.ssl_ca_location)
+        return config
 
 
 class McpSettings(BaseModel):

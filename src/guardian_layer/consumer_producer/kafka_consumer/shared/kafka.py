@@ -52,13 +52,21 @@ def get_kafka_properties() -> dict[str, str]:
             "KAFKA_LOGIN_MODULE",
             "org.apache.flink.kafka.shaded.org.apache.kafka.common.security.plain.PlainLoginModule",
         )
-        properties["security.protocol"] = os.getenv(
-            "KAFKA_SECURITY_PROTOCOL", "SASL_PLAINTEXT"
-        )
+        security_protocol = os.getenv("KAFKA_SECURITY_PROTOCOL", "SASL_SSL")
+        properties["security.protocol"] = security_protocol
         properties["sasl.mechanism"] = os.getenv("KAFKA_SASL_MECHANISM", "PLAIN")
         properties["sasl.jaas.config"] = (
             f'{login_module} required username="{username}" password="{password}";'
         )
+        if "SSL" in security_protocol:
+            ca_location = os.getenv(
+                "KAFKA_SSL_CA_LOCATION", "/etc/kafka/secrets/ca.crt"
+            )
+            if ca_location:
+                properties["ssl.truststore.type"] = os.getenv(
+                    "KAFKA_SSL_TRUSTSTORE_TYPE", "PEM"
+                )
+                properties["ssl.truststore.location"] = ca_location
     return properties
 
 

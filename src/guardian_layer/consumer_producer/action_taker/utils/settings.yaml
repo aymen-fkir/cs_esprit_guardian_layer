@@ -5,6 +5,8 @@ kafka:
   bootstrap_servers: "kafka-1:19094,kafka-2:19094,kafka-3:19094"
   username: "action_taker"
   password_file: "/run/secrets/kafka_action_taker_password"
+  security_protocol: "SASL_SSL"
+  ssl_ca_location: "/etc/kafka/secrets/ca.crt"
   group_id: "action-taker-processor"
   dlq_topic: "telemetry-dlq"
   anomaly_topic: "telemetry-anomaly"

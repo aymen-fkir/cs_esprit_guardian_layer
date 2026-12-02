@@ -36,15 +36,20 @@ class DeviceMetadataSynchronizer:
         logger.info("i'm int the constructor of DeviceMetadataSynchronizer")
         self.call_tool = call_tool
         self.cache_path = Path(cache_path)
-        self.producer = Producer(
-            {
-                "bootstrap.servers": bootstrap_servers,
-                "security.protocol": "SASL_PLAINTEXT",
-                "sasl.mechanism": "PLAIN",
-                "sasl.username": settings.kafka.username,  # "broadcast"
-                "sasl.password": settings.kafka.password,
-            }
-        )
+        producer_config: dict[str, Any] = {
+            "bootstrap.servers": bootstrap_servers,
+            "security.protocol": settings.kafka.security_protocol,
+            "sasl.mechanism": "PLAIN",
+            "sasl.username": settings.kafka.username,  # "broadcast"
+            "sasl.password": settings.kafka.password,
+        }
+        if "SSL" in settings.kafka.security_protocol and settings.kafka.ssl_ca_location:
+            ca_path = Path(settings.kafka.ssl_ca_location)
+            if ca_path.exists():
+                producer_config["ssl.ca.location"] = str(ca_path)
+            elif Path("secrets/kafka/ca.crt").exists():
+                producer_config["ssl.ca.location"] = "secrets/kafka/ca.crt"
+        self.producer = Producer(producer_config)
         logger.info(
             f"settings.kafka.password: {settings.kafka.password} and"
             + f"settings.kafka.username: {settings.kafka.username}"

@@ -124,7 +124,7 @@ the password from the broker's mounted secrets; delete the files afterwards):
 ```bash
 docker compose exec kafka-1 sh -c 'for user in admin:kafka_admin_password guardian:kafka_client_password action_taker:kafka_action_taker_password; do
   name=${user%%:*}; secret=${user#*:}
-  printf "security.protocol=SASL_PLAINTEXT\nsasl.mechanism=PLAIN\nsasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username=\"%s\" password=\"%s\";\n" "$name" "$(cat /run/secrets/$secret)" > /tmp/$name.properties
+  printf "security.protocol=SASL_SSL\nssl.truststore.type=PEM\nssl.truststore.location=/etc/kafka/secrets/ca.crt\nsasl.mechanism=PLAIN\nsasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username=\"%s\" password=\"%s\";\n" "$name" "$(cat /run/secrets/$secret)" > /tmp/$name.properties
 done
 printf "%s\n" "tool=\$1; shift; exec /opt/kafka/bin/\$tool --bootstrap-server kafka-1:19094 --command-config /tmp/admin.properties \"\$@\"" > /tmp/admin.sh'
 ```
