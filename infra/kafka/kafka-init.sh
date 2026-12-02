@@ -25,7 +25,9 @@ ADMIN_CONFIG=/tmp/kafka-admin.properties
 trap 'exit 1' HUP INT TERM
 
 cat > "$ADMIN_CONFIG" <<PROPERTIES
-security.protocol=SASL_PLAINTEXT
+security.protocol=SASL_SSL
+ssl.truststore.type=PEM
+ssl.truststore.location=/etc/kafka/secrets/ca.crt
 sasl.mechanism=PLAIN
 sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username="admin" password="${ADMIN_PASSWORD}";
 PROPERTIES

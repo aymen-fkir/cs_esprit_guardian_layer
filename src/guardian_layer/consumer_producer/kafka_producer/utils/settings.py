@@ -45,11 +45,24 @@ class KafkaSettings(BaseModel):
     password: str = Field(
         default="", description="Password for Kafka SASL authentication"
     )
+    security_protocol: str = Field(
+        default="SASL_SSL", description="Kafka security protocol"
+    )
+    ssl_ca_location: str = Field(
+        default="/etc/kafka/secrets/ca.crt",
+        description="Path to Kafka SSL CA certificate",
+    )
 
     def model_post_init(self, context: Any, /) -> None:
         self.bootstrap_servers = os.environ.get(
             "KAFKA_BOOTSTRAP",
             os.environ.get("KAFKA_BOOTSTRAP_SERVERS", self.bootstrap_servers),
+        )
+        self.security_protocol = os.environ.get(
+            "KAFKA_SECURITY_PROTOCOL", self.security_protocol
+        )
+        self.ssl_ca_location = os.environ.get(
+            "KAFKA_SSL_CA_LOCATION", self.ssl_ca_location
         )
         password_path = Path(os.environ.get("KAFKA_PASSWORD", self.password))
         self.password = (
