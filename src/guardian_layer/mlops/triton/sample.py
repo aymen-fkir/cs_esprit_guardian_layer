@@ -17,6 +17,7 @@ from guardian_layer.mlops.exceptions import (
     MissingDatasetError,
 )
 from guardian_layer.models import ExportSample
+from guardian_layer.training.datasets.config import S3Settings
 from guardian_layer.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -24,6 +25,16 @@ logger = get_logger(__name__)
 REQUIRED_COLUMNS = ("split", "label", "window_end")
 FEATURE_PREFIX = "feat_"
 TEST_SPLIT = "test"
+
+
+def storage_options(s3: S3Settings) -> dict[str, str]:
+    """polars `storage_options` for the dataset bucket; holds the keys: never log."""
+    return {
+        "aws_endpoint_url": s3.endpoint,
+        "aws_region": s3.region,
+        "aws_access_key_id": s3.access_key,
+        "aws_secret_access_key": s3.secret_key,
+    }
 
 
 def evenly(count: int, wanted: int) -> npt.NDArray[np.int64]:

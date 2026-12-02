@@ -114,10 +114,13 @@ def test_start_counts_connection_errors_as_not_ready() -> None:
     assert answers.hits == 2
 
 
-def test_start_raises_when_not_ready_in_time() -> None:
-    helper = build(FakeContainer(), ReadyAnswers([503]), FakeClock())
+def test_start_raises_and_stops_when_not_ready_in_time() -> None:
+    # the teardown is skipped when its setup fails, so start() must stop Triton
+    container = FakeContainer()
+    helper = build(container, ReadyAnswers([503]), FakeClock())
     with pytest.raises(validation.TritonNotReadyError, match="triton-validate"):
         helper.start()
+    assert container.calls == ["start", "stop"]
 
 
 def test_start_says_how_to_create_a_missing_container() -> None:

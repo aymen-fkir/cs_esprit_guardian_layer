@@ -55,7 +55,12 @@ class ValidationContainer:
         # starting a running container is a no-op in Docker
         self.container().start()
         logger.info("Started %s, waiting for %s", self.container_name, self.ready_url)
-        self.wait_until_ready()
+        try:
+            self.wait_until_ready()
+        except TritonNotReadyError:
+            # a failed setup skips the DAG's teardown, so stop it here
+            self.stop()
+            raise
 
     def stop(self) -> None:
         self.container().stop()

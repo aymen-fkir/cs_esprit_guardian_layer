@@ -18,7 +18,6 @@ from pydantic_settings import (
     YamlConfigSettingsSource,
 )
 
-from guardian_layer.mlops.exceptions import MissingDatasetError
 from guardian_layer.models.sensor import Anomalies
 from guardian_layer.utils.helpers import find_project_root
 
@@ -343,40 +342,6 @@ class TritonExportSettings(BaseModel):
     dataset_uri_tag: str = Field(
         default="dataset_uri", description="Run tag naming the training Parquet"
     )
-
-
-class DatasetStoreSettings(BaseSettings):
-    """Where the training datasets live (Supabase S3), for reading the test split.
-
-    Same environment names the `mlflow` service uses; the keys come from the
-    Docker secret files and are never logged.
-    """
-
-    model_config = SettingsConfigDict(extra="ignore")
-    endpoint_url: str = Field(default="", validation_alias="MLFLOW_S3_ENDPOINT_URL")
-    region: str = Field(default="", validation_alias="AWS_DEFAULT_REGION")
-    access_key_file: Path = Path("/run/secrets/s3_access_key")
-    secret_key_file: Path = Path("/run/secrets/s3_secret_key")
-
-    def storage_options(self) -> dict[str, str]:
-        """polars `storage_options` for an `s3://` path; holds the keys: never log."""
-        if not self.endpoint_url:
-            raise MissingDatasetError(
-                "MLFLOW_S3_ENDPOINT_URL is not set: cannot read the dataset bucket"
-            )
-        return {
-            "aws_endpoint_url": self.endpoint_url,
-            "aws_region": self.region,
-            "aws_access_key_id": read_secret(self.access_key_file),
-            "aws_secret_access_key": read_secret(self.secret_key_file),
-        }
-
-
-def read_secret(path: Path) -> str:
-    try:
-        return path.read_text(encoding="utf-8").strip()
-    except OSError as error:
-        raise MissingDatasetError(f"cannot read secret file {path}") from error
 
 
 class KafkaSettings(BaseModel):

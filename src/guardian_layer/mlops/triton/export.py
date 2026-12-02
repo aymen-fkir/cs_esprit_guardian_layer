@@ -20,7 +20,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
 from guardian_layer.mlops.auth import configure_mlflow_authentication
-from guardian_layer.mlops.exceptions import TritonExportError
+from guardian_layer.mlops.exceptions import MissingDatasetError, TritonExportError
 from guardian_layer.mlops.triton.client import TritonClient
 from guardian_layer.mlops.triton.compare import PredictionComparer
 from guardian_layer.mlops.triton.expected import ExpectedResults
@@ -28,14 +28,11 @@ from guardian_layer.mlops.triton.formats import triton_format
 from guardian_layer.mlops.triton.model_config import ModelConfigRenderer
 from guardian_layer.mlops.triton.publish import ExportPublisher
 from guardian_layer.mlops.triton.repository import RepositoryBuilder, folder_sha256
-from guardian_layer.mlops.triton.sample import SplitSampler
+from guardian_layer.mlops.triton.sample import SplitSampler, storage_options
 from guardian_layer.mlops.triton.source import ModelSource
 from guardian_layer.models import SourceModel, TritonExport
-from guardian_layer.utils.config import (
-    DatasetStoreSettings,
-    TritonExportSettings,
-    get_settings,
-)
+from guardian_layer.training.datasets.config import load_s3_settings
+from guardian_layer.utils.config import TritonExportSettings, get_settings
 from guardian_layer.utils.helpers import find_project_root
 from guardian_layer.utils.logger import get_logger
 
@@ -160,10 +157,23 @@ def build_exporter(
 
 def export_to_triton(model_name: str, version: str) -> TritonExport:
     """Export one version with the shipped settings; #145 deploys the result."""
-    exporter = build_exporter(
-        get_settings().triton_export, DatasetStoreSettings().storage_options()
-    )
+    root = repository_root()
+    try:
+        # the same bucket settings and secret files the training code reads
+        s3 = load_s3_settings(root)
+    except (FileNotFoundError, ValueError) as error:
+        raise MissingDatasetError(
+            f"cannot read the dataset bucket settings: {error}"
+        ) from error
+    exporter = build_exporter(get_settings().triton_export, storage_options(s3))
     return exporter.export(model_name, version)
+
+
+def repository_root() -> Path:
+    root = find_project_root(Path.cwd())
+    if root is None:
+        raise FileNotFoundError("Run the export inside the repository.")
+    return root
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -173,11 +183,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_argument("model_name")
     commands.add_argument("version")
     args = commands.parse_args(argv)
-    root = find_project_root(Path.cwd())
-    if root is None:
-        raise FileNotFoundError("Run the export inside the repository.")
     # same login as the training runner: the airflow user, password from secrets/
-    configure_mlflow_authentication(root)
+    configure_mlflow_authentication(repository_root())
     try:
         result = export_to_triton(args.model_name, args.version)
     except EXPORT_ERRORS as error:

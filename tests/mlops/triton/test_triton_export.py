@@ -13,6 +13,7 @@ import pytest
 from mlflow.exceptions import MlflowException
 
 from guardian_layer.mlops.exceptions import (
+    MissingDatasetError,
     PredictionMismatchError,
     TritonUnavailableError,
 )
@@ -316,3 +317,16 @@ def test_main_logs_in_to_mlflow_before_exporting(
     monkeypatch.setattr(export, "export_to_triton", fake_export)
     assert export.main(["short_window", "3"]) == 0
     assert calls == ["login", ("export", "short_window", "3")]
+
+
+def test_missing_bucket_settings_raise_missing_dataset_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from guardian_layer.mlops.triton import export
+
+    def no_settings(root: Path) -> None:
+        raise ValueError("Set SUPABASE_S3_ENDPOINT or MLFLOW_S3_ENDPOINT_URL")
+
+    monkeypatch.setattr(export, "load_s3_settings", no_settings)
+    with pytest.raises(MissingDatasetError, match="MLFLOW_S3_ENDPOINT_URL"):
+        export.export_to_triton("short_window", "3")

@@ -11,7 +11,8 @@ from guardian_layer.mlops.exceptions import (
     FeatureCountMismatchError,
     MissingDatasetError,
 )
-from guardian_layer.mlops.triton.sample import SplitSampler
+from guardian_layer.mlops.triton.sample import SplitSampler, storage_options
+from guardian_layer.training.datasets.config import S3Settings
 
 
 def write(
@@ -145,3 +146,13 @@ def test_missing_column_raises(tmp_path: Path) -> None:
     )
     with pytest.raises(MissingDatasetError, match="split"):
         sampler().sample(str(tmp_path / "d.parquet"), 1)
+
+
+def test_storage_options_maps_the_training_s3_settings() -> None:
+    s3 = S3Settings("https://example.test/s3", "eu-west-1", "ak", "sk")
+    assert storage_options(s3) == {
+        "aws_endpoint_url": "https://example.test/s3",
+        "aws_region": "eu-west-1",
+        "aws_access_key_id": "ak",
+        "aws_secret_access_key": "sk",
+    }

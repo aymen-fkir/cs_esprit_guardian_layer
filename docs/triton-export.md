@@ -63,7 +63,7 @@ The `triton_export` group in `config/settings.yaml`, with the defaults:
 | `load_timeout_s` / `request_timeout_s` | `120` / `30` | |
 | `retries` / `backoff_s` | `3` / `1.0` | For connection errors, 429 and 5xx only |
 
-The Parquet test data is read with the S3 settings the `mlflow` service uses: `MLFLOW_S3_ENDPOINT_URL`, `AWS_DEFAULT_REGION`, and the key files `/run/secrets/s3_access_key` and `/run/secrets/s3_secret_key`.
+The Parquet test data is read with the training code's S3 settings (`load_s3_settings` in `guardian_layer.training.datasets.config`): the endpoint from `SUPABASE_S3_ENDPOINT` or `MLFLOW_S3_ENDPOINT_URL`, the region from `SUPABASE_S3_REGION` or `MLFLOW_S3_REGION` (environment first, then the repository `.env`), and the keys from `secrets/s3_access_key.txt` and `secrets/s3_secret_key.txt`. Missing settings fail the export before any model version is touched, so the version is not tagged `failed` for a configuration problem.
 
 ## The validation Triton
 
