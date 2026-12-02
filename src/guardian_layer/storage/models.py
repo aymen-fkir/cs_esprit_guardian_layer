@@ -145,3 +145,44 @@ class ModelFeatureSource(Base):
     registered_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class DatasetBuildCheckpoint(Base):
+    """Incremental cursor for dataset builds (#140), one row per horizon."""
+
+    __tablename__ = "dataset_build_checkpoints"
+    __table_args__ = (
+        UniqueConstraint("horizon", name="uq_dataset_build_checkpoints_horizon"),
+    )
+
+    id: Mapped[int] = mapped_column(record_id_type, primary_key=True)
+    horizon: Mapped[str] = mapped_column(String(32), nullable=False)
+    last_window_end: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class DatasetBuildArtifact(Base):
+    """Metadata for a Parquet dataset uploaded to Storage (#140)."""
+
+    __tablename__ = "dataset_build_artifacts"
+
+    id: Mapped[int] = mapped_column(record_id_type, primary_key=True)
+    uri: Mapped[str] = mapped_column(String(1024), nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    horizon: Mapped[str] = mapped_column(String(32), nullable=False)
+    feature_schema: Mapped[list[str]] = mapped_column(json_type, nullable=False)
+    label_model: Mapped[str] = mapped_column(String(255), nullable=False)
+    label_model_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    row_counts_split: Mapped[dict[str, int]] = mapped_column(json_type, nullable=False)
+    row_counts_class: Mapped[dict[str, int]] = mapped_column(json_type, nullable=False)
+    time_start: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    time_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )

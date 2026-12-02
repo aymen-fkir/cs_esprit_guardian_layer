@@ -18,7 +18,13 @@ from guardian_layer.pipelines.denoise import CLEAN_REGISTRY
 from guardian_layer.utils.config import PreprocessSettings, get_settings
 from guardian_layer.utils.helpers import epoch_seconds
 from guardian_layer.utils.logger import get_logger
-from guardian_layer.utils.schema import CleanContext, Sensor, SensorSummary
+from guardian_layer.utils.schema import (
+    SENSOR_RULES,
+    CleanContext,
+    Sensor,
+    SensorSummary,
+    SensorType,
+)
 
 logger = get_logger(__name__)
 
@@ -248,6 +254,20 @@ class PreProcess:
             if high > low:
                 return low, high
         return None
+
+    def resolve_range(
+        self, readings: list[Reading], cluster_readings: list[Reading]
+    ) -> tuple[float, float] | None:
+        """The sensor's range via ``find_range``, falling back to ``SENSOR_RULES``."""
+        value_range = self.find_range(readings, cluster_readings)
+        if value_range is None and readings and readings[0].metadata is not None:
+            try:
+                rule = SENSOR_RULES.get(SensorType(readings[0].metadata.type))
+            except (ValueError, TypeError):
+                return None
+            if rule is not None:
+                return rule.lower, rule.upper
+        return value_range
 
     def normalize(
         self, values: Array, value_range: tuple[float, float] | None
@@ -550,3 +570,51 @@ class PreProcess:
                     "neighbor_count": float(len(peers)),
                 }
         return result
+
+    def sensor_summary(
+        self,
+        sensor_id: str,
+        readings: list[Reading],
+        values: Array,
+        cluster: str | None = None,
+    ) -> SensorSummary:
+        """Build one sensor's ``SensorSummary`` from its normalized window values."""
+        lat, lon = self.location(readings)
+        resolved_cluster = (
+            cluster if cluster is not None else self.cluster_key(readings[0])
+        )
+        return SensorSummary(
+            sensor_id,
+            resolved_cluster,
+            lat,
+            lon,
+            float(values.mean()),
+            float(values[-1]),
+        )
+
+    def spatial_window_features(
+        self, readings: list[Reading], *, use_type_rules: bool = True
+    ) -> dict[str, dict[str, float]]:
+        """Compute ``has_range`` and spatial neighbour deltas per sensor in a window."""
+        unique, _ = self.deduplicate(self.finite(readings))
+        by_sensor: dict[str, list[Reading]] = {}
+        for reading in unique:
+            by_sensor.setdefault(reading.sensor_id, []).append(reading)
+
+        summaries: list[SensorSummary] = []
+        has_range: dict[str, float] = {}
+        for sensor_id, own in by_sensor.items():
+            value_range = (
+                self.resolve_range(own, unique)
+                if use_type_rules
+                else self.find_range(own, unique)
+            )
+            _, raw = self.sensor_series(own)
+            values = self.normalize(raw, value_range)
+            summaries.append(self.sensor_summary(sensor_id, own, values))
+            has_range[sensor_id] = float(value_range is not None)
+
+        return {
+            sensor_id: {"has_range": has_range[sensor_id], **deltas}
+            for sensor_id, deltas in self.spatial_features(summaries).items()
+        }

@@ -6,7 +6,7 @@ from typing import Any
 
 from pydantic import AwareDatetime, BaseModel
 
-from guardian_layer.utils.schema import Anomalies
+from guardian_layer.models.sensor import AnomalyRecord
 
 
 class ToolName(StrEnum):
@@ -56,7 +56,7 @@ def _text_field(raw: dict[str, Any] | str, key: str) -> str | None:
 
 
 class DlqRecord(BaseModel):
-    """A rejected record from Flink (format: ``reject`` in kafka_consumer/jobs)."""
+    """A rejected record from Flink (format: ``reject`` in kafka_consumer/shared)."""
 
     error_code: str
     detail: str
@@ -72,10 +72,11 @@ class DlqRecord(BaseModel):
         return _text_field(self.raw, "reading_id")
 
 
-class AnomalyRecord(BaseModel):
-    """An anomaly detection from Guardian; ``label`` None means back to normal."""
-
-    device_id: str
-    reading_id: str | None = None
-    label: Anomalies | None  # required key: null must be explicit, not missing
-    detected_at: AwareDatetime
+__all__ = [
+    "Action",
+    "ActionOutcome",
+    "AnomalyRecord",
+    "DlqRecord",
+    "OutcomeStatus",
+    "ToolName",
+]

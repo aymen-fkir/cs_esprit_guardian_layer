@@ -8,3 +8,5 @@ urllib3>=1.26,<3
 numpy<2.2.0
 pydantic-settings[yaml]
 httpx
+polars
+pywavelets

@@ -1,7 +1,6 @@
 import json
 import os
 from collections.abc import Iterator
-from datetime import datetime, timezone
 
 from pydantic import ValidationError
 from pyflink.common import Types
@@ -11,6 +10,10 @@ from pyflink.datastream.state import MapStateDescriptor
 
 from guardian_layer.consumer_producer.kafka_consumer.mcp_client.client import (
     McpToolClient,
+)
+from guardian_layer.consumer_producer.kafka_consumer.shared.dlq import (
+    REJECTED,
+    reject,
 )
 from guardian_layer.data_transformer.factory_transformer import TransformerFactory
 from guardian_layer.data_transformer.transformer.twin_v1 import (
@@ -43,20 +46,6 @@ DEVICE_METADATA = MapStateDescriptor(
     Types.STRING(),  # device_id
     Types.STRING(),  # JSON metadata
 )
-
-REJECTED = OutputTag("rejected", Types.STRING())
-
-
-def reject(code: str, detail: str, raw) -> str:
-    return json.dumps(
-        {
-            "error_code": code,
-            "detail": detail,
-            "raw": raw,
-            "failed_at": datetime.now(timezone.utc).isoformat(),  # noqa: UP017
-        },
-        default=str,
-    )
 
 
 class ParseJson(ProcessFunction):

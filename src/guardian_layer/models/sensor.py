@@ -6,7 +6,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 
 
 class Anomalies(StrEnum):
@@ -15,6 +15,15 @@ class Anomalies(StrEnum):
     NOT_SENSOR_DATA = "not_sensor_data"
     SENSOR_MALFUNCTION = "sensor_malfunction"
     SENSOR_IS_DOWN = "sensor_is_down"
+
+
+class AnomalyRecord(BaseModel):
+    """A message on telemetry-anomaly, with the fields action_taker reads."""
+
+    device_id: str
+    reading_id: str | None = None
+    label: Anomalies | None  # None: the sensor is back to normal
+    detected_at: AwareDatetime
 
 
 class SensorType(StrEnum):

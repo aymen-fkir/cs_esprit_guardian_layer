@@ -10,6 +10,8 @@ from guardian_layer.storage.database import (
 )
 from guardian_layer.storage.models import (
     Base,
+    DatasetBuildArtifact,
+    DatasetBuildCheckpoint,
     ModelFeatureSource,
     ModelOutput,
     ProcessedReading,
@@ -19,6 +21,8 @@ from guardian_layer.storage.models import (
 
 __all__ = [
     "Base",
+    "DatasetBuildArtifact",
+    "DatasetBuildCheckpoint",
     "ModelFeatureSource",
     "ModelOutput",
     "Postgress",

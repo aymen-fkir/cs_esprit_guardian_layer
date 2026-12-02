@@ -34,7 +34,6 @@ from guardian_layer.utils.schema import (
     ReadingColumns,
     Sensor,
     SensorSeries,
-    SensorSummary,
     SensorTable,
     SourceReadings,
     WindowChunk,
@@ -109,16 +108,8 @@ def process_window(
         short[sensor_id] = preprocessor.cleaned_short_features(
             decompose, times, sensor.cleaned
         )
-        lat, lon = preprocessor.location(readings)
         summaries.append(
-            SensorSummary(
-                sensor_id,
-                cluster,
-                lat,
-                lon,
-                float(values.mean()),
-                float(values[-1]),
-            )
+            preprocessor.sensor_summary(sensor_id, readings, values, cluster)
         )
     for sensor_id, spatial in preprocessor.spatial_features(summaries).items():
         features[sensor_id].update(spatial)

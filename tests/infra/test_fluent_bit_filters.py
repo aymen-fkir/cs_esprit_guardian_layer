@@ -29,6 +29,7 @@ EXPECTED_GROUPS = {
     "jobmanager": "flink",
     "taskmanager": "flink",
     "job-submitter": "flink",
+    "static-check-submitter": "flink",
     "action-taker": "guardian",
     "device-metadata-producer": "guardian",
     "postgres": "other",
