@@ -2,15 +2,16 @@
 
 StaticCheck on 20 s processing-time windows, keyed by cluster_id so spoofed_data
 sees every neighbour. Window readings and liveness counters are Flink keyed state,
-so they are checkpointed. As in functions.py, operators pass JSON strings.
+so they are checkpointed.
 """
 
 import json
 import math
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from typing import cast
 
-from pyflink.common import Types
+from pyflink.common import Row, Types
 from pyflink.datastream.functions import (
     KeyedProcessFunction,
     ProcessFunction,
@@ -23,25 +24,27 @@ from pyflink.datastream.state import (
     ValueStateDescriptor,
 )
 
-from guardian_layer.consumer_producer.kafka_consumer.jobs.functions import (
+from guardian_layer.consumer_producer.kafka_consumer.shared.dlq import (
     REJECTED,
     reject,
+)
+from guardian_layer.consumer_producer.kafka_consumer.shared.kafka import (
+    KEYED_RECORD_TYPE,
 )
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.pipelines.static_check import StaticCheck
 from guardian_layer.utils.logger import get_logger
-from guardian_layer.utils.schema import (
-    SENSOR_RULES,
-    Anomalies,
-    AnomalyRecord,
-    Sensor,
-    SensorSummary,
-    SensorType,
-)
+from guardian_layer.utils.schema import Anomalies, AnomalyRecord, Sensor
 
 logger = get_logger(__name__)
 
-ANOMALY = OutputTag("anomaly", Types.STRING())
+# (cluster_id, sensor_id, reading_id, raw_sensor_json): parsed once in ParseSensor so
+# key_by and StaticCheckWindow.process_element do not re-parse every message.
+PARSED_SENSOR_TYPE = Types.ROW_NAMED(
+    ["cluster_id", "sensor_id", "reading_id", "payload"],
+    [Types.STRING(), Types.STRING(), Types.STRING(), Types.STRING()],
+)
+ANOMALY = OutputTag("anomaly", KEYED_RECORD_TYPE)
 
 TRUSTED = {"trusted": True}
 
@@ -58,59 +61,6 @@ def anomaly_record(
     )
 
 
-def value_range_of(
-    preprocessor: PreProcess, own: list[Sensor], cluster: list[Sensor]
-) -> tuple[float, float] | None:
-    """The sensor's range, picked as Orchestrator.process_pipeline does: its own or
-    its cluster's (PreProcess.find_range), else the rule of its type."""
-    value_range = preprocessor.find_range(own, cluster)
-    if value_range is None and own[0].metadata is not None:
-        try:
-            rule = SENSOR_RULES.get(SensorType(own[0].metadata.type))
-        except ValueError:  # a type with no rule
-            return None
-        if rule is not None:
-            return rule.lower, rule.upper
-    return value_range
-
-
-def spatial_deltas(
-    preprocessor: PreProcess, readings: list[Sensor]
-) -> dict[str, dict[str, float]]:
-    """How far each sensor of one cluster window is from its nearest neighbours:
-    has_range, spatial_delta_mean, spatial_delta_last and neighbor_count, the values
-    StaticCheck.spoofed_data reads.
-
-    Computed as ai.datasets.windows.process_window does, without its model features
-    (they would pull the datasets package into the Flink image), and with the range
-    of value_range_of, so a type rule counts as a range here as in out_of_range.
-    """
-    unique, _ = preprocessor.deduplicate(preprocessor.finite(readings))
-    by_sensor: dict[str, list[Sensor]] = {}
-    for reading in unique:
-        by_sensor.setdefault(reading.sensor_id, []).append(reading)
-
-    summaries: list[SensorSummary] = []
-    has_range: dict[str, float] = {}
-    for sensor_id, own in by_sensor.items():
-        value_range = value_range_of(preprocessor, own, unique)
-        _, raw = preprocessor.sensor_series(own)
-        values = preprocessor.normalize(raw, value_range)
-        lat, lon = preprocessor.location(own)
-        cluster = preprocessor.cluster_key(own[0])
-        summaries.append(
-            SensorSummary(
-                sensor_id, cluster, lat, lon, float(values.mean()), float(values[-1])
-            )
-        )
-        has_range[sensor_id] = float(value_range is not None)
-
-    return {
-        sensor_id: {"has_range": has_range[sensor_id], **deltas}
-        for sensor_id, deltas in preprocessor.spatial_features(summaries).items()
-    }
-
-
 def check_window(
     checker: StaticCheck, preprocessor: PreProcess, readings: list[Sensor]
 ) -> list[AnomalyRecord]:
@@ -121,7 +71,7 @@ def check_window(
 
     records: list[AnomalyRecord] = []
     for sensor_id, own in by_sensor.items():
-        value_range = value_range_of(preprocessor, own, readings)
+        value_range = preprocessor.resolve_range(own, readings)
         result = checker.out_of_range(own, value_range)
         if value_range is not None and result is Anomalies.OUT_OF_RANGE:
             low, high = value_range
@@ -135,18 +85,18 @@ def check_window(
                 anomaly_record(sensor_id, Anomalies.OUT_OF_RANGE, first.reading_id)
             )
 
-    for sensor_id, features in spatial_deltas(preprocessor, readings).items():
+    for sensor_id, features in preprocessor.spatial_window_features(readings).items():
         if checker.spoofed_data(sensor_id, features) is Anomalies.SPOOFED_DATA:
             records.append(anomaly_record(sensor_id, Anomalies.SPOOFED_DATA))
     return records
 
 
 class ParseSensor(ProcessFunction):
-    """Pass valid Sensor JSON through unchanged; the rest goes to the DLQ."""
+    """Validate Sensor JSON once and emit a keyed row; invalid payloads go to DLQ."""
 
     def process_element(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, value: str, ctx: ProcessFunction.Context
-    ) -> Iterator[tuple[OutputTag, str] | str]:
+    ) -> Iterator[tuple[OutputTag, str] | Row]:
         try:
             payload = json.loads(value)
         except json.JSONDecodeError as e:
@@ -159,22 +109,22 @@ class ParseSensor(ProcessFunction):
             )
             return
         try:
-            Sensor.model_validate(payload)
+            sensor = Sensor.model_validate(payload)
         except ValueError as e:  # pydantic's ValidationError included
             yield REJECTED, reject("E300_SCHEMA", str(e), payload)
             return
-        yield value
+        yield Row(sensor.cluster_id, sensor.sensor_id, sensor.reading_id, value)
 
 
 class StaticCheckWindow(KeyedProcessFunction):
     """Keyed by cluster_id; a processing-time timer closes each window.
 
-    At each close: StaticCheck on the buffered readings (anomalies to the ANOMALY
-    side output, readings of the other sensors to the main output), then the
-    liveness count: a sensor silent past down_after_seconds is reported once as
-    sensor_is_down, and with label None when it comes back. Silence is counted in
-    windows, not compared with stored clock times, so a restart from a checkpoint
-    does not report every sensor as down.
+    At each close: StaticCheck on the buffered readings (anomalies keyed by
+    device_id to the ANOMALY side output, clean readings keyed by sensor_id to the
+    main output), then the liveness count: a sensor silent past down_after_seconds
+    is reported once as sensor_is_down, and with label None when it comes back.
+    Silence is counted in windows, not compared with stored clock times, so a
+    restart from a checkpoint does not report every sensor as down.
     """
 
     def __init__(self, window_seconds: int = 20):
@@ -200,25 +150,26 @@ class StaticCheckWindow(KeyedProcessFunction):
         )
 
     def process_element(  # pyright: ignore[reportIncompatibleMethodOverride]
-        self, value: str, ctx: KeyedProcessFunction.Context
-    ) -> Iterator[tuple[OutputTag, str]]:
-        sensor = Sensor.model_validate_json(value, context=TRUSTED)
-        sensor_id = sensor.sensor_id
+        self, value: Row, ctx: KeyedProcessFunction.Context
+    ) -> Iterator[tuple[OutputTag, Row]]:
+        sensor_id = cast(str, value[1])
+        reading_id = cast(str | None, value[2])
+        raw = cast(str, value[3])
         if (
             self._silent.contains(sensor_id)
             and self._silent.get(sensor_id) > self._max_silent
         ):
             logger.info("Sensor recovered from outage", sensor_id=sensor_id)
-            record = anomaly_record(sensor_id, None, sensor.reading_id)
-            yield ANOMALY, record.model_dump_json()
+            record = anomaly_record(sensor_id, None, reading_id)
+            yield ANOMALY, Row(sensor_id, record.model_dump_json())
         self._silent.put(sensor_id, 0)
-        self._readings.add(value)
+        self._readings.add(raw)
         if self._timer.value() is None:
             self._set_timer(ctx)
 
     def on_timer(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, timestamp: int, ctx: KeyedProcessFunction.OnTimerContext
-    ) -> Iterator[tuple[OutputTag, str] | str]:
+    ) -> Iterator[tuple[OutputTag, Row] | Row]:
         window = list(self._readings.get())
         self._readings.clear()
         if window:
@@ -230,19 +181,19 @@ class StaticCheckWindow(KeyedProcessFunction):
         else:
             self._timer.clear()
 
-    def _check(self, window: list[str]) -> Iterator[tuple[OutputTag, str] | str]:
+    def _check(self, window: list[str]) -> Iterator[tuple[OutputTag, Row] | Row]:
         readings = [
             Sensor.model_validate_json(value, context=TRUSTED) for value in window
         ]
         records = check_window(self._checker, self._preprocessor, readings)
         for record in records:
-            yield ANOMALY, record.model_dump_json()
+            yield ANOMALY, Row(record.device_id, record.model_dump_json())
         flagged = {record.device_id for record in records}
         for value, reading in zip(window, readings, strict=True):
             if reading.sensor_id not in flagged:
-                yield value
+                yield Row(reading.sensor_id, value)
 
-    def _count_silence(self) -> Iterator[tuple[OutputTag, str]]:
+    def _count_silence(self) -> Iterator[tuple[OutputTag, Row]]:
         """Count this close for every sensor not down yet, including those that sent
         in the window it ends (see open)."""
         down_after = self._checker.settings.down_after_seconds
@@ -256,7 +207,7 @@ class StaticCheckWindow(KeyedProcessFunction):
                     Anomalies.SENSOR_IS_DOWN, sensor_id, silence, down_after
                 )
                 record = anomaly_record(sensor_id, Anomalies.SENSOR_IS_DOWN)
-                yield ANOMALY, record.model_dump_json()
+                yield ANOMALY, Row(sensor_id, record.model_dump_json())
 
     def _set_timer(self, ctx: KeyedProcessFunction.Context) -> None:
         """A processing-time timer at the next window boundary."""

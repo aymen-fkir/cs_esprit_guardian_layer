@@ -2,21 +2,30 @@
 
 import json
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 import pytest
+from pyflink.common import Row
+from pyflink.datastream.functions import (
+    KeyedProcessFunction,
+    ProcessFunction,
+    RuntimeContext,
+)
 
 from guardian_layer.ai.datasets.windows import process_window
 from guardian_layer.consumer_producer.action_taker.schema import (
     AnomalyRecord as ActionTakerRecord,
 )
-from guardian_layer.consumer_producer.kafka_consumer.jobs.functions import REJECTED
 from guardian_layer.consumer_producer.kafka_consumer.jobs.static_check import (
     ANOMALY,
     ParseSensor,
     StaticCheckWindow,
     anomaly_record,
     check_window,
-    spatial_deltas,
+)
+from guardian_layer.consumer_producer.kafka_consumer.shared.dlq import REJECTED
+from guardian_layer.consumer_producer.kafka_consumer.shared.kafka import (
+    keyed_kafka_descriptor,
 )
 from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.preprocess import PreProcess
@@ -25,65 +34,77 @@ from guardian_layer.utils.schema import Anomalies, Metadata, Sensor
 
 
 class FakeList:
-    def __init__(self):
-        self.items = []
+    def __init__(self) -> None:
+        self.items: list[str] = []
 
-    def add(self, value):
+    def add(self, value: str) -> None:
         self.items.append(value)
 
-    def get(self):
+    def get(self) -> list[str]:
         return list(self.items)
 
-    def clear(self):
+    def clear(self) -> None:
         self.items.clear()
 
 
-class FakeMap(dict):
-    def contains(self, key):
+class FakeMap(dict[str, int]):
+    def contains(self, key: str) -> bool:
         return key in self
 
-    def put(self, key, value):
+    def put(self, key: str, value: int) -> None:
         self[key] = value
 
 
 class FakeValue:
-    def __init__(self):
-        self.current = None
+    def __init__(self) -> None:
+        self.current: int | None = None
 
-    def value(self):
+    def value(self) -> int | None:
         return self.current
 
-    def update(self, value):
+    def update(self, value: int) -> None:
         self.current = value
 
-    def clear(self):
+    def clear(self) -> None:
         self.current = None
 
 
 class FakeRuntime:
-    def get_list_state(self, descriptor):
+    def get_list_state(self, descriptor: object) -> FakeList:
         return FakeList()
 
-    def get_map_state(self, descriptor):
+    def get_map_state(self, descriptor: object) -> FakeMap:
         return FakeMap()
 
-    def get_state(self, descriptor):
+    def get_state(self, descriptor: object) -> FakeValue:
         return FakeValue()
 
 
 class FakeContext:
-    def __init__(self):
+    def __init__(self) -> None:
         self.now = 1_000
-        self.timers = []
+        self.timers: list[int] = []
 
-    def timer_service(self):
+    def timer_service(self) -> "FakeContext":
         return self
 
-    def current_processing_time(self):
+    def current_processing_time(self) -> int:
         return self.now
 
-    def register_processing_time_timer(self, timestamp):
+    def register_processing_time_timer(self, timestamp: int) -> None:
         self.timers.append(timestamp)
+
+
+def parse_ctx() -> ProcessFunction.Context:
+    return cast(ProcessFunction.Context, None)
+
+
+def element_ctx(context: FakeContext) -> KeyedProcessFunction.Context:
+    return cast(KeyedProcessFunction.Context, context)
+
+
+def timer_ctx(context: FakeContext) -> KeyedProcessFunction.OnTimerContext:
+    return cast(KeyedProcessFunction.OnTimerContext, context)
 
 
 def reading(
@@ -110,24 +131,40 @@ def reading(
 
 def operator() -> tuple[StaticCheckWindow, FakeContext]:
     window = StaticCheckWindow(window_seconds=20)
-    window.open(FakeRuntime())
+    window.open(cast(RuntimeContext, FakeRuntime()))
     return window, FakeContext()
 
 
-def tick(window: StaticCheckWindow, context: FakeContext) -> tuple[list, list]:
-    """Close one window: (anomaly records, readings for model-verification)."""
+def tick(
+    window: StaticCheckWindow, context: FakeContext
+) -> tuple[list[tuple[str, dict]], list[tuple[str, dict]]]:
+    """Close one window: (keyed anomalies, keyed clean readings)."""
     context.now += 20_000
-    out = list(window.on_timer(context.now, context))
-    anomalies = [json.loads(item[1]) for item in out if isinstance(item, tuple)]
-    clean = [json.loads(item) for item in out if isinstance(item, str)]
+    out = list(window.on_timer(context.now, timer_ctx(context)))
+    anomalies = [
+        (cast(str, item[1][0]), json.loads(cast(str, item[1][1])))
+        for item in out
+        if isinstance(item, tuple)
+    ]
+    clean = [
+        (cast(str, item[0]), json.loads(cast(str, item[1])))
+        for item in out
+        if isinstance(item, Row)
+    ]
     return anomalies, clean
 
 
 def send(window: StaticCheckWindow, context: FakeContext, sensor: Sensor) -> list:
-    return list(window.process_element(sensor.model_dump_json(), context))
+    row = Row(
+        sensor.cluster_id,
+        sensor.sensor_id,
+        sensor.reading_id,
+        sensor.model_dump_json(),
+    )
+    return list(window.process_element(row, element_ctx(context)))
 
 
-def test_spatial_deltas_match_process_window():
+def test_spatial_window_features_match_process_window():
     preprocessor = PreProcess()
     readings = [
         reading(f"s{sensor}", 1.0 + sensor + 0.1 * order, order)
@@ -136,7 +173,7 @@ def test_spatial_deltas_match_process_window():
     ]
     full = process_window(preprocessor, Decompose(), preprocessor.method, readings)
 
-    deltas = spatial_deltas(preprocessor, readings)
+    deltas = preprocessor.spatial_window_features(readings)
 
     assert deltas.keys() == full.keys()
     for sensor_id, row in deltas.items():
@@ -152,7 +189,11 @@ def test_spatial_deltas_match_process_window():
     ],
 )
 def test_bad_input_goes_to_dlq(raw: str, code: str):
-    ((tag, body),) = list(ParseSensor().process_element(raw, None))
+    out = list(ParseSensor().process_element(raw, parse_ctx()))
+    assert len(out) == 1
+    item = out[0]
+    assert isinstance(item, tuple)
+    tag, body = item
 
     assert tag is REJECTED
     assert json.loads(body)["error_code"] == code
@@ -162,16 +203,23 @@ def test_future_timestamp_is_a_schema_error():
     payload = reading("s1", 5.0).model_dump(mode="json")
     payload["timestamp"] = (datetime.now(UTC) + timedelta(days=1)).isoformat()
 
-    ((tag, body),) = list(ParseSensor().process_element(json.dumps(payload), None))
+    out = list(ParseSensor().process_element(json.dumps(payload), parse_ctx()))
+    assert len(out) == 1
+    item = out[0]
+    assert isinstance(item, tuple)
+    tag, body = item
 
     assert tag is REJECTED
     assert json.loads(body)["error_code"] == "E300_SCHEMA"
 
 
-def test_valid_input_passes_unchanged():
-    raw = reading("s1", 5.0).model_dump_json()
+def test_valid_input_emits_keyed_row_with_unchanged_json():
+    sensor = reading("s1", 5.0)
+    raw = sensor.model_dump_json()
 
-    assert list(ParseSensor().process_element(raw, None)) == [raw]
+    assert list(ParseSensor().process_element(raw, parse_ctx())) == [
+        Row(sensor.cluster_id, sensor.sensor_id, sensor.reading_id, raw)
+    ]
 
 
 def test_window_splits_anomalies_from_clean_readings():
@@ -182,11 +230,13 @@ def test_window_splits_anomalies_from_clean_readings():
 
     anomalies, clean = tick(window, context)
 
-    assert {(a["device_id"], a["label"], a["reading_id"]) for a in anomalies} == {
-        ("bad", "out_of_range", "r-bad-0"),
-        ("bad", "spoofed_data", None),
+    assert {(k, a["device_id"], a["label"], a["reading_id"]) for k, a in anomalies} == {
+        ("bad", "bad", "out_of_range", "r-bad-0"),
+        ("bad", "bad", "spoofed_data", None),
     }
-    assert sorted(r["sensor_id"] for r in clean) == [f"ok{i}" for i in range(5)]
+    assert sorted((k, r["sensor_id"]) for k, r in clean) == [
+        (f"ok{i}", f"ok{i}") for i in range(5)
+    ]
 
 
 @pytest.mark.parametrize("ranged", [True, False])
@@ -199,8 +249,8 @@ def test_spoofed_sensor_inside_its_range_is_flagged(ranged: bool):
 
     anomalies, clean = tick(window, context)
 
-    assert [(a["device_id"], a["label"]) for a in anomalies] == [
-        ("spoofed", "spoofed_data")
+    assert [(k, a["device_id"], a["label"]) for k, a in anomalies] == [
+        ("spoofed", "spoofed", "spoofed_data")
     ]
     assert len(clean) == 5
 
@@ -227,16 +277,17 @@ def test_silent_sensor_is_reported_once_then_recovers():
     per_tick = [tick(window, context)[0] for _ in range(4)]
 
     assert per_tick[:3] == [[], [], []]
-    assert [(a["device_id"], a["label"]) for a in per_tick[3]] == [
-        ("s1", "sensor_is_down")
+    assert [(k, a["device_id"], a["label"]) for k, a in per_tick[3]] == [
+        ("s1", "s1", "sensor_is_down")
     ]
     # every sensor of the cluster is down: no more timers
     assert window._timer.value() is None
 
-    ((tag, body),) = send(window, context, reading("s1", 5.0, order=1))
+    ((tag, row),) = send(window, context, reading("s1", 5.0, order=1))
 
     assert tag is ANOMALY
-    assert json.loads(body)["label"] is None
+    assert row[0] == "s1"
+    assert json.loads(row[1])["label"] is None
     assert window._timer.value() is not None
 
 
@@ -248,7 +299,10 @@ def test_reading_just_before_a_close_still_waits_the_full_silence():
     down_at = []
     for close in (20_000, 40_000, 60_000, 80_000):
         context.now = close
-        if any(isinstance(item, tuple) for item in window.on_timer(close, context)):
+        if any(
+            isinstance(item, tuple)
+            for item in window.on_timer(close, timer_ctx(context))
+        ):
             down_at.append(close)
 
     # reported at the 80 s close: 60.001 s after the reading, never earlier
@@ -271,3 +325,16 @@ def test_action_taker_reads_the_anomaly_record(label: Anomalies | None):
     parsed = ActionTakerRecord.model_validate_json(record.model_dump_json())
 
     assert parsed.model_dump() == record.model_dump()
+
+
+def test_keyed_kafka_descriptor_uses_raw_key_and_at_least_once():
+    descriptor = keyed_kafka_descriptor("telemetry-anomaly")
+    options = descriptor.get_options()
+
+    assert options["connector"] == "kafka"
+    assert options["topic"] == "telemetry-anomaly"
+    assert options["key.format"] == "raw"
+    assert options["key.fields"] == "kafka_key"
+    assert options["value.format"] == "raw"
+    assert options["value.fields-include"] == "EXCEPT_KEY"
+    assert options["sink.delivery-guarantee"] == "at-least-once"

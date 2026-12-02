@@ -113,9 +113,11 @@ submitted:
 | `STATIC_CHECK_WINDOW_SECONDS` | `20` |
 | `KAFKA_USERNAME`, `KAFKA_PASSWORD_FILE` | `guardian` and its Docker secret |
 
-**Thresholds.** The Flink image does not contain `config/settings.yaml`, so editing that
-file has no effect on this job: it uses the code defaults. To change them, mount a YAML
-file into the Flink containers and set `GUARDIAN_CONFIG` to its path:
+**Thresholds.** The Flink image bakes in [config/settings.yaml](../config/settings.yaml)
+via `GUARDIAN_CONFIG=/opt/flink/usrlib/config/settings.yaml`, so `StaticCheck` and
+`PreProcess` stay in sync with the repository config. To override them at runtime,
+mount another YAML file into the Flink containers and set `GUARDIAN_CONFIG` to its
+path:
 
 ```yaml
 static_check:
@@ -132,8 +134,9 @@ static_check:
 | File | Role |
 | --- | --- |
 | [jobs/static_check.py](../src/guardian_layer/consumer_producer/kafka_consumer/jobs/static_check.py) | operators: input check, windows, checks, "down" and "back" |
-| [static_check_job.py](../src/guardian_layer/consumer_producer/kafka_consumer/static_check_job.py) | Kafka source and sinks, job wiring |
-| [Dockerfile.flink](../src/guardian_layer/consumer_producer/kafka_consumer/Dockerfile.flink) | copies `pipelines/` and `log_format.py`; imports the jobs at build time |
+| [shared/kafka.py](../src/guardian_layer/consumer_producer/kafka_consumer/shared/kafka.py), [shared/dlq.py](../src/guardian_layer/consumer_producer/kafka_consumer/shared/dlq.py) | shared Kafka properties, keyed/unkeyed sinks, and DLQ envelope helpers |
+| [static_check_job.py](../src/guardian_layer/consumer_producer/kafka_consumer/static_check_job.py) | Kafka source and keyed sinks, job wiring |
+| [Dockerfile.flink](../src/guardian_layer/consumer_producer/kafka_consumer/Dockerfile.flink) | copies `pipelines/`, `config/settings.yaml`, and `log_format.py`; imports the jobs at build time |
 | `kafka_consumer/requirements.txt` | adds `polars` and `pywavelets` |
 | `models/dataset.py` | type alias that Python 3.11 can read |
 | `models/sensor.py`, `utils/schema.py` | `AnomalyRecord`, the message on `telemetry-anomaly` |
@@ -200,8 +203,6 @@ in the code the jobs load. CI tests use PyFlink 2.3.0, while the image runs 1.20
 
 - `action_taker` does not act on `spoofed_data`: it needs 5 alerts in 60 s, and 20 s
   windows give at most 4.
-- Records have no Kafka key, so a sensor's "down" and "back" records can be read out of
-  order.
 - If the `Orchestrator` also runs, `out_of_range` and `sensor_is_down` are published
   twice. (Its `spoofed_data` never fires, because each of its batches holds one sensor.)
 - Windows are in processing time: after downtime, the backlog falls into the first

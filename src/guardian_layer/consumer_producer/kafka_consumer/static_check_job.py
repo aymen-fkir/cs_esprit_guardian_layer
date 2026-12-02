@@ -1,14 +1,13 @@
 """Static-check job (#164).
 
 telemetry-validated (plain Sensor JSON) -> StaticCheck per cluster on 20 s windows:
-anomalies to telemetry-anomaly, clean readings to model-verification, invalid
-records to telemetry-dlq.
+anomalies (keyed by device_id) to telemetry-anomaly, clean readings (keyed by
+sensor_id) to model-verification, invalid records to telemetry-dlq.
 """
 
-import json
 import os
 
-from pyflink.common import Types, WatermarkStrategy
+from pyflink.common import Row, Types, WatermarkStrategy
 from pyflink.common.serialization import SimpleStringSchema
 from pyflink.datastream import StreamExecutionEnvironment
 from pyflink.datastream.connectors.kafka import (
@@ -16,19 +15,22 @@ from pyflink.datastream.connectors.kafka import (
     KafkaOffsetsInitializer,
     KafkaSource,
 )
+from pyflink.table import StreamTableEnvironment
 
-from guardian_layer.consumer_producer.kafka_consumer.job import (
-    BOOTSTRAP,
-    DLQ_TOPIC,
-    VALIDATED_TOPIC,
-    get_kafka_properties,
-    kafka_sink,
-)
-from guardian_layer.consumer_producer.kafka_consumer.jobs.functions import REJECTED
 from guardian_layer.consumer_producer.kafka_consumer.jobs.static_check import (
     ANOMALY,
+    PARSED_SENSOR_TYPE,
     ParseSensor,
     StaticCheckWindow,
+)
+from guardian_layer.consumer_producer.kafka_consumer.shared.dlq import REJECTED
+from guardian_layer.consumer_producer.kafka_consumer.shared.kafka import (
+    BOOTSTRAP,
+    DLQ_TOPIC,
+    KEYED_RECORD_TYPE,
+    VALIDATED_TOPIC,
+    add_keyed_kafka_sink,
+    get_kafka_properties,
 )
 
 ANOMALY_TOPIC = os.getenv("KAFKA_ANOMALY_TOPIC", "telemetry-anomaly")
@@ -62,23 +64,33 @@ def main():
     env.set_parallelism(PARALLELISM)
     env.enable_checkpointing(30_000)
 
+    table_env = StreamTableEnvironment.create(env)
+    table_env.get_config().set("pipeline.name", "static-check-pipeline")
+
     # invalid records leave here, so key_by below cannot fail on a bad one
     parsed = env.from_source(
         source=validated_source(),
         watermark_strategy=WatermarkStrategy.no_watermarks(),
         source_name="telemetry-validated",
-    ).process(ParseSensor(), output_type=Types.STRING())
+    ).process(ParseSensor(), output_type=PARSED_SENSOR_TYPE)
 
     checked = parsed.key_by(
-        lambda value: json.loads(value)["cluster_id"],
+        lambda row: row[0],
         key_type=Types.STRING(),
-    ).process(StaticCheckWindow(WINDOW_SECONDS), output_type=Types.STRING())
+    ).process(StaticCheckWindow(WINDOW_SECONDS), output_type=KEYED_RECORD_TYPE)
 
-    checked.sink_to(kafka_sink(VERIFICATION_TOPIC))
-    checked.get_side_output(ANOMALY).sink_to(kafka_sink(ANOMALY_TOPIC))
-    parsed.get_side_output(REJECTED).sink_to(kafka_sink(DLQ_TOPIC))
+    dlq = parsed.get_side_output(REJECTED).map(
+        lambda body: Row(None, body),
+        output_type=KEYED_RECORD_TYPE,
+    )
 
-    env.execute("static-check-pipeline")
+    statement_set = table_env.create_statement_set()
+    add_keyed_kafka_sink(table_env, statement_set, checked, VERIFICATION_TOPIC)
+    add_keyed_kafka_sink(
+        table_env, statement_set, checked.get_side_output(ANOMALY), ANOMALY_TOPIC
+    )
+    add_keyed_kafka_sink(table_env, statement_set, dlq, DLQ_TOPIC)
+    statement_set.execute()
 
 
 if __name__ == "__main__":
