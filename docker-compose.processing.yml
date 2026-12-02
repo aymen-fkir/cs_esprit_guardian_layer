@@ -128,7 +128,7 @@ services:
       vault-agent:
         condition: service_healthy
     deploy:
-      replicas: 3 # 9 slots: 6 for sensor validation + 3 for static check
+      replicas: 3 # 18 slots (3 x 6): 6 sensor validation + 6 influxdb ingestor + 3 static check
 
   job-submitter:
     <<: *flink-common
@@ -159,6 +159,8 @@ services:
       KAFKA_USERNAME: guardian
       KAFKA_PASSWORD_FILE: /run/secrets/kafka_client_password
       KAFKA_GROUP_ID: raw-ingestor
+      RAW_INGESTOR_INPUT_TOPIC: telemetry-validated
+      JWE_DECRYPT: "false"
       INFLUXDB_URL: http://influxdb:8086
       INFLUXDB_ORG: ${INFLUXDB_ORG:-guardian}
       INFLUXDB_BUCKET: ${INFLUXDB_BUCKET:-telemetry}

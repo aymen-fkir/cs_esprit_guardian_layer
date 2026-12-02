@@ -106,6 +106,8 @@ RUN python -B -c "import guardian_layer.consumer_producer.kafka_consumer.job, \
     guardian_layer.consumer_producer.kafka_consumer.shared.kafka, \
     guardian_layer.pipelines.preprocess, \
     guardian_layer.pipelines.static_check, \
+    guardian_layer.consumer_producer.kafka_consumer.jobs.raw_ingestor, \
+    guardian_layer.consumer_producer.kafka_consumer.raw_ingestor_job, \
     guardian_layer.consumer_producer.kafka_consumer.static_check_job; \
     from guardian_layer.utils.config import get_settings; get_settings()"
 

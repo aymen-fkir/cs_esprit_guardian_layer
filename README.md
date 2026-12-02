@@ -115,7 +115,7 @@ Then set `VAULT_ADDR` (and `VAULT_NAMESPACE=admin` if using HCP Vault, plus `ENV
 
 ## 3. Starting Infrastructure Services (Docker Compose)
 
-The backend infrastructure runs as a distributed cluster defined across modular compose specifications (`docker-compose.broker.yml`, `docker-compose.processing.yml`, `docker-compose.monitoring.yml`). The Flink stack submits `sensor-validation-pipeline` and the independent `guardian-processor-raw-ingestor` job. The latter consumes `telemetry-ingest` with the `raw-ingestor` group and writes schema-valid `TwinSensorReading` points to InfluxDB without passing through sensor enrichment.
+The backend infrastructure runs as a distributed cluster defined across modular compose specifications (`docker-compose.broker.yml`, `docker-compose.processing.yml`, `docker-compose.monitoring.yml`). The Flink stack submits `sensor-validation-pipeline`, `static-check-pipeline`, and `guardian-processor-raw-ingestor`. The latter consumes `telemetry-validated` with the `raw-ingestor` group and writes schema-valid `Sensor` points to InfluxDB.
 
 Create these local Docker secret files before starting the monitoring and processing stacks: `secrets/influxdb_username.txt`, `secrets/influxdb_password.txt`, and `secrets/influxdb_token.txt`. Use the same token for InfluxDB initialization and the Flink sink; the credential files are ignored by Git. Set `INFLUXDB_ORG` and `INFLUXDB_BUCKET` in `.env` only if you want to override the `guardian` and `telemetry` defaults. InfluxDB is available at `http://localhost:8086`.
 
@@ -152,8 +152,8 @@ The `kafka-init` container automatically provisions the broker topics and config
 
 | Topic | Partitions | Replication | Primary Purpose & Access |
 | :--- | :---: | :---: | :--- |
-| `telemetry-ingest` | 6 | 3 | Raw incoming stream from Twin (`User:twin` write, `User:guardian` read; groups `guardian-processor-*` and `raw-ingestor`) |
-| `telemetry-validated` | 6 | 3 | Clean stream consumed by Guardian and City Brain |
+| `telemetry-ingest` | 6 | 3 | Raw incoming stream from Twin (`User:twin` write, `User:guardian` read; groups `guardian-processor-*`) |
+| `telemetry-validated` | 6 | 3 | Clean stream consumed by Guardian, City Brain, and InfluxDB (`User:guardian` read; groups `guardian-processor-*` and `raw-ingestor`) |
 | `telemetry-confirmation`| 6 | 3 | Ed25519-signed trust verdicts (`User:guardian` write, `User:brain`/`User:twin` read) |
 | `telemetry-anomaly` | 3 | 3 | Anomaly events consumed by ActionTaker (`User:action_taker` read) |
 | `telemetry-dlq` | 3 | 3 | Dead-letter queue for rejected/corrupt payloads |

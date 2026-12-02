@@ -11,21 +11,22 @@ from influxdb_client.domain.write_precision import WritePrecision
 from influxdb_client.rest import ApiException
 from pydantic import ValidationError
 from pyflink.common import Types
-from pyflink.datastream.functions import ProcessFunction, SinkFunction
+from pyflink.datastream.functions import ProcessFunction
 from pyflink.datastream.output_tag import OutputTag
 from urllib3.exceptions import HTTPError
 
-from guardian_layer.consumer_producer.kafka_consumer.jobs.functions import (
+from guardian_layer.consumer_producer.kafka_consumer.shared.dlq import (
     REJECTED,
-    DecryptJwe,
     reject,
 )
-from guardian_layer.models.telemetry import TwinSensorReading
+from guardian_layer.models.sensor import Sensor
 
 logger = logging.getLogger(__name__)
 
 
-class ValidateRawReading(ProcessFunction):
+class ValidateValidatedReading(ProcessFunction):
+    """Validate plain ``Sensor`` JSON records from ``telemetry-validated``."""
+
     def process_element(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, value: str, ctx: ProcessFunction.Context
     ) -> Iterator[tuple[OutputTag, str] | str]:
@@ -43,54 +44,55 @@ class ValidateRawReading(ProcessFunction):
             return
 
         try:
-            reading = TwinSensorReading.model_validate(payload)
+            sensor = Sensor.model_validate(payload)
         except ValidationError as exc:
             yield REJECTED, reject("E300_SCHEMA", exc.json(), payload)
             return
+        except ValueError as exc:
+            yield REJECTED, reject("E300_SCHEMA", str(exc), payload)
+            return
 
-        yield reading.model_dump_json()
-
-
-class NormalizeJweRejection(ProcessFunction):
-    _CODES = {
-        "E150_NOT_JWE": "E200_JWE_FORMAT",
-        "E151_JWE_DECRYPT_FAILED": "E200_JWE_DECRYPT_FAILED",
-    }
-
-    def process_element(  # pyright: ignore[reportIncompatibleMethodOverride]
-        self, value: str, ctx: ProcessFunction.Context
-    ) -> Iterator[str]:
-        rejection = json.loads(value)
-        rejection["error_code"] = self._CODES.get(
-            rejection.get("error_code"), rejection.get("error_code")
-        )
-        yield json.dumps(rejection)
+        yield sensor.model_dump_json()
 
 
-def reading_to_point(reading: TwinSensorReading) -> Point:
+def reading_to_point(sensor: Sensor) -> Point:
+    """Map a validated ``Sensor`` deterministically to an InfluxDB ``Point``."""
     point = (
-        Point("twin_sensor_reading")
-        .tag("device_id", reading.device_id)
-        .tag("device_type", reading.device_type)
-        .tag("reading_id", reading.reading_id)
-        .field("value", float(reading.value))
-        .field("unit", reading.unit)
-        .field("seq", reading.seq)
-        .time(reading.ts, WritePrecision.US)
+        Point("sensor_reading")
+        .tag("sensor_id", sensor.sensor_id)
+        .tag("cluster_id", sensor.cluster_id)
+        .field("value", float(sensor.value))
+        .field("unit", sensor.unit)
+        .time(sensor.timestamp, WritePrecision.US)
     )
-    if reading.status is not None:
-        point.field("status", reading.status)
-    if reading.location is not None:
-        location = (
-            json.dumps(reading.location, sort_keys=True, separators=(",", ":"))
-            if isinstance(reading.location, dict)
-            else reading.location
+    if sensor.reading_id:
+        point.tag("reading_id", sensor.reading_id)
+    if sensor.status is not None:
+        point.field("status", sensor.status)
+    if sensor.quality_flags:
+        point.field(
+            "quality_flags",
+            ",".join(flag.value for flag in sensor.quality_flags),
         )
-        point.field("location", location)
+    if sensor.metadata is not None:
+        point.tag("sensor_type", sensor.metadata.type)
+        if sensor.metadata.zone_id:
+            point.tag("zone_id", sensor.metadata.zone_id)
+        point.field("packet_order", sensor.metadata.packet_order)
+        if sensor.metadata.lat is not None:
+            point.field("lat", float(sensor.metadata.lat))
+        if sensor.metadata.lon is not None:
+            point.field("lon", float(sensor.metadata.lon))
+        if sensor.metadata.lower_range is not None:
+            point.field("lower_range", float(sensor.metadata.lower_range))
+        if sensor.metadata.upper_range is not None:
+            point.field("upper_range", float(sensor.metadata.upper_range))
     return point
 
 
-class InfluxDBSink(SinkFunction):
+class InfluxDBWriter(ProcessFunction):
+    """Write validated ``Sensor`` JSON points to InfluxDB with exponential backoff."""
+
     def __init__(
         self,
         url: str | None = None,
@@ -101,71 +103,95 @@ class InfluxDBSink(SinkFunction):
         initial_backoff_seconds: float | None = None,
         max_backoff_seconds: float | None = None,
     ):
-        self._url = url or os.getenv("INFLUXDB_URL", "http://influxdb:8086")
-        self._org = org or os.getenv("INFLUXDB_ORG", "guardian")
-        self._bucket = bucket or os.getenv("INFLUXDB_BUCKET", "telemetry")
-        self._token_file = token_file or os.getenv(
-            "INFLUXDB_TOKEN_FILE", "/run/secrets/influxdb_token"
-        )
-        self._max_attempts = (
-            max_attempts
-            if max_attempts is not None
-            else int(os.getenv("INFLUXDB_MAX_ATTEMPTS", "5"))
-        )
-        self._initial_backoff_seconds = (
-            initial_backoff_seconds
-            if initial_backoff_seconds is not None
-            else float(os.getenv("INFLUXDB_INITIAL_BACKOFF_SECONDS", "1"))
-        )
-        self._max_backoff_seconds = (
-            max_backoff_seconds
-            if max_backoff_seconds is not None
-            else float(os.getenv("INFLUXDB_MAX_BACKOFF_SECONDS", "30"))
-        )
-        if self._max_attempts < 1:
+        super().__init__()
+        self._url = url
+        self._org = org
+        self._bucket = bucket
+        self._token_file = token_file
+        self._max_attempts = max_attempts
+        self._initial_backoff_seconds = initial_backoff_seconds
+        self._max_backoff_seconds = max_backoff_seconds
+        if self._max_attempts is not None and self._max_attempts < 1:
             raise ValueError("INFLUXDB_MAX_ATTEMPTS must be at least 1")
 
     def open(self, runtime_context):
+        self._resolved_url = self._url or os.getenv(
+            "INFLUXDB_URL", "http://influxdb:8086"
+        )
+        self._resolved_org = self._org or os.getenv("INFLUXDB_ORG", "guardian")
+        self._resolved_bucket = self._bucket or os.getenv(
+            "INFLUXDB_BUCKET", "telemetry"
+        )
+        resolved_token_file = self._token_file or os.getenv(
+            "INFLUXDB_TOKEN_FILE", "/run/secrets/influxdb_token"
+        )
+        self._resolved_max_attempts = (
+            self._max_attempts
+            if self._max_attempts is not None
+            else int(os.getenv("INFLUXDB_MAX_ATTEMPTS", "5"))
+        )
+        self._resolved_initial_backoff_seconds = (
+            self._initial_backoff_seconds
+            if self._initial_backoff_seconds is not None
+            else float(os.getenv("INFLUXDB_INITIAL_BACKOFF_SECONDS", "1"))
+        )
+        self._resolved_max_backoff_seconds = (
+            self._max_backoff_seconds
+            if self._max_backoff_seconds is not None
+            else float(os.getenv("INFLUXDB_MAX_BACKOFF_SECONDS", "30"))
+        )
+        if self._resolved_max_attempts < 1:
+            raise ValueError("INFLUXDB_MAX_ATTEMPTS must be at least 1")
+
         try:
-            with open(self._token_file, encoding="utf-8") as token_file:
+            with open(resolved_token_file, encoding="utf-8") as token_file:
                 token = token_file.read().strip()
         except OSError as exc:
             raise RuntimeError(
-                f"Failed to read InfluxDB token from {self._token_file}: {exc}"
+                f"Failed to read InfluxDB token from {resolved_token_file}: {exc}"
             ) from exc
         if not token:
-            raise RuntimeError(f"InfluxDB token file is empty: {self._token_file}")
+            raise RuntimeError(f"InfluxDB token file is empty: {resolved_token_file}")
 
-        self._client = InfluxDBClient(url=self._url, token=token, org=self._org)
+        self._client = InfluxDBClient(
+            url=self._resolved_url, token=token, org=self._resolved_org
+        )
         self._write_api = self._client.write_api(write_options=SYNCHRONOUS)
 
-    def invoke(self, value: str, context):
-        point = reading_to_point(TwinSensorReading.model_validate_json(value))
-        for attempt in range(self._max_attempts):
+    def process_element(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self, value: str, ctx: ProcessFunction.Context
+    ) -> Iterator[str]:
+        point = reading_to_point(
+            Sensor.model_validate_json(value, context={"trusted": True})
+        )
+        for attempt in range(self._resolved_max_attempts):
             try:
-                self._write_api.write(self._bucket, self._org, record=point)
-                return
+                self._write_api.write(
+                    self._resolved_bucket, self._resolved_org, record=point
+                )
+                return iter(())
             except ApiException as exc:
                 retryable = exc.status in (408, 425, 429) or (
                     exc.status is not None and 500 <= exc.status < 600
                 )
-                if not retryable or attempt + 1 == self._max_attempts:
+                if not retryable or attempt + 1 == self._resolved_max_attempts:
                     raise
                 self._wait_before_retry(attempt, exc)
             except HTTPError as exc:
-                if attempt + 1 == self._max_attempts:
+                if attempt + 1 == self._resolved_max_attempts:
                     raise
                 self._wait_before_retry(attempt, exc)
+        return iter(())
 
     def _wait_before_retry(self, attempt: int, error: Exception) -> None:
         delay = min(
-            self._initial_backoff_seconds * (2**attempt),
-            self._max_backoff_seconds,
+            self._resolved_initial_backoff_seconds * (2**attempt),
+            self._resolved_max_backoff_seconds,
         )
         logger.warning(
             "InfluxDB write failed; retrying attempt %s/%s in %.1f seconds: %s",
             attempt + 2,
-            self._max_attempts,
+            self._resolved_max_attempts,
             delay,
             error,
         )
@@ -176,7 +202,13 @@ class InfluxDBSink(SinkFunction):
             self._client.close()
 
 
-def _raw_source():
+def _discarding_sink():
+    from pyflink.datastream.connectors import Sink
+
+    return Sink("org.apache.flink.streaming.api.functions.sink.v2.DiscardingSink")
+
+
+def _validated_source():
     from pyflink.common.serialization import SimpleStringSchema
     from pyflink.datastream.connectors.kafka import (
         KafkaOffsetResetStrategy,
@@ -184,15 +216,16 @@ def _raw_source():
         KafkaSource,
     )
 
-    from guardian_layer.consumer_producer.kafka_consumer.job import (
+    from guardian_layer.consumer_producer.kafka_consumer.shared.kafka import (
         BOOTSTRAP,
+        VALIDATED_TOPIC,
         get_kafka_properties,
     )
 
     builder = (
         KafkaSource.builder()
         .set_bootstrap_servers(BOOTSTRAP)
-        .set_topics(os.getenv("KAFKA_INPUT_TOPIC", "telemetry-ingest"))
+        .set_topics(os.getenv("RAW_INGESTOR_INPUT_TOPIC", VALIDATED_TOPIC))
         .set_group_id(os.getenv("KAFKA_GROUP_ID", "raw-ingestor"))
         .set_starting_offsets(
             KafkaOffsetsInitializer.committed_offsets(KafkaOffsetResetStrategy.EARLIEST)
@@ -204,39 +237,42 @@ def _raw_source():
     return builder.build()
 
 
+def build_pipeline(
+    flink,
+    stream,
+    *,
+    dlq_sink=None,
+    writer: InfluxDBWriter | None = None,
+):
+    """Attach validation, InfluxDB writing, and DLQ routing to ``stream``."""
+    valid = stream.process(ValidateValidatedReading(), output_type=Types.STRING())
+    rejected = valid.get_side_output(REJECTED)
+    written = valid.process(writer or InfluxDBWriter(), output_type=Types.STRING())
+    written.sink_to(_discarding_sink())
+    if dlq_sink is not None:
+        rejected.sink_to(dlq_sink)
+    else:
+        rejected.sink_to(_discarding_sink())
+
+
 def main():
     from pyflink.common import WatermarkStrategy
     from pyflink.datastream import StreamExecutionEnvironment
 
-    from guardian_layer.consumer_producer.kafka_consumer.job import (
+    from guardian_layer.consumer_producer.kafka_consumer.shared.kafka import (
         DLQ_TOPIC,
-        JWE_DECRYPT,
         kafka_sink,
     )
 
     parallelism = int(os.getenv("PARALLELISM", "6"))
-    environment = os.getenv("ENVIRONMENT", "prod").strip().lower()
     flink = StreamExecutionEnvironment.get_execution_environment()
     flink.set_parallelism(parallelism)
     flink.enable_checkpointing(30_000)
 
-    raw = flink.from_source(
-        source=_raw_source(),
+    validated = flink.from_source(
+        source=_validated_source(),
         watermark_strategy=WatermarkStrategy.no_watermarks(),
-        source_name="telemetry-raw-ingestor",
+        source_name="telemetry-validated-ingestor",
     )
-    rejected_streams = []
-    if environment == "prod" and JWE_DECRYPT:
-        decrypted = raw.process(DecryptJwe(), output_type=Types.STRING())
-        jwe_rejected = decrypted.get_side_output(REJECTED).process(
-            NormalizeJweRejection(), output_type=Types.STRING()
-        )
-        rejected_streams.append(jwe_rejected)
-    else:
-        decrypted = raw
-
-    valid = decrypted.process(ValidateRawReading(), output_type=Types.STRING())
-    rejected_streams.append(valid.get_side_output(REJECTED))
-    valid.add_sink(InfluxDBSink())
-    rejected_streams[0].union(*rejected_streams[1:]).sink_to(kafka_sink(DLQ_TOPIC))
+    build_pipeline(flink, validated, dlq_sink=kafka_sink(DLQ_TOPIC))
     flink.execute("guardian-processor-raw-ingestor")
