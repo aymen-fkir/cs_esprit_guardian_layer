@@ -1,6 +1,13 @@
 from datetime import UTC, datetime, timedelta, timezone
 
-from guardian_layer.utils.helpers import epoch_seconds, find_project_root, folder_sha256
+import pytest
+
+from guardian_layer.utils.helpers import (
+    epoch_seconds,
+    find_project_root,
+    folder_sha256,
+    require_text,
+)
 
 
 def test_finds_the_folder_with_pyproject_toml_from_a_nested_folder(tmp_path):
@@ -62,3 +69,13 @@ def test_folder_sha256_changes_with_a_file_name(tmp_path):
     before = folder_sha256(tmp_path / "a")
     (tmp_path / "a" / "x.bin").rename(tmp_path / "a" / "y.bin")
     assert folder_sha256(tmp_path / "a") != before
+
+
+def test_require_text_returns_text():
+    assert require_text("run-1", ValueError("bad")) == "run-1"
+
+
+@pytest.mark.parametrize("value", [None, "", 5])
+def test_require_text_raises_the_given_error(value):
+    with pytest.raises(KeyError, match="missing"):
+        require_text(value, KeyError("missing"))

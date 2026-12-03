@@ -39,3 +39,7 @@ class TritonLoadError(TritonExportError):
 
 class PredictionMismatchError(TritonExportError):
     """Triton's predictions differ from the MLflow model's beyond the tolerance."""
+
+
+class MissingRunError(TritonExportError):
+    """The model version names no usable MLflow run (run id or artifact URI)."""

@@ -68,3 +68,13 @@ def folder_sha256(root: Path) -> str:
         digest.update(b"\0")
         digest.update(hashlib.sha256(path.read_bytes()).digest())
     return digest.hexdigest()
+
+
+def require_text(value: object, error: Exception) -> str:
+    """`value` when it is a non-empty string; otherwise raise `error`.
+
+    Used where an outside service (MLflow) may hand back None or another type.
+    """
+    if isinstance(value, str) and value:
+        return value
+    raise error

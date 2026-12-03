@@ -1,12 +1,14 @@
 """Fetch one registered model version for the Triton export (#144).
 
-Reads the version from the registry, downloads its MLflow model folder, checks it
-is an XGBoost model in a format Triton can serve, loads it (the reference the
+Reads the version from the registry, downloads its MLflow model folder, picks the
+loader registered for its flavor (LoaderFactory), loads it (the reference the
 Triton predictions are compared with) and reads the run's `dataset_uri` tag.
+Every value MLflow hands back is checked before it is used.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 
 import mlflow.artifacts
 from mlflow.entities.model_registry import ModelVersion
@@ -14,24 +16,22 @@ from mlflow.exceptions import MlflowException
 from mlflow.models import Model
 from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST, ErrorCode
 from mlflow.tracking import MlflowClient
-from xgboost import XGBClassifier
-from xgboost.core import XGBoostError
 
 from guardian_layer.mlops.triton.exceptions import (
     MissingDatasetError,
+    MissingRunError,
     ModelVersionNotFoundError,
     UnsupportedFlavorError,
-    UnsupportedModelFormatError,
 )
-from guardian_layer.mlops.triton.pipeline.formats import triton_format
-from guardian_layer.mlops.triton.schema import ModelFile, ModelRef, SourceModel
+from guardian_layer.mlops.triton.factory import LoaderFactory
+from guardian_layer.mlops.triton.schema import ModelRef, SourceModel
+from guardian_layer.utils.helpers import require_text
 from guardian_layer.utils.logger import get_logger
-from mlflow import xgboost as mlflow_xgboost
 
 logger = get_logger(__name__)
 
 Download = Callable[[str, Path], Path]
-FLAVOR = "xgboost"
+FLAVOR_FIELDS = ("data", "model_format")
 
 
 def download_artifacts(uri: str, dst: Path) -> Path:
@@ -53,6 +53,14 @@ def model_version(client: MlflowClient, model_name: str, version: str) -> ModelV
         raise
 
 
+def run_id_of(found: ModelVersion) -> str:
+    """The version's run id; a version without one has nothing to export."""
+    return require_text(
+        found.run_id,
+        MissingRunError(f"model {found.name!r} version {found.version} has no run"),
+    )
+
+
 class ModelSource:
     """Gets a model version, its file and its test-data location from MLflow."""
 
@@ -67,59 +75,45 @@ class ModelSource:
         self.download = download
 
     def fetch(self, model_name: str, version: str, workdir: Path) -> SourceModel:
-        run_id = self.run_id(model_name, version)
+        run_id = run_id_of(model_version(self.client, model_name, version))
         model_dir = self.download(f"models:/{model_name}/{version}", workdir)
-        path, model_format = self.model_file(model_dir)
-        classifier = self.load(model_dir, path)
+        flavor_name, flavor = self.flavor(model_dir)
+        loaded = LoaderFactory.create(flavor_name).load(model_dir, flavor)
         ref = ModelRef(model_name, version, run_id, self.dataset_uri(run_id))
-        file = ModelFile(
-            path=path,
-            model_format=model_format,
-            num_feature=int(classifier.get_booster().num_features()),
-            num_class=int(classifier.n_classes_),
-        )
         logger.info(
-            "Fetched %s v%s (run %s): %s, %d features, %d classes",
+            "Fetched %s v%s (run %s): %s %s, %d features, %d classes",
             model_name,
             version,
             run_id,
-            model_format,
-            file.num_feature,
-            file.num_class,
+            flavor_name,
+            loaded.file.model_format,
+            loaded.file.num_feature,
+            loaded.file.num_class,
         )
-        return SourceModel(ref=ref, file=file, classifier=classifier)
+        return SourceModel(ref=ref, file=loaded.file, predict=loaded.predict)
 
-    def run_id(self, model_name: str, version: str) -> str:
-        return str(model_version(self.client, model_name, version).run_id)
-
-    def model_file(self, model_dir: Path) -> tuple[Path, str]:
-        """The XGBoost file and its format, from the MLmodel flavor."""
-        flavor = Model.load(str(model_dir / "MLmodel")).flavors.get(FLAVOR)
-        if flavor is None:
+    def flavor(self, model_dir: Path) -> tuple[str, Mapping[str, Any]]:
+        """The first flavor in the MLmodel file that has a registered loader."""
+        flavors = Model.load(str(model_dir / "MLmodel")).flavors
+        known = LoaderFactory.names()
+        name = next((flavor for flavor in flavors if flavor in known), None)
+        if name is None:
             raise UnsupportedFlavorError(
-                f"{model_dir.name} was not logged with mlflow.xgboost"
+                f"{model_dir.name} has flavors {sorted(flavors)}, none with a "
+                f"loader (known: {known})"
             )
-        model_format = str(flavor["model_format"])
-        triton_format(model_format)  # unsupported format: fail before any work
-        return model_dir / str(flavor["data"]), model_format
-
-    def load(self, model_dir: Path, path: Path) -> XGBClassifier:
-        try:
-            model = mlflow_xgboost.load_model(str(model_dir))
-        except XGBoostError as error:
-            raise UnsupportedModelFormatError(
-                f"XGBoost cannot read {path.name}: {error}"
-            ) from error
-        if not isinstance(model, XGBClassifier):
-            raise UnsupportedFlavorError(
-                f"expected an XGBClassifier, got {type(model).__name__}"
+        flavor = flavors[name]
+        for field in FLAVOR_FIELDS:
+            require_text(
+                flavor.get(field),
+                UnsupportedFlavorError(f"{name} flavor has no {field!r} entry"),
             )
-        return model
+        return name, flavor
 
     def dataset_uri(self, run_id: str) -> str:
-        uri = self.client.get_run(run_id).data.tags.get(self.dataset_uri_tag)
-        if not uri:
-            raise MissingDatasetError(
+        return require_text(
+            self.client.get_run(run_id).data.tags.get(self.dataset_uri_tag),
+            MissingDatasetError(
                 f"run {run_id} has no {self.dataset_uri_tag!r} tag: no test data"
-            )
-        return str(uri)
+            ),
+        )

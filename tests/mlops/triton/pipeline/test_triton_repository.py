@@ -27,7 +27,7 @@ def source(tmp_path: Path) -> SourceModel:
     return SourceModel(
         ref=ModelRef("short_window", "3", "run-1", "s3://datasets/x.parquet"),
         file=ModelFile(model, "ubj", num_feature=4, num_class=3),
-        classifier=None,  # type: ignore[arg-type]  # the builder never predicts
+        predict=np.asarray,  # the builder never predicts
     )
 
 

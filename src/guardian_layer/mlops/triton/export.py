@@ -87,7 +87,7 @@ class TritonExporter:
     def run(self, model_name: str, version: str, tmp: Path) -> TritonExport:
         source = self.source.fetch(model_name, version, tmp / "source")
         sample = self.sampler.sample(source.ref.dataset_uri, source.file.num_feature)
-        reference = source.classifier.predict_proba(sample.features).astype(np.float32)
+        reference = source.predict(sample.features).astype(np.float32)
         staging = tmp / "staging"
         self.builder.build(
             source, triton_format(source.file.model_format), staging / "repository"

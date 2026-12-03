@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import numpy.typing as npt
 
 if TYPE_CHECKING:
     import polars as pl
-    from xgboost import XGBClassifier
+
+
+# a loaded model's class probabilities for float32 feature rows
+Predictor = Callable[[npt.NDArray[np.float32]], npt.NDArray[Any]]
 
 
 class ExportStatus(StrEnum):
@@ -35,7 +39,7 @@ class ModelRef:
 
 @dataclass(frozen=True, slots=True)
 class ModelFile:
-    """The downloaded XGBoost file, its MLflow format and its input/output sizes."""
+    """The downloaded model file, its MLflow format and its input/output sizes."""
 
     path: Path
     model_format: str
@@ -44,13 +48,21 @@ class ModelFile:
 
 
 @dataclass(frozen=True, slots=True)
+class LoadedModel:
+    """What a model loader returns: the file and the reference predictor."""
+
+    file: ModelFile
+    predict: Predictor
+
+
+@dataclass(frozen=True, slots=True)
 class SourceModel:
-    """A model version fetched from MLflow: reference, file, and the loaded model
-    that gives the expected predictions."""
+    """A model version fetched from MLflow: reference, file, and the predictor
+    that gives the expected probabilities."""
 
     ref: ModelRef
     file: ModelFile
-    classifier: XGBClassifier
+    predict: Predictor
 
 
 @dataclass(frozen=True, slots=True)

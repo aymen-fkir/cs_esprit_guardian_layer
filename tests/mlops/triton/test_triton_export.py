@@ -58,7 +58,7 @@ class FakeSource:
         return SourceModel(
             REF,
             ModelFile(path, "ubj", num_feature=2, num_class=2),
-            FakeClassifier(),  # type: ignore[arg-type]
+            FakeClassifier().predict_proba,
         )
 
 
