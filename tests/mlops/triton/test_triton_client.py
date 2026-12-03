@@ -8,11 +8,16 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 
-from guardian_layer.mlops.triton.client import TritonClient
+from guardian_layer.mlops.triton.client import (
+    TritonClient,
+    infer_header,
+    triton_client,
+)
 from guardian_layer.mlops.triton.exceptions import (
     TritonLoadError,
     TritonUnavailableError,
 )
+from guardian_layer.mlops.triton.schema import TritonErrorResponse
 
 URL = "http://triton.test"
 HEADER = "Inference-Header-Content-Length"
@@ -187,3 +192,26 @@ def test_429_retries_with_doubling_backoff() -> None:
     with pytest.raises(TritonUnavailableError):
         triton.load("m", "{}", {})
     assert slept == [0.5, 1.0, 2.0]
+
+
+def test_error_response_json_and_text() -> None:
+    assert TritonErrorResponse(400, '{"error": "bad"}').error == "bad"
+    assert TritonErrorResponse(500, "oops").error == "oops"
+
+
+def test_infer_header_shape() -> None:
+    header = json.loads(infer_header(np.zeros((2, 3), dtype=np.float32), 24))
+    assert header["inputs"][0]["shape"] == [2, 3]
+    assert header["inputs"][0]["parameters"]["binary_data_size"] == 24
+
+
+def test_lifespan_closes_client() -> None:
+    with triton_client(URL, 1.0, 0, 0.0, 1.0) as triton:
+        assert not triton.http.is_closed
+    assert triton.http.is_closed
+
+
+def test_lifespan_closes_client_on_error() -> None:
+    with pytest.raises(ValueError), triton_client(URL, 1.0, 0, 0.0, 1.0) as triton:
+        raise ValueError("boom")
+    assert triton.http.is_closed

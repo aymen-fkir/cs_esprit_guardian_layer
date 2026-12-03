@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
@@ -92,3 +93,22 @@ class TritonExport:
     artifact_uri: str
     sha256: str
     reused: bool
+
+
+@dataclass(frozen=True, slots=True)
+class TritonErrorResponse:
+    """An error answer from Triton; `error` is the text worth logging."""
+
+    status_code: int
+    body: str
+
+    @property
+    def error(self) -> str:
+        """Triton's JSON `error` field, or the raw body when it is not JSON."""
+        try:
+            parsed = json.loads(self.body)
+        except ValueError:
+            return self.body
+        if isinstance(parsed, dict) and "error" in parsed:
+            return str(parsed["error"])
+        return self.body

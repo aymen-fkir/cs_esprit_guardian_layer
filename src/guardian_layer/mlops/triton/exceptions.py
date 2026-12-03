@@ -43,3 +43,7 @@ class PredictionMismatchError(TritonExportError):
 
 class MissingRunError(TritonExportError):
     """The model version names no usable MLflow run (run id or artifact URI)."""
+
+
+class RetryableStatusError(TritonExportError):
+    """Triton answered 429 or 5xx: the client retries the request (internal)."""
