@@ -3,8 +3,8 @@
 import json
 from pathlib import Path
 
-from guardian_layer.mlops.triton.formats import XgboostUbj
-from guardian_layer.mlops.triton.model_config import ModelConfigRenderer
+from guardian_layer.mlops.triton.pipeline.formats import XgboostUbj
+from guardian_layer.mlops.triton.pipeline.model_config import ModelConfigRenderer
 from guardian_layer.utils.helpers import find_project_root
 
 

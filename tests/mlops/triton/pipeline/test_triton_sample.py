@@ -6,12 +6,12 @@ import numpy as np
 import polars as pl
 import pytest
 
-from guardian_layer.mlops.exceptions import (
+from guardian_layer.mlops.triton.exceptions import (
     EmptyTestSplitError,
     FeatureCountMismatchError,
     MissingDatasetError,
 )
-from guardian_layer.mlops.triton.sample import SplitSampler, storage_options
+from guardian_layer.mlops.triton.pipeline.sample import SplitSampler, storage_options
 from guardian_layer.training.datasets.config import S3Settings
 
 

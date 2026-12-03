@@ -13,13 +13,13 @@ from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
 from sklearn.linear_model import LogisticRegression
 from xgboost import XGBClassifier
 
-from guardian_layer.mlops.exceptions import (
+from guardian_layer.mlops.triton.exceptions import (
     MissingDatasetError,
     ModelVersionNotFoundError,
     UnsupportedFlavorError,
     UnsupportedModelFormatError,
 )
-from guardian_layer.mlops.triton.source import ModelSource
+from guardian_layer.mlops.triton.pipeline.source import ModelSource
 
 DATASET = "s3://datasets/short/x.parquet"
 

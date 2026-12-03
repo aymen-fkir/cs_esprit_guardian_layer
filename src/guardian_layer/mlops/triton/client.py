@@ -15,12 +15,12 @@ import httpx
 import numpy as np
 import numpy.typing as npt
 
-from guardian_layer.mlops.exceptions import (
+from guardian_layer.mlops.triton.exceptions import (
     TritonExportError,
     TritonLoadError,
     TritonUnavailableError,
 )
-from guardian_layer.mlops.triton.model_config import INPUT_NAME, OUTPUT_NAME
+from guardian_layer.mlops.triton.pipeline.model_config import INPUT_NAME, OUTPUT_NAME
 from guardian_layer.utils.logger import get_logger
 
 logger = get_logger(__name__)

@@ -7,12 +7,12 @@ import pytest
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
 
-from guardian_layer.mlops.exceptions import (
+from guardian_layer.mlops.triton.exceptions import (
     ModelVersionNotFoundError,
     PredictionMismatchError,
 )
-from guardian_layer.mlops.triton.publish import ExportPublisher
-from guardian_layer.models import ModelRef
+from guardian_layer.mlops.triton.schema import ModelRef
+from guardian_layer.mlops.triton.storage.publish import ExportPublisher
 
 REF = ModelRef("short_window", "3", "run-1", "s3://datasets/x.parquet")
 

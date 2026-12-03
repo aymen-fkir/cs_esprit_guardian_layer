@@ -8,7 +8,7 @@ repository #145 deploys, so both always describe the same model.
 import json
 from typing import Any
 
-from guardian_layer.mlops.triton.formats import TritonFormat
+from guardian_layer.mlops.triton.pipeline.formats import TritonFormat
 from guardian_layer.utils.logger import get_logger
 
 logger = get_logger(__name__)

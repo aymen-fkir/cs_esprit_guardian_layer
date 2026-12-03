@@ -3,8 +3,8 @@
 import numpy as np
 import numpy.typing as npt
 
-from guardian_layer.mlops.exceptions import PredictionMismatchError
-from guardian_layer.models import Comparison
+from guardian_layer.mlops.triton.exceptions import PredictionMismatchError
+from guardian_layer.mlops.triton.schema import Comparison
 from guardian_layer.utils.logger import get_logger
 
 logger = get_logger(__name__)

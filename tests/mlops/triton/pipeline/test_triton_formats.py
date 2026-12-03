@@ -2,8 +2,8 @@
 
 import pytest
 
-from guardian_layer.mlops.exceptions import UnsupportedModelFormatError
-from guardian_layer.mlops.triton.formats import triton_format
+from guardian_layer.mlops.triton.exceptions import UnsupportedModelFormatError
+from guardian_layer.mlops.triton.pipeline.formats import triton_format
 
 
 def test_registry_maps_ubj() -> None:

@@ -12,15 +12,14 @@ import polars as pl
 import pytest
 from mlflow.exceptions import MlflowException
 
-from guardian_layer.mlops.exceptions import (
+from guardian_layer.mlops.triton.exceptions import (
     MissingDatasetError,
     PredictionMismatchError,
     TritonUnavailableError,
 )
 from guardian_layer.mlops.triton.export import TritonExporter, build_exporter
-from guardian_layer.mlops.triton.model_config import ModelConfigRenderer
-from guardian_layer.mlops.triton.publish import ExportPublisher
-from guardian_layer.models import (
+from guardian_layer.mlops.triton.pipeline.model_config import ModelConfigRenderer
+from guardian_layer.mlops.triton.schema import (
     Comparison,
     ExportSample,
     ModelFile,
@@ -28,6 +27,7 @@ from guardian_layer.models import (
     SourceModel,
     TritonExport,
 )
+from guardian_layer.mlops.triton.storage.publish import ExportPublisher
 from guardian_layer.utils.config import TritonExportSettings
 
 REF = ModelRef("short_window", "3", "run-1", "s3://datasets/x.parquet")

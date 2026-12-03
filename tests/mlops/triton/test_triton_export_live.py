@@ -17,15 +17,15 @@ from mlflow.tracking import MlflowClient
 from xgboost import XGBClassifier
 
 import mlflow
-from guardian_layer.mlops.exceptions import (
+from guardian_layer.mlops.triton.client import TritonClient
+from guardian_layer.mlops.triton.exceptions import (
     PredictionMismatchError,
     UnsupportedModelFormatError,
 )
-from guardian_layer.mlops.triton.client import TritonClient
 from guardian_layer.mlops.triton.export import TritonExporter, build_exporter
-from guardian_layer.mlops.triton.formats import XgboostUbj
-from guardian_layer.mlops.triton.model_config import ModelConfigRenderer
-from guardian_layer.mlops.triton.source import ModelSource, download_artifacts
+from guardian_layer.mlops.triton.pipeline.formats import XgboostUbj
+from guardian_layer.mlops.triton.pipeline.model_config import ModelConfigRenderer
+from guardian_layer.mlops.triton.pipeline.source import ModelSource, download_artifacts
 from guardian_layer.utils.config import TritonExportSettings
 from mlflow import xgboost as mlflow_xgboost
 

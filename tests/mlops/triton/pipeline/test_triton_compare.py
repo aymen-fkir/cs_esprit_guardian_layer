@@ -4,8 +4,8 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 
-from guardian_layer.mlops.exceptions import PredictionMismatchError
-from guardian_layer.mlops.triton.compare import PredictionComparer
+from guardian_layer.mlops.triton.exceptions import PredictionMismatchError
+from guardian_layer.mlops.triton.pipeline.compare import PredictionComparer
 
 ATOL = 1e-5
 

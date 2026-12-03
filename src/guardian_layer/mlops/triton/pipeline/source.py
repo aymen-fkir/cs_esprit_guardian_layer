@@ -17,14 +17,14 @@ from mlflow.tracking import MlflowClient
 from xgboost import XGBClassifier
 from xgboost.core import XGBoostError
 
-from guardian_layer.mlops.exceptions import (
+from guardian_layer.mlops.triton.exceptions import (
     MissingDatasetError,
     ModelVersionNotFoundError,
     UnsupportedFlavorError,
     UnsupportedModelFormatError,
 )
-from guardian_layer.mlops.triton.formats import triton_format
-from guardian_layer.models import ModelFile, ModelRef, SourceModel
+from guardian_layer.mlops.triton.pipeline.formats import triton_format
+from guardian_layer.mlops.triton.schema import ModelFile, ModelRef, SourceModel
 from guardian_layer.utils.logger import get_logger
 from mlflow import xgboost as mlflow_xgboost
 

@@ -1,12 +1,11 @@
 """Write the Triton model repository folder for one model version (#144)."""
 
-import hashlib
 import shutil
 from pathlib import Path
 
-from guardian_layer.mlops.triton.formats import TritonFormat
-from guardian_layer.mlops.triton.model_config import ModelConfigRenderer
-from guardian_layer.models import SourceModel
+from guardian_layer.mlops.triton.pipeline.formats import TritonFormat
+from guardian_layer.mlops.triton.pipeline.model_config import ModelConfigRenderer
+from guardian_layer.mlops.triton.schema import SourceModel
 
 
 class RepositoryBuilder:
@@ -27,18 +26,3 @@ class RepositoryBuilder:
             self.renderer.to_pbtxt(config), encoding="utf-8"
         )
         return model_dir
-
-
-def folder_sha256(root: Path) -> str:
-    """One hash over every file's relative path and bytes, in sorted order."""
-    digest = hashlib.sha256()
-    files = sorted(
-        (path.relative_to(root).as_posix(), path)
-        for path in root.rglob("*")
-        if path.is_file()
-    )
-    for relative, path in files:
-        digest.update(relative.encode())
-        digest.update(b"\0")
-        digest.update(hashlib.sha256(path.read_bytes()).digest())
-    return digest.hexdigest()

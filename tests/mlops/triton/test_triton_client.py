@@ -8,8 +8,11 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 
-from guardian_layer.mlops.exceptions import TritonLoadError, TritonUnavailableError
 from guardian_layer.mlops.triton.client import TritonClient
+from guardian_layer.mlops.triton.exceptions import (
+    TritonLoadError,
+    TritonUnavailableError,
+)
 
 URL = "http://triton.test"
 HEADER = "Inference-Header-Content-Length"

@@ -5,11 +5,17 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from guardian_layer.mlops.triton.expected import ExpectedResults
-from guardian_layer.mlops.triton.formats import XgboostUbj
-from guardian_layer.mlops.triton.model_config import ModelConfigRenderer
-from guardian_layer.mlops.triton.repository import RepositoryBuilder, folder_sha256
-from guardian_layer.models import ExportSample, ModelFile, ModelRef, SourceModel
+from guardian_layer.mlops.triton.pipeline.expected import ExpectedResults
+from guardian_layer.mlops.triton.pipeline.formats import XgboostUbj
+from guardian_layer.mlops.triton.pipeline.model_config import ModelConfigRenderer
+from guardian_layer.mlops.triton.pipeline.repository import RepositoryBuilder
+from guardian_layer.mlops.triton.schema import (
+    ExportSample,
+    ModelFile,
+    ModelRef,
+    SourceModel,
+)
+from guardian_layer.utils.helpers import folder_sha256
 
 MODEL_BYTES = b"\x7b\x00ubj-model\xff"
 

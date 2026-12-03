@@ -11,12 +11,12 @@ import numpy as np
 import numpy.typing as npt
 import polars as pl
 
-from guardian_layer.mlops.exceptions import (
+from guardian_layer.mlops.triton.exceptions import (
     EmptyTestSplitError,
     FeatureCountMismatchError,
     MissingDatasetError,
 )
-from guardian_layer.models import ExportSample
+from guardian_layer.mlops.triton.schema import ExportSample
 from guardian_layer.training.datasets.config import S3Settings
 from guardian_layer.utils.logger import get_logger
 

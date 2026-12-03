@@ -9,8 +9,8 @@ from pathlib import Path
 from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
-from guardian_layer.mlops.triton.source import model_version
-from guardian_layer.models import ExportStatus, ModelRef, TritonExport
+from guardian_layer.mlops.triton.pipeline.source import model_version
+from guardian_layer.mlops.triton.schema import ExportStatus, ModelRef, TritonExport
 from guardian_layer.utils.logger import get_logger
 
 logger = get_logger(__name__)

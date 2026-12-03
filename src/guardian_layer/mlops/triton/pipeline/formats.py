@@ -8,7 +8,7 @@ format is one more class and one registry line, not an `if`.
 
 from abc import ABC, abstractmethod
 
-from guardian_layer.mlops.exceptions import UnsupportedModelFormatError
+from guardian_layer.mlops.triton.exceptions import UnsupportedModelFormatError
 
 
 class TritonFormat(ABC):
