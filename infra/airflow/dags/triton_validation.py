@@ -14,6 +14,14 @@ from collections.abc import Callable
 import docker
 import httpx
 from docker.errors import NotFound
+from tenacity import (
+    RetryError,
+    Retrying,
+    retry_if_result,
+    stop_after_attempt,
+    stop_after_delay,
+    wait_fixed,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +48,6 @@ class ValidationContainer:
         ready_timeout_s: float,
         poll_s: float,
         sleep: Callable[[float], None] = time.sleep,
-        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.client = client
         self.container_name = container_name
@@ -49,7 +56,6 @@ class ValidationContainer:
         self.ready_timeout_s = ready_timeout_s
         self.poll_s = poll_s
         self.sleep = sleep
-        self.clock = clock
 
     def start(self) -> None:
         # starting a running container is a no-op in Docker
@@ -77,19 +83,25 @@ class ValidationContainer:
 
     def wait_until_ready(self) -> None:
         """Poll the ready URL; a refused connection just means not ready yet."""
-        started = self.clock()
-        while self.clock() - started < self.ready_timeout_s:
-            if self.is_ready():
-                logger.info(
-                    "%s ready after %.0f s",
-                    self.container_name,
-                    self.clock() - started,
-                )
-                return
-            self.sleep(self.poll_s)
-        raise TritonNotReadyError(
-            f"{self.container_name} not ready at {self.ready_url} after "
-            f"{self.ready_timeout_s:.0f} s"
+        polling = Retrying(
+            # the attempt cap gives the same bound when sleep is faked in tests
+            stop=stop_after_delay(self.ready_timeout_s)
+            | stop_after_attempt(int(self.ready_timeout_s / self.poll_s) + 1),
+            wait=wait_fixed(self.poll_s),
+            retry=retry_if_result(is_false),
+            sleep=self.sleep,
+        )
+        try:
+            polling(self.is_ready)
+        except RetryError as error:
+            raise TritonNotReadyError(
+                f"{self.container_name} not ready at {self.ready_url} after "
+                f"{self.ready_timeout_s:.0f} s"
+            ) from error
+        logger.info(
+            "%s ready after %d polls",
+            self.container_name,
+            polling.statistics["attempt_number"],
         )
 
     def is_ready(self) -> bool:
@@ -97,3 +109,7 @@ class ValidationContainer:
             return self.http.get(self.ready_url).status_code == httpx.codes.OK
         except httpx.HTTPError:
             return False
+
+
+def is_false(value: bool) -> bool:
+    return value is False

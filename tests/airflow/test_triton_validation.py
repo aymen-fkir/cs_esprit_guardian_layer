@@ -59,14 +59,11 @@ class FakeDocker:
 
 
 @dataclass
-class FakeClock:
-    now: float = 0.0
+class FakeSleep:
+    slept: list[float] = field(default_factory=list)
 
-    def __call__(self) -> float:
-        return self.now
-
-    def sleep(self, seconds: float) -> None:
-        self.now += seconds
+    def __call__(self, seconds: float) -> None:
+        self.slept.append(seconds)
 
 
 @dataclass
@@ -85,7 +82,9 @@ class ReadyAnswers:
 
 
 def build(
-    container: FakeContainer | None, answers: ReadyAnswers, clock: FakeClock
+    container: FakeContainer | None,
+    answers: ReadyAnswers,
+    sleep: FakeSleep | None = None,
 ):  # -> ValidationContainer (loaded by path, so no static type)
     return validation.ValidationContainer(
         FakeDocker(FakeContainers(container)),
@@ -94,14 +93,13 @@ def build(
         httpx.Client(transport=httpx.MockTransport(answers)),
         ready_timeout_s=120.0,
         poll_s=2.0,
-        sleep=clock.sleep,
-        clock=clock,
+        sleep=sleep or FakeSleep(),
     )
 
 
 def test_start_starts_then_waits_until_ready() -> None:
     container, answers = FakeContainer(), ReadyAnswers([503, 503, 200])
-    build(container, answers, FakeClock()).start()
+    build(container, answers).start()
     assert container.calls == ["start"]
     assert answers.hits == 3
 
@@ -109,7 +107,7 @@ def test_start_starts_then_waits_until_ready() -> None:
 def test_start_counts_connection_errors_as_not_ready() -> None:
     refused = httpx.ConnectError("connection refused")
     container, answers = FakeContainer(), ReadyAnswers([refused, 200])
-    build(container, answers, FakeClock()).start()
+    build(container, answers).start()
     assert container.calls == ["start"]
     assert answers.hits == 2
 
@@ -117,14 +115,14 @@ def test_start_counts_connection_errors_as_not_ready() -> None:
 def test_start_raises_and_stops_when_not_ready_in_time() -> None:
     # the teardown is skipped when its setup fails, so start() must stop Triton
     container = FakeContainer()
-    helper = build(container, ReadyAnswers([503]), FakeClock())
+    helper = build(container, ReadyAnswers([503]))
     with pytest.raises(validation.TritonNotReadyError, match="triton-validate"):
         helper.start()
     assert container.calls == ["start", "stop"]
 
 
 def test_start_says_how_to_create_a_missing_container() -> None:
-    helper = build(None, ReadyAnswers([200]), FakeClock())
+    helper = build(None, ReadyAnswers([200]))
     with pytest.raises(
         validation.TritonContainerMissingError,
         match="docker compose -f docker-compose.mlops.yml create triton-validate",
@@ -134,5 +132,19 @@ def test_start_says_how_to_create_a_missing_container() -> None:
 
 def test_stop_stops_the_container() -> None:
     container = FakeContainer()
-    build(container, ReadyAnswers([200]), FakeClock()).stop()
+    build(container, ReadyAnswers([200])).stop()
     assert container.calls == ["stop"]
+
+
+def test_ready_poll_uses_poll_interval() -> None:
+    sleep = FakeSleep()
+    build(FakeContainer(), ReadyAnswers([503, 503, 200]), sleep).start()
+    assert sleep.slept == [2.0, 2.0]
+
+
+def test_ready_poll_gives_up_after_timeout_worth_of_polls() -> None:
+    sleep, answers = FakeSleep(), ReadyAnswers([503])
+    with pytest.raises(validation.TritonNotReadyError):
+        build(FakeContainer(), answers, sleep).start()
+    assert answers.hits == 61  # 120 s / 2 s polls, plus the first try
+    assert sum(sleep.slept) == 120.0

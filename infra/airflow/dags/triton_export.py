@@ -2,23 +2,23 @@
 
 Trigger with {"model_name": "short_window" | "long_window_24h", "version": "<n>"}.
 `start_triton` starts the pre-created `triton-validate` container and waits until
-it is ready, `export_model` runs the exporter in the training image, and
-`stop_triton` stops Triton even when the export failed. #145 triggers this DAG.
+it is ready, `export_model` calls `export_to_triton` in the training image (a
+docker task, no command line) and returns the result, and `stop_triton` stops
+Triton even when the export failed. #145 triggers this DAG.
 """
 
 from __future__ import annotations
 
 import os
-import time
 from datetime import timedelta
 
 import docker
 import httpx
 import pendulum
 from airflow import DAG
+from airflow.decorators import task
 from airflow.models.param import Param
 from airflow.operators.python import PythonOperator
-from airflow.providers.docker.operators.docker import DockerOperator
 from docker.types import Mount
 from triton_validation import ValidationContainer
 
@@ -34,25 +34,56 @@ TRITON_POLL_S = 2.0
 MODEL_NAMES = ["short_window", "long_window_24h"]
 
 
-def _validation_container() -> ValidationContainer:
+def _validation_container(http: httpx.Client) -> ValidationContainer:
     return ValidationContainer(
         docker.from_env(),
         TRITON_CONTAINER,
         TRITON_READY_URL,
-        httpx.Client(timeout=5.0),
+        http,
         ready_timeout_s=TRITON_READY_TIMEOUT_S,
         poll_s=TRITON_POLL_S,
-        sleep=time.sleep,
-        clock=time.monotonic,
     )
 
 
 def _start_triton() -> None:
-    _validation_container().start()
+    with httpx.Client(timeout=5.0) as http:
+        _validation_container(http).start()
 
 
 def _stop_triton() -> None:
-    _validation_container().stop()
+    with httpx.Client(timeout=5.0) as http:
+        _validation_container(http).stop()
+
+
+@task.docker(
+    image=TRAINING_IMAGE,
+    docker_url="unix://var/run/docker.sock",
+    network_mode=NETWORK_NAME,
+    mounts=[
+        # mlflow_airflow_password.txt and the S3 key files, never env vars
+        Mount(
+            source=SECRETS_VOLUME,
+            target="/app/secrets",
+            type="volume",
+            read_only=True,
+        ),
+    ],
+    environment={
+        "MLFLOW_TRACKING_URI": "http://mlflow:5000",
+        "MLFLOW_TRACKING_USERNAME": "airflow",
+        "MLFLOW_S3_ENDPOINT_URL": os.environ.get("MLFLOW_S3_ENDPOINT_URL", ""),
+        "MLFLOW_S3_REGION": os.environ.get("MLFLOW_S3_REGION", ""),
+    },
+    auto_remove="success",
+    mount_tmp_dir=False,
+    working_dir="/app",
+    execution_timeout=timedelta(minutes=30),
+)
+def export_model(model_name: str, version: str) -> dict[str, str | bool]:
+    # imported here: this body runs in the training image, not in Airflow
+    from guardian_layer.mlops.triton.export import export_payload, export_to_triton
+
+    return export_payload(export_to_triton(model_name, version))
 
 
 with DAG(
@@ -74,42 +105,11 @@ with DAG(
         task_id="start_triton",
         python_callable=_start_triton,
     )
-    export_model = DockerOperator(
-        task_id="export_model",
-        image=TRAINING_IMAGE,
-        command=[
-            "python",
-            "-m",
-            "guardian_layer.mlops.triton.export",
-            "{{ params.model_name }}",
-            "{{ params.version }}",
-        ],
-        docker_url="unix://var/run/docker.sock",
-        network_mode=NETWORK_NAME,
-        mounts=[
-            # mlflow_airflow_password.txt and the S3 key files, never env vars
-            Mount(
-                source=SECRETS_VOLUME,
-                target="/app/secrets",
-                type="volume",
-                read_only=True,
-            ),
-        ],
-        environment={
-            "MLFLOW_TRACKING_URI": "http://mlflow:5000",
-            "MLFLOW_TRACKING_USERNAME": "airflow",
-            "MLFLOW_S3_ENDPOINT_URL": os.environ.get("MLFLOW_S3_ENDPOINT_URL", ""),
-            "MLFLOW_S3_REGION": os.environ.get("MLFLOW_S3_REGION", ""),
-        },
-        auto_remove="success",
-        mount_tmp_dir=False,
-        working_dir="/app",
-        execution_timeout=timedelta(minutes=30),
-    )
+    exported = export_model("{{ params.model_name }}", "{{ params.version }}")
     # a teardown runs whether the export passed or failed, and is left out of the
     # run's state, so a failed export still fails the run
     stop_triton = PythonOperator(
         task_id="stop_triton",
         python_callable=_stop_triton,
     ).as_teardown(setups=start_triton)
-    start_triton >> export_model >> stop_triton
+    start_triton >> exported >> stop_triton
