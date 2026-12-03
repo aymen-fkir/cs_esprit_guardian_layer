@@ -8,6 +8,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
 
 from guardian_layer.mlops.triton.exceptions import (
+    MissingRunError,
     ModelVersionNotFoundError,
     PredictionMismatchError,
 )
@@ -20,7 +21,9 @@ REF = ModelRef("short_window", "3", "run-1", "s3://datasets/x.parquet")
 @dataclass
 class FakeVersion:
     tags: dict[str, str]
-    run_id: str = "run-1"
+    run_id: str | None = "run-1"
+    name: str = "short_window"
+    version: str = "3"
 
 
 @dataclass
@@ -40,6 +43,8 @@ class FakeClient:
     fail_upload: bool = False
     fail_tags: bool = False
     missing: bool = False
+    run_id: str | None = "run-1"
+    artifact_uri: object = "s3://mlflow-artifacts/1/run-1/artifacts"
 
     def log_artifacts(self, run_id: str, local_dir: str, artifact_path: str) -> None:
         if self.fail_upload:
@@ -57,10 +62,10 @@ class FakeClient:
     def get_model_version(self, name: str, version: str) -> FakeVersion:
         if self.missing:
             raise MlflowException("not found", error_code=RESOURCE_DOES_NOT_EXIST)
-        return FakeVersion(tags=dict(self.tags))
+        return FakeVersion(tags=dict(self.tags), run_id=self.run_id)
 
     def get_run(self, run_id: str) -> FakeRun:
-        return FakeRun()
+        return FakeRun(FakeRunInfo(self.artifact_uri))  # type: ignore[arg-type]
 
 
 def publisher(client: FakeClient) -> ExportPublisher:
@@ -127,3 +132,15 @@ def test_mark_failed_swallows_mlflow_error() -> None:
 def test_stored_maps_missing_version() -> None:
     with pytest.raises(ModelVersionNotFoundError, match="no version 3"):
         publisher(FakeClient(missing=True)).stored("short_window", "3")
+
+
+def test_stored_with_none_run_id_raises() -> None:
+    client = FakeClient(tags={"triton_export": "validated"}, run_id=None)
+    with pytest.raises(MissingRunError, match="short_window"):
+        publisher(client).stored("short_window", "3")
+
+
+def test_stored_with_empty_artifact_uri_raises() -> None:
+    client = FakeClient(tags={"triton_export": "validated"}, artifact_uri="")
+    with pytest.raises(MissingRunError, match="artifact"):
+        publisher(client).stored("short_window", "3")

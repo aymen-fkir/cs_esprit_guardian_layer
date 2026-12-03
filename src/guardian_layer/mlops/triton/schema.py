@@ -15,6 +15,15 @@ import numpy.typing as npt
 if TYPE_CHECKING:
     import polars as pl
 
+    from guardian_layer.mlops.triton.client import TritonClient
+    from guardian_layer.mlops.triton.pipeline.compare import PredictionComparer
+    from guardian_layer.mlops.triton.pipeline.expected import ExpectedResults
+    from guardian_layer.mlops.triton.pipeline.model_config import ModelConfigRenderer
+    from guardian_layer.mlops.triton.pipeline.repository import RepositoryBuilder
+    from guardian_layer.mlops.triton.pipeline.sample import SplitSampler
+    from guardian_layer.mlops.triton.pipeline.source import ModelSource
+    from guardian_layer.mlops.triton.storage.publish import ExportPublisher
+
 
 # a loaded model's class probabilities for float32 feature rows
 Predictor = Callable[[npt.NDArray[np.float32]], npt.NDArray[Any]]
@@ -112,3 +121,19 @@ class TritonErrorResponse:
         if isinstance(parsed, dict) and "error" in parsed:
             return str(parsed["error"])
         return self.body
+
+
+@dataclass(frozen=True, slots=True)
+class ExportDependencies:
+    """The steps an exporter runs, wired once by `export.build_dependencies`."""
+
+    source: ModelSource
+    sampler: SplitSampler
+    builder: RepositoryBuilder
+    renderer: ModelConfigRenderer
+    triton: TritonClient
+    comparer: PredictionComparer
+    expected: ExpectedResults
+    publisher: ExportPublisher
+    max_batch_size: int
+    atol: float

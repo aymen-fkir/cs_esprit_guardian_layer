@@ -18,6 +18,7 @@ def test_defaults_follow_the_spec() -> None:
     assert settings.atol == 1e-5
     assert settings.export_tag == "triton_export"
     assert settings.sha_tag == "triton_export_sha256"
+    assert settings.exporter_name == "fil"
 
 
 def test_unknown_key_is_rejected() -> None:

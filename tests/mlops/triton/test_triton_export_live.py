@@ -6,6 +6,7 @@ read with no storage options."""
 import os
 import uuid
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -17,15 +18,17 @@ from mlflow.tracking import MlflowClient
 from xgboost import XGBClassifier
 
 import mlflow
-from guardian_layer.mlops.triton.client import TritonClient
+from guardian_layer.mlops.triton.client import triton_client
 from guardian_layer.mlops.triton.exceptions import (
     PredictionMismatchError,
     UnsupportedModelFormatError,
 )
-from guardian_layer.mlops.triton.export import TritonExporter, build_exporter
+from guardian_layer.mlops.triton.export import build_dependencies
+from guardian_layer.mlops.triton.exporters.fil import FilExporter
 from guardian_layer.mlops.triton.pipeline.formats import XgboostUbj
 from guardian_layer.mlops.triton.pipeline.model_config import ModelConfigRenderer
 from guardian_layer.mlops.triton.pipeline.source import ModelSource, download_artifacts
+from guardian_layer.mlops.triton.schema import SourceModel
 from guardian_layer.utils.config import TritonExportSettings
 from mlflow import xgboost as mlflow_xgboost
 
@@ -87,13 +90,33 @@ def settings() -> TritonExportSettings:
     )
 
 
+@pytest.fixture
+def exporter() -> Iterator[FilExporter]:
+    """The FIL exporter wired to the live MLflow and triton-validate."""
+    config = settings()
+    with triton_client(
+        config.validation_url,
+        config.request_timeout_s,
+        config.retries,
+        config.backoff_s,
+        config.load_timeout_s,
+    ) as triton:
+        yield FilExporter(build_dependencies(config, {}, triton, MlflowClient()))
+
+
+def with_source(exporter: FilExporter, source: ModelSource) -> FilExporter:
+    return FilExporter(replace(exporter.deps, source=source))
+
+
 def tags(name: str, version: str) -> dict[str, str]:
     return MlflowClient().get_model_version(name, version).tags
 
 
-def test_export_validates_and_publishes(registered: str, tmp_path: Path) -> None:
+def test_export_validates_and_publishes(
+    registered: str, tmp_path: Path, exporter: FilExporter
+) -> None:
     version, _ = register(registered, tmp_path)
-    result = build_exporter(settings(), {}).export(registered, version)
+    result = exporter.export(registered, version)
     assert result.reused is False
     assert tags(registered, version)["triton_export"] == "validated"
     run_id = MlflowClient().get_model_version(registered, version).run_id
@@ -113,9 +136,8 @@ def test_export_validates_and_publishes(registered: str, tmp_path: Path) -> None
     } <= files
 
 
-def test_rerun_is_noop(registered: str, tmp_path: Path) -> None:
+def test_rerun_is_noop(registered: str, tmp_path: Path, exporter: FilExporter) -> None:
     version, _ = register(registered, tmp_path)
-    exporter = build_exporter(settings(), {})
     first = exporter.export(registered, version)
     second = exporter.export(registered, version)
     assert second.reused is True
@@ -129,12 +151,12 @@ def test_triton_keeps_the_rendered_config(registered: str) -> None:
         np.random.default_rng(0).normal(size=(60, FEATURES)), np.arange(60) % CLASSES
     )
     raw = bytes(model.get_booster().save_raw("ubj"))
-    triton = TritonClient(httpx.Client(base_url=TRITON_URL), 1, 0.5, 60.0)
-    try:
-        triton.load("live_config", renderer.to_json(config), {"1/model.ubj": raw})
-        served = httpx.get(f"{TRITON_URL}/v2/models/live_config/config").json()
-    finally:
-        triton.unload("live_config")
+    with triton_client(TRITON_URL, 30.0, 1, 0.5, 60.0) as triton:
+        try:
+            triton.load("live_config", renderer.to_json(config), {"1/model.ubj": raw})
+            served = httpx.get(f"{TRITON_URL}/v2/models/live_config/config").json()
+        finally:
+            triton.unload("live_config")
     assert served["max_batch_size"] == 1024
     assert served["backend"] == "fil"
     assert served["input"][0]["dims"] == [FEATURES]
@@ -151,19 +173,22 @@ class OtherClassifier(ModelSource):
         super().__init__(source.client, source.dataset_uri_tag, source.download)
         self.other = other
 
-    def load(self, model_dir: Path, path: Path) -> XGBClassifier:
-        super().load(model_dir, path)
-        return self.other
+    def fetch(self, model_name: str, version: str, workdir: Path) -> SourceModel:
+        return replace(
+            super().fetch(model_name, version, workdir),
+            predict=self.other.predict_proba,
+        )
 
 
-def test_divergent_predictions_fail(registered: str, tmp_path: Path) -> None:
+def test_divergent_predictions_fail(
+    registered: str, tmp_path: Path, exporter: FilExporter
+) -> None:
     version, _ = register(registered, tmp_path)
     _, other = register(f"{registered}_other", tmp_path, shuffle=True)
     MlflowClient().delete_registered_model(f"{registered}_other")
-    exporter: TritonExporter = build_exporter(settings(), {})
-    exporter.source = OtherClassifier(exporter.source, other)
+    diverging = with_source(exporter, OtherClassifier(exporter.deps.source, other))
     with pytest.raises(PredictionMismatchError):
-        exporter.export(registered, version)
+        diverging.export(registered, version)
     assert tags(registered, version)["triton_export"] == "failed"
 
 
@@ -173,10 +198,13 @@ def corrupt(uri: str, dst: Path) -> Path:
     return folder
 
 
-def test_corrupted_model_fails(registered: str, tmp_path: Path) -> None:
+def test_corrupted_model_fails(
+    registered: str, tmp_path: Path, exporter: FilExporter
+) -> None:
     version, _ = register(registered, tmp_path)
-    exporter = build_exporter(settings(), {})
-    exporter.source = ModelSource(MlflowClient(), "dataset_uri", download=corrupt)
+    corrupted = with_source(
+        exporter, ModelSource(MlflowClient(), "dataset_uri", download=corrupt)
+    )
     with pytest.raises(UnsupportedModelFormatError):
-        exporter.export(registered, version)
+        corrupted.export(registered, version)
     assert tags(registered, version)["triton_export"] == "failed"

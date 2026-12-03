@@ -321,6 +321,7 @@ class TritonExportSettings(BaseModel):
     see docs/triton-export.md."""
 
     model_config = ConfigDict(extra="forbid")
+    exporter_name: str = Field(default="fil", description="Registered exporter name")
     validation_url: str = Field(
         default="http://triton-validate:8000", description="Validation Triton HTTP API"
     )

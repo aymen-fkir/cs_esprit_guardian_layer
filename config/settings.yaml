@@ -185,6 +185,7 @@ mlflow:
   training_experiment_prefix: "guardian-training"
 triton_export:
   # export of an MLflow model version to Triton (#144); see docs/triton-export.md
+  exporter_name: "fil"  # registered exporter (ExporterFactory); FIL backend only
   validation_url: "http://triton-validate:8000"  # the validation Triton's HTTP API
   max_batch_size: 1024  # written to config.pbtxt; also the inference chunk size
   sample_rows: 1000  # test rows compared between MLflow and Triton

@@ -9,8 +9,10 @@ from pathlib import Path
 from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
-from guardian_layer.mlops.triton.pipeline.source import model_version
+from guardian_layer.mlops.triton.exceptions import MissingRunError
+from guardian_layer.mlops.triton.pipeline.source import model_version, run_id_of
 from guardian_layer.mlops.triton.schema import ExportStatus, ModelRef, TritonExport
+from guardian_layer.utils.helpers import require_text
 from guardian_layer.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -46,7 +48,7 @@ class ExportPublisher:
         return self.result(
             model_name,
             version,
-            str(found.run_id),
+            run_id_of(found),
             tags.get(self.sha_tag, ""),
             reused=True,
         )
@@ -88,7 +90,10 @@ class ExportPublisher:
     def result(
         self, model_name: str, version: str, run_id: str, sha256: str, reused: bool
     ) -> TritonExport:
-        run_uri = self.client.get_run(run_id).info.artifact_uri
+        run_uri = require_text(
+            self.client.get_run(run_id).info.artifact_uri,
+            MissingRunError(f"run {run_id} has no artifact location"),
+        )
         return TritonExport(
             model_name=model_name,
             version=version,
