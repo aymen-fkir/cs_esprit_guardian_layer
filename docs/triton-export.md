@@ -2,18 +2,54 @@
 
 The exporter turns one registered MLflow model version into the folder Triton's FIL backend serves. It then checks a running Triton predicts what the MLflow model predicts, and stores the result on the version's run. #145 deploys only versions this step tagged `validated`.
 
-In Airflow, trigger the `triton_export` DAG (see "From Airflow (automatic)"): it starts the validation Triton, runs the export and stops Triton again. From a terminal, start Triton yourself (see "The validation Triton"), then:
+Trigger the `triton_export` DAG in Airflow (see "From Airflow (automatic)"): it starts the validation Triton, runs the export and stops Triton again. There is no command line. The entry point is one function:
 
-```powershell
-uv run python -m guardian_layer.mlops.triton.export <model_name> <version>
+```python
+from guardian_layer.mlops.triton import export_to_triton
+
+result = export_to_triton("short_window", "3")  # a TritonExport
 ```
 
-The command logs in to MLflow as the `airflow` user, like the training runner: it needs `MLFLOW_TRACKING_URI`, and reads the password from `MLFLOW_TRACKING_PASSWORD` or else `secrets/mlflow_airflow_password.txt`. From Python, `export_to_triton(model_name, version)` in `guardian_layer.mlops.triton.export` does the export with whatever MLflow login the process already has.
+It logs in to MLflow as the `airflow` user, like the training runner: it needs `MLFLOW_TRACKING_URI`, and reads the password from `MLFLOW_TRACKING_PASSWORD` or else `secrets/mlflow_airflow_password.txt`. It opens one HTTP client to the validation Triton and closes it when the export ends, passed or failed.
+
+## Code layout
+
+`src/guardian_layer/mlops/triton/`, laid out like `ai/dataset_builder/`:
+
+| Path | Role |
+|---|---|
+| `export.py` | `export_to_triton`, `build_dependencies` (wires every step from the settings), `export_payload` (the result as plain data for Airflow) |
+| `factory.py` | `LoaderFactory` (model loaders by MLflow flavor) and `ExporterFactory` (exporters by name) |
+| `interface/` | `ModelLoader` and `Exporter`, the abstract classes the registries hold |
+| `loaders/xgboost.py` | The `xgboost` flavor loader |
+| `exporters/fil.py` | `FilExporter`, registered as `fil`: the steps below |
+| `client.py` | `TritonClient` (tenacity retries) and its `triton_client(...)` context manager |
+| `pipeline/` | One file per step: source, sample, repository, model config, compare, expected results, formats |
+| `storage/publish.py` | Uploads the folder and sets the tags |
+| `schema.py`, `exceptions.py` | The dataclasses and the errors |
+
+### Add a model library
+
+Write one loader under `loaders/`, register it under its MLflow flavor name, and import its module in `loaders/__init__.py`:
+
+```python
+@LoaderFactory.register("lightgbm")
+class LightGBMLoader(ModelLoader):
+    def load(self, model_dir: Path, flavor: Mapping[str, Any]) -> LoadedModel:
+        # return the model file, its sizes and a predict_proba callable
+        ...
+```
+
+The source picks the first flavor in the version's `MLmodel` file that has a loader. Only `xgboost` is registered today. A new library also needs a Triton format in `pipeline/formats.py` and a backend that can serve it.
+
+### Add an exporter
+
+Subclass `Exporter` under `exporters/`, register it with `@ExporterFactory.register("<name>")`, import it in `exporters/__init__.py`, and set `triton_export.exporter_name` to that name. Only `fil` exists today.
 
 ## What it does
 
 1. Reads the version from the registry. If it is already tagged `triton_export=validated`, it returns the stored result and does nothing else.
-2. Downloads the MLflow model and checks it was logged with `mlflow.xgboost` as an `XGBClassifier`.
+2. Downloads the MLflow model and loads it with the loader registered for its flavor (`xgboost`: an `XGBClassifier`). A version with no run, a flavor with no loader, or a flavor block without `data` / `model_format` fails here.
 3. Reads the run's `dataset_uri` tag and takes a sample from that Parquet file's `test` split. The sample is deterministic: time order, at least `min_rows_per_class` rows per label, up to `sample_rows` rows.
 4. Builds the repository folder and loads it into `triton-validate`, under a name unique to this export (two exports of one model can run at once). The config and model file travel in the load request, so no folder is shared.
 5. Runs the sample through Triton and through the MLflow model. Triton must answer no NaN, every probability must be within `atol`, and the top class must match on every row (unless the row is a near-tie).
@@ -56,6 +92,7 @@ The `triton_export` group in `config/settings.yaml`, with the defaults:
 
 | Key | Default | |
 |---|---|---|
+| `exporter_name` | `fil` | The registered exporter to run |
 | `validation_url` | `http://triton-validate:8000` | Use `http://127.0.0.1:8000` from the host |
 | `sample_rows` / `min_rows_per_class` | `1000` / `20` | Size of the validation sample |
 | `atol` | `1e-5` | Allowed difference per probability |
@@ -108,7 +145,7 @@ After that the DAG uses only the container's name, through Docker's API, never t
 `model_name` is `short_window` or `long_window_24h`, and `version` is a number; Airflow refuses anything else before a task runs. The tasks:
 
 1. `start_triton` starts `triton-validate` and waits up to 120 s until `/v2/health/ready` answers `200`. If the container was never created, it fails and names the `create` command above.
-2. `export_model` runs the export in the `guardian-training:local` image on `shared-backend`. The MLflow password and S3 keys come from the read-only `airflow_training_secrets` volume.
+2. `export_model` is a `@task.docker` task: Airflow runs its body, `export_payload(export_to_triton(model_name, version))`, in the `guardian-training:local` image on `shared-backend`, and stores the returned dict (model name, version, artifact URI, sha256, reused) in XCom. The MLflow password and S3 keys come from the read-only `airflow_training_secrets` volume.
 3. `stop_triton` stops Triton. It is a teardown task: it runs even when the export failed, and the run still ends `failed` when the export failed.
 
 If `model_name` was never registered, MLflow 3.18 answers `403 Permission denied`, not "not found": its auth check refuses any version of a model that does not exist. A missing version of a registered model fails with `ModelVersionNotFoundError`.
