@@ -78,3 +78,36 @@ def test_nan_output_fails(column: int) -> None:
     actual[5, column] = np.nan  # column 0 is the row's top class
     with pytest.raises(PredictionMismatchError, match="row 5.*NaN"):
         PredictionComparer(ATOL).compare(expected, actual)
+
+
+def test_check_shape_raises() -> None:
+    with pytest.raises(PredictionMismatchError, match="shape"):
+        PredictionComparer(ATOL).check_shape(probabilities(), probabilities()[:4])
+
+
+def test_check_finite_raises() -> None:
+    actual = probabilities()
+    actual[6, 2] = np.inf
+    with pytest.raises(PredictionMismatchError, match="row 6.*inf"):
+        PredictionComparer(ATOL).check_finite(actual)
+
+
+def test_check_tolerance_reports_worst_row() -> None:
+    expected = probabilities()
+    actual = expected.copy()
+    actual[8, 2] += np.float32(4e-6)
+    result = PredictionComparer(ATOL).check_tolerance(expected, actual)
+    assert result.worst_row == 8
+    assert result.rows == 10
+    assert result.max_abs_diff == pytest.approx(4e-6, rel=1e-2)
+
+
+def test_check_top_class_allows_near_tie() -> None:
+    expected = probabilities()
+    expected[4] = [0.450000, 0.449995, 0.1]
+    actual = expected.copy()
+    actual[4] = [0.449996, 0.450000, 0.1]
+    comparer = PredictionComparer(ATOL)
+    comparer.check_top_class(
+        expected, actual, comparer.check_tolerance(expected, actual)
+    )
