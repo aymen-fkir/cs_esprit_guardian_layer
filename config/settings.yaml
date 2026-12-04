@@ -181,7 +181,7 @@ mlflow:
   experiment_name: "smoke-test"
   model_name: "smoke-test-model"  # registered, checked, then deleted by the test
   alias: "smoke"
-  approval_tag: "approval_status"  # values: pending | approved | rejected
+  approval_tag: "approval_status"  # values: unchecked | pending | approved | rejected | expired
   training_experiment_prefix: "guardian-training"
 dataset_builder:
   # #140: processed_readings → window features → labeled Parquet → datasets bucket

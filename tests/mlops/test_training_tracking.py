@@ -32,7 +32,7 @@ def _make_model() -> BaselineModel:
     )
 
 
-def test_publish_logs_required_run_data_and_pending_model(
+def test_publish_logs_required_run_data_and_unchecked_model(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run_dir = tmp_path / "short" / "candidate"
@@ -161,7 +161,7 @@ def test_publish_logs_required_run_data_and_pending_model(
         "airflow_run_id": "scheduled__2025-01-01",
     }
     assert version_tags == {
-        get_settings().mlflow.approval_tag: ApprovalStatus.PENDING.value
+        get_settings().mlflow.approval_tag: ApprovalStatus.UNCHECKED.value
     }
 
 

@@ -10,7 +10,7 @@ from mlflow.tracking import MlflowClient
 import mlflow
 from guardian_layer.ai.inference.model import BaselineModel
 from guardian_layer.mlops.auth import configure_mlflow_authentication
-from guardian_layer.mlops.publishing.registry import register_pending
+from guardian_layer.mlops.publishing.registry import register_unchecked
 from guardian_layer.mlops.publishing.run_logging import log_run
 from guardian_layer.mlops.publishing.spec import build_run_spec
 from guardian_layer.mlops.publishing.validation import validate_inputs
@@ -46,7 +46,7 @@ def publish_training_run(
     client = MlflowClient()
     with mlflow.start_run(run_id=run_id):
         verify_run(client, run_id, spec)
-    version = register_pending(model_uri, spec.model_name)
+    version = register_unchecked(model_uri, spec.model_name)
     return TrainingPublication(
         run_id=run_id,
         experiment_name=spec.experiment_name,
