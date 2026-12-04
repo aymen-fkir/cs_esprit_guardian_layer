@@ -316,6 +316,39 @@ class MLflowSettings(BaseModel):
     )
 
 
+class ComparisonGateSettings(BaseModel):
+    """Candidate vs production comparison gate (#142); see docs/mlflow-setup.md.
+
+    The SMTP password and the reviewer addresses are secret files, not settings, so
+    no team member's address ends up in the repository."""
+
+    model_config = ConfigDict(extra="forbid")
+    candidate_alias: str = Field(default="candidate", description="Eligible version")
+    production_alias: str = Field(default="production", description="Served version")
+    rejection_reason_tag: str = Field(default="rejection_reason")
+    pending_since_tag: str = Field(default="pending_since", description="ISO 8601 UTC")
+    notified_tag: str = Field(default="notified_at", description="ISO 8601 UTC")
+    superseded_by_tag: str = Field(
+        default="superseded_by",
+        description="Set on an approved version that lost the candidate alias",
+    )
+    max_f1_drop: FiniteFloat = Field(default=0.01, ge=0)
+    max_fpr_rise: FiniteFloat = Field(default=0.01, ge=0)
+    max_size_ratio: FiniteFloat = Field(default=1.2, gt=0)
+    first_model_min_f1: FiniteFloat = Field(default=0.5, ge=0)
+    first_model_max_fpr: FiniteFloat = Field(default=0.1, ge=0)
+    first_model_max_size_mb: FiniteFloat = Field(default=50.0, ge=0)
+    candidate_max_age_hours: FiniteFloat = Field(default=48.0, gt=0)
+    smtp_host: str = Field(default="smtp.example.com", description="Set at deploy time")
+    smtp_port: int = Field(default=587, gt=0)
+    smtp_sender: str = Field(default="guardian-mlops@example.com")
+    smtp_username: str = Field(default="guardian-mlops")
+    mlflow_ui_url: str = Field(
+        default="http://localhost:5000",
+        description="Browser address of the MLflow UI for the review link",
+    )
+
+
 class DatasetBuilderSettings(BaseModel):
     """Offline dataset builder (#140): windows → labeled Parquet → Supabase Storage."""
 
@@ -365,6 +398,9 @@ class Settings(BaseSettings):
     kafka: KafkaSettings = Field(default_factory=KafkaSettings)
     mcp: MCPSettings = Field(default_factory=MCPSettings)
     mlflow: MLflowSettings = Field(default_factory=MLflowSettings)
+    comparison_gate: ComparisonGateSettings = Field(
+        default_factory=ComparisonGateSettings
+    )
     dataset_builder: DatasetBuilderSettings = Field(
         default_factory=DatasetBuilderSettings
     )

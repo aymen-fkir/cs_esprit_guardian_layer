@@ -183,6 +183,27 @@ mlflow:
   alias: "smoke"
   approval_tag: "approval_status"  # values: unchecked | pending | approved | rejected | expired
   training_experiment_prefix: "guardian-training"
+comparison_gate:
+  # #142: candidate vs production gate; see docs/mlflow-setup.md
+  candidate_alias: "candidate"
+  production_alias: "production"
+  rejection_reason_tag: "rejection_reason"
+  pending_since_tag: "pending_since"
+  notified_tag: "notified_at"
+  superseded_by_tag: "superseded_by"  # set on an approved version that lost the candidate alias
+  max_f1_drop: 0.01  # candidate f1_macro >= production - this
+  max_fpr_rise: 0.01  # candidate fpr <= production + this
+  max_size_ratio: 1.2  # candidate model_size_mb <= production * this
+  first_model_min_f1: 0.5  # no production yet: placeholders, tune on real runs
+  first_model_max_fpr: 0.1
+  first_model_max_size_mb: 50.0
+  candidate_max_age_hours: 48.0
+  smtp_host: "smtp.example.com"  # set at deploy time
+  smtp_port: 587
+  smtp_sender: "guardian-mlops@example.com"
+  smtp_username: "guardian-mlops"
+  # reviewers open this in a browser; MLFLOW_TRACKING_URI is the Docker-internal address
+  mlflow_ui_url: "http://localhost:5000"  # set at deploy time
 dataset_builder:
   # #140: processed_readings → window features → labeled Parquet → datasets bucket
   bucket: datasets
