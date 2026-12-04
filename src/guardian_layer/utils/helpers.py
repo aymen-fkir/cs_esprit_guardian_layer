@@ -1,3 +1,4 @@
+import hashlib
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -52,3 +53,28 @@ def decrypt_data(data: bytes, private_key: rsa.RSAPrivateKey) -> bytes:
             label=None,
         ),
     )
+
+
+def folder_sha256(root: Path) -> str:
+    """One hash over every file's relative path and bytes, in sorted order."""
+    digest = hashlib.sha256()
+    files = sorted(
+        (path.relative_to(root).as_posix(), path)
+        for path in root.rglob("*")
+        if path.is_file()
+    )
+    for relative, path in files:
+        digest.update(relative.encode())
+        digest.update(b"\0")
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def require_text(value: object, error: Exception) -> str:
+    """`value` when it is a non-empty string; otherwise raise `error`.
+
+    Used where an outside service (MLflow) may hand back None or another type.
+    """
+    if isinstance(value, str) and value:
+        return value
+    raise error

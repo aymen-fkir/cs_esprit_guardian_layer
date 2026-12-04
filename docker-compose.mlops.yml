@@ -1,5 +1,6 @@
-# MLOps services (#138): the MLflow tracking server and model registry, plus the
-# one-shot helper that creates its `airflow` user. Runs through docker-compose.yml's
+# MLOps services (#138, #144): the MLflow tracking server and model registry, the
+# one-shot helper that creates its `airflow` user, and the validation Triton the
+# Triton export checks models on, started only while an export runs. Runs through docker-compose.yml's
 # include. Its stores are on Supabase: schema `mlflow` in the `postgres` database
 # and the `mlflow-artifacts` bucket (docs/mlflow-setup.md).
 
@@ -80,6 +81,39 @@ services:
     depends_on:
       mlflow:
         condition: service_healthy
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+  # Validation-only Triton (#144): the exporter sends a model in the load request,
+  # checks Triton predicts what MLflow predicts, then unloads it. #145 runs the
+  # production Triton from the triton-models bucket.
+  # Started by whoever runs an export and stopped after it (lead, #144): the profile
+  # keeps a plain `up` from starting it, and it never restarts by itself.
+  triton-validate:
+    image: nvcr.io/nvidia/tritonserver:26.10-py3
+    container_name: triton-validate
+    profiles: ["triton-validate"]
+    restart: "no"
+    command:
+      - tritonserver
+      - --model-repository=/models
+      - --model-control-mode=explicit
+      # the config the exporter sends is used as written, as #145's will be
+      - --disable-auto-complete-config
+    # the image has no /models and Triton exits without one; empty, shared with nobody
+    tmpfs:
+      - /models
+    ports:
+      # host port 8010 avoids colliding with production Triton (#145) on 8000-8002
+      - "127.0.0.1:8010:8000"
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/v2/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
     networks:
       - shared-backend
     logging: *default-logging

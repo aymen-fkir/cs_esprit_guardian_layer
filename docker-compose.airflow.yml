@@ -77,6 +77,8 @@ services:
       MLFLOW_TRACKING_USERNAME: airflow
       MLFLOW_S3_ENDPOINT_URL: ${MLFLOW_S3_ENDPOINT_URL:-}
       MLFLOW_S3_REGION: ${MLFLOW_S3_REGION:-}
+      SUPABASE_S3_ENDPOINT: ${SUPABASE_S3_ENDPOINT:-}
+      SUPABASE_S3_REGION: ${SUPABASE_S3_REGION:-}
     volumes:
       - airflow_home:/opt/airflow
       - airflow_logs:/opt/airflow/logs
