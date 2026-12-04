@@ -5,8 +5,10 @@ carries the tag always has its files. #145 deploys only tagged versions.
 """
 
 from pathlib import Path
+from uuid import uuid4
 
 from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST, ErrorCode
 from mlflow.tracking import MlflowClient
 
 from guardian_layer.mlops.triton.exceptions import MissingRunError
@@ -31,6 +33,7 @@ class ExportPublisher:
         sha_tag: str,
         atol_tag: str,
         error_tag: str,
+        artifact_path_tag: str = "triton_export_path",
     ) -> None:
         self.client = client
         self.artifact_path = artifact_path
@@ -38,6 +41,7 @@ class ExportPublisher:
         self.sha_tag = sha_tag
         self.atol_tag = atol_tag
         self.error_tag = error_tag
+        self.artifact_path_tag = artifact_path_tag
 
     def stored(self, model_name: str, version: str) -> TritonExport | None:
         """The earlier result when this version is already validated."""
@@ -45,25 +49,32 @@ class ExportPublisher:
         tags = found.tags
         if tags.get(self.export_tag) != ExportStatus.VALIDATED:
             return None
+        export_path = tags.get(self.artifact_path_tag) or self.artifact_path
         return self.result(
             model_name,
             version,
             run_id_of(found),
             tags.get(self.sha_tag, ""),
+            export_path,
             reused=True,
         )
 
     def publish(
         self, ref: ModelRef, staging: Path, sha256: str, atol: float
     ) -> TritonExport:
-        self.client.log_artifacts(ref.run_id, str(staging), self.artifact_path)
+        # Use a unique attempt directory so re-exports never overwrite objects in an
+        # append-only artifact bucket (no UPDATE policy on mlflow-artifacts).
+        export_path = f"{self.artifact_path}/{sha256[:12]}-{uuid4().hex[:8]}"
+        self.client.log_artifacts(ref.run_id, str(staging), export_path)
         self.tag(ref.model_name, ref.version, self.atol_tag, f"{atol:g}")
         self.tag(ref.model_name, ref.version, self.sha_tag, sha256)
+        self.tag(ref.model_name, ref.version, self.artifact_path_tag, export_path)
+        self.clear_error(ref.model_name, ref.version)
         self.tag(
             ref.model_name, ref.version, self.export_tag, ExportStatus.VALIDATED.value
         )
         result = self.result(
-            ref.model_name, ref.version, ref.run_id, sha256, reused=False
+            ref.model_name, ref.version, ref.run_id, sha256, export_path, reused=False
         )
         logger.info(
             "Triton export of %s v%s validated: %s",
@@ -72,6 +83,14 @@ class ExportPublisher:
             result.artifact_uri,
         )
         return result
+
+    def clear_error(self, model_name: str, version: str) -> None:
+        """Remove any stale error tag from a previous failed export attempt."""
+        try:
+            self.client.delete_model_version_tag(model_name, version, self.error_tag)
+        except MlflowException as error:
+            if error.error_code != ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
+                raise
 
     def mark_failed(self, model_name: str, version: str, error: Exception) -> None:
         """Never raises: a tagging error must not replace the export's error."""
@@ -88,7 +107,13 @@ class ExportPublisher:
         self.client.set_model_version_tag(model_name, version, key, value)
 
     def result(
-        self, model_name: str, version: str, run_id: str, sha256: str, reused: bool
+        self,
+        model_name: str,
+        version: str,
+        run_id: str,
+        sha256: str,
+        export_path: str,
+        reused: bool,
     ) -> TritonExport:
         run_uri = require_text(
             self.client.get_run(run_id).info.artifact_uri,
@@ -97,7 +122,7 @@ class ExportPublisher:
         return TritonExport(
             model_name=model_name,
             version=version,
-            artifact_uri=f"{run_uri}/{self.artifact_path}",
+            artifact_uri=f"{run_uri}/{export_path}",
             sha256=sha256,
             reused=reused,
         )

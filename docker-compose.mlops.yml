@@ -105,7 +105,8 @@ services:
     tmpfs:
       - /models
     ports:
-      - "127.0.0.1:8000:8000"
+      # host port 8010 avoids colliding with production Triton (#145) on 8000-8002
+      - "127.0.0.1:8010:8000"
     mem_limit: 2g
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8000/v2/health/ready"]

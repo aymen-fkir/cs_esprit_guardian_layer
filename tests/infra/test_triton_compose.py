@@ -36,7 +36,8 @@ def test_explicit_model_control(triton: dict[str, Any]) -> None:
 
 
 def test_only_http_port_on_localhost(triton: dict[str, Any]) -> None:
-    assert triton["ports"] == ["127.0.0.1:8000:8000"]
+    # host port 8010 avoids colliding with production Triton (#145) on 8000-8002
+    assert triton["ports"] == ["127.0.0.1:8010:8000"]
 
 
 def test_no_volumes(triton: dict[str, Any]) -> None:

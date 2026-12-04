@@ -65,22 +65,23 @@ The config is written with auto-complete off (`--disable-auto-complete-config`),
 
 ## Hand-over for #145
 
-On the version's run, under the artifact path `triton`:
+On the version's run, under the run-relative path in `triton_export_path` (for example `triton/<sha12>-<id>`, so re-exports never overwrite objects in the append-only `mlflow-artifacts` bucket):
 
 | Path | Contents |
 |---|---|
-| `triton/repository/<model_name>/config.pbtxt` | The FIL config: CPU, `input__0` FP32 `[num_feature]`, `output__0` FP32 `[num_class]` |
-| `triton/repository/<model_name>/<version>/model.ubj` | The model file, byte for byte |
-| `triton/expected/sample.parquet` | The validation sample: `feat_*` (float32, training column order), `proba_0..proba_<n-1>` (the MLflow model's probabilities), `predicted_class`, `label` |
+| `<export_path>/repository/<model_name>/config.pbtxt` | The FIL config: CPU, `input__0` FP32 `[num_feature]`, `output__0` FP32 `[num_class]` |
+| `<export_path>/repository/<model_name>/<version>/model.ubj` | The model file, byte for byte |
+| `<export_path>/expected/sample.parquet` | The validation sample: `feat_*` (float32, training column order), `proba_0..proba_<n-1>` (the MLflow model's probabilities), `predicted_class`, `label` |
 
 Model version tags:
 
 | Tag | Value |
 |---|---|
 | `triton_export` | `validated` (set last) or `failed` |
-| `triton_export_sha256` | One hash over every file's path and bytes under `triton/` |
+| `triton_export_path` | Run-relative folder holding `repository/` and `expected/` |
+| `triton_export_sha256` | One hash over every file's path and bytes under `staging` |
 | `triton_export_atol` | The tolerance the check used, for example `1e-05` |
-| `triton_export_error` | On failure: the error class and message, at most 250 characters |
+| `triton_export_error` | On failure: the error class and message, at most 250 characters (cleared on a successful retry) |
 
 To check a production Triton, send it the `feat_*` columns and compare its output with the `proba_*` columns within `triton_export_atol`. NaN in a feature means missing: send it as binary data, because JSON cannot carry NaN.
 
@@ -93,7 +94,7 @@ The `triton_export` group in `config/settings.yaml`, with the defaults:
 | Key | Default | |
 |---|---|---|
 | `exporter_name` | `fil` | The registered exporter to run |
-| `validation_url` | `http://triton-validate:8000` | Use `http://127.0.0.1:8000` from the host |
+| `validation_url` | `http://triton-validate:8000` | Use `http://127.0.0.1:8010` from the host |
 | `sample_rows` / `min_rows_per_class` | `1000` / `20` | Size of the validation sample |
 | `atol` | `1e-5` | Allowed difference per probability |
 | `max_batch_size` | `1024` | In the config and per inference request |
@@ -104,7 +105,7 @@ The Parquet test data is read with the training code's S3 settings (`load_s3_set
 
 ## The validation Triton
 
-`triton-validate` is in `docker-compose.mlops.yml`. It runs `nvcr.io/nvidia/tritonserver:26.10-py3` on CPU, with explicit model control and an empty in-memory `/models` folder (the image has none, and Triton exits without one). It listens on `127.0.0.1:8000` only. Its logs go to the `logs-triton` index.
+`triton-validate` is in `docker-compose.mlops.yml`. It runs `nvcr.io/nvidia/tritonserver:26.10-py3` on CPU, with explicit model control and an empty in-memory `/models` folder (the image has none, and Triton exits without one). It listens on `127.0.0.1:8010` on the host (container port `8000`), avoiding port conflicts with production Triton (`8000`-`8002`). Its logs go to the `logs-triton` index.
 
 It does not run by default: it sits behind the `triton-validate` compose profile, so a plain `docker compose up` leaves it off. Whoever runs an export starts it first and stops it after. Start it (`--wait` returns once the healthcheck passes):
 
@@ -115,7 +116,7 @@ docker compose -f docker-compose.mlops.yml up -d --wait triton-validate
 Check it is ready (prints `200`):
 
 ```powershell
-curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:8000/v2/health/ready
+curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:8010/v2/health/ready
 ```
 
 Stop it after the export:
@@ -158,7 +159,7 @@ Runs never overlap (`max_active_runs=1`, and Airflow runs one task at a time). A
 
 ```powershell
 $env:MLFLOW_TRACKING_URI = "sqlite:///$((Get-Location).Path -replace '\\','/')/mlflow.db"
-$env:TRITON_VALIDATE_URL = "http://127.0.0.1:8000"
+$env:TRITON_VALIDATE_URL = "http://127.0.0.1:8010"
 uv run --project <repo> pytest <repo>/tests/mlops/triton/test_triton_export_live.py -v
 ```
 

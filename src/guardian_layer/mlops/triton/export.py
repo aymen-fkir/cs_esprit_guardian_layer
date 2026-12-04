@@ -77,6 +77,7 @@ def build_dependencies(
             settings.sha_tag,
             settings.atol_tag,
             settings.error_tag,
+            settings.artifact_path_tag,
         ),
         max_batch_size=settings.max_batch_size,
         atol=settings.atol,

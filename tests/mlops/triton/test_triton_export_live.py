@@ -118,21 +118,24 @@ def test_export_validates_and_publishes(
     version, _ = register(registered, tmp_path)
     result = exporter.export(registered, version)
     assert result.reused is False
-    assert tags(registered, version)["triton_export"] == "validated"
+    version_tags = tags(registered, version)
+    assert version_tags["triton_export"] == "validated"
+    export_path = version_tags["triton_export_path"]
+    assert result.artifact_uri.endswith(f"/{export_path}")
     run_id = MlflowClient().get_model_version(registered, version).run_id
     files = {
         f.path
         for root in (
-            f"triton/repository/{registered}",
-            f"triton/repository/{registered}/{version}",
-            "triton/expected",
+            f"{export_path}/repository/{registered}",
+            f"{export_path}/repository/{registered}/{version}",
+            f"{export_path}/expected",
         )
         for f in MlflowClient().list_artifacts(run_id, root)
     }
     assert {
-        f"triton/repository/{registered}/config.pbtxt",
-        f"triton/repository/{registered}/{version}/model.ubj",
-        "triton/expected/sample.parquet",
+        f"{export_path}/repository/{registered}/config.pbtxt",
+        f"{export_path}/repository/{registered}/{version}/model.ubj",
+        f"{export_path}/expected/sample.parquet",
     } <= files
 
 

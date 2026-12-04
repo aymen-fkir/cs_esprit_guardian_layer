@@ -335,7 +335,11 @@ class TritonExportSettings(BaseModel):
     request_timeout_s: float = Field(default=30.0, gt=0, description="Other requests")
     retries: int = Field(default=3, ge=0, description="Retries on 429/5xx/no answer")
     backoff_s: float = Field(default=1.0, ge=0, description="First retry wait")
-    artifact_path: str = Field(default="triton", description="Run artifact folder")
+    artifact_path: str = Field(default="triton", description="Run artifact folder root")
+    artifact_path_tag: str = Field(
+        default="triton_export_path",
+        description="Run-relative artifact folder for this validated export",
+    )
     export_tag: str = Field(default="triton_export", description="validated | failed")
     sha_tag: str = Field(default="triton_export_sha256", description="Artifact hash")
     atol_tag: str = Field(default="triton_export_atol", description="Tolerance used")

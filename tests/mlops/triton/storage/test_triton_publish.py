@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from mlflow.exceptions import MlflowException
-from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
+from mlflow.protos.databricks_pb2 import INTERNAL_ERROR, RESOURCE_DOES_NOT_EXIST
 
 from guardian_layer.mlops.triton.exceptions import (
     MissingRunError,
@@ -42,6 +42,7 @@ class FakeClient:
     calls: list[tuple[str, ...]] = field(default_factory=list)
     fail_upload: bool = False
     fail_tags: bool = False
+    delete_error_code: int | None = None
     missing: bool = False
     run_id: str | None = "run-1"
     artifact_uri: object = "s3://mlflow-artifacts/1/run-1/artifacts"
@@ -58,6 +59,12 @@ class FakeClient:
             raise MlflowException("server gone")
         self.calls.append(("tag", key, value))
         self.tags[key] = value
+
+    def delete_model_version_tag(self, name: str, version: str, key: str) -> None:
+        if self.delete_error_code is not None:
+            raise MlflowException("delete failed", error_code=self.delete_error_code)
+        self.calls.append(("delete_tag", key))
+        self.tags.pop(key, None)
 
     def get_model_version(self, name: str, version: str) -> FakeVersion:
         if self.missing:
@@ -76,19 +83,57 @@ def publisher(client: FakeClient) -> ExportPublisher:
         "triton_export_sha256",
         "triton_export_atol",
         "triton_export_error",
+        "triton_export_path",
     )
 
 
 def test_tags_after_upload(tmp_path: Path) -> None:
     client = FakeClient()
-    result = publisher(client).publish(REF, tmp_path, "abc", 1e-5)
-    assert client.calls[0] == ("log_artifacts", "run-1", "triton")
+    result = publisher(client).publish(REF, tmp_path, "abcdef1234567890", 1e-5)
+    upload_call = client.calls[0]
+    assert upload_call[0] == "log_artifacts"
+    assert upload_call[1] == "run-1"
+    export_path = upload_call[2]
+    assert export_path.startswith("triton/abcdef123456-")
     assert client.calls[-1] == ("tag", "triton_export", "validated")
-    assert ("tag", "triton_export_sha256", "abc") in client.calls
+    assert ("tag", "triton_export_sha256", "abcdef1234567890") in client.calls
     assert ("tag", "triton_export_atol", "1e-05") in client.calls
-    assert result.sha256 == "abc"
-    assert result.artifact_uri == "s3://mlflow-artifacts/1/run-1/artifacts/triton"
+    assert ("tag", "triton_export_path", export_path) in client.calls
+    assert ("delete_tag", "triton_export_error") in client.calls
+    assert result.sha256 == "abcdef1234567890"
+    assert (
+        result.artifact_uri == f"s3://mlflow-artifacts/1/run-1/artifacts/{export_path}"
+    )
     assert result.reused is False
+
+
+def test_reexport_uses_unique_path_and_clears_error_tag(tmp_path: Path) -> None:
+    client = FakeClient()
+    pub = publisher(client)
+    pub.mark_failed("short_window", "3", PredictionMismatchError("boom"))
+    assert "triton_export_error" in client.tags
+
+    first = pub.publish(REF, tmp_path, "abcdef1234567890", 1e-5)
+    assert "triton_export_error" not in client.tags
+    assert client.tags["triton_export"] == "validated"
+
+    # Simulate deleting triton_export to re-export without overwriting S3 keys
+    del client.tags["triton_export"]
+    second = pub.publish(REF, tmp_path, "abcdef1234567890", 1e-5)
+    assert second.artifact_uri != first.artifact_uri
+    stored = pub.stored("short_window", "3")
+    assert stored is not None
+    assert stored.artifact_uri == second.artifact_uri
+
+
+def test_clear_error_ignores_missing_tag_only(tmp_path: Path) -> None:
+    missing_tag_client = FakeClient(delete_error_code=RESOURCE_DOES_NOT_EXIST)
+    publisher(missing_tag_client).publish(REF, tmp_path, "abc", 1e-5)
+    assert missing_tag_client.tags["triton_export"] == "validated"
+
+    failing_client = FakeClient(delete_error_code=INTERNAL_ERROR)
+    with pytest.raises(MlflowException, match="delete failed"):
+        publisher(failing_client).publish(REF, tmp_path, "abc", 1e-5)
 
 
 def test_upload_failure_sets_no_validated_tag(tmp_path: Path) -> None:
@@ -100,12 +145,28 @@ def test_upload_failure_sets_no_validated_tag(tmp_path: Path) -> None:
 
 def test_stored_returns_result_when_validated() -> None:
     client = FakeClient(
-        tags={"triton_export": "validated", "triton_export_sha256": "abc"}
+        tags={
+            "triton_export": "validated",
+            "triton_export_sha256": "abc",
+            "triton_export_path": "triton/abc-1234",
+        }
     )
     stored = publisher(client).stored("short_window", "3")
     assert stored is not None
     assert stored.reused is True
     assert stored.sha256 == "abc"
+    assert (
+        stored.artifact_uri == "s3://mlflow-artifacts/1/run-1/artifacts/triton/abc-1234"
+    )
+
+
+def test_stored_falls_back_to_root_path_without_path_tag() -> None:
+    client = FakeClient(
+        tags={"triton_export": "validated", "triton_export_sha256": "abc"}
+    )
+    stored = publisher(client).stored("short_window", "3")
+    assert stored is not None
+    assert stored.artifact_uri == "s3://mlflow-artifacts/1/run-1/artifacts/triton"
 
 
 @pytest.mark.parametrize("tags", [{}, {"triton_export": "failed"}])

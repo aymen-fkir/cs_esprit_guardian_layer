@@ -17,6 +17,7 @@ def test_defaults_follow_the_spec() -> None:
     assert settings.sample_rows == 1000
     assert settings.atol == 1e-5
     assert settings.export_tag == "triton_export"
+    assert settings.artifact_path_tag == "triton_export_path"
     assert settings.sha_tag == "triton_export_sha256"
     assert settings.exporter_name == "fil"
 

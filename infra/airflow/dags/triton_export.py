@@ -71,8 +71,16 @@ def _stop_triton() -> None:
     environment={
         "MLFLOW_TRACKING_URI": "http://mlflow:5000",
         "MLFLOW_TRACKING_USERNAME": "airflow",
-        "MLFLOW_S3_ENDPOINT_URL": os.environ.get("MLFLOW_S3_ENDPOINT_URL", ""),
-        "MLFLOW_S3_REGION": os.environ.get("MLFLOW_S3_REGION", ""),
+        "MLFLOW_S3_ENDPOINT_URL": (
+            os.environ.get("MLFLOW_S3_ENDPOINT_URL")
+            or os.environ.get("SUPABASE_S3_ENDPOINT", "")
+        ),
+        "MLFLOW_S3_REGION": (
+            os.environ.get("MLFLOW_S3_REGION")
+            or os.environ.get("SUPABASE_S3_REGION", "")
+        ),
+        "SUPABASE_S3_ENDPOINT": os.environ.get("SUPABASE_S3_ENDPOINT", ""),
+        "SUPABASE_S3_REGION": os.environ.get("SUPABASE_S3_REGION", ""),
     },
     auto_remove="success",
     mount_tmp_dir=False,
