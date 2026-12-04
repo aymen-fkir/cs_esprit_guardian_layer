@@ -1,0 +1,30 @@
+---
+- name: Initialize Kafka topics, configs, and least-privilege ACLs
+  hosts: kafka_brokers[0]
+  become: true
+  gather_facts: false
+  vars:
+    kafka_base_dir: "/opt/guardian-kafka"
+    kafka_image: "docker.io/apache/kafka:4.3.1"
+    prune_dead_topics: true
+  tasks:
+    - name: Run kafka-init.sh inside ephemeral Podman admin container
+      ansible.builtin.command: >
+        podman run --rm --network host
+        -e KAFKA_BOOTSTRAP={{ kafka_private_ip }}:19094
+        -e KAFKA_CHECK_BROKERS="{{ kafka_check_brokers_internal }}"
+        -e KAFKA_REPLICATION_FACTOR=3
+        -e KAFKA_MIN_INSYNC_REPLICAS=2
+        -e PRUNE_DEAD_TOPICS={{ prune_dead_topics | lower }}
+        -v {{ kafka_base_dir }}/scripts/kafka-init.sh:/scripts/kafka-init.sh:ro
+        -v {{ kafka_base_dir }}/secrets/ca.crt:/etc/kafka/secrets/ca.crt:ro
+        -v {{ kafka_base_dir }}/secrets/kafka_admin_password.txt:/run/secrets/kafka_admin_password:ro
+        --entrypoint /bin/sh
+        {{ kafka_image }}
+        /scripts/kafka-init.sh
+      register: kafka_init_out
+      changed_when: "'Created topic' in kafka_init_out.stdout or 'Adding ACLs' in kafka_init_out.stdout"
+
+    - name: Print topic and ACL summary
+      ansible.builtin.debug:
+        var: kafka_init_out.stdout_lines

@@ -1,0 +1,265 @@
+---
+- name: Wait for cloud-init to finish if present
+  ansible.builtin.command: cloud-init status --wait
+  changed_when: false
+  failed_when: false
+
+- name: Configure APT to use dedicated forward proxy
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/99guardian-proxy
+    content: |
+      Acquire::http::Proxy "{{ kafka_forward_proxy_url }}";
+      Acquire::https::Proxy "{{ kafka_forward_proxy_url }}";
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Configure system-wide egress proxy in /etc/environment
+  ansible.builtin.lineinfile:
+    path: /etc/environment
+    regexp: "^{{ item.key }}="
+    line: '{{ item.key }}="{{ item.val }}"'
+    create: true
+    mode: "0644"
+  loop:
+    - { key: "HTTP_PROXY", val: "{{ kafka_forward_proxy_url }}" }
+    - { key: "HTTPS_PROXY", val: "{{ kafka_forward_proxy_url }}" }
+    - { key: "NO_PROXY", val: "localhost,127.0.0.1,10.42.0.0/24" }
+
+- name: Clear any stalled apt processes before package installation
+  ansible.builtin.shell: |
+    systemctl stop apt-daily.service apt-daily-upgrade.service 2>/dev/null || true
+    fuser -k -KILL /var/lib/apt/lists/lock 2>/dev/null || true
+    pkill -9 -f '/usr/lib/apt/methods/' 2>/dev/null || true
+    dpkg --configure -a
+  changed_when: false
+  failed_when: false
+
+- name: Install Podman and filesystem utilities
+  ansible.builtin.apt:
+    name:
+      - podman
+      - e2fsprogs
+      - ca-certificates
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+    lock_timeout: 120
+
+- name: Tune vm.max_map_count for Kafka
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/99-guardian-kafka.conf
+    content: "vm.max_map_count=262144\n"
+    mode: "0644"
+  register: sysctl_conf
+
+- name: Apply sysctl settings
+  ansible.builtin.command: sysctl --system
+  when: sysctl_conf.changed
+  changed_when: true
+
+- name: Ensure /etc/hosts has cluster broker entries
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: "^.*\\s+{{ hostvars[item].hostname | default(item) }}$"
+    line: "{{ hostvars[item].kafka_private_ip }} {{ item }}"
+    state: present
+  loop: "{{ groups['kafka_brokers'] }}"
+
+- name: Locate attached Cinder data block device
+  ansible.builtin.shell: |
+    set -eu
+    by_id="/dev/disk/by-id/virtio-{{ kafka_data_volume_id[:20] }}"
+    if [ -b "$by_id" ]; then
+      readlink -f "$by_id"
+      exit 0
+    fi
+    lsblk -ndo PATH,TYPE,MOUNTPOINT | awk '$2=="disk" && $1!="/dev/vda" && $1!="/dev/sda" && $3=="" {print $1; exit}'
+  args:
+    executable: /bin/bash
+  register: data_disk_probe
+  changed_when: false
+
+- name: Verify Cinder data device was detected
+  ansible.builtin.assert:
+    that:
+      - data_disk_probe.stdout | trim | length > 0
+    fail_msg: "No attached Cinder data disk found for volume {{ kafka_data_volume_id }}"
+
+- name: Ensure Kafka volume mount directory exists
+  ansible.builtin.file:
+    path: "{{ kafka_mount_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Unmount legacy direct /var/lib/kafka/data mount if present
+  ansible.builtin.shell: |
+    if mountpoint -q "{{ kafka_data_dir }}"; then
+      systemctl stop "{{ kafka_service_name }}" 2>/dev/null || true
+      umount "{{ kafka_data_dir }}"
+    fi
+  changed_when: false
+
+- name: Check filesystem on data device
+  ansible.builtin.command: "blkid -s UUID -o value {{ data_disk_probe.stdout | trim }}"
+  register: data_disk_uuid
+  changed_when: false
+  failed_when: false
+
+- name: Format uninitialized data device as ext4
+  ansible.builtin.command: "mkfs.ext4 -F -L kafka-data {{ data_disk_probe.stdout | trim }}"
+  when: data_disk_uuid.stdout | trim == ""
+  changed_when: true
+
+- name: Read UUID of formatted data device
+  ansible.builtin.command: "blkid -s UUID -o value {{ data_disk_probe.stdout | trim }}"
+  register: final_disk_uuid
+  changed_when: false
+
+- name: Add data volume to /etc/fstab at {{ kafka_mount_dir }}
+  ansible.builtin.lineinfile:
+    path: /etc/fstab
+    regexp: "^UUID={{ final_disk_uuid.stdout | trim }}\\s+"
+    line: "UUID={{ final_disk_uuid.stdout | trim }} {{ kafka_mount_dir }} ext4 defaults,nofail 0 2"
+    state: present
+
+- name: Mount Kafka volume at {{ kafka_mount_dir }}
+  ansible.builtin.shell: |
+    if ! mountpoint -q "{{ kafka_mount_dir }}"; then
+      mount "{{ kafka_mount_dir }}"
+    fi
+  changed_when: false
+
+- name: Ensure clean Kafka log subdirectory exists without ext4 lost+found
+  ansible.builtin.file:
+    path: "{{ kafka_data_dir }}"
+    state: directory
+    owner: "1000"
+    group: "1000"
+    mode: "0750"
+
+- name: Create Guardian Kafka base directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ kafka_base_dir }}", owner: "root", group: "root", mode: "0755" }
+    - { path: "{{ kafka_base_dir }}/scripts", owner: "root", group: "root", mode: "0755" }
+    - { path: "{{ kafka_base_dir }}/secrets", owner: "1000", group: "1000", mode: "0750" }
+
+- name: Upload CA certificate and broker PKCS12 keystore
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: "1000"
+    group: "1000"
+    mode: "{{ item.mode }}"
+  loop:
+    - src: "{{ repo_root }}/secrets/kafka/openstack/ca.crt"
+      dest: "{{ kafka_base_dir }}/secrets/ca.crt"
+      mode: "0644"
+    - src: "{{ repo_root }}/secrets/kafka/openstack/kafka-{{ kafka_node_id }}.keystore.p12"
+      dest: "{{ kafka_base_dir }}/secrets/kafka.keystore.p12"
+      mode: "0440"
+    - src: "{{ repo_root }}/secrets/kafka/openstack/keystore_password.txt"
+      dest: "{{ kafka_base_dir }}/secrets/keystore_password.txt"
+      mode: "0440"
+  notify: Restart kafka-broker service
+
+- name: Upload SASL user secret files
+  ansible.builtin.copy:
+    src: "{{ repo_root }}/secrets/{{ item }}"
+    dest: "{{ kafka_base_dir }}/secrets/{{ item }}"
+    owner: "1000"
+    group: "1000"
+    mode: "0440"
+  loop:
+    - kafka_broker_password.txt
+    - kafka_admin_password.txt
+    - kafka_client_password.txt
+    - kafka_twin_password.txt
+    - kafka_brain_password.txt
+    - kafka_broadcast_password.txt
+    - kafka_action_taker_password.txt
+  notify: Restart kafka-broker service
+
+- name: Upload Kafka entrypoint and init scripts
+  ansible.builtin.copy:
+    src: "{{ repo_root }}/infra/kafka/{{ item }}"
+    dest: "{{ kafka_base_dir }}/scripts/{{ item }}"
+    owner: "root"
+    group: "root"
+    mode: "0755"
+  loop:
+    - kafka-entrypoint.sh
+    - kafka-init.sh
+  notify: Restart kafka-broker service
+
+- name: Check existing local Podman image ID
+  ansible.builtin.command: "podman image inspect --format {% raw %}'{{.Id}}'{% endraw %} {{ kafka_image }}"
+  register: image_before
+  changed_when: false
+  failed_when: false
+
+- name: Pull configured Kafka container image
+  ansible.builtin.command: "podman pull {{ kafka_image }}"
+  environment:
+    HTTP_PROXY: "{{ kafka_forward_proxy_url }}"
+    HTTPS_PROXY: "{{ kafka_forward_proxy_url }}"
+    NO_PROXY: "localhost,127.0.0.1,10.42.0.0/24"
+  register: pull_result
+  changed_when: false
+
+- name: Check updated Podman image ID
+  ansible.builtin.command: "podman image inspect --format {% raw %}'{{.Id}}'{% endraw %} {{ kafka_image }}"
+  register: image_after
+  changed_when: false
+
+- name: Trigger broker restart when container image digest changed
+  ansible.builtin.debug:
+    msg: "Kafka image updated from {{ image_before.stdout | default('none') }} to {{ image_after.stdout }}"
+  when: (image_before.stdout | default('')) != image_after.stdout
+  changed_when: (image_before.stdout | default('')) != image_after.stdout
+  notify: Restart kafka-broker service
+
+- name: Render Kafka broker environment configuration
+  ansible.builtin.template:
+    src: kafka.env.j2
+    dest: "{{ kafka_base_dir }}/kafka.env"
+    owner: "root"
+    group: "root"
+    mode: "0644"
+  notify: Restart kafka-broker service
+
+- name: Render Podman systemd unit for Kafka broker
+  ansible.builtin.template:
+    src: kafka-broker.service.j2
+    dest: "/etc/systemd/system/{{ kafka_service_name }}.service"
+    owner: "root"
+    group: "root"
+    mode: "0644"
+  notify:
+    - Reload systemd daemon
+    - Restart kafka-broker service
+
+- name: Flush handlers before verifying port readiness
+  ansible.builtin.meta: flush_handlers
+
+- name: Ensure Kafka broker systemd service is enabled and running
+  ansible.builtin.systemd:
+    name: "{{ kafka_service_name }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Wait for internal and external TLS Kafka ports to listen
+  ansible.builtin.wait_for:
+    host: "{{ item.host }}"
+    port: "{{ item.port }}"
+    timeout: 120
+  loop:
+    - { host: "{{ kafka_private_ip }}", port: 19094 }
+    - { host: "0.0.0.0", port: 9094 }

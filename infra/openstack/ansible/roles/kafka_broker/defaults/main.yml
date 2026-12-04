@@ -1,0 +1,14 @@
+---
+kafka_image: "docker.io/apache/kafka:4.3.1"
+kafka_mount_dir: "/var/lib/kafka"
+kafka_data_dir: "/var/lib/kafka/data"
+kafka_base_dir: "/opt/guardian-kafka"
+kafka_container_name: "kafka-broker"
+kafka_service_name: "kafka-broker"
+kafka_message_max_bytes: 5242880
+kafka_offsets_replication_factor: 3
+kafka_tx_replication_factor: 3
+kafka_tx_min_isr: 2
+kafka_default_replication_factor: 3
+kafka_min_insync_replicas: 2
+repo_root: "{{ playbook_dir }}/../../../.."

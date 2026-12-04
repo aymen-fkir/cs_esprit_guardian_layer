@@ -1,0 +1,30 @@
+---
+- name: Wait for cloud-init to finish if present
+  ansible.builtin.command: cloud-init status --wait
+  changed_when: false
+  failed_when: false
+
+- name: Install HAProxy for L4 TCP passthrough to Kafka brokers
+  ansible.builtin.apt:
+    name:
+      - haproxy
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+    lock_timeout: 120
+
+- name: Render HAProxy L4 passthrough configuration
+  ansible.builtin.template:
+    src: haproxy.cfg.j2
+    dest: /etc/haproxy/haproxy.cfg
+    owner: root
+    group: root
+    mode: "0644"
+    validate: "haproxy -c -f %s"
+  notify: Reload haproxy
+
+- name: Ensure HAProxy is enabled and running
+  ansible.builtin.systemd:
+    name: haproxy
+    enabled: true
+    state: started

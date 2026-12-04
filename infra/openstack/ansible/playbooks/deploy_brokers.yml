@@ -1,0 +1,21 @@
+---
+- name: Configure dedicated forward proxy for broker egress
+  hosts: kafka_proxy
+  become: true
+  gather_facts: true
+  roles:
+    - forward_proxy
+
+- name: Configure L4 TCP passthrough gateway
+  hosts: kafka_gateway
+  become: true
+  gather_facts: true
+  roles:
+    - kafka_gateway
+
+- name: Deploy and configure Kafka brokers with Podman on OpenStack
+  hosts: kafka_brokers
+  become: true
+  gather_facts: true
+  roles:
+    - kafka_broker
