@@ -110,25 +110,25 @@ create_topic model-verification 6
 
 echo "Applying topic configurations..."
 set_topic_config telemetry-ingest \
-  "retention.ms=604800000,min.insync.replicas=${MIN_ISR}"
+  "retention.ms=604800000,retention.bytes=1073741824,segment.bytes=104857600,compression.type=lz4,min.insync.replicas=${MIN_ISR}"
 
 set_topic_config telemetry-validated \
-  "retention.ms=604800000,min.insync.replicas=${MIN_ISR}"
+  "retention.ms=604800000,retention.bytes=1073741824,segment.bytes=104857600,compression.type=lz4,min.insync.replicas=${MIN_ISR}"
 
 set_topic_config telemetry-dlq \
-  "retention.ms=2592000000,min.insync.replicas=${MIN_ISR}"
+  "retention.ms=2592000000,retention.bytes=268435456,segment.bytes=67108864,compression.type=lz4,min.insync.replicas=${MIN_ISR}"
 
 set_topic_config devices-metadata \
-  "cleanup.policy=compact,min.insync.replicas=${MIN_ISR}"
+  "cleanup.policy=compact,segment.bytes=67108864,compression.type=lz4,min.insync.replicas=${MIN_ISR}"
 
 set_topic_config telemetry-anomaly \
-  "retention.ms=604800000,min.insync.replicas=${MIN_ISR}"
+  "retention.ms=604800000,retention.bytes=268435456,segment.bytes=67108864,compression.type=lz4,min.insync.replicas=${MIN_ISR}"
 
 set_topic_config telemetry-confirmation \
-  "retention.ms=604800000,min.insync.replicas=${MIN_ISR}"
+  "retention.ms=604800000,retention.bytes=134217728,segment.bytes=67108864,compression.type=lz4,min.insync.replicas=${MIN_ISR}"
 
 set_topic_config model-verification \
-  "retention.ms=604800000,min.insync.replicas=${MIN_ISR}"
+  "retention.ms=604800000,retention.bytes=268435456,segment.bytes=67108864,compression.type=lz4,min.insync.replicas=${MIN_ISR}"
 
 if [ "${PRUNE_DEAD_TOPICS:-false}" = "true" ]; then
   echo "Pruning dead topics and stale ACLs if present..."

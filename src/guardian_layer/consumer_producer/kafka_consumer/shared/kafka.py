@@ -85,6 +85,7 @@ def kafka_sink(topic: str) -> KafkaSink:
     )
     for key, value in get_kafka_properties().items():
         builder.set_property(key, value)
+    builder.set_property("compression.type", os.getenv("KAFKA_COMPRESSION_TYPE", "lz4"))
     return builder.build()
 
 
@@ -112,6 +113,9 @@ def keyed_kafka_descriptor(topic: str) -> TableDescriptor:
     )
     for key, value in get_kafka_properties().items():
         builder.option(f"properties.{key}", value)
+    builder.option(
+        "properties.compression.type", os.getenv("KAFKA_COMPRESSION_TYPE", "lz4")
+    )
     return builder.build()
 
 

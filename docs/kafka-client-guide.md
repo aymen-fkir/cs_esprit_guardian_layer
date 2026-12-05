@@ -217,12 +217,12 @@ finally:
 
 | Topic | Partitions | Replication Factor | Retention / Cleanup | Producers | Consumers |
 | :--- | :---: | :---: | :--- | :--- | :--- |
-| `telemetry-ingest` | 6 | 3 | 7 days | `twin` | `guardian` |
-| `devices-metadata` | 3 | 3 | `compact` | `broadcast` | `guardian` |
-| `telemetry-validated` | 6 | 3 | 7 days | `guardian` | `guardian`, `brain` |
-| `telemetry-dlq` | 3 | 3 | 30 days | `guardian` | `action_taker` |
-| `telemetry-anomaly` | 3 | 3 | 7 days | `guardian` | `action_taker` |
-| `telemetry-confirmation` | 6 | 3 | 7 days | `guardian` | `brain`, `twin` |
-| `model-verification` | 6 | 3 | 7 days | `guardian` | Downstream model step |
+| `telemetry-ingest` | 6 | 3 | 7 days / 1 GB per partition (`lz4`) | `twin` | `guardian` |
+| `devices-metadata` | 3 | 3 | `compact` (`lz4`) | `broadcast` | `guardian` |
+| `telemetry-validated` | 6 | 3 | 7 days / 1 GB per partition (`lz4`) | `guardian` | `guardian`, `brain` |
+| `telemetry-dlq` | 3 | 3 | 30 days / 256 MB per partition (`lz4`) | `guardian` | `action_taker` |
+| `telemetry-anomaly` | 3 | 3 | 7 days / 256 MB per partition (`lz4`) | `guardian` | `action_taker` |
+| `telemetry-confirmation` | 6 | 3 | 7 days / 128 MB per partition (`lz4`) | `guardian` | `brain`, `twin` |
+| `model-verification` | 6 | 3 | 7 days / 256 MB per partition (`lz4`) | `guardian` | Downstream model step |
 
 *(Note: `guardian-processor` uses a `PREFIXED` ACL so all Flink/Orchestrator groups starting with `guardian-processor` — `guardian-processor`, `guardian-processor-raw`, `guardian-processor-metadata`, `guardian-processor-static-check` — are authorized.)*
