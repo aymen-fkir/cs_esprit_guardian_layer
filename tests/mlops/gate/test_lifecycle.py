@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import INTERNAL_ERROR
 
 from gate.fakes import FakeRegistry  # tests/mlops is on sys.path (gate is a package)
 from guardian_layer.mlops.gate.exceptions import (
@@ -171,3 +173,18 @@ def test_eligibility_pending_without_pending_since_is_not_eligible() -> None:
     result = lifecycle.eligibility(REF, NOW, MAX_AGE)
     assert not result.eligible
     assert TAGS.pending_since_tag in result.reason
+
+
+def test_holder_reraises_server_errors() -> None:
+    registry, lifecycle = _lifecycle(ApprovalStatus.UNCHECKED)
+    registry.alias_error = MlflowException("503 from the server", INTERNAL_ERROR)
+    with pytest.raises(MlflowException):
+        lifecycle.holder(MODEL, TAGS.candidate_alias)
+
+
+def test_reject_on_server_error_writes_nothing() -> None:
+    registry, lifecycle = _lifecycle(ApprovalStatus.UNCHECKED)
+    registry.alias_error = MlflowException("503 from the server", INTERNAL_ERROR)
+    with pytest.raises(MlflowException):
+        lifecycle.reject(REF, "worse")
+    assert registry.version_tags[(MODEL, REF.version)][TAGS.approval_tag] == "unchecked"

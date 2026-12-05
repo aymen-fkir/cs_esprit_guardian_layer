@@ -11,6 +11,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import (
+    INVALID_PARAMETER_VALUE,
+    RESOURCE_DOES_NOT_EXIST,
+    ErrorCode,
+)
 from mlflow.tracking import MlflowClient
 
 from guardian_layer.mlops.gate.client import RegistryClient
@@ -40,6 +45,10 @@ ALLOWED_TRANSITIONS: dict[ApprovalStatus, frozenset[ApprovalStatus]] = {
 }
 
 ELIGIBLE_STATUSES = frozenset({ApprovalStatus.PENDING, ApprovalStatus.APPROVED})
+# codes MLflow answers with when no version holds an alias
+MISSING_ALIAS_CODES = frozenset(
+    ErrorCode.Name(code) for code in (INVALID_PARAMETER_VALUE, RESOURCE_DOES_NOT_EXIST)
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,8 +98,12 @@ class CandidateLifecycle:
             return str(
                 self._client.get_model_version_by_alias(model_name, alias).version
             )
-        except MlflowException:
-            return None
+        except MlflowException as error:
+            # a server or network failure is not "no holder": judging against no
+            # production, or leaving the alias on a rejected version, would follow
+            if error.error_code in MISSING_ALIAS_CODES:
+                return None
+            raise
 
     def pending_since(self, ref: CandidateRef) -> datetime:
         value = self._version_tags(ref).get(self._tags.pending_since_tag)
