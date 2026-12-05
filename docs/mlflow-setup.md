@@ -50,6 +50,8 @@ Every password and key is a Docker secret: a file in `secrets/` (git-ignored). E
 | `secrets/mlflow_admin_password.txt` | MLflow `admin` user | shared team value, from the lead |
 | `secrets/mlflow_airflow_password.txt` | MLflow `airflow` service user | shared team value, from the lead |
 | `secrets/mlflow_flask_secret_key.txt` | key the login pages sign their CSRF tokens with; keep it the same across restarts | long random value, e.g. `openssl rand -hex 32 > secrets/mlflow_flask_secret_key.txt` |
+| `secrets/smtp_password.txt` | SMTP login the comparison gate emails reviewers with (#142) | from the lead |
+| `secrets/gate_reviewers.txt` | reviewer addresses the gate emails, one per line (#142) | from the lead |
 
 The database is shared, so the MLflow users are too. The first server start created `admin` with the password that was in its file, and `mlflow-users-init` created `airflow` the same way. Later starts ignore other values, so everyone uses the same two passwords. To change one, use MLflow's update-password API as `admin`.
 
@@ -74,17 +76,54 @@ Supabase's pooler (session mode) allows 15 connections for `mlflow_user`. MLflow
 | anyone else logged in | `default_permission = READ`: can only look |
 | not logged in | 401 on the UI and API; only `/health` answers without a login |
 
-## 5. Approval tags
+## 5. Approval tags and the comparison gate (#142)
 
-Every registered model version carries the tag `approval_status`, with one of three values (`ApprovalStatus` in `src/guardian_layer/models/mlops.py`):
+Every registered model version carries the tag `approval_status` (key: the `mlflow.approval_tag` setting), with one of five values (`ApprovalStatus` in `src/guardian_layer/models/mlops.py`):
 
-| Value | Meaning |
-|---|---|
-| `pending` | set when the version is registered |
-| `approved` | set by a reviewer in the MLflow UI |
-| `rejected` | set by a reviewer in the MLflow UI |
+| Value | Set by | Meaning |
+|---|---|---|
+| `unchecked` | registration | not compared with production yet |
+| `pending` | comparison gate | passed the gate; holds the `candidate` alias and waits for a reviewer |
+| `approved` | reviewer (#143) | may be deployed (#145) while it holds `candidate` |
+| `rejected` | gate or reviewer | failed a rule, or a reviewer said no |
+| `expired` | gate or hourly job | pending for longer than `candidate_max_age_hours`, or replaced by a newer candidate |
 
-The tag key is the `mlflow.approval_tag` setting in `config/settings.yaml`.
+```
+unchecked ──gate pass──▶ pending ──reviewer──▶ approved   (#143/#145)
+    │                       │
+    └──gate fail──▶ rejected├──48 h / superseded──▶ expired
+                            └──reviewer──▶ rejected
+```
+
+Any other status change is refused. At most one version per model holds the `candidate` alias; the gate moves it to each version that passes.
+
+**The gate.** Run it on a new version:
+
+```bash
+uv run python -m guardian_layer.mlops.gate short_window 7
+```
+
+It prints `short_window v7: pending` (passed) or `short_window v7: rejected`, and exits 0 for both. It only acts on an `unchecked` version: a rerun on any other status changes nothing, except that a `pending` version whose email never went out gets it again. The gate:
+
+1. reads the candidate run's `f1_macro`, `fpr` and `model_size_mb` metrics and its `dataset_uri` / `dataset_hash` tags (missing or not finite: the version stays `unchecked` and the command fails);
+2. downloads that dataset (its SHA-256 must match `dataset_hash`) and rescores the `production` alias holder on its test split, so both models are measured on the same rows. If the production model can no longer be loaded (for example its features changed), it compares production's logged metrics instead and says so in the comparison;
+3. checks every rule and logs `comparison/comparison.json` and `comparison/comparison.md` on the candidate run (metrics, limits, thresholds used, verdict, reason);
+4. on pass: expires the previous `pending` candidate with `rejection_reason=superseded`, sets the `candidate` alias, `approval_status=pending` and `pending_since`, then emails the reviewers a link to the version and writes `notified_at`. A previous candidate that was already `approved` keeps `approved` but loses the alias and gets `superseded_by=<new version>`: it was replaced before it was deployed and is no longer deployable;
+5. on fail: sets `approval_status=rejected` and `rejection_reason` (every failed rule) and removes the alias if the version held it.
+
+Rules (limits inclusive), with a production model / without one (first model):
+
+| Metric | With production | First model |
+|---|---|---|
+| `f1_macro` | ≥ production − `max_f1_drop` | ≥ `first_model_min_f1` |
+| `fpr` | ≤ production + `max_fpr_rise` | ≤ `first_model_max_fpr` |
+| `model_size_mb` | ≤ production × `max_size_ratio` | ≤ `first_model_max_size_mb` |
+
+The limits, tag names, aliases, SMTP server and `mlflow_ui_url` (the browser address used in the email link, not the Docker-internal `MLFLOW_TRACKING_URI`) are the `comparison_gate` block of `config/settings.yaml`; changing a limit needs no code change. Two secret files in `secrets/` hold the rest: `smtp_password.txt` and `gate_reviewers.txt` (one reviewer address per line).
+
+**Expiry.** The Airflow DAG `expire_candidates` runs `python -m guardian_layer.mlops.gate.expiry` hourly: a `pending` candidate older than `candidate_max_age_hours` (default 48) becomes `expired` with `rejection_reason=expired` and loses the alias. `approved` candidates do not expire.
+
+**Enforcement.** Approving (#143) and deploying (#145) must call `guardian_layer.mlops.gate.lifecycle.is_eligible(model_name, version)` first: a version is eligible only when it holds `candidate` and is `approved`, or `pending` and younger than `candidate_max_age_hours`. Editing the tag by hand does not make a version eligible.
 
 ## 6. Smoke test and live tests
 
@@ -131,7 +170,8 @@ test splits.
 Each successful run logs its parameters, evaluation metrics, plots, dataset and
 source tags, local `BaselineModel` files, and the XGBoost MLflow model flavor.
 The registered candidates are `short_window` and `long_window_24h`; each new
-version is tagged `approval_status=pending`. The MLflow experiments are named
+version is tagged `approval_status=unchecked` until the comparison gate (section 5)
+checks it. The MLflow experiments are named
 `guardian-training-short` and `guardian-training-long`.
 
 For multiclass evaluation, the ROC and precision-recall plots are one-vs-rest:
@@ -209,4 +249,4 @@ curl -s -o /dev/null -w "%{http_code}\n" "http://127.0.0.1:5000/api/2.0/mlflow/e
 ## 9. Open points for the lead
 
 - Supabase S3 access keys bypass RLS and can reach every bucket, not only `mlflow-artifacts` ([Supabase docs](https://supabase.com/docs/guides/storage/s3/authentication)). So the append-only rule in `infra/supabase/bucket_access.sql` doesn't bind MLflow, which uses those keys.
-- `airflow` owns the model versions it registers, so it can also set `approval_status=approved` itself. If only humans may approve, that needs a rule in #142/#145 or separate permissions.
+- Approvals are enforced by `is_eligible` (section 5): a manual `approved` tag on a version without the `candidate` alias is not deployable. `airflow` owns the versions it registers, so it can still write `approval_status=approved` on the current candidate; if only humans may approve, #143 needs separate permissions.
