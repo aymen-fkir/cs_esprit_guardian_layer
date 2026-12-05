@@ -1,6 +1,13 @@
 from datetime import UTC, datetime, timedelta, timezone
 
-from guardian_layer.utils.helpers import epoch_seconds, find_project_root
+import pytest
+
+from guardian_layer.utils.helpers import (
+    epoch_seconds,
+    find_project_root,
+    folder_sha256,
+    require_text,
+)
 
 
 def test_finds_the_folder_with_pyproject_toml_from_a_nested_folder(tmp_path):
@@ -47,3 +54,28 @@ def test_epoch_seconds_keeps_an_explicit_offset():
         epoch_seconds(plus_one)
         == datetime(2026, 10, 2, 0, 0, 5, tzinfo=UTC).timestamp()
     )
+
+
+def test_folder_sha256_same_files_same_hash(tmp_path):
+    for name in ("a", "b"):
+        (tmp_path / name / "sub").mkdir(parents=True)
+        (tmp_path / name / "sub" / "f.bin").write_bytes(b"data")
+    assert folder_sha256(tmp_path / "a") == folder_sha256(tmp_path / "b")
+
+
+def test_folder_sha256_changes_with_a_file_name(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "x.bin").write_bytes(b"data")
+    before = folder_sha256(tmp_path / "a")
+    (tmp_path / "a" / "x.bin").rename(tmp_path / "a" / "y.bin")
+    assert folder_sha256(tmp_path / "a") != before
+
+
+def test_require_text_returns_text():
+    assert require_text("run-1", ValueError("bad")) == "run-1"
+
+
+@pytest.mark.parametrize("value", [None, "", 5])
+def test_require_text_raises_the_given_error(value):
+    with pytest.raises(KeyError, match="missing"):
+        require_text(value, KeyError("missing"))

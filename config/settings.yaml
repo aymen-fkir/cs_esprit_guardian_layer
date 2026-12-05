@@ -183,6 +183,25 @@ mlflow:
   alias: "smoke"
   approval_tag: "approval_status"  # values: pending | approved | rejected
   training_experiment_prefix: "guardian-training"
+triton_export:
+  # export of an MLflow model version to Triton (#144); see docs/triton-export.md
+  exporter_name: "fil"  # registered exporter (ExporterFactory); FIL backend only
+  validation_url: "http://triton-validate:8000"  # the validation Triton's HTTP API
+  max_batch_size: 1024  # written to config.pbtxt; also the inference chunk size
+  sample_rows: 1000  # test rows compared between MLflow and Triton
+  min_rows_per_class: 20  # rows kept per label, so rare anomaly classes are checked
+  atol: 1.0e-5  # max probability difference; argmax must agree (near-ties excepted)
+  load_timeout_s: 120.0  # load request + waiting for "ready"
+  request_timeout_s: 30.0  # every other request
+  retries: 3  # retries on no answer, 429 and 5xx; other 4xx fail at once
+  backoff_s: 1.0  # first retry wait, doubled each time
+  artifact_path: "triton"  # run artifact folder root: <artifact_path>/<sha12>-<id>/
+  artifact_path_tag: "triton_export_path"  # run-relative folder for this validated export
+  export_tag: "triton_export"  # model version tag: validated | failed
+  sha_tag: "triton_export_sha256"  # sha256 of the logged files
+  atol_tag: "triton_export_atol"  # tolerance used, for #145's post-deploy check
+  error_tag: "triton_export_error"  # short failure reason
+  dataset_uri_tag: "dataset_uri"  # run tag naming the training Parquet (#140/#141)
 dataset_builder:
   # #140: processed_readings → window features → labeled Parquet → datasets bucket
   bucket: datasets

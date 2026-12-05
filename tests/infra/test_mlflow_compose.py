@@ -140,7 +140,8 @@ def test_shell_scripts_have_unix_line_endings(root: Path) -> None:
 
 def test_only_mlflow_services_remain(mlops: dict[str, Any]) -> None:
     # Supabase holds the database and the bucket, so no local stand-ins are left
-    assert set(mlops["services"]) == {"mlflow", "mlflow-users-init"}
+    # triton-validate (#144) holds no data: models arrive in its load requests
+    assert set(mlops["services"]) == {"mlflow", "mlflow-users-init", "triton-validate"}
     assert "volumes" not in mlops
 
 

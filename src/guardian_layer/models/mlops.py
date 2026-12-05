@@ -1,5 +1,7 @@
 """Types for the MLOps pipeline (#138)."""
 
+from __future__ import annotations
+
 from enum import StrEnum
 
 
