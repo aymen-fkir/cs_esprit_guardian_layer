@@ -1,16 +1,31 @@
 #!/usr/bin/env bash
 # Create and deploy a new Kafka broker on OpenStack on the fly (KRaft dynamic broker join).
-# Usage: bash infra/openstack/scripts/add-broker.sh <node_id> [flavor_name]
-# Example: bash infra/openstack/scripts/add-broker.sh 4
+# Usage: bash infra/openstack/scripts/add-broker.sh <node_id> [flavor_name] [--rebalance]
+# Example: bash infra/openstack/scripts/add-broker.sh 4 --rebalance
 set -euo pipefail
 
 if [[ $# -lt 1 ]]; then
-  echo "Usage: $0 <node_id> [flavor_name]" >&2
+  echo "Usage: $0 <node_id> [flavor_name] [--rebalance]" >&2
   exit 1
 fi
 
 NODE_ID="$1"
-FLAVOR_OVERRIDE="${2:-}"
+shift
+FLAVOR_OVERRIDE=""
+REBALANCE=false
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --rebalance)
+      REBALANCE=true
+      shift
+      ;;
+    *)
+      FLAVOR_OVERRIDE="$1"
+      shift
+      ;;
+  esac
+done
 
 if ! [[ "$NODE_ID" =~ ^[0-9]+$ ]] || [[ "$NODE_ID" -lt 4 ]] || [[ "$NODE_ID" -gt 16 ]]; then
   echo "ERROR: node_id must be an integer between 4 and 16 (nodes 1-3 are the initial KRaft quorum)." >&2
@@ -69,5 +84,10 @@ ANSIBLE_CONFIG="$ANSIBLE_DIR/ansible.cfg" \
 
 echo "5/5 Refreshing local Kafka UI..."
 bash "$ROOT_DIR/infra/openstack/scripts/render-kafka-ui.sh"
+
+if [[ "$REBALANCE" == "true" ]]; then
+  echo "Rebalancing existing topic partitions across all active brokers..."
+  bash "$ROOT_DIR/infra/openstack/scripts/rebalance-brokers.sh"
+fi
 
 echo "Broker kafka-$NODE_ID successfully deployed and joined the cluster!"
