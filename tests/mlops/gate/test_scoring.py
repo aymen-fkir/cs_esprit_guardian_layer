@@ -1,17 +1,24 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import math
+import shutil
 from pathlib import Path
 
+import mlflow.sklearn
+import mlflow.xgboost
 import numpy as np
+import numpy.typing as npt
 import polars as pl
 import pytest
 from mlflow.exceptions import MlflowException
+from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import f1_score
 
 from gate.fakes import FakeRegistry
 from guardian_layer.ai.inference.model import BaselineModel
+from guardian_layer.mlops.gate import scoring
 from guardian_layer.mlops.gate.exceptions import (
     DatasetMismatchError,
     GateInputError,
@@ -24,23 +31,25 @@ from guardian_layer.mlops.gate.scoring import (
     logged_metrics,
     score,
 )
+from guardian_layer.models.processing import ModelMeta
+from guardian_layer.pipelines.preprocess import PreProcess
+from guardian_layer.utils.config import get_settings
 
 CLASSES = ("a", "b")
+SETTINGS_CLASSES = get_settings().inference.classes
+STUB_META = ModelMeta("none", 0.5, ("mean",), SETTINGS_CLASSES[:2], {}, None)
 
 
-class StubModel:
-    threshold = 0.5
-    classes = CLASSES
-
-    def predict(self, features: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        scores = np.array([0.1, 0.9, 0.9, 0.9])
-        classes = np.array([1, 1, 1, 2])
-        return scores, classes
+def stub_predict(features: npt.NDArray[np.float32]) -> npt.NDArray[np.float64]:
+    """Scores 0.1, 0.9, 0.9, 0.9 and anomaly classes 1, 1, 1, 2."""
+    return np.array(
+        [[0.9, 0.05, 0.05], [0.1, 0.8, 0.1], [0.1, 0.8, 0.1], [0.1, 0.1, 0.8]]
+    )
 
 
 def test_score_matches_training_definition() -> None:
     labels = np.array([0, 0, 1, 2])
-    f1, fpr = score(StubModel(), np.zeros((4, 1)), labels)  # type: ignore[arg-type]
+    f1, fpr = score(stub_predict, STUB_META, np.zeros((4, 1), np.float32), labels)
     predictions = [0, 1, 1, 2]
     expected = f1_score(
         labels, predictions, average="macro", labels=[0, 1, 2], zero_division=0
@@ -51,7 +60,12 @@ def test_score_matches_training_definition() -> None:
 
 def test_score_without_normal_rows_raises() -> None:
     with pytest.raises(GateInputError):
-        score(StubModel(), np.zeros((4, 1)), np.array([1, 1, 2, 2]))  # type: ignore[arg-type]
+        score(
+            stub_predict,
+            STUB_META,
+            np.zeros((4, 1), np.float32),
+            np.array([1, 1, 2, 2]),
+        )
 
 
 def _write_split(path: Path, labels: list[str]) -> Path:
@@ -112,16 +126,28 @@ PROD = CandidateRef("guardian-short", "1")
 
 
 class FakeS3:
+    def __init__(self, payload: bytes = PAYLOAD) -> None:
+        self.payload = payload
+
     def download_file(self, Bucket: str, Key: str, Filename: str) -> None:  # noqa: N803
-        Path(Filename).write_bytes(PAYLOAD)
+        Path(Filename).write_bytes(self.payload)
 
 
-class ModelRegistry(FakeRegistry):
+class MetaRegistry(FakeRegistry):
+    """Serves `meta_dir` as the production run's training/model folder."""
+
+    def __init__(self, meta_dir: Path | None = None) -> None:
+        super().__init__()
+        self.meta_dir = meta_dir
+
     def download_artifacts(
         self, run_id: str, path: str, dst_path: str | None = None
     ) -> str:
         target = Path(dst_path or ".") / "model"
-        target.mkdir(parents=True, exist_ok=True)
+        if self.meta_dir is None:
+            target.mkdir(parents=True, exist_ok=True)
+        else:
+            shutil.copytree(self.meta_dir, target)
         return str(target)
 
 
@@ -132,38 +158,57 @@ class MissingModelRegistry(FakeRegistry):
         raise MlflowException(f"no artifact {run_id}/{path}")
 
 
-def _scorer(tmp_path: Path, registry: FakeRegistry | None = None) -> ProductionScorer:
-    registry = registry or ModelRegistry()
+class SavedModel:
+    """A fake `models:/` download: saves `model` with its MLflow flavor."""
+
+    def __init__(self, model: object, flavor: str = "xgboost") -> None:
+        self.model = model
+        self.flavor = flavor
+        self.uris: list[str] = []
+
+    def __call__(self, uri: str, dst: Path) -> Path:
+        self.uris.append(uri)
+        if self.flavor == "xgboost":
+            mlflow.xgboost.save_model(self.model, str(dst))
+        else:
+            mlflow.sklearn.save_model(self.model, str(dst))
+        return dst
+
+
+def _no_download(uri: str, dst: Path) -> Path:
+    raise MlflowException(f"no model at {uri}")
+
+
+def _scorer(
+    tmp_path: Path,
+    registry: FakeRegistry | None = None,
+    download: scoring.Download = _no_download,
+    payload: bytes = PAYLOAD,
+) -> ProductionScorer:
+    registry = registry or MetaRegistry()
     registry.add_version(PROD.model_name, PROD.version, {}, run_id="prod-run")
     registry.run_metrics["prod-run"] = {
         "f1_macro": 0.8,
         "fpr": 0.1,
         "model_size_mb": 2.0,
     }
-    return ProductionScorer(registry, FakeS3(), tmp_path / "cache")
+    return ProductionScorer(registry, FakeS3(payload), tmp_path / "cache", download)
 
 
-def _refuse_load(cls: type[BaselineModel], directory: Path) -> BaselineModel:
+def _refuse_meta(directory: Path) -> ModelMeta:
     raise ValueError("model was trained on features PreProcess no longer writes")
 
 
-def test_unloadable_production_raises_scoring_error(
+def test_production_with_stale_meta_raises_scoring_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(BaselineModel, "load", classmethod(_refuse_load))
+    monkeypatch.setattr(scoring, "read_meta", _refuse_meta)
     good_hash = hashlib.sha256(PAYLOAD).hexdigest()
     with pytest.raises(ProductionScoringError):
         _scorer(tmp_path).metrics(PROD, "s3://datasets/d.parquet", good_hash)
 
 
-def _missing_meta_key(cls: type[BaselineModel], directory: Path) -> BaselineModel:
-    raise KeyError("keys")
-
-
-def test_model_without_meta_key_raises_scoring_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(BaselineModel, "load", classmethod(_missing_meta_key))
+def test_model_without_meta_file_raises_scoring_error(tmp_path: Path) -> None:
     good_hash = hashlib.sha256(PAYLOAD).hexdigest()
     with pytest.raises(ProductionScoringError):
         _scorer(tmp_path).metrics(PROD, "s3://datasets/d.parquet", good_hash)
@@ -179,3 +224,63 @@ def test_missing_model_artifact_raises_scoring_error(tmp_path: Path) -> None:
 def test_bad_dataset_hash_is_not_a_scoring_error(tmp_path: Path) -> None:
     with pytest.raises(DatasetMismatchError):
         _scorer(tmp_path).metrics(PROD, "s3://datasets/d.parquet", "0" * 64)
+
+
+# a real production model: section 4's features, the classes settings.yaml lists
+KEYS = PreProcess().feature_keys("none")
+
+
+def _trained(tmp_path: Path) -> tuple[BaselineModel, Path, bytes]:
+    """A fitted model, its training/model folder (meta.json) and a test split."""
+    rng = np.random.default_rng(0)
+    class_count = len(SETTINGS_CLASSES) + 1
+    labels = np.arange(300) % class_count
+    features = rng.normal(0.0, 0.1, (300, len(KEYS)))
+    features[:, 0] += labels  # separable, so the scores are not all equal
+    model = BaselineModel.fit(features, labels, "none", 0.5, KEYS, SETTINGS_CLASSES)
+    meta_dir = tmp_path / "saved"
+    model.save(meta_dir)
+    names = ("normal", *(str(name) for name in SETTINGS_CLASSES))
+    frame = pl.DataFrame(
+        {
+            **{f"feat_{key}": features[:, i] for i, key in enumerate(KEYS)},
+            "label": [names[label] for label in labels],
+            "split": ["test"] * 300,
+        }
+    )
+    buffer = io.BytesIO()
+    frame.write_parquet(buffer)
+    return model, meta_dir, buffer.getvalue()
+
+
+def test_rescores_production_through_its_mlflow_flavor(tmp_path: Path) -> None:
+    model, meta_dir, payload = _trained(tmp_path)
+    download = SavedModel(model.classifier)
+    scorer = _scorer(tmp_path, MetaRegistry(meta_dir), download, payload)
+    metrics = scorer.metrics(
+        PROD, "s3://datasets/d.parquet", hashlib.sha256(payload).hexdigest()
+    )
+    assert download.uris == ["models:/guardian-short/1"]
+    # the same numbers BaselineModel itself gives on those rows
+    dataset = tmp_path / "check.parquet"
+    dataset.write_bytes(payload)
+    features, labels = load_test_split(
+        dataset, KEYS, tuple(str(name) for name in SETTINGS_CLASSES)
+    )
+    meta = ModelMeta("none", model.threshold, KEYS, SETTINGS_CLASSES, {}, None)
+    expected = score(model.classifier.predict_proba, meta, features, labels)
+    assert metrics.fpr == pytest.approx(expected[1])
+    assert metrics.f1_macro == pytest.approx(expected[0])
+    assert metrics.model_size_mb == 2.0
+
+
+def test_flavor_without_a_loader_raises_scoring_error(tmp_path: Path) -> None:
+    _, meta_dir, payload = _trained(tmp_path)
+    sklearn_model = LogisticRegression().fit([[0.0], [1.0]], [0, 1])
+    scorer = _scorer(
+        tmp_path, MetaRegistry(meta_dir), SavedModel(sklearn_model, "sklearn"), payload
+    )
+    with pytest.raises(ProductionScoringError, match="flavor"):
+        scorer.metrics(
+            PROD, "s3://datasets/d.parquet", hashlib.sha256(payload).hexdigest()
+        )

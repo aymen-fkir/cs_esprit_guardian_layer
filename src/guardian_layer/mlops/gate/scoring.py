@@ -1,7 +1,10 @@
 """Score the production model on the candidate's test split (#142).
 
 Metric definitions follow infra/airflow/training/*_window_training.py, so the
-production numbers are comparable with the candidate's logged ones.
+production numbers are comparable with the candidate's logged ones. The model is
+loaded through its MLflow flavor (mlops/model_loading), so any classic ML library
+with a registered loader can be rescored; its threshold, feature columns and
+classes come from the run's meta.json.
 """
 
 from __future__ import annotations
@@ -17,20 +20,28 @@ from mlflow.exceptions import MlflowException
 from pydantic import ValidationError
 from sklearn.metrics import confusion_matrix, f1_score
 
-from guardian_layer.ai.inference.model import BaselineModel
+from guardian_layer.ai.inference.model import anomaly_scores, read_meta
 from guardian_layer.mlops.gate.client import RegistryClient, run_id_of
 from guardian_layer.mlops.gate.dataset import fetch_dataset
 from guardian_layer.mlops.gate.exceptions import GateInputError, ProductionScoringError
 from guardian_layer.mlops.gate.schema import CandidateRef, GateMetrics
+from guardian_layer.mlops.model_loading.exceptions import ModelLoadingError
+from guardian_layer.mlops.model_loading.load import (
+    Download,
+    download_artifacts,
+    load_model,
+)
+from guardian_layer.mlops.model_loading.schema import Predictor
+from guardian_layer.models.processing import ModelMeta
 from guardian_layer.training.datasets.client import S3Client
 
-MODEL_ARTIFACT = "training/model"
+META_ARTIFACT = "training/model"  # meta.json sits beside the model file
 GATE_METRICS = ("f1_macro", "fpr", "model_size_mb")
 
 
 def load_test_split(
     path: Path, keys: tuple[str, ...], classes: tuple[str, ...]
-) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.int64]]:
+) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
     """Test rows as (features in `keys` order, class indices; 0 = normal)."""
     columns = [f"feat_{key}" for key in keys]
     frame = pl.read_parquet(path).filter(pl.col("split") == "test")
@@ -42,23 +53,25 @@ def load_test_split(
     unknown = sorted(set(labels) - set(label_to_index))
     if unknown:
         raise GateInputError(f"dataset {path.name} has unknown labels {unknown}")
-    features = frame.select(columns).to_numpy().astype(np.float64)
+    # float32: what model loaders predict on (XGBoost computes in float32 anyway)
+    features = frame.select(columns).to_numpy().astype(np.float32)
     indices = np.asarray([label_to_index[label] for label in labels], dtype=np.int64)
     return features, indices
 
 
 def score(
-    model: BaselineModel,
-    features: npt.NDArray[np.float64],
+    predict: Predictor,
+    meta: ModelMeta,
+    features: npt.NDArray[np.float32],
     labels: npt.NDArray[np.int64],
 ) -> tuple[float, float]:
-    """(f1_macro, fpr) of `model` on the rows, as the training scripts compute them."""
-    scores, anomaly_classes = model.predict(features)
-    predictions = np.where(scores > model.threshold, anomaly_classes, 0)
+    """(f1_macro, fpr) on the rows, as the training scripts compute them."""
+    scores, anomaly_classes = anomaly_scores(predict(features))
+    predictions = np.where(scores > meta.threshold, anomaly_classes, 0)
     f1 = f1_score(
         labels,
         predictions,
-        labels=list(range(len(model.classes) + 1)),
+        labels=list(range(len(meta.classes) + 1)),
         average="macro",
         zero_division=0,  # pyright: ignore[reportArgumentType]  # stubs say str; sklearn takes 0
     )
@@ -84,10 +97,17 @@ def logged_metrics(client: RegistryClient, run_id: str) -> GateMetrics:
 
 
 class ProductionScorer:
-    def __init__(self, client: RegistryClient, s3: S3Client, cache_dir: Path) -> None:
+    def __init__(
+        self,
+        client: RegistryClient,
+        s3: S3Client,
+        cache_dir: Path,
+        download: Download = download_artifacts,
+    ) -> None:
         self._client = client
         self._s3 = s3
         self._cache_dir = cache_dir
+        self._download = download
 
     def metrics(
         self, production: CandidateRef, dataset_uri: str, dataset_hash: str
@@ -98,24 +118,37 @@ class ProductionScorer:
         size = logged_metrics(self._client, run_id).model_size_mb
         with tempfile.TemporaryDirectory() as tmp:
             try:
-                model_dir = self._client.download_artifacts(run_id, MODEL_ARTIFACT, tmp)
-                model = BaselineModel.load(Path(model_dir))
-                features, labels = load_test_split(
-                    dataset, model.keys, tuple(str(name) for name in model.classes)
-                )
-                f1, fpr = score(model, features, labels)
+                f1, fpr = self._rescore(production, run_id, dataset, Path(tmp))
             # download (MlflowException), a missing meta key (KeyError), a changed
-            # feature or class list (ValueError; XGBoostError is one) all mean
-            # production can't be rescored: fall back to its logged metrics
+            # feature or class list (ValueError), a flavor with no loader or an
+            # unreadable model file (ModelLoadingError) all mean production can't
+            # be rescored: fall back to its logged metrics
             except (
                 MlflowException,
                 OSError,
                 KeyError,
                 ValueError,
                 GateInputError,
+                ModelLoadingError,
             ) as error:
                 raise ProductionScoringError(
                     f"{production.model_name} v{production.version} could not be "
                     f"scored on {dataset_uri}: {error}"
                 ) from error
         return GateMetrics(f1_macro=f1, fpr=fpr, model_size_mb=size)
+
+    def _rescore(
+        self, production: CandidateRef, run_id: str, dataset: Path, workdir: Path
+    ) -> tuple[float, float]:
+        meta_dir = self._client.download_artifacts(
+            run_id, META_ARTIFACT, str(workdir / "meta")
+        )
+        meta = read_meta(Path(meta_dir))
+        model_dir = self._download(
+            f"models:/{production.model_name}/{production.version}", workdir / "model"
+        )
+        predict = load_model(model_dir).model.predict
+        features, labels = load_test_split(
+            dataset, meta.keys, tuple(str(name) for name in meta.classes)
+        )
+        return score(predict, meta, features, labels)
