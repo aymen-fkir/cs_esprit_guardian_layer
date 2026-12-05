@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 import pytest
+from mlflow.exceptions import MlflowException
 from sklearn.metrics import f1_score
 
 from gate.fakes import FakeRegistry
@@ -124,8 +125,15 @@ class ModelRegistry(FakeRegistry):
         return str(target)
 
 
-def _scorer(tmp_path: Path) -> ProductionScorer:
-    registry = ModelRegistry()
+class MissingModelRegistry(FakeRegistry):
+    def download_artifacts(
+        self, run_id: str, path: str, dst_path: str | None = None
+    ) -> str:
+        raise MlflowException(f"no artifact {run_id}/{path}")
+
+
+def _scorer(tmp_path: Path, registry: FakeRegistry | None = None) -> ProductionScorer:
+    registry = registry or ModelRegistry()
     registry.add_version(PROD.model_name, PROD.version, {}, run_id="prod-run")
     registry.run_metrics["prod-run"] = {
         "f1_macro": 0.8,
@@ -146,6 +154,26 @@ def test_unloadable_production_raises_scoring_error(
     good_hash = hashlib.sha256(PAYLOAD).hexdigest()
     with pytest.raises(ProductionScoringError):
         _scorer(tmp_path).metrics(PROD, "s3://datasets/d.parquet", good_hash)
+
+
+def _missing_meta_key(cls: type[BaselineModel], directory: Path) -> BaselineModel:
+    raise KeyError("keys")
+
+
+def test_model_without_meta_key_raises_scoring_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(BaselineModel, "load", classmethod(_missing_meta_key))
+    good_hash = hashlib.sha256(PAYLOAD).hexdigest()
+    with pytest.raises(ProductionScoringError):
+        _scorer(tmp_path).metrics(PROD, "s3://datasets/d.parquet", good_hash)
+
+
+def test_missing_model_artifact_raises_scoring_error(tmp_path: Path) -> None:
+    good_hash = hashlib.sha256(PAYLOAD).hexdigest()
+    scorer = _scorer(tmp_path, MissingModelRegistry())
+    with pytest.raises(ProductionScoringError):
+        scorer.metrics(PROD, "s3://datasets/d.parquet", good_hash)
 
 
 def test_bad_dataset_hash_is_not_a_scoring_error(tmp_path: Path) -> None:

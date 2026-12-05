@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 import numpy.typing as npt
 import polars as pl
+from mlflow.exceptions import MlflowException
 from pydantic import ValidationError
 from sklearn.metrics import confusion_matrix, f1_score
 
@@ -105,7 +106,16 @@ class ProductionScorer:
                     dataset, model.keys, tuple(str(name) for name in model.classes)
                 )
                 f1, fpr = score(model, features, labels)
-            except (OSError, ValueError, GateInputError) as error:
+            # download (MlflowException), a missing meta key (KeyError), a changed
+            # feature or class list (ValueError; XGBoostError is one) all mean
+            # production can't be rescored: fall back to its logged metrics
+            except (
+                MlflowException,
+                OSError,
+                KeyError,
+                ValueError,
+                GateInputError,
+            ) as error:
                 raise ProductionScoringError(
                     f"{production.model_name} v{production.version} could not be "
                     f"scored on {dataset_uri}: {error}"
