@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import ssl
+import time
+from collections.abc import Callable
 from email.message import EmailMessage
 from pathlib import Path
 
@@ -74,7 +76,9 @@ class SmtpFactory:
 
 
 def _notifier(
-    factory: SmtpFactory, recipients: tuple[str, ...] = ("r@example.com",)
+    factory: SmtpFactory,
+    recipients: tuple[str, ...] = ("r@example.com",),
+    sleep: Callable[[float], None] = time.sleep,
 ) -> EmailNotifier:
     return EmailNotifier(
         "smtp.example.com",
@@ -84,6 +88,7 @@ def _notifier(
         "pw",
         recipients,
         factory,  # type: ignore[arg-type]
+        sleep,
     )
 
 
@@ -110,12 +115,29 @@ def test_email_sent() -> None:
     assert "| rule |" in message.get_content()
 
 
-def test_email_retries_once_then_raises(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("guardian_layer.mlops.gate.notify.time.sleep", _no_sleep)
+def test_email_retries_once_then_raises() -> None:
     factory = SmtpFactory(fail=True)
-    with pytest.raises(NotificationError):
-        _notifier(factory).send_candidate_ready(REF, TABLE, LINK)
+    with pytest.raises(NotificationError) as raised:
+        _notifier(factory, sleep=_no_sleep).send_candidate_ready(REF, TABLE, LINK)
     assert len(factory.connections) == 2
+    assert isinstance(raised.value.__cause__, OSError)
+
+
+class FailOnce(SmtpFactory):
+    """The first connection drops; the retry gets through."""
+
+    def __call__(self, host: str, port: int) -> FakeSmtp:
+        self.fail = not self.connections
+        return super().__call__(host, port)
+
+
+def test_email_retry_succeeds_after_a_dropped_connection() -> None:
+    delays: list[float] = []
+    factory = FailOnce()
+    _notifier(factory, sleep=delays.append).send_candidate_ready(REF, TABLE, LINK)
+    assert len(factory.connections) == 2
+    assert len(factory.connections[1].messages) == 1
+    assert delays == [2.0]
 
 
 def test_empty_reviewers_rejected() -> None:
