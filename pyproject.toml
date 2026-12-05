@@ -32,14 +32,10 @@ dependencies = [
 guardian-layer = "guardian:main"
 
 [build-system]
-requires = ["uv_build>=0.12.20,<0.13.0"]
+requires = ["uv-build>=0.12.20,<1.0.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
-deploy = [
-    "pulumi>=3.130.0",
-    "pulumi-openstack>=4.0.0",
-]
 dev = [
     "basedpyright>=1.40.2",
     "commitizen>=4.19.1",

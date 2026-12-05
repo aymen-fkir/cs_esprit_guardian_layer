@@ -8,7 +8,12 @@ Simulates the Digital Twin layer (Layer 1):
 
 from __future__ import annotations
 
+import argparse
+import json
+import logging
+import os
 import sys
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -24,6 +29,8 @@ import mcp_server  # noqa: E402
 from city_simulation import MockCitySimulator  # noqa: E402
 
 from guardian_layer.utils.schema import FlushedBatch, Metadata, Sensor  # noqa: E402
+
+logger = logging.getLogger("mock.twin")
 
 
 class MockTwinService:
@@ -54,24 +61,40 @@ class MockTwinService:
         batch: FlushedBatch,
         producer: Any = None,
         topic: str = "telemetry-validated",
+        flush: bool = True,
+        on_delivery: Any = None,
     ) -> int:
         """Send generated telemetry batch to Kafka message broker topic."""
         sent_count = 0
-        for r in batch.readings:
+        for idx, r in enumerate(batch.readings, start=1):
             payload = r.model_dump_json() if hasattr(r, "model_dump_json") else str(r)
             if producer is not None:
-                import json
-
                 data_bytes = (
                     payload.encode("utf-8")
                     if isinstance(payload, str)
                     else json.dumps(payload).encode("utf-8")
                 )
-                producer.produce(
-                    topic=topic,
-                    key=r.sensor_id.encode("utf-8"),
-                    value=data_bytes,
-                )
+                key_bytes = r.sensor_id.encode("utf-8")
+                produce_kwargs: dict[str, Any] = {
+                    "topic": topic,
+                    "key": key_bytes,
+                    "value": data_bytes,
+                }
+                if on_delivery is not None:
+                    produce_kwargs["on_delivery"] = on_delivery
+
+                while True:
+                    try:
+                        producer.produce(**produce_kwargs)
+                        break
+                    except BufferError:
+                        if hasattr(producer, "poll"):
+                            producer.poll(0.1)
+                        else:
+                            raise
+
+                if idx % 250 == 0 and hasattr(producer, "poll"):
+                    producer.poll(0)
             sent_count += 1
 
         self.sent_telemetry_history.append(
@@ -83,8 +106,15 @@ class MockTwinService:
                 "timestamp": datetime.now(UTC),
             }
         )
-        if producer is not None and hasattr(producer, "poll"):
-            producer.poll(0)
+        if producer is not None:
+            if hasattr(producer, "poll"):
+                producer.poll(0)
+            if flush and hasattr(producer, "flush"):
+                remaining = producer.flush(30)
+                if remaining:
+                    raise RuntimeError(
+                        f"{remaining} Kafka messages failed to flush within timeout"
+                    )
         return sent_count
 
     def on_telemetry_confirmation(self, confirmation: dict[str, Any]) -> str:
@@ -383,3 +413,491 @@ class MockTwinService:
             readings=tuple(readings),
             flushed_at=now,
         )
+
+    def generate_bulk_batch(
+        self,
+        count: int = 5000,
+        scenario: str = "normal",
+        batch_id: str = "batch-bulk",
+        sensor_id: str = "z1-wl1",
+        interval_seconds: float = 0.2,
+        seq_offset: int = 0,
+        start_time: datetime | None = None,
+    ) -> FlushedBatch:
+        """Generate ``count`` readings following the mock twin's ``Sensor`` schema."""
+        if count <= 0:
+            raise ValueError(f"count must be positive, got {count}")
+
+        normalized = scenario.strip().lower()
+        if normalized == "out_of_range":
+            return self.generate_out_of_range_batch(
+                batch_id=batch_id, sensor_id=sensor_id, count=count
+            )
+        if normalized == "stale_down":
+            return self.generate_stale_down_batch(
+                batch_id=batch_id, sensor_id=sensor_id, count=count
+            )
+        if normalized == "spoofed":
+            iterations = max(1, (count + 3) // 4)
+            batch = self.generate_spoofed_spatial_batch(
+                batch_id=batch_id, target_sensor_id=sensor_id, count=iterations
+            )
+            return FlushedBatch(
+                id=batch.id,
+                sensor_id=batch.sensor_id,
+                readings=batch.readings[:count],
+                flushed_at=batch.flushed_at,
+            )
+        if normalized == "malfunction":
+            return self.generate_jitter_malfunction_batch(
+                batch_id=batch_id, sensor_id=sensor_id, count=count
+            )
+        if normalized == "not_sensor":
+            return self.generate_corrupted_not_sensor_batch(
+                batch_id=batch_id, sensor_id=sensor_id, count=count
+            )
+        if normalized not in ("normal", "mixed"):
+            raise ValueError(
+                f"Unsupported scenario {scenario!r}; expected one of "
+                "normal, mixed, out_of_range, stale_down, "
+                "spoofed, malfunction, not_sensor"
+            )
+
+        now = datetime.now(UTC)
+        origin = (
+            start_time
+            if start_time is not None
+            else now - timedelta(seconds=count * interval_seconds)
+        )
+        water_profiles = [
+            ("z1-wl1", "zone-1", 3.2),
+            ("z1-wl2", "zone-1", 2.9),
+            ("z2-wl1", "zone-2", 3.0),
+            ("z2-wl2", "zone-2", 2.8),
+        ]
+        readings: list[Sensor] = []
+        for i in range(count):
+            global_idx = seq_offset + i
+            seq = global_idx + 1
+            ts = min(origin + timedelta(seconds=seq * interval_seconds), now)
+            if normalized == "mixed" and global_idx % 20 == 17:
+                sid, zone_id = "z3-tc1", "zone-3"
+                cluster_id = "traffic_camera"
+                unit = "veh/min"
+                lo, hi = 0.0, 200.0
+                value = 100.0 if (global_idx // 5) % 2 == 0 else 10.0
+            elif normalized == "mixed" and global_idx % 20 == 18:
+                sid, zone_id = "z4-tc1", "zone-4"
+                cluster_id = "traffic_camera"
+                unit = "veh/min"
+                lo, hi = 0.0, 200.0
+                value = 42.0 + (0.01 if global_idx % 2 == 0 else -0.01)
+            elif normalized == "mixed" and global_idx % 20 == 19:
+                sid, zone_id, _ = water_profiles[global_idx % len(water_profiles)]
+                cluster_id = "water_level"
+                unit = "m"
+                lo, hi = 0.0, 12.0
+                value = 15.5
+            else:
+                sid, zone_id, base = water_profiles[global_idx % len(water_profiles)]
+                if sensor_id and sensor_id != "z1-wl1" and normalized == "normal":
+                    sid = sensor_id
+                cluster_id = "water_level"
+                unit = "m"
+                lo, hi = 0.0, 12.0
+                value = base + 0.1 * float(np.sin(global_idx / 10.0))
+
+            readings.append(
+                Sensor(
+                    reading_id=f"r-{sid}-{seq}",
+                    sensor_id=sid,
+                    cluster_id=cluster_id,
+                    timestamp=ts,
+                    value=value,
+                    unit=unit,
+                    status="ok",
+                    metadata=Metadata(
+                        lat=36.8,
+                        lon=10.18,
+                        packet_order=seq,
+                        type=cluster_id,
+                        lower_range=lo,
+                        upper_range=hi,
+                        zone_id=zone_id,
+                    ),
+                )
+            )
+
+        return FlushedBatch(
+            id=batch_id,
+            sensor_id=sensor_id,
+            readings=tuple(readings),
+            flushed_at=now,
+        )
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _read_kafka_password() -> str:
+    password_file = os.getenv("KAFKA_PASSWORD_FILE", "").strip()
+    if password_file:
+        path = Path(password_file)
+        if not path.exists():
+            raise RuntimeError(f"KAFKA_PASSWORD_FILE does not exist: {password_file}")
+        return path.read_text(encoding="utf-8").strip()
+    return os.getenv("KAFKA_PASSWORD", "").strip()
+
+
+def build_kafka_producer_config_from_env(
+    bootstrap_override: str | None = None,
+) -> dict[str, Any]:
+    """Build confluent_kafka.Producer configuration from environment variables."""
+    bootstrap = (
+        bootstrap_override
+        or os.getenv("KAFKA_BOOTSTRAP")
+        or os.getenv("KAFKA_BOOTSTRAP_SERVERS")
+        or "kafka-1:19094,kafka-2:19094,kafka-3:19094"
+    )
+    security_protocol = os.getenv("KAFKA_SECURITY_PROTOCOL", "SASL_SSL").strip()
+    conf: dict[str, Any] = {
+        "bootstrap.servers": bootstrap,
+        "client.id": os.getenv("KAFKA_CLIENT_ID", "mock-twin-producer"),
+        "acks": os.getenv("KAFKA_ACKS", "all"),
+        "compression.type": os.getenv("KAFKA_COMPRESSION_TYPE", "lz4"),
+        "linger.ms": int(os.getenv("KAFKA_LINGER_MS", "20")),
+        "batch.size": int(os.getenv("KAFKA_BATCH_SIZE_BYTES", "65536")),
+        "batch.num.messages": int(os.getenv("KAFKA_BATCH_NUM_MESSAGES", "5000")),
+        "queue.buffering.max.messages": int(
+            os.getenv("KAFKA_QUEUE_BUFFERING_MAX_MESSAGES", "500000")
+        ),
+    }
+
+    if security_protocol and security_protocol.upper() != "PLAINTEXT":
+        conf["security.protocol"] = security_protocol
+        if "SASL" in security_protocol.upper():
+            username = (
+                os.getenv("KAFKA_USERNAME") or os.getenv("KAFKA_USER") or "twin"
+            ).strip()
+            password = _read_kafka_password()
+            if not password:
+                raise RuntimeError(
+                    "KAFKA_PASSWORD_FILE (or KAFKA_PASSWORD) must be set when "
+                    f"KAFKA_SECURITY_PROTOCOL={security_protocol}"
+                )
+            conf["sasl.mechanism"] = os.getenv("KAFKA_SASL_MECHANISM", "PLAIN").strip()
+            conf["sasl.username"] = username
+            conf["sasl.password"] = password
+        if "SSL" in security_protocol.upper():
+            ca_location = os.getenv(
+                "KAFKA_SSL_CA_LOCATION", "/etc/kafka/secrets/ca.crt"
+            ).strip()
+            if ca_location:
+                conf["ssl.ca.location"] = ca_location
+
+    return conf
+
+
+def check_kafka_health(
+    conf: dict[str, Any], topic: str, timeout_s: float = 10.0
+) -> None:
+    """Verify Kafka brokers are reachable, authenticated, and topic has healthy ISRs."""
+    from confluent_kafka.admin import AdminClient
+
+    admin_keys = (
+        "bootstrap.servers",
+        "client.id",
+        "security.protocol",
+        "sasl.mechanism",
+        "sasl.username",
+        "sasl.password",
+        "ssl.ca.location",
+    )
+    admin_conf = {k: conf[k] for k in admin_keys if k in conf}
+    admin = AdminClient(admin_conf)
+    metadata = admin.list_topics(topic=topic, timeout=timeout_s)
+
+    if not metadata.brokers:
+        raise RuntimeError("No Kafka brokers returned in cluster metadata")
+
+    topic_meta = metadata.topics.get(topic)
+    if topic_meta is None or topic_meta.error is not None:
+        err = topic_meta.error if topic_meta is not None else "topic not found"
+        raise RuntimeError(f"Kafka topic {topic!r} unhealthy or missing: {err}")
+
+    if not topic_meta.partitions:
+        raise RuntimeError(f"Kafka topic {topic!r} has no partitions")
+
+    unhealthy = [pid for pid, pmeta in topic_meta.partitions.items() if not pmeta.isrs]
+    if unhealthy:
+        raise RuntimeError(
+            f"Kafka topic {topic!r} has partitions with no ISR: {unhealthy}"
+        )
+
+    logger.info(
+        "Kafka healthcheck passed: brokers=%d topic=%s partitions=%d bootstrap=%s",
+        len(metadata.brokers),
+        topic,
+        len(topic_meta.partitions),
+        conf["bootstrap.servers"],
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    logging.basicConfig(
+        level=os.getenv("TWIN_LOG_LEVEL", "INFO").upper(),
+        format="%(asctime)s %(levelname)s %(name)s - %(message)s",
+    )
+
+    parser = argparse.ArgumentParser(
+        description=(
+            "Publish mock twin telemetry batches to Kafka using the Twin Sensor schema."
+        )
+    )
+    parser.add_argument(
+        "--count",
+        type=int,
+        default=int(os.getenv("TWIN_MESSAGE_COUNT", "5000")),
+        help="Total number of telemetry messages to publish (e.g. 5000-10000).",
+    )
+    parser.add_argument(
+        "--scenario",
+        default=os.getenv("TWIN_SCENARIO", "normal"),
+        choices=[
+            "normal",
+            "mixed",
+            "out_of_range",
+            "stale_down",
+            "spoofed",
+            "malfunction",
+            "not_sensor",
+        ],
+        help="Telemetry scenario pattern to generate.",
+    )
+    parser.add_argument(
+        "--sensor-id",
+        default=os.getenv("TWIN_SENSOR_ID", "z1-wl1"),
+        help="Primary sensor_id for single-sensor or target scenarios.",
+    )
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=int(os.getenv("TWIN_BATCH_SIZE", "500")),
+        help="Messages generated and flushed per chunk.",
+    )
+    parser.add_argument(
+        "--delay-ms",
+        type=int,
+        default=int(os.getenv("TWIN_DELAY_MS", "0")),
+        help="Optional pause in milliseconds between chunks.",
+    )
+    parser.add_argument(
+        "--duration",
+        type=float,
+        default=float(os.getenv("TWIN_DURATION_SECONDS", "0")),
+        help="Run sustained streaming for N seconds (0 disables timed mode).",
+    )
+    parser.add_argument(
+        "--rate",
+        type=float,
+        default=float(os.getenv("TWIN_RATE", "0")),
+        help="Target message rate in msg/s for timed or paced mode (0 = unthrottled).",
+    )
+    parser.add_argument(
+        "--interval-seconds",
+        type=float,
+        default=float(os.getenv("TWIN_INTERVAL_SECONDS", "0.2")),
+        help="Timestamp step in seconds between consecutive readings.",
+    )
+    parser.add_argument(
+        "--topic",
+        default=os.getenv("KAFKA_TOPIC", "telemetry-ingest"),
+        help="Target Kafka topic.",
+    )
+    parser.add_argument(
+        "--bootstrap",
+        default=None,
+        help="Override KAFKA_BOOTSTRAP / KAFKA_BOOTSTRAP_SERVERS.",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=int(os.getenv("TWIN_SEED", "42")),
+        help="Random/simulator seed.",
+    )
+    parser.add_argument(
+        "--check-only",
+        action="store_true",
+        default=False,
+        help="Check Kafka broker and target topic health, then exit.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        default=_env_bool("TWIN_DRY_RUN", False),
+        help="Generate and validate messages without connecting to Kafka.",
+    )
+    args = parser.parse_args(argv)
+
+    if args.check_only:
+        producer_conf = build_kafka_producer_config_from_env(args.bootstrap)
+        check_kafka_health(
+            producer_conf,
+            topic=args.topic,
+            timeout_s=float(os.getenv("KAFKA_HEALTHCHECK_TIMEOUT", "10")),
+        )
+        return 0
+
+    if args.count <= 0:
+        parser.error("--count must be a positive integer")
+    if args.batch_size <= 0:
+        parser.error("--batch-size must be a positive integer")
+
+    twin = MockTwinService(seed=args.seed)
+    producer = None
+    delivery_errors: list[str] = []
+    delivered_count = 0
+
+    def _on_delivery(err: Any, _msg: Any) -> None:
+        nonlocal delivered_count
+        if err is not None:
+            if len(delivery_errors) < 10:
+                delivery_errors.append(str(err))
+        else:
+            delivered_count += 1
+
+    if not args.dry_run:
+        from confluent_kafka import Producer
+
+        producer_conf = build_kafka_producer_config_from_env(args.bootstrap)
+        logger.info(
+            "Connecting mock twin producer: bootstrap=%s topic=%s protocol=%s user=%s",
+            producer_conf["bootstrap.servers"],
+            args.topic,
+            producer_conf.get("security.protocol", "PLAINTEXT"),
+            producer_conf.get("sasl.username", "<none>"),
+        )
+        producer = Producer(producer_conf)
+    else:
+        logger.info("Running mock twin in DRY-RUN mode (no Kafka broker connection)")
+
+    started = time.monotonic()
+    total_sent = 0
+    batch_num = 0
+
+    if args.duration > 0:
+        target_rate = args.rate if args.rate > 0 else 5000.0
+        tick_seconds = 0.1
+        per_tick = max(1, round(target_rate * tick_seconds))
+        end_at = started + args.duration
+        next_log_at = started + 5.0
+        logger.info(
+            "Starting timed mock twin run: duration=%.1fs target_rate=%.0f msg/s "
+            "tick_batch=%d topic=%s scenario=%s",
+            args.duration,
+            target_rate,
+            per_tick,
+            args.topic,
+            args.scenario,
+        )
+        while True:
+            now_mono = time.monotonic()
+            if now_mono >= end_at:
+                break
+            batch_num += 1
+            batch = twin.generate_bulk_batch(
+                count=per_tick,
+                scenario=args.scenario,
+                batch_id=f"batch-timed-{batch_num}",
+                sensor_id=args.sensor_id,
+                interval_seconds=args.interval_seconds,
+                seq_offset=total_sent,
+            )
+            sent = twin.send_telemetry_to_broker(
+                batch,
+                producer=producer,
+                topic=args.topic,
+                flush=False,
+                on_delivery=_on_delivery if producer is not None else None,
+            )
+            total_sent += sent
+            if now_mono >= next_log_at:
+                elapsed_so_far = max(now_mono - started, 1e-6)
+                logger.info(
+                    "Progress: elapsed=%.1fs sent=%d delivered=%d rate=%.1f msg/s",
+                    elapsed_so_far,
+                    total_sent,
+                    delivered_count if producer is not None else total_sent,
+                    total_sent / elapsed_so_far,
+                )
+                next_log_at += 5.0
+
+            target_next = started + batch_num * tick_seconds
+            sleep_for = min(target_next, end_at) - time.monotonic()
+            if sleep_for > 0:
+                time.sleep(sleep_for)
+
+        if producer is not None:
+            remaining = producer.flush(60)
+            if remaining:
+                raise RuntimeError(
+                    f"{remaining} Kafka messages failed to flush after timed run"
+                )
+    else:
+        stream_start = datetime.now(UTC) - timedelta(
+            seconds=args.count * args.interval_seconds
+        )
+        while total_sent < args.count:
+            chunk_size = min(args.batch_size, args.count - total_sent)
+            batch_num += 1
+            batch = twin.generate_bulk_batch(
+                count=chunk_size,
+                scenario=args.scenario,
+                batch_id=f"batch-bulk-{batch_num}",
+                sensor_id=args.sensor_id,
+                interval_seconds=args.interval_seconds,
+                seq_offset=total_sent,
+                start_time=stream_start,
+            )
+            sent = twin.send_telemetry_to_broker(
+                batch,
+                producer=producer,
+                topic=args.topic,
+                flush=True,
+                on_delivery=_on_delivery if producer is not None else None,
+            )
+            total_sent += sent
+            logger.info(
+                "Batch %d published: %d/%d messages (topic=%s, scenario=%s)",
+                batch_num,
+                total_sent,
+                args.count,
+                args.topic,
+                args.scenario,
+            )
+            if args.delay_ms > 0 and total_sent < args.count:
+                time.sleep(args.delay_ms / 1000.0)
+
+    elapsed = max(time.monotonic() - started, 1e-6)
+    rate = total_sent / elapsed
+    if delivery_errors:
+        raise RuntimeError(
+            f"Kafka delivery failed for some messages; sample errors: {delivery_errors}"
+        )
+
+    logger.info(
+        "Mock twin finished: sent=%d delivered=%d elapsed=%.2fs rate=%.1f msg/s",
+        total_sent,
+        delivered_count if producer is not None else total_sent,
+        elapsed,
+        rate,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

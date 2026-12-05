@@ -1,0 +1,6 @@
+---
+- name: Deploy gateway and Kafka brokers
+  import_playbook: deploy_brokers.yml
+
+- name: Initialize Kafka topics and ACLs
+  import_playbook: init_topics.yml

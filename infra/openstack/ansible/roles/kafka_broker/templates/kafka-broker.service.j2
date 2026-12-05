@@ -1,0 +1,39 @@
+[Unit]
+Description=Guardian Apache Kafka KRaft Broker (Podman)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Restart=unless-stopped
+RestartSec=5
+TimeoutStartSec=120
+TimeoutStopSec=45
+
+ExecStartPre=-/usr/bin/podman rm -f -i {{ kafka_container_name }}
+ExecStart=/usr/bin/podman run \
+  --rm \
+  --name {{ kafka_container_name }} \
+  --hostname kafka-{{ kafka_node_id }} \
+  --network host \
+  --env-file {{ kafka_base_dir }}/kafka.env \
+  --entrypoint /bin/sh \
+  -v {{ kafka_base_dir }}/scripts/kafka-entrypoint.sh:/scripts/kafka-entrypoint.sh:ro \
+  -v {{ kafka_base_dir }}/secrets/ca.crt:/etc/kafka/secrets/ca.crt:ro \
+  -v {{ kafka_base_dir }}/secrets/kafka.keystore.p12:/etc/kafka/secrets/kafka.keystore.p12:ro \
+  -v {{ kafka_base_dir }}/secrets/keystore_password.txt:/etc/kafka/secrets/keystore_password.txt:ro \
+  -v {{ kafka_base_dir }}/secrets/kafka_broker_password.txt:/run/secrets/kafka_broker_password:ro \
+  -v {{ kafka_base_dir }}/secrets/kafka_admin_password.txt:/run/secrets/kafka_admin_password:ro \
+  -v {{ kafka_base_dir }}/secrets/kafka_client_password.txt:/run/secrets/kafka_client_password:ro \
+  -v {{ kafka_base_dir }}/secrets/kafka_twin_password.txt:/run/secrets/kafka_twin_password:ro \
+  -v {{ kafka_base_dir }}/secrets/kafka_brain_password.txt:/run/secrets/kafka_brain_password:ro \
+  -v {{ kafka_base_dir }}/secrets/kafka_broadcast_password.txt:/run/secrets/kafka_broadcast_password:ro \
+  -v {{ kafka_base_dir }}/secrets/kafka_action_taker_password.txt:/run/secrets/kafka_action_taker_password:ro \
+  -v {{ kafka_data_dir }}:/var/lib/kafka/data \
+  {{ kafka_image }} \
+  /scripts/kafka-entrypoint.sh
+
+ExecStop=/usr/bin/podman stop -t 30 {{ kafka_container_name }}
+
+[Install]
+WantedBy=multi-user.target

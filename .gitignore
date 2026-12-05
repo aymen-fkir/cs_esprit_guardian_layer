@@ -13,3 +13,11 @@ vault/secrets/
 vault/data/
 vault/tls/*.pem
 vault/init-output.json
+infra/openstack/terraform/.terraform/
+infra/openstack/terraform/*.tfstate
+infra/openstack/terraform/*.tfstate.*
+infra/openstack/terraform/*.tfplan
+infra/openstack/terraform/terraform.tfvars
+infra/openstack/ansible/inventory/hosts.yml
+infra/openstack/ansible/inventory/group_vars/
+infra/openstack/ansible/.ansible/
