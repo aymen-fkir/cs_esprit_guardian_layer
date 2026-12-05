@@ -1,0 +1,113 @@
+"""Score the production model on the candidate's test split (#142).
+
+Metric definitions follow infra/airflow/training/*_window_training.py, so the
+production numbers are comparable with the candidate's logged ones.
+"""
+
+from __future__ import annotations
+
+import math
+import tempfile
+from pathlib import Path
+
+import numpy as np
+import numpy.typing as npt
+import polars as pl
+from pydantic import ValidationError
+from sklearn.metrics import confusion_matrix, f1_score
+
+from guardian_layer.ai.inference.model import BaselineModel
+from guardian_layer.mlops.gate.client import RegistryClient
+from guardian_layer.mlops.gate.dataset import fetch_dataset
+from guardian_layer.mlops.gate.exceptions import GateInputError, ProductionScoringError
+from guardian_layer.mlops.gate.schema import CandidateRef, GateMetrics
+from guardian_layer.training.datasets.client import S3Client
+
+MODEL_ARTIFACT = "training/model"
+GATE_METRICS = ("f1_macro", "fpr", "model_size_mb")
+
+
+def load_test_split(
+    path: Path, keys: tuple[str, ...], classes: tuple[str, ...]
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.int64]]:
+    """Test rows as (features in `keys` order, class indices; 0 = normal)."""
+    columns = [f"feat_{key}" for key in keys]
+    frame = pl.read_parquet(path).filter(pl.col("split") == "test")
+    missing = sorted(set(columns) - set(frame.columns))
+    if missing:
+        raise GateInputError(f"dataset {path.name} lacks columns {missing}")
+    label_to_index = {name: index for index, name in enumerate(("normal", *classes))}
+    labels = frame.get_column("label").to_list()
+    unknown = sorted(set(labels) - set(label_to_index))
+    if unknown:
+        raise GateInputError(f"dataset {path.name} has unknown labels {unknown}")
+    features = frame.select(columns).to_numpy().astype(np.float64)
+    indices = np.asarray([label_to_index[label] for label in labels], dtype=np.int64)
+    return features, indices
+
+
+def score(
+    model: BaselineModel,
+    features: npt.NDArray[np.float64],
+    labels: npt.NDArray[np.int64],
+) -> tuple[float, float]:
+    """(f1_macro, fpr) of `model` on the rows, as the training scripts compute them."""
+    scores, anomaly_classes = model.predict(features)
+    predictions = np.where(scores > model.threshold, anomaly_classes, 0)
+    f1 = f1_score(
+        labels,
+        predictions,
+        labels=list(range(len(model.classes) + 1)),
+        average="macro",
+        zero_division=0,  # pyright: ignore[reportArgumentType]  # stubs say str; sklearn takes 0
+    )
+    tn, fp, _, _ = confusion_matrix(
+        labels > 0, predictions > 0, labels=[False, True]
+    ).ravel()
+    if fp + tn == 0:
+        raise GateInputError("test split has no normal rows; fpr is undefined")
+    return float(f1), float(fp / (fp + tn))
+
+
+def logged_metrics(client: RegistryClient, run_id: str) -> GateMetrics:
+    metrics = client.get_run(run_id).data.metrics
+    missing = [name for name in GATE_METRICS if name not in metrics]
+    if missing:
+        raise GateInputError(f"run {run_id} did not log {missing}")
+    values = {name: float(metrics[name]) for name in GATE_METRICS}
+    try:
+        return GateMetrics(**values)
+    except ValidationError as error:
+        bad = sorted(name for name, value in values.items() if not math.isfinite(value))
+        raise GateInputError(f"run {run_id} logged non-finite {bad}") from error
+
+
+class ProductionScorer:
+    def __init__(self, client: RegistryClient, s3: S3Client, cache_dir: Path) -> None:
+        self._client = client
+        self._s3 = s3
+        self._cache_dir = cache_dir
+
+    def metrics(
+        self, production: CandidateRef, dataset_uri: str, dataset_hash: str
+    ) -> GateMetrics:
+        # a bad candidate dataset stops the gate: these errors are not wrapped
+        dataset = fetch_dataset(self._s3, dataset_uri, dataset_hash, self._cache_dir)
+        run_id = self._client.get_model_version(
+            production.model_name, production.version
+        ).run_id
+        size = logged_metrics(self._client, run_id).model_size_mb
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                model_dir = self._client.download_artifacts(run_id, MODEL_ARTIFACT, tmp)
+                model = BaselineModel.load(Path(model_dir))
+                features, labels = load_test_split(
+                    dataset, model.keys, tuple(str(name) for name in model.classes)
+                )
+                f1, fpr = score(model, features, labels)
+            except (OSError, ValueError, GateInputError) as error:
+                raise ProductionScoringError(
+                    f"{production.model_name} v{production.version} could not be "
+                    f"scored on {dataset_uri}: {error}"
+                ) from error
+        return GateMetrics(f1_macro=f1, fpr=fpr, model_size_mb=size)
