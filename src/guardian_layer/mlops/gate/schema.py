@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, ConfigDict, FiniteFloat
 
+from guardian_layer.mlops.gate.exceptions import GateInputError
 from guardian_layer.utils.config import ComparisonGateSettings
 
 
@@ -61,6 +62,12 @@ class RuleResult:
 class CandidateRef:
     model_name: str
     version: str
+
+    def __post_init__(self) -> None:
+        # the DAG passes these in; MLflow versions are positive whole numbers
+        version_ok = self.version.isascii() and self.version.isdigit()
+        if not self.model_name or not version_ok or int(self.version) < 1:
+            raise GateInputError(f"bad model ref {self.model_name!r} v{self.version!r}")
 
 
 @dataclass(frozen=True, slots=True)

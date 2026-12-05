@@ -16,7 +16,7 @@ from guardian_layer.mlops.gate.artifacts import (
     log_comparison,
     render_table,
 )
-from guardian_layer.mlops.gate.client import RegistryClient
+from guardian_layer.mlops.gate.client import RegistryClient, run_id_of
 from guardian_layer.mlops.gate.exceptions import GateInputError, ProductionScoringError
 from guardian_layer.mlops.gate.lifecycle import CandidateLifecycle, LifecycleTags
 from guardian_layer.mlops.gate.notify import (
@@ -107,7 +107,7 @@ class ComparisonGate:
         return self._deps.notified_tag in self._tags(ref)
 
     def _candidate_run(self, ref: CandidateRef) -> CandidateRun:
-        run_id = self._deps.client.get_model_version(ref.model_name, ref.version).run_id
+        run_id = run_id_of(self._deps.client, ref)
         metrics = logged_metrics(self._deps.client, run_id)
         tags = self._deps.client.get_run(run_id).data.tags
         missing = [
@@ -131,7 +131,7 @@ class ComparisonGate:
                 production, candidate.dataset_uri, candidate.dataset_hash
             )
         except ProductionScoringError as error:
-            run_id = self._deps.client.get_model_version(ref.model_name, version).run_id
+            run_id = run_id_of(self._deps.client, production)
             note = f"production rescoring failed: {error}; compared logged metrics"
             return ProductionSide(
                 version, logged_metrics(self._deps.client, run_id), note
@@ -173,7 +173,7 @@ class ComparisonGate:
             )
         with tempfile.TemporaryDirectory() as tmp:
             path = self._deps.client.download_artifacts(
-                version.run_id, f"{folder}/{MARKDOWN_FILE}", tmp
+                run_id_of(self._deps.client, ref), f"{folder}/{MARKDOWN_FILE}", tmp
             )
             return Path(path).read_text(encoding="utf-8")
 

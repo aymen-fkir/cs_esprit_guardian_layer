@@ -18,7 +18,7 @@ from pydantic import ValidationError
 from sklearn.metrics import confusion_matrix, f1_score
 
 from guardian_layer.ai.inference.model import BaselineModel
-from guardian_layer.mlops.gate.client import RegistryClient
+from guardian_layer.mlops.gate.client import RegistryClient, run_id_of
 from guardian_layer.mlops.gate.dataset import fetch_dataset
 from guardian_layer.mlops.gate.exceptions import GateInputError, ProductionScoringError
 from guardian_layer.mlops.gate.schema import CandidateRef, GateMetrics
@@ -94,9 +94,7 @@ class ProductionScorer:
     ) -> GateMetrics:
         # a bad candidate dataset stops the gate: these errors are not wrapped
         dataset = fetch_dataset(self._s3, dataset_uri, dataset_hash, self._cache_dir)
-        run_id = self._client.get_model_version(
-            production.model_name, production.version
-        ).run_id
+        run_id = run_id_of(self._client, production)
         size = logged_metrics(self._client, run_id).model_size_mb
         with tempfile.TemporaryDirectory() as tmp:
             try:
