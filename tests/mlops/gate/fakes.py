@@ -75,10 +75,18 @@ class FakeRegistry:
         return SimpleNamespace(data=data, info=SimpleNamespace(run_id=run_id))
 
     def log_dict(self, run_id: str, dictionary: dict, artifact_file: str) -> None:
+        self._refuse_overwrite(run_id, artifact_file)
         self.logged_dicts[(run_id, artifact_file)] = dictionary
 
     def log_text(self, run_id: str, text: str, artifact_file: str) -> None:
+        self._refuse_overwrite(run_id, artifact_file)
         self.logged_texts[(run_id, artifact_file)] = text
+
+    def _refuse_overwrite(self, run_id: str, artifact_file: str) -> None:
+        """The shared artifact store (Supabase) has no UPDATE policy."""
+        key = (run_id, artifact_file)
+        if key in self.logged_dicts or key in self.logged_texts:
+            raise MlflowException(f"artifact {run_id}/{artifact_file} already exists")
 
     def download_artifacts(
         self, run_id: str, path: str, dst_path: str | None = None

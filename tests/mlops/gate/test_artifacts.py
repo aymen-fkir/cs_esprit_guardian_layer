@@ -3,7 +3,11 @@ from __future__ import annotations
 import json
 
 from gate.fakes import FakeRegistry
-from guardian_layer.mlops.gate.artifacts import log_comparison, render_table
+from guardian_layer.mlops.gate.artifacts import (
+    attempt_folder,
+    log_comparison,
+    render_table,
+)
 from guardian_layer.mlops.gate.notify import review_link
 from guardian_layer.mlops.gate.rules import evaluate
 from guardian_layer.mlops.gate.schema import (
@@ -80,9 +84,14 @@ def test_review_link_uses_ui_url() -> None:
 
 def test_log_comparison_paths() -> None:
     registry = FakeRegistry()
-    log_comparison(registry, "run-3", _result(PRODUCTION))
-    assert (
-        registry.logged_dicts[("run-3", "comparison/comparison.json")]["verdict"]
-        == "pass"
-    )
-    assert "| rule |" in registry.logged_texts[("run-3", "comparison/comparison.md")]
+    log_comparison(registry, "run-3", _result(PRODUCTION), "comparison/a1")
+    assert registry.logged_dicts[("run-3", "comparison/a1/comparison.json")][
+        "verdict"
+    ] == ("pass")
+    assert "| rule |" in registry.logged_texts[("run-3", "comparison/a1/comparison.md")]
+
+
+def test_each_attempt_gets_its_own_folder() -> None:
+    first, second = attempt_folder(), attempt_folder()
+    assert first != second
+    assert first.startswith("comparison/") and second.startswith("comparison/")

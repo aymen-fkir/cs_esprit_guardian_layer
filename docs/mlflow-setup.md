@@ -101,7 +101,7 @@ Any other status change is refused. At most one version per model holds the `can
 
 1. reads the candidate run's `f1_macro`, `fpr` and `model_size_mb` metrics and its `dataset_uri` / `dataset_hash` tags (missing or not finite: the version stays `unchecked` and the call raises);
 2. downloads that dataset (its SHA-256 must match `dataset_hash`) and rescores the `production` alias holder on its test split, so both models are measured on the same rows. If the production model can no longer be loaded (for example its features changed), it compares production's logged metrics instead and says so in the comparison;
-3. checks every rule and logs `comparison/comparison.json` and `comparison/comparison.md` on the candidate run (metrics, limits, thresholds used, verdict, reason);
+3. checks every rule and logs `comparison.json` and `comparison.md` on the candidate run (metrics, limits, thresholds used, verdict, reason) in a new `comparison/<id>/` folder per attempt, because the artifact store is append-only, and records that folder in the version's `comparison_path` tag;
 4. on pass: expires the previous `pending` candidate with `rejection_reason=superseded`, sets the `candidate` alias, `approval_status=pending` and `pending_since`, then emails the reviewers a link to the version and writes `notified_at`. A previous candidate that was already `approved` keeps `approved` but loses the alias and gets `superseded_by=<new version>`: it was replaced before it was deployed and is no longer deployable;
 5. on fail: sets `approval_status=rejected` and `rejection_reason` (every failed rule) and removes the alias if the version held it.
 

@@ -11,7 +11,8 @@ from mlflow.tracking import MlflowClient
 
 from guardian_layer.mlops.auth import configure_mlflow_authentication
 from guardian_layer.mlops.gate.artifacts import (
-    MARKDOWN_PATH,
+    MARKDOWN_FILE,
+    attempt_folder,
     log_comparison,
     render_table,
 )
@@ -54,6 +55,7 @@ class GateDependencies:
     candidate_alias: str
     notified_tag: str
     superseded_by_tag: str
+    comparison_path_tag: str
     ui_url: str
 
 
@@ -87,7 +89,7 @@ class ComparisonGate:
         candidate = self._candidate_run(ref)
         production = self._production(ref, candidate)
         result = self._compare(ref, candidate, production)
-        log_comparison(self._deps.client, candidate.run_id, result)
+        self._log(ref, candidate.run_id, result)
         if not result.passed:
             self._deps.lifecycle.reject(ref, result.rejection_reason)
             return ApprovalStatus.REJECTED
@@ -152,11 +154,27 @@ class ComparisonGate:
             production_note=production.note,
         )
 
+    def _log(self, ref: CandidateRef, run_id: str, result: ComparisonResult) -> None:
+        folder = attempt_folder()
+        log_comparison(self._deps.client, run_id, result, folder)
+        # set before the status moves, so a resend can always find this attempt
+        self._deps.client.set_model_version_tag(
+            ref.model_name, ref.version, self._deps.comparison_path_tag, folder
+        )
+
     def _stored_table(self, ref: CandidateRef) -> str:
         """comparison.md the passing run logged, so a resend shows the same verdict."""
-        run_id = self._deps.client.get_model_version(ref.model_name, ref.version).run_id
+        version = self._deps.client.get_model_version(ref.model_name, ref.version)
+        folder = dict(version.tags).get(self._deps.comparison_path_tag)
+        if folder is None:
+            raise GateInputError(
+                f"{ref.model_name} v{ref.version} has no "
+                f"{self._deps.comparison_path_tag} tag to resend from"
+            )
         with tempfile.TemporaryDirectory() as tmp:
-            path = self._deps.client.download_artifacts(run_id, MARKDOWN_PATH, tmp)
+            path = self._deps.client.download_artifacts(
+                version.run_id, f"{folder}/{MARKDOWN_FILE}", tmp
+            )
             return Path(path).read_text(encoding="utf-8")
 
     def _retire_old_candidate(self, ref: CandidateRef) -> None:
@@ -211,6 +229,7 @@ def run_gate(model_name: str, version: str) -> ApprovalStatus:
         candidate_alias=gate.candidate_alias,
         notified_tag=gate.notified_tag,
         superseded_by_tag=gate.superseded_by_tag,
+        comparison_path_tag=gate.comparison_path_tag,
         ui_url=gate.mlflow_ui_url,
     )
     return ComparisonGate(deps).run(

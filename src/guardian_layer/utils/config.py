@@ -332,6 +332,10 @@ class ComparisonGateSettings(BaseModel):
         default="superseded_by",
         description="Set on an approved version that lost the candidate alias",
     )
+    comparison_path_tag: str = Field(
+        default="comparison_path",
+        description="Run folder holding this version's comparison artifacts",
+    )
     max_f1_drop: FiniteFloat = Field(default=0.01, ge=0)
     max_fpr_rise: FiniteFloat = Field(default=0.01, ge=0)
     max_size_ratio: FiniteFloat = Field(default=1.2, gt=0)

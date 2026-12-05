@@ -191,6 +191,7 @@ comparison_gate:
   pending_since_tag: "pending_since"
   notified_tag: "notified_at"
   superseded_by_tag: "superseded_by"  # set on an approved version that lost the candidate alias
+  comparison_path_tag: "comparison_path"  # run folder of the comparison; the artifact store is append-only
   max_f1_drop: 0.01  # candidate f1_macro >= production - this
   max_fpr_rise: 0.01  # candidate fpr <= production + this
   max_size_ratio: 1.2  # candidate model_size_mb <= production * this

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
+from mlflow.exceptions import MlflowException
 
 from gate.fakes import FakeRegistry
 from guardian_layer.mlops.gate.exceptions import (
@@ -31,7 +33,6 @@ GATE = ComparisonGateSettings()
 TAGS = LifecycleTags.from_settings(MLflowSettings(), GATE)
 GOOD = {"f1_macro": 0.80, "fpr": 0.05, "model_size_mb": 1.0}
 PROD_SCORE = GateMetrics(f1_macro=0.80, fpr=0.05, model_size_mb=1.0)
-JSON = ("run-3", "comparison/comparison.json")
 
 
 class FakeScorer:
@@ -96,9 +97,19 @@ class World:
             candidate_alias=GATE.candidate_alias,
             notified_tag=GATE.notified_tag,
             superseded_by_tag=GATE.superseded_by_tag,
+            comparison_path_tag=GATE.comparison_path_tag,
             ui_url="http://mlflow.example",
         )
+        self.deps = deps
         self.gate = ComparisonGate(deps)
+
+    def logged_json(self) -> dict[str, object]:
+        folder = self.tags(NEW)[GATE.comparison_path_tag]
+        return self.registry.logged_dicts[("run-3", f"{folder}/comparison.json")]
+
+    def logged_markdown(self) -> str:
+        folder = self.tags(NEW)[GATE.comparison_path_tag]
+        return self.registry.logged_texts[("run-3", f"{folder}/comparison.md")]
 
     def tags(self, ref: CandidateRef) -> dict[str, str]:
         return self.registry.version_tags[(MODEL, ref.version)]
@@ -123,7 +134,7 @@ def test_first_model_pass() -> None:
     assert world.candidate_holder() == NEW.version
     assert len(world.notifier.sent) == 1
     assert world.notifier.sent[0][2].endswith("/#/models/guardian-short/versions/3")
-    assert world.registry.logged_dicts[JSON]["production_version"] is None
+    assert world.logged_json()["production_version"] is None
     assert world.scorer.calls == []
 
 
@@ -131,7 +142,7 @@ def test_pass_against_production() -> None:
     world = World()
     assert world.gate.run(NEW, NOW) is ApprovalStatus.PENDING
     assert world.scorer.calls == [(PROD, "s3://d/x.parquet", "h")]
-    assert world.registry.logged_dicts[JSON]["production_version"] == PROD.version
+    assert world.logged_json()["production_version"] == PROD.version
 
 
 @pytest.mark.parametrize(
@@ -150,7 +161,7 @@ def test_each_rule_failure_rejects(metrics: dict[str, float], rule: str) -> None
     assert rule in tags[TAGS.rejection_reason_tag]
     assert world.candidate_holder() is None
     assert world.notifier.sent == []
-    assert world.registry.logged_dicts[JSON]["verdict"] == "fail"
+    assert world.logged_json()["verdict"] == "fail"
 
 
 def test_rejected_version_holding_alias_loses_it() -> None:
@@ -183,7 +194,7 @@ def test_pass_with_approved_old_candidate_keeps_its_status() -> None:
 def test_unloadable_production_falls_back_to_logged_metrics() -> None:
     world = World(scorer=FakeScorer(ProductionScoringError("features changed")))
     assert world.gate.run(NEW, NOW) is ApprovalStatus.PENDING  # logged prod is worse
-    data = world.registry.logged_dicts[JSON]
+    data = world.logged_json()
     assert "features changed" in data["production_note"]
     assert data["production_metrics"]["fpr"] == 0.20
 
@@ -216,8 +227,13 @@ def test_rerun_on_decided_version_changes_nothing(tags: dict[str, str]) -> None:
 
 def test_rerun_resends_missing_email() -> None:
     world = World()
-    world.registry.version_tags[(MODEL, NEW.version)] = {TAGS.approval_tag: "pending"}
-    world.registry.logged_texts[("run-3", "comparison/comparison.md")] = "STORED TABLE"
+    world.registry.version_tags[(MODEL, NEW.version)] = {
+        TAGS.approval_tag: "pending",
+        GATE.comparison_path_tag: "comparison/first",
+    }
+    world.registry.logged_texts[("run-3", "comparison/first/comparison.md")] = (
+        "STORED TABLE"
+    )
     assert world.gate.run(NEW, NOW) is ApprovalStatus.PENDING
     # the comparison the first run logged, not one rebuilt without production
     assert [table for _, table, _ in world.notifier.sent] == ["STORED TABLE"]
@@ -249,8 +265,7 @@ def test_missing_dataset_tag_leaves_unchecked() -> None:
 def test_first_email_body_is_the_logged_table() -> None:
     world = World()
     world.gate.run(NEW, NOW)
-    logged = world.registry.logged_texts[("run-3", "comparison/comparison.md")]
-    assert world.notifier.sent[0][1] == logged
+    assert world.notifier.sent[0][1] == world.logged_markdown()
 
 
 def test_email_failure_keeps_pass() -> None:
@@ -261,3 +276,38 @@ def test_email_failure_keeps_pass() -> None:
     assert tags[TAGS.approval_tag] == "pending"
     assert GATE.notified_tag not in tags
     assert world.candidate_holder() == NEW.version
+
+
+class FailingLifecycle(CandidateLifecycle):
+    """Crashes on the first promote, like a dropped MLflow connection."""
+
+    def __init__(self, registry: FakeRegistry) -> None:
+        super().__init__(registry, TAGS)
+        self.crashed = False
+
+    def promote(self, ref: CandidateRef, now: datetime) -> None:
+        if not self.crashed:
+            self.crashed = True
+            raise MlflowException("connection reset")
+        super().promote(ref, now)
+
+
+def test_rerun_after_crash_logs_a_new_attempt() -> None:
+    world = World(production=False)
+    lifecycle = FailingLifecycle(world.registry)
+    world.gate = ComparisonGate(replace(world.deps, lifecycle=lifecycle))
+    with pytest.raises(MlflowException):
+        world.gate.run(NEW, NOW)
+    first = world.tags(NEW)[GATE.comparison_path_tag]
+    # the append-only store would refuse a second write to the first folder
+    assert world.gate.run(NEW, NOW) is ApprovalStatus.PENDING
+    assert world.tags(NEW)[GATE.comparison_path_tag] != first
+    assert world.notifier.sent[0][1] == world.logged_markdown()
+
+
+def test_resend_without_comparison_tag_fails() -> None:
+    world = World()
+    world.registry.version_tags[(MODEL, NEW.version)] = {TAGS.approval_tag: "pending"}
+    with pytest.raises(GateInputError):
+        world.gate.run(NEW, NOW)
+    assert world.notifier.sent == []
