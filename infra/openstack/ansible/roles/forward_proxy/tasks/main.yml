@@ -1,0 +1,32 @@
+---
+- name: Wait for cloud-init to finish if present
+  ansible.builtin.command: cloud-init status --wait
+  changed_when: false
+  failed_when: false
+
+- name: Install Tinyproxy forward proxy
+  ansible.builtin.apt:
+    name:
+      - tinyproxy
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+    lock_timeout: 120
+
+- name: Configure Tinyproxy for broker egress traffic
+  ansible.builtin.template:
+    src: tinyproxy.conf.j2
+    dest: /etc/tinyproxy/tinyproxy.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart tinyproxy
+
+- name: Flush handlers to apply Tinyproxy config
+  ansible.builtin.meta: flush_handlers
+
+- name: Ensure Tinyproxy is enabled and running
+  ansible.builtin.systemd:
+    name: tinyproxy
+    enabled: true
+    state: started

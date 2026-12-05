@@ -1,0 +1,24 @@
+---
+- name: Control Kafka broker containers quickly across all servers
+  hosts: kafka_brokers
+  become: true
+  gather_facts: false
+  vars:
+    broker_action: "status"   # started | stopped | restarted | status
+    kafka_service_name: "kafka-broker"
+  tasks:
+    - name: Set Kafka broker systemd state
+      ansible.builtin.systemd:
+        name: "{{ kafka_service_name }}"
+        state: "{{ broker_action }}"
+      when: broker_action in ['started', 'stopped', 'restarted']
+
+    - name: Check Kafka broker service status
+      ansible.builtin.command: "systemctl is-active {{ kafka_service_name }}"
+      register: svc_status
+      changed_when: false
+      failed_when: false
+
+    - name: Display broker status
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} ({{ kafka_private_ip }} -> {{ kafka_external_host }}:{{ kafka_external_port }}): {{ svc_status.stdout | default('unknown') }}"

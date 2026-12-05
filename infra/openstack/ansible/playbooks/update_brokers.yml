@@ -1,0 +1,39 @@
+---
+- name: Rolling zero-downtime update of Kafka brokers
+  hosts: kafka_brokers
+  become: true
+  serial: 1
+  gather_facts: true
+  roles:
+    - kafka_broker
+
+  post_tasks:
+    - name: Verify zero under-replicated partitions after broker update
+      ansible.builtin.shell: |
+        set -eu
+        ADMIN_PASS="$(tr -d '\r\n' < {{ kafka_base_dir }}/secrets/kafka_admin_password.txt)"
+        TMP_CONF="$(mktemp)"
+        trap 'rm -f "$TMP_CONF"' EXIT
+        cat > "$TMP_CONF" <<EOF
+        security.protocol=SASL_SSL
+        ssl.truststore.type=PEM
+        ssl.truststore.location=/etc/kafka/secrets/ca.crt
+        sasl.mechanism=PLAIN
+        sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username="admin" password="${ADMIN_PASS}";
+        EOF
+        for attempt in $(seq 1 30); do
+          urp="$(podman exec -i {{ kafka_container_name }} /opt/kafka/bin/kafka-topics.sh \
+            --bootstrap-server {{ kafka_private_ip }}:19094 \
+            --command-config /dev/stdin \
+            --describe --under-replicated-partitions < "$TMP_CONF" | wc -l)"
+          if [ "$urp" -eq 0 ]; then
+            exit 0
+          fi
+          sleep 4
+        done
+        echo "Cluster still has $urp under-replicated partitions after timeout" >&2
+        exit 1
+      args:
+        executable: /bin/bash
+      changed_when: false
+      when: groups['kafka_brokers'] | length >= 3

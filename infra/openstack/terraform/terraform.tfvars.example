@@ -1,0 +1,20 @@
+cloud_name               = "felcloud"
+cluster_name             = "guardian-kafka"
+existing_floating_ip     = "197.5.133.180"
+proxy_floating_ip        = "197.5.133.134"
+gateway_flavor_name      = "G0.basic.1c1g"
+proxy_flavor_name        = "G0.basic.1c1g"
+flavor_name              = "G0.basic.2c4g"
+data_volume_size_gb      = 20
+data_volume_type         = "NVMe"
+kafka_external_base_port = 29093
+
+# Optionally restrict to your operator IP(s), e.g. ["x.x.x.x/32"]
+allowed_ssh_cidrs   = ["0.0.0.0/0"]
+allowed_kafka_cidrs = ["0.0.0.0/0"]
+
+brokers = {
+  "1" = { role = "broker,controller" }
+  "2" = { role = "broker,controller" }
+  "3" = { role = "broker,controller" }
+}

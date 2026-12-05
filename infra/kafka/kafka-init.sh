@@ -18,32 +18,37 @@ read_secret() {
   printf '%s' "$secret_value"
 }
 
-ADMIN_PASSWORD="$(read_secret /run/secrets/kafka_admin_password)"
+ADMIN_PASSWORD_FILE="${KAFKA_ADMIN_PASSWORD_FILE:-/run/secrets/kafka_admin_password}"
+CA_CERT_FILE="${KAFKA_SSL_CA_LOCATION:-/etc/kafka/secrets/ca.crt}"
+ADMIN_PASSWORD="$(read_secret "$ADMIN_PASSWORD_FILE")"
 
 ADMIN_CONFIG=/tmp/kafka-admin.properties
-#trap 'rm -f "$ADMIN_CONFIG"' EXIT
-trap 'exit 1' HUP INT TERM
+trap 'rm -f "$ADMIN_CONFIG"' EXIT
+trap 'rm -f "$ADMIN_CONFIG"; exit 1' HUP INT TERM
 
 cat > "$ADMIN_CONFIG" <<PROPERTIES
 security.protocol=SASL_SSL
 ssl.truststore.type=PEM
-ssl.truststore.location=/etc/kafka/secrets/ca.crt
+ssl.truststore.location=${CA_CERT_FILE}
 sasl.mechanism=PLAIN
 sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username="admin" password="${ADMIN_PASSWORD}";
 PROPERTIES
 
 unset ADMIN_PASSWORD
 
-BOOTSTRAP="kafka-1:19094"
+BOOTSTRAP="${KAFKA_BOOTSTRAP:-kafka-1:19094}"
+CHECK_BROKERS="$(printf '%s' "${KAFKA_CHECK_BROKERS:-kafka-1:19094 kafka-2:19094 kafka-3:19094}" | tr ',' ' ')"
+REPLICATION_FACTOR="${KAFKA_REPLICATION_FACTOR:-3}"
+MIN_ISR="${KAFKA_MIN_INSYNC_REPLICAS:-2}"
 MAX_ATTEMPTS=60
 
-echo "Waiting for all three Kafka brokers..."
+echo "Waiting for Kafka brokers ($CHECK_BROKERS)..."
 attempt=0
 
 while :; do
   ready=true
 
-  for broker in kafka-1:19094 kafka-2:19094 kafka-3:19094; do
+  for broker in $CHECK_BROKERS; do
     if ! /opt/kafka/bin/kafka-broker-api-versions.sh \
       --bootstrap-server "$broker" \
       --command-config "$ADMIN_CONFIG" \
@@ -59,14 +64,14 @@ while :; do
 
   attempt=$((attempt + 1))
   if [ "$attempt" -ge "$MAX_ATTEMPTS" ]; then
-    echo "ERROR: All three Kafka brokers did not become ready within 5 minutes." >&2
+    echo "ERROR: Kafka brokers ($CHECK_BROKERS) did not become ready within 5 minutes." >&2
     exit 1
   fi
 
   sleep 5
 done
 
-echo "All three Kafka broker endpoints respond."
+echo "All target Kafka broker endpoints respond."
 
 create_topic() {
   topic="$1"
@@ -78,7 +83,7 @@ create_topic() {
     --create --if-not-exists \
     --topic "$topic" \
     --partitions "$partitions" \
-    --replication-factor 3
+    --replication-factor "$REPLICATION_FACTOR"
 }
 
 set_topic_config() {
@@ -94,44 +99,57 @@ set_topic_config() {
     --add-config "$config"
 }
 
-echo "Creating topics if needed..."
+echo "Creating active topics if needed..."
 create_topic telemetry-ingest 6
-create_topic video-frames-ingest 4
 create_topic telemetry-validated 6
 create_topic telemetry-dlq 3
 create_topic devices-metadata 3
 create_topic telemetry-anomaly 3
 create_topic telemetry-confirmation 6
-create_topic brain.events 2
 create_topic model-verification 6
 
 echo "Applying topic configurations..."
 set_topic_config telemetry-ingest \
-  "retention.ms=604800000,min.insync.replicas=2"
-
-set_topic_config video-frames-ingest \
-  "max.message.bytes=5242880,retention.ms=3600000,min.insync.replicas=2"
+  "retention.ms=604800000,retention.bytes=1073741824,segment.bytes=104857600,compression.type=lz4,min.insync.replicas=${MIN_ISR}"
 
 set_topic_config telemetry-validated \
-  "retention.ms=604800000,min.insync.replicas=2"
+  "retention.ms=604800000,retention.bytes=1073741824,segment.bytes=104857600,compression.type=lz4,min.insync.replicas=${MIN_ISR}"
 
 set_topic_config telemetry-dlq \
-  "retention.ms=2592000000,min.insync.replicas=2"
+  "retention.ms=2592000000,retention.bytes=268435456,segment.bytes=67108864,compression.type=lz4,min.insync.replicas=${MIN_ISR}"
 
 set_topic_config devices-metadata \
-  "cleanup.policy=compact,min.insync.replicas=2"
+  "cleanup.policy=compact,segment.bytes=67108864,compression.type=lz4,min.insync.replicas=${MIN_ISR}"
 
 set_topic_config telemetry-anomaly \
-  "min.insync.replicas=2"
+  "retention.ms=604800000,retention.bytes=268435456,segment.bytes=67108864,compression.type=lz4,min.insync.replicas=${MIN_ISR}"
 
 set_topic_config telemetry-confirmation \
-  "retention.ms=604800000,min.insync.replicas=2"
+  "retention.ms=604800000,retention.bytes=134217728,segment.bytes=67108864,compression.type=lz4,min.insync.replicas=${MIN_ISR}"
 
 set_topic_config model-verification \
-  "retention.ms=604800000,min.insync.replicas=2"
+  "retention.ms=604800000,retention.bytes=268435456,segment.bytes=67108864,compression.type=lz4,min.insync.replicas=${MIN_ISR}"
+
+if [ "${PRUNE_DEAD_TOPICS:-false}" = "true" ]; then
+  echo "Pruning dead topics and stale ACLs if present..."
+  for dead_topic in video-frames-ingest brain.events guardian-events "telemetry-confirmation,guardian-events"; do
+    /opt/kafka/bin/kafka-acls.sh \
+      --bootstrap-server "$BOOTSTRAP" \
+      --command-config "$ADMIN_CONFIG" \
+      --remove --force \
+      --topic "$dead_topic" >/dev/null 2>&1 || true
+  done
+  for dead_topic in video-frames-ingest brain.events; do
+    /opt/kafka/bin/kafka-topics.sh \
+      --bootstrap-server "$BOOTSTRAP" \
+      --command-config "$ADMIN_CONFIG" \
+      --delete --if-exists \
+      --topic "$dead_topic" >/dev/null 2>&1 || true
+  done
+fi
 
 echo "Granting Guardian input-topic permissions..."
-for topic in telemetry-ingest video-frames-ingest devices-metadata telemetry-validated; do
+for topic in telemetry-ingest devices-metadata telemetry-validated; do
   /opt/kafka/bin/kafka-acls.sh \
     --bootstrap-server "$BOOTSTRAP" \
     --command-config "$ADMIN_CONFIG" \
@@ -193,28 +211,35 @@ done
   --operation Read \
   --group action-taker-processor
 
-
-
-echo "Verifying topic partition replication..."
-/opt/kafka/bin/kafka-topics.sh \
+echo "Granting twin permissions..."
+/opt/kafka/bin/kafka-acls.sh \
   --bootstrap-server "$BOOTSTRAP" \
   --command-config "$ADMIN_CONFIG" \
-  --describe
+  --add \
+  --allow-principal User:twin \
+  --operation Write \
+  --operation Describe \
+  --topic telemetry-ingest
 
-echo "Granting twin write permissions..."
-for topic in telemetry-ingest video-frames-ingest; do
-  /opt/kafka/bin/kafka-acls.sh \
-    --bootstrap-server "$BOOTSTRAP" \
-    --command-config "$ADMIN_CONFIG" \
-    --add \
-    --allow-principal User:twin \
-    --operation Write \
-    --operation Describe \
-    --topic "$topic"
-done
+/opt/kafka/bin/kafka-acls.sh \
+  --bootstrap-server "$BOOTSTRAP" \
+  --command-config "$ADMIN_CONFIG" \
+  --add \
+  --allow-principal User:twin \
+  --operation Read \
+  --operation Describe \
+  --topic telemetry-confirmation
 
-echo "Granting brain read permissions..."
-for topic in telemetry-ingest video-frames-ingest telemetry-confirmation,guardian-events; do
+/opt/kafka/bin/kafka-acls.sh \
+  --bootstrap-server "$BOOTSTRAP" \
+  --command-config "$ADMIN_CONFIG" \
+  --add \
+  --allow-principal User:twin \
+  --operation Read \
+  --group twin-processor
+
+echo "Granting brain permissions..."
+for topic in telemetry-validated telemetry-confirmation; do
   /opt/kafka/bin/kafka-acls.sh \
     --bootstrap-server "$BOOTSTRAP" \
     --command-config "$ADMIN_CONFIG" \
@@ -230,46 +255,24 @@ done
   --command-config "$ADMIN_CONFIG" \
   --add \
   --allow-principal User:brain \
-  --operation Write \
-  --topic brain.events
-
-echo "Granting twin read permissions on telemetry-confirmation..."
-for topic in telemetry-confirmation; do
-  /opt/kafka/bin/kafka-acls.sh \
-    --bootstrap-server "$BOOTSTRAP" \
-    --command-config "$ADMIN_CONFIG" \
-    --add \
-    --allow-principal User:twin \
-    --operation Read \
-    --operation Describe \
-    --topic "$topic"
-done
-
-/opt/kafka/bin/kafka-acls.sh \
-  --bootstrap-server "$BOOTSTRAP" \
-  --command-config "$ADMIN_CONFIG" \
-  --add \
-  --allow-principal User:twin \
-  --operation Read \
-  --group twin-processor
-
-/opt/kafka/bin/kafka-acls.sh \
-    --bootstrap-server "$BOOTSTRAP" \
-    --command-config "$ADMIN_CONFIG" \
-    --add \
-    --allow-principal User:broadcast \
-    --operation Write \
-    --operation Describe \
-    --topic devices-metadata
-
-/opt/kafka/bin/kafka-acls.sh \
-  --bootstrap-server "$BOOTSTRAP" \
-  --command-config "$ADMIN_CONFIG" \
-  --add \
-  --allow-principal User:brain \
   --operation Read \
   --group brain-processor
 
+echo "Granting broadcast permissions..."
+/opt/kafka/bin/kafka-acls.sh \
+  --bootstrap-server "$BOOTSTRAP" \
+  --command-config "$ADMIN_CONFIG" \
+  --add \
+  --allow-principal User:broadcast \
+  --operation Write \
+  --operation Describe \
+  --topic devices-metadata
+
+echo "Verifying topic partition replication..."
+/opt/kafka/bin/kafka-topics.sh \
+  --bootstrap-server "$BOOTSTRAP" \
+  --command-config "$ADMIN_CONFIG" \
+  --describe
 
 echo "Kafka topic configurations and Guardian ACLs applied."
 

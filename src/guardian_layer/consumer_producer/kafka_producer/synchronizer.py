@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -42,6 +43,7 @@ class DeviceMetadataSynchronizer:
             "sasl.mechanism": "PLAIN",
             "sasl.username": settings.kafka.username,  # "broadcast"
             "sasl.password": settings.kafka.password,
+            "compression.type": os.getenv("KAFKA_COMPRESSION_TYPE", "lz4"),
         }
         if "SSL" in settings.kafka.security_protocol and settings.kafka.ssl_ca_location:
             ca_path = Path(settings.kafka.ssl_ca_location)
