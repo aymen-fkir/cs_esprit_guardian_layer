@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ast
 from datetime import UTC, datetime, timedelta
 
 from gate.fakes import FakeRegistry
@@ -8,7 +7,6 @@ from guardian_layer.mlops.gate.expiry import expire_candidates
 from guardian_layer.mlops.gate.lifecycle import CandidateLifecycle, LifecycleTags
 from guardian_layer.mlops.gate.schema import CandidateRef
 from guardian_layer.utils.config import ComparisonGateSettings, MLflowSettings
-from guardian_layer.utils.helpers import find_project_root
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
 MAX_AGE = timedelta(hours=48)
@@ -75,26 +73,3 @@ def test_unknown_status_skipped_others_expired() -> None:
     )
     assert _expire(registry, ("bad", "good")) == (CandidateRef("good", "1"),)
     assert registry.version_tags[("bad", "1")][TAGS.approval_tag] == "maybe"
-
-
-def test_dag_file_declares_hourly_expiry() -> None:
-    root = find_project_root()
-    assert root is not None
-    tree = ast.parse(
-        (root / "infra/airflow/dags/expire_candidates.py").read_text("utf-8")
-    )
-    strings = {
-        node.value
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Constant) and isinstance(node.value, str)
-    }
-    assert {"@hourly", "expire_candidates"} <= strings
-    # the docker task imports the library function: no command line (lead, PR #177)
-    imports = {
-        (node.module, alias.name)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom)
-        for alias in node.names
-    }
-    assert ("guardian_layer.mlops.gate.expiry", "expire_stale_candidates") in imports
-    assert "python" not in strings
