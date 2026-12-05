@@ -353,6 +353,39 @@ class ComparisonGateSettings(BaseModel):
     )
 
 
+class TritonExportSettings(BaseModel):
+    """How an MLflow model version is exported to Triton and validated (#144);
+    see docs/triton-export.md."""
+
+    model_config = ConfigDict(extra="forbid")
+    exporter_name: str = Field(default="fil", description="Registered exporter name")
+    validation_url: str = Field(
+        default="http://triton-validate:8000", description="Validation Triton HTTP API"
+    )
+    max_batch_size: int = Field(default=1024, gt=0, description="config.pbtxt value")
+    sample_rows: int = Field(default=1000, gt=0, description="Test rows compared")
+    min_rows_per_class: int = Field(
+        default=20, ge=0, description="Rows kept per label so rare classes are checked"
+    )
+    atol: float = Field(default=1e-5, gt=0, description="Max probability difference")
+    load_timeout_s: float = Field(default=120.0, gt=0, description="Load + ready wait")
+    request_timeout_s: float = Field(default=30.0, gt=0, description="Other requests")
+    retries: int = Field(default=3, ge=0, description="Retries on 429/5xx/no answer")
+    backoff_s: float = Field(default=1.0, ge=0, description="First retry wait")
+    artifact_path: str = Field(default="triton", description="Run artifact folder root")
+    artifact_path_tag: str = Field(
+        default="triton_export_path",
+        description="Run-relative artifact folder for this validated export",
+    )
+    export_tag: str = Field(default="triton_export", description="validated | failed")
+    sha_tag: str = Field(default="triton_export_sha256", description="Artifact hash")
+    atol_tag: str = Field(default="triton_export_atol", description="Tolerance used")
+    error_tag: str = Field(default="triton_export_error", description="Failure reason")
+    dataset_uri_tag: str = Field(
+        default="dataset_uri", description="Run tag naming the training Parquet"
+    )
+
+
 class DatasetBuilderSettings(BaseModel):
     """Offline dataset builder (#140): windows → labeled Parquet → Supabase Storage."""
 
@@ -405,6 +438,7 @@ class Settings(BaseSettings):
     comparison_gate: ComparisonGateSettings = Field(
         default_factory=ComparisonGateSettings
     )
+    triton_export: TritonExportSettings = Field(default_factory=TritonExportSettings)
     dataset_builder: DatasetBuilderSettings = Field(
         default_factory=DatasetBuilderSettings
     )
