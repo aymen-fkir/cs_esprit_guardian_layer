@@ -52,7 +52,9 @@ def expire_candidates(
     return tuple(expired)
 
 
-def main() -> None:
+def expire_stale_candidates() -> tuple[CandidateRef, ...]:
+    """Entry point for the hourly `expire_candidates` DAG task (training image)."""
+    # the task runs with working_dir=/app, where secrets/ and config/ are mounted
     root = find_project_root(Path.cwd())
     if root is None:
         raise FileNotFoundError("no project root above the current directory")
@@ -70,8 +72,5 @@ def main() -> None:
         timedelta(hours=gate.candidate_max_age_hours),
     )
     for ref in expired:
-        print(f"expired {ref.model_name} v{ref.version}")
-
-
-if __name__ == "__main__":
-    main()
+        logger.info("expired %s v%s", ref.model_name, ref.version)
+    return expired

@@ -37,6 +37,7 @@ from guardian_layer.training.datasets.cache import cache_root
 from guardian_layer.training.datasets.client import create_s3_client
 from guardian_layer.training.datasets.config import load_s3_settings
 from guardian_layer.utils.config import get_settings
+from guardian_layer.utils.helpers import find_project_root
 
 DATASET_URI_TAG = "dataset_uri"
 DATASET_HASH_TAG = "dataset_hash"
@@ -185,7 +186,13 @@ class ComparisonGate:
         )
 
 
-def run_gate(model_name: str, version: str, root: Path) -> ApprovalStatus:
+def run_gate(model_name: str, version: str) -> ApprovalStatus:
+    """Entry point for the training DAGs (#146): an Airflow task in the training
+    image calls this; a rejection is a returned status, not a failed task."""
+    # the task runs with working_dir=/app, where secrets/ and config/ are mounted
+    root = find_project_root(Path.cwd())
+    if root is None:
+        raise FileNotFoundError("no project root above the current directory")
     configure_mlflow_authentication(root)
     settings = get_settings()
     gate = settings.comparison_gate

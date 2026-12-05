@@ -1,14 +1,11 @@
 from __future__ import annotations
 
 import math
-import sys
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
 
 from gate.fakes import FakeRegistry
-from guardian_layer.mlops.gate import __main__ as cli
 from guardian_layer.mlops.gate.exceptions import (
     DatasetMismatchError,
     GateInputError,
@@ -264,16 +261,3 @@ def test_email_failure_keeps_pass() -> None:
     assert tags[TAGS.approval_tag] == "pending"
     assert GATE.notified_tag not in tags
     assert world.candidate_holder() == NEW.version
-
-
-def _fake_run_gate(model_name: str, version: str, root: Path) -> ApprovalStatus:
-    return ApprovalStatus.REJECTED
-
-
-def test_cli_prints_status(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr(cli, "run_gate", _fake_run_gate)
-    monkeypatch.setattr(sys, "argv", ["gate", MODEL, "3"])
-    assert cli.main() == 0
-    assert capsys.readouterr().out.strip() == "guardian-short v3: rejected"

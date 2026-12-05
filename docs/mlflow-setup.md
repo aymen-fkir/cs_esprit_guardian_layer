@@ -97,15 +97,9 @@ unchecked ──gate pass──▶ pending ──reviewer──▶ approved   (#
 
 Any other status change is refused. At most one version per model holds the `candidate` alias; the gate moves it to each version that passes.
 
-**The gate.** Run it on a new version:
+**The gate.** The training DAGs (#146) call `run_gate(model_name, version)` from `guardian_layer.mlops.gate.gate` in an Airflow task that runs in the training image (no command line). It returns `pending` (passed) or `rejected`; a rejection is a result, not a failed task. It only acts on an `unchecked` version: a rerun on any other status changes nothing, except that a `pending` version whose email never went out gets it again. The gate:
 
-```bash
-uv run python -m guardian_layer.mlops.gate short_window 7
-```
-
-It prints `short_window v7: pending` (passed) or `short_window v7: rejected`, and exits 0 for both. It only acts on an `unchecked` version: a rerun on any other status changes nothing, except that a `pending` version whose email never went out gets it again. The gate:
-
-1. reads the candidate run's `f1_macro`, `fpr` and `model_size_mb` metrics and its `dataset_uri` / `dataset_hash` tags (missing or not finite: the version stays `unchecked` and the command fails);
+1. reads the candidate run's `f1_macro`, `fpr` and `model_size_mb` metrics and its `dataset_uri` / `dataset_hash` tags (missing or not finite: the version stays `unchecked` and the call raises);
 2. downloads that dataset (its SHA-256 must match `dataset_hash`) and rescores the `production` alias holder on its test split, so both models are measured on the same rows. If the production model can no longer be loaded (for example its features changed), it compares production's logged metrics instead and says so in the comparison;
 3. checks every rule and logs `comparison/comparison.json` and `comparison/comparison.md` on the candidate run (metrics, limits, thresholds used, verdict, reason);
 4. on pass: expires the previous `pending` candidate with `rejection_reason=superseded`, sets the `candidate` alias, `approval_status=pending` and `pending_since`, then emails the reviewers a link to the version and writes `notified_at`. A previous candidate that was already `approved` keeps `approved` but loses the alias and gets `superseded_by=<new version>`: it was replaced before it was deployed and is no longer deployable;
@@ -121,7 +115,7 @@ Rules (limits inclusive), with a production model / without one (first model):
 
 The limits, tag names, aliases, SMTP server and `mlflow_ui_url` (the browser address used in the email link, not the Docker-internal `MLFLOW_TRACKING_URI`) are the `comparison_gate` block of `config/settings.yaml`; changing a limit needs no code change. Two secret files in `secrets/` hold the rest: `smtp_password.txt` and `gate_reviewers.txt` (one reviewer address per line).
 
-**Expiry.** The Airflow DAG `expire_candidates` runs `python -m guardian_layer.mlops.gate.expiry` hourly: a `pending` candidate older than `candidate_max_age_hours` (default 48) becomes `expired` with `rejection_reason=expired` and loses the alias. `approved` candidates do not expire.
+**Expiry.** The Airflow DAG `expire_candidates` calls `expire_stale_candidates()` from `guardian_layer.mlops.gate.expiry` hourly, in the training image: a `pending` candidate older than `candidate_max_age_hours` (default 48) becomes `expired` with `rejection_reason=expired` and loses the alias. `approved` candidates do not expire.
 
 **Enforcement.** Approving (#143) and deploying (#145) must call `guardian_layer.mlops.gate.lifecycle.is_eligible(model_name, version)` first: a version is eligible only when it holds `candidate` and is `approved`, or `pending` and younger than `candidate_max_age_hours`. Editing the tag by hand does not make a version eligible.
 

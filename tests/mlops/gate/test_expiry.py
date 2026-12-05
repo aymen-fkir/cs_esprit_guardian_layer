@@ -88,8 +88,13 @@ def test_dag_file_declares_hourly_expiry() -> None:
         for node in ast.walk(tree)
         if isinstance(node, ast.Constant) and isinstance(node.value, str)
     }
-    assert {
-        "@hourly",
-        "expire_candidates",
-        "guardian_layer.mlops.gate.expiry",
-    } <= strings
+    assert {"@hourly", "expire_candidates"} <= strings
+    # the docker task imports the library function: no command line (lead, PR #177)
+    imports = {
+        (node.module, alias.name)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+    }
+    assert ("guardian_layer.mlops.gate.expiry", "expire_stale_candidates") in imports
+    assert "python" not in strings
