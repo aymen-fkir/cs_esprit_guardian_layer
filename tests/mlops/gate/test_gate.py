@@ -19,7 +19,6 @@ from guardian_layer.mlops.gate.gate import ComparisonGate, GateDependencies
 from guardian_layer.mlops.gate.lifecycle import CandidateLifecycle, LifecycleTags
 from guardian_layer.mlops.gate.schema import (
     CandidateRef,
-    ComparisonResult,
     GateMetrics,
     GateThresholds,
 )
@@ -53,12 +52,12 @@ class FakeScorer:
 class FakeNotifier:
     def __init__(self, fail: bool = False) -> None:
         self.fail = fail
-        self.sent: list[tuple[ComparisonResult, str]] = []
+        self.sent: list[tuple[CandidateRef, str, str]] = []
 
-    def send_candidate_ready(self, result: ComparisonResult, link: str) -> None:
+    def send_candidate_ready(self, ref: CandidateRef, table: str, link: str) -> None:
         if self.fail:
             raise NotificationError("smtp down")
-        self.sent.append((result, link))
+        self.sent.append((ref, table, link))
 
 
 class World:
@@ -126,7 +125,7 @@ def test_first_model_pass() -> None:
     assert tags[GATE.notified_tag] == NOW.isoformat()
     assert world.candidate_holder() == NEW.version
     assert len(world.notifier.sent) == 1
-    assert world.notifier.sent[0][1].endswith("/#/models/guardian-short/versions/3")
+    assert world.notifier.sent[0][2].endswith("/#/models/guardian-short/versions/3")
     assert world.registry.logged_dicts[JSON]["production_version"] is None
     assert world.scorer.calls == []
 
@@ -221,8 +220,10 @@ def test_rerun_on_decided_version_changes_nothing(tags: dict[str, str]) -> None:
 def test_rerun_resends_missing_email() -> None:
     world = World()
     world.registry.version_tags[(MODEL, NEW.version)] = {TAGS.approval_tag: "pending"}
+    world.registry.logged_texts[("run-3", "comparison/comparison.md")] = "STORED TABLE"
     assert world.gate.run(NEW, NOW) is ApprovalStatus.PENDING
-    assert len(world.notifier.sent) == 1
+    # the comparison the first run logged, not one rebuilt without production
+    assert [table for _, table, _ in world.notifier.sent] == ["STORED TABLE"]
     assert world.registry.calls == [
         ("set_tag", MODEL, NEW.version, GATE.notified_tag, NOW.isoformat())
     ]
@@ -246,6 +247,13 @@ def test_missing_dataset_tag_leaves_unchecked() -> None:
     with pytest.raises(GateInputError):
         world.gate.run(NEW, NOW)
     assert world.tags(NEW)[TAGS.approval_tag] == "unchecked"
+
+
+def test_first_email_body_is_the_logged_table() -> None:
+    world = World()
+    world.gate.run(NEW, NOW)
+    logged = world.registry.logged_texts[("run-3", "comparison/comparison.md")]
+    assert world.notifier.sent[0][1] == logged
 
 
 def test_email_failure_keeps_pass() -> None:

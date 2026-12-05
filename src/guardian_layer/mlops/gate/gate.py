@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tempfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -9,7 +10,11 @@ from pathlib import Path
 from mlflow.tracking import MlflowClient
 
 from guardian_layer.mlops.auth import configure_mlflow_authentication
-from guardian_layer.mlops.gate.artifacts import log_comparison
+from guardian_layer.mlops.gate.artifacts import (
+    MARKDOWN_PATH,
+    log_comparison,
+    render_table,
+)
 from guardian_layer.mlops.gate.client import RegistryClient
 from guardian_layer.mlops.gate.exceptions import GateInputError, ProductionScoringError
 from guardian_layer.mlops.gate.lifecycle import CandidateLifecycle, LifecycleTags
@@ -74,7 +79,7 @@ class ComparisonGate:
         status = self._deps.lifecycle.status(ref)
         if status is ApprovalStatus.PENDING and not self._was_notified(ref):
             # a previous run passed but crashed before the email went out
-            self._notify(ref, self._logged_result(ref), now)
+            self._notify(ref, self._stored_table(ref), now)
             return status
         if status is not ApprovalStatus.UNCHECKED:
             return status
@@ -87,7 +92,7 @@ class ComparisonGate:
             return ApprovalStatus.REJECTED
         self._retire_old_candidate(ref)
         self._deps.lifecycle.promote(ref, now)
-        self._notify(ref, result, now)
+        self._notify(ref, render_table(result), now)
         return ApprovalStatus.PENDING
 
     def _tags(self, ref: CandidateRef) -> dict[str, str]:
@@ -146,10 +151,12 @@ class ComparisonGate:
             production_note=production.note,
         )
 
-    def _logged_result(self, ref: CandidateRef) -> ComparisonResult:
-        """Result for the resent email: the candidate's logged metrics only."""
-        candidate = self._candidate_run(ref)
-        return self._compare(ref, candidate, ProductionSide(None, None, ""))
+    def _stored_table(self, ref: CandidateRef) -> str:
+        """comparison.md the passing run logged, so a resend shows the same verdict."""
+        run_id = self._deps.client.get_model_version(ref.model_name, ref.version).run_id
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._deps.client.download_artifacts(run_id, MARKDOWN_PATH, tmp)
+            return Path(path).read_text(encoding="utf-8")
 
     def _retire_old_candidate(self, ref: CandidateRef) -> None:
         lifecycle = self._deps.lifecycle
@@ -169,11 +176,9 @@ class ComparisonGate:
                 ref.version,
             )
 
-    def _notify(
-        self, ref: CandidateRef, result: ComparisonResult, now: datetime
-    ) -> None:
+    def _notify(self, ref: CandidateRef, table: str, now: datetime) -> None:
         self._deps.notifier.send_candidate_ready(
-            result, review_link(self._deps.ui_url, ref)
+            ref, table, review_link(self._deps.ui_url, ref)
         )
         self._deps.client.set_model_version_tag(
             ref.model_name, ref.version, self._deps.notified_tag, now.isoformat()

@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import smtplib
+import ssl
 import time
 from collections.abc import Callable
 from email.message import EmailMessage
 from pathlib import Path
 
 from guardian_layer.mlops.credentials import read_secret_file
-from guardian_layer.mlops.gate.artifacts import render_table
 from guardian_layer.mlops.gate.exceptions import NotificationError
-from guardian_layer.mlops.gate.schema import CandidateRef, ComparisonResult
+from guardian_layer.mlops.gate.schema import CandidateRef
 from guardian_layer.utils.config import ComparisonGateSettings
 
 PASSWORD_FILE = "smtp_password.txt"
@@ -46,25 +46,26 @@ class EmailNotifier:
         self.recipients = recipients
         self._smtp_factory = smtp_factory
 
-    def _message(self, result: ComparisonResult, link: str) -> EmailMessage:
-        ref = result.candidate
+    def _message(self, ref: CandidateRef, table: str, link: str) -> EmailMessage:
         message = EmailMessage()
         message["Subject"] = (
             f"[Guardian] {ref.model_name} v{ref.version} is ready for review"
         )
         message["From"] = self._sender
         message["To"] = ", ".join(self.recipients)
-        message.set_content(f"Review it in MLflow: {link}\n\n{render_table(result)}")
+        message.set_content(f"Review it in MLflow: {link}\n\n{table}")
         return message
 
     def _send(self, message: EmailMessage) -> None:
         with self._smtp_factory(self._host, self._port) as smtp:
-            smtp.starttls()
+            # verify the server certificate before the password is sent
+            smtp.starttls(context=ssl.create_default_context())
             smtp.login(self._username, self._password)
             smtp.send_message(message)
 
-    def send_candidate_ready(self, result: ComparisonResult, link: str) -> None:
-        message = self._message(result, link)
+    def send_candidate_ready(self, ref: CandidateRef, table: str, link: str) -> None:
+        """Email `table` (the logged comparison.md) and the review link."""
+        message = self._message(ref, table, link)
         try:
             self._send(message)
         except OSError:  # smtplib errors are OSErrors; retry a dropped connection once

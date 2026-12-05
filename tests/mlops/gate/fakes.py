@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import SimpleNamespace
 
 from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 
 
 @dataclass
@@ -21,6 +23,8 @@ class FakeRegistry:
     logged_dicts: dict[tuple[str, str], dict] = field(default_factory=dict)
     logged_texts: dict[tuple[str, str], str] = field(default_factory=dict)
     calls: list[tuple[str, ...]] = field(default_factory=list)
+    # raised by every alias lookup when set, e.g. a server or network failure
+    alias_error: MlflowException | None = None
 
     def add_version(
         self, model: str, version: str, tags: dict[str, str], run_id: str = ""
@@ -40,9 +44,13 @@ class FakeRegistry:
         )
 
     def get_model_version_by_alias(self, name: str, alias: str) -> SimpleNamespace:
+        if self.alias_error is not None:
+            raise self.alias_error
         version = self.aliases.get(name, {}).get(alias)
-        if version is None:
-            raise MlflowException(f"alias {alias} not found on {name}")
+        if version is None:  # same error code as MLflow's own registry store
+            raise MlflowException(
+                f"Registered model alias {alias} not found.", INVALID_PARAMETER_VALUE
+            )
         return self.get_model_version(name, version)
 
     def set_registered_model_alias(self, name: str, alias: str, version: str) -> None:
@@ -75,4 +83,10 @@ class FakeRegistry:
     def download_artifacts(
         self, run_id: str, path: str, dst_path: str | None = None
     ) -> str:
-        raise MlflowException(f"no artifacts in the fake registry ({run_id}/{path})")
+        """Serves texts logged with log_text; anything else is missing."""
+        if (run_id, path) not in self.logged_texts or dst_path is None:
+            raise MlflowException(f"no artifact {run_id}/{path} in the fake registry")
+        target = Path(dst_path) / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(self.logged_texts[(run_id, path)], encoding="utf-8")
+        return str(target)

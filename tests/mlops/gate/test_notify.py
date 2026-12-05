@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import ssl
 from email.message import EmailMessage
 from pathlib import Path
 
 import pytest
 
+from guardian_layer.mlops.gate.artifacts import render_table
 from guardian_layer.mlops.gate.exceptions import NotificationError
 from guardian_layer.mlops.gate.notify import EmailNotifier, load_email_notifier
 from guardian_layer.mlops.gate.rules import evaluate
@@ -29,12 +31,14 @@ RESULT = ComparisonResult(
     evaluate(RuleContext(METRICS, None, THRESHOLDS)),
 )
 LINK = "http://mlflow.example/#/models/guardian-short/versions/3"
+TABLE = render_table(RESULT)
 
 
 class FakeSmtp:
     def __init__(self, host: str, port: int) -> None:
         self.events: list[str] = [f"connect {host}:{port}"]
         self.messages: list[EmailMessage] = []
+        self.tls_context: ssl.SSLContext | None = None
 
     def __enter__(self) -> FakeSmtp:
         return self
@@ -42,8 +46,9 @@ class FakeSmtp:
     def __exit__(self, *args: object) -> None:
         self.events.append("quit")
 
-    def starttls(self) -> None:
+    def starttls(self, *, context: ssl.SSLContext | None = None) -> None:
         self.events.append("starttls")
+        self.tls_context = context
 
     def login(self, user: str, password: str) -> None:
         self.events.append(f"login {user}")
@@ -89,7 +94,7 @@ def _no_sleep(seconds: float) -> None:
 def test_email_sent() -> None:
     factory = SmtpFactory()
     _notifier(factory, ("a@example.com", "b@example.com")).send_candidate_ready(
-        RESULT, LINK
+        REF, TABLE, LINK
     )
     (connection,) = factory.connections
     assert connection.events[:3] == [
@@ -109,7 +114,7 @@ def test_email_retries_once_then_raises(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr("guardian_layer.mlops.gate.notify.time.sleep", _no_sleep)
     factory = SmtpFactory(fail=True)
     with pytest.raises(NotificationError):
-        _notifier(factory).send_candidate_ready(RESULT, LINK)
+        _notifier(factory).send_candidate_ready(REF, TABLE, LINK)
     assert len(factory.connections) == 2
 
 
@@ -136,3 +141,12 @@ def test_load_notifier_blank_reviewers_rejected(tmp_path: Path) -> None:
     (secrets / "gate_reviewers.txt").write_text("\n  \n", encoding="utf-8")
     with pytest.raises((NotificationError, ValueError)):
         load_email_notifier(tmp_path, ComparisonGateSettings())
+
+
+def test_starttls_verifies_the_server_certificate() -> None:
+    factory = SmtpFactory()
+    _notifier(factory).send_candidate_ready(REF, TABLE, LINK)
+    context = factory.connections[0].tls_context
+    assert context is not None
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname
