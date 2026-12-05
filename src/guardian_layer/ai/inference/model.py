@@ -9,6 +9,7 @@ import numpy as np
 import numpy.typing as npt
 from xgboost import XGBClassifier
 
+from guardian_layer.models.processing import ModelMeta
 from guardian_layer.pipelines.denoise import cleaning_setup
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.config import get_settings
@@ -32,6 +33,60 @@ def trained_cleaning(keys: tuple[str, ...]) -> dict[str, Any] | None:
 Array = npt.NDArray[np.float64]
 BoolArray = npt.NDArray[np.bool_]
 IntArray = npt.NDArray[np.int64]
+
+
+def anomaly_scores(probabilities: npt.NDArray[Any]) -> tuple[Array, IntArray]:
+    """Per row of class probabilities (column 0 = normal): the anomaly score,
+    1 - P(normal), and the most likely anomaly class index (1-based, never 0)."""
+    probabilities = np.asarray(probabilities, dtype=np.float64)
+    scores = 1.0 - probabilities[:, 0]
+    classes = probabilities[:, 1:].argmax(axis=1).astype(np.int64) + 1
+    return scores, classes
+
+
+def read_meta(directory: Path) -> ModelMeta:
+    """The model's meta.json; refused when the settings changed since training.
+
+    Shared by ``BaselineModel.load`` and the comparison gate (#142), which loads
+    the classifier through its MLflow flavor instead.
+    """
+    files = get_settings().inference
+    meta = json.loads((directory / files.meta_file).read_text())
+    # the saved columns, as long as PreProcess still writes each of them: the
+    # short-window model mixes feature_keys with the short-window keys
+    keys = tuple(meta["keys"])
+    unknown = sorted(set(keys) - PreProcess().known_keys())
+    if unknown:
+        raise ValueError(
+            f"model was trained on features PreProcess no longer writes: "
+            f"{unknown}; retrain it"
+        )
+    # a short- or long-window model scores cleaned features; a meta from before
+    # #66 has no cleaning and was trained on the raw series
+    current = trained_cleaning(keys)
+    if current is not None:
+        saved = meta.get("cleaning", {"clean_method": "none"})
+        if saved != current:
+            raise ValueError(
+                f"model was trained with cleaning {saved}, the settings now apply "
+                f"{current}; retrain it"
+            )
+    # .get: a model saved before #55 has no classes and is binary
+    if meta.get("classes") != list(files.classes):
+        raise ValueError(
+            "model was trained on different classes than settings.yaml lists "
+            "now; retrain it"
+        )
+    # .get: a model saved before the rate thresholds has a single threshold
+    rates = {float(rate): t for rate, t in meta.get("rate_thresholds", {}).items()}
+    return ModelMeta(
+        meta["method"],
+        meta["threshold"],
+        keys,
+        files.classes,
+        rates,
+        meta.get("window_seconds"),
+    )
 
 
 class BaselineModel:
@@ -98,12 +153,7 @@ class BaselineModel:
         class index is 1-based (classes[i - 1]) and never 0: it answers "which anomaly,
         if it is one", and the threshold on the score decides whether it is one.
         """
-        probabilities = np.asarray(
-            self.classifier.predict_proba(features), dtype=np.float64
-        )
-        scores = 1.0 - probabilities[:, 0]
-        classes = probabilities[:, 1:].argmax(axis=1).astype(np.int64) + 1
-        return scores, classes
+        return anomaly_scores(self.classifier.predict_proba(features))
 
     def threshold_for(self, sample_count: float) -> float:
         """The threshold of a window with this many readings: the rate threshold
@@ -145,43 +195,15 @@ class BaselineModel:
 
     @classmethod
     def load(cls, directory: Path) -> "BaselineModel":
-        files = get_settings().inference
-        meta = json.loads((directory / files.meta_file).read_text())
-        # the saved columns, as long as PreProcess still writes each of them: the
-        # short-window model mixes feature_keys with the short-window keys
-        keys = tuple(meta["keys"])
-        unknown = sorted(set(keys) - PreProcess().known_keys())
-        if unknown:
-            raise ValueError(
-                f"model was trained on features PreProcess no longer writes: "
-                f"{unknown}; retrain it"
-            )
-        # a short- or long-window model scores cleaned features; a meta from before
-        # #66 has no cleaning and was trained on the raw series
-        current = trained_cleaning(keys)
-        if current is not None:
-            saved = meta.get("cleaning", {"clean_method": "none"})
-            if saved != current:
-                raise ValueError(
-                    f"model was trained with cleaning {saved}, the settings now apply "
-                    f"{current}; retrain it"
-                )
-        # .get: a model saved before #55 has no classes and is binary
-        if meta.get("classes") != list(files.classes):
-            raise ValueError(
-                "model was trained on different classes than settings.yaml lists "
-                "now; retrain it"
-            )
+        meta = read_meta(directory)  # checked before the classifier is read
         classifier = XGBClassifier()
-        classifier.load_model(directory / files.model_file)
-        # .get: a model saved before the rate thresholds has a single threshold
-        rates = {float(rate): t for rate, t in meta.get("rate_thresholds", {}).items()}
+        classifier.load_model(directory / get_settings().inference.model_file)
         return cls(
             classifier,
-            meta["method"],
-            meta["threshold"],
-            keys,
-            files.classes,
-            rates,
-            meta.get("window_seconds"),
+            meta.method,
+            meta.threshold,
+            meta.keys,
+            meta.classes,
+            meta.rate_thresholds,
+            meta.window_seconds,
         )

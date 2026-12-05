@@ -66,6 +66,18 @@ class Verdict:  # what the anomaly model says about one sensor's window
         return self.label is not None
 
 
+@dataclass(frozen=True, slots=True)
+class ModelMeta:
+    """What an anomaly model's meta.json records beside its classifier file."""
+
+    method: str
+    threshold: float  # used when no rate threshold applies
+    keys: tuple[str, ...]  # the feature columns, in the classifier's input order
+    classes: tuple[Anomalies, ...]  # class i of the classifier is classes[i - 1]
+    rate_thresholds: dict[float, float]  # readings per second -> threshold
+    window_seconds: float | None  # the window the rates are counted in
+
+
 @dataclass(frozen=True)
 class SensorSummary:
     """What the spatial step needs from one sensor's normalized window."""
