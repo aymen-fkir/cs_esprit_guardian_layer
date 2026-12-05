@@ -1600,6 +1600,7 @@ def main() -> None:
 
     producer_conf = {
         **kafka_common_conf,
+        "compression.type": os.getenv("KAFKA_COMPRESSION_TYPE", "lz4"),
     }
 
     producer = Producer(producer_conf)
