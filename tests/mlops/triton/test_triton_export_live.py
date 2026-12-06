@@ -18,16 +18,15 @@ from mlflow.tracking import MlflowClient
 from xgboost import XGBClassifier
 
 import mlflow
+from guardian_layer.mlops.model_loading.exceptions import UnreadableModelError
+from guardian_layer.mlops.model_loading.load import download_artifacts
 from guardian_layer.mlops.triton.client import triton_client
-from guardian_layer.mlops.triton.exceptions import (
-    PredictionMismatchError,
-    UnsupportedModelFormatError,
-)
+from guardian_layer.mlops.triton.exceptions import PredictionMismatchError
 from guardian_layer.mlops.triton.export import build_dependencies
 from guardian_layer.mlops.triton.exporters.fil import FilExporter
 from guardian_layer.mlops.triton.pipeline.formats import XgboostUbj
 from guardian_layer.mlops.triton.pipeline.model_config import ModelConfigRenderer
-from guardian_layer.mlops.triton.pipeline.source import ModelSource, download_artifacts
+from guardian_layer.mlops.triton.pipeline.source import ModelSource
 from guardian_layer.mlops.triton.schema import SourceModel
 from guardian_layer.utils.config import TritonExportSettings
 from mlflow import xgboost as mlflow_xgboost
@@ -208,6 +207,6 @@ def test_corrupted_model_fails(
     corrupted = with_source(
         exporter, ModelSource(MlflowClient(), "dataset_uri", download=corrupt)
     )
-    with pytest.raises(UnsupportedModelFormatError):
+    with pytest.raises(UnreadableModelError):
         corrupted.export(registered, version)
     assert tags(registered, version)["triton_export"] == "failed"

@@ -1,44 +1,35 @@
 """Fetch one registered model version for the Triton export (#144).
 
-Reads the version from the registry, downloads its MLflow model folder, picks the
-loader registered for its flavor (LoaderFactory), loads it (the reference the
-Triton predictions are compared with) and reads the run's `dataset_uri` tag.
+Reads the version from the registry, downloads its MLflow model folder, loads it
+through the shared loader of its flavor (mlops/model_loading; the reference the
+Triton predictions are compared with), checks Triton can serve its format and
+reads the run's `dataset_uri` tag.
 Every value MLflow hands back is checked before it is used.
 """
 
-from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
 
-import mlflow.artifacts
 from mlflow.entities.model_registry import ModelVersion
 from mlflow.exceptions import MlflowException
-from mlflow.models import Model
 from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST, ErrorCode
 from mlflow.tracking import MlflowClient
 
+from guardian_layer.mlops.model_loading.load import (
+    Download,
+    download_artifacts,
+    load_model,
+)
 from guardian_layer.mlops.triton.exceptions import (
     MissingDatasetError,
     MissingRunError,
     ModelVersionNotFoundError,
-    UnsupportedFlavorError,
 )
-from guardian_layer.mlops.triton.factory import LoaderFactory
+from guardian_layer.mlops.triton.pipeline.formats import triton_format
 from guardian_layer.mlops.triton.schema import ModelRef, SourceModel
 from guardian_layer.utils.helpers import require_text
 from guardian_layer.utils.logger import get_logger
 
 logger = get_logger(__name__)
-
-Download = Callable[[str, Path], Path]
-FLAVOR_FIELDS = ("data", "model_format")
-
-
-def download_artifacts(uri: str, dst: Path) -> Path:
-    """MLflow's downloader; injected so tests need no server."""
-    return Path(
-        mlflow.artifacts.download_artifacts(artifact_uri=uri, dst_path=str(dst))
-    )
 
 
 def model_version(client: MlflowClient, model_name: str, version: str) -> ModelVersion:
@@ -77,38 +68,23 @@ class ModelSource:
     def fetch(self, model_name: str, version: str, workdir: Path) -> SourceModel:
         run_id = run_id_of(model_version(self.client, model_name, version))
         model_dir = self.download(f"models:/{model_name}/{version}", workdir)
-        flavor_name, flavor = self.flavor(model_dir)
-        loaded = LoaderFactory.create(flavor_name).load(model_dir, flavor)
+        loaded = load_model(model_dir)
+        # a format Triton cannot serve fails here, before any sampling
+        triton_format(loaded.model.file.model_format)
         ref = ModelRef(model_name, version, run_id, self.dataset_uri(run_id))
         logger.info(
             "Fetched %s v%s (run %s): %s %s, %d features, %d classes",
             model_name,
             version,
             run_id,
-            flavor_name,
-            loaded.file.model_format,
-            loaded.file.num_feature,
-            loaded.file.num_class,
+            loaded.flavor,
+            loaded.model.file.model_format,
+            loaded.model.file.num_feature,
+            loaded.model.file.num_class,
         )
-        return SourceModel(ref=ref, file=loaded.file, predict=loaded.predict)
-
-    def flavor(self, model_dir: Path) -> tuple[str, Mapping[str, Any]]:
-        """The first flavor in the MLmodel file that has a registered loader."""
-        flavors = Model.load(str(model_dir / "MLmodel")).flavors
-        known = LoaderFactory.names()
-        name = next((flavor for flavor in flavors if flavor in known), None)
-        if name is None:
-            raise UnsupportedFlavorError(
-                f"{model_dir.name} has flavors {sorted(flavors)}, none with a "
-                f"loader (known: {known})"
-            )
-        flavor = flavors[name]
-        for field in FLAVOR_FIELDS:
-            require_text(
-                flavor.get(field),
-                UnsupportedFlavorError(f"{name} flavor has no {field!r} entry"),
-            )
-        return name, flavor
+        return SourceModel(
+            ref=ref, file=loaded.model.file, predict=loaded.model.predict
+        )
 
     def dataset_uri(self, run_id: str) -> str:
         return require_text(

@@ -9,12 +9,8 @@ class ModelVersionNotFoundError(TritonExportError):
     """The registry has no such model name and version."""
 
 
-class UnsupportedFlavorError(TritonExportError):
-    """The model version was not logged with a flavor the export knows."""
-
-
 class UnsupportedModelFormatError(TritonExportError):
-    """The model file's format has no Triton backend mapping, or cannot be read."""
+    """The model file's format has no Triton backend mapping."""
 
 
 class MissingDatasetError(TritonExportError):

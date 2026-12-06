@@ -104,8 +104,8 @@ def publish_training_run(
     dag_id, dag_run_id = airflow_context()
     tags = {
         "git_commit": git_commit(root),
-        "dataset_uri": dataset_uri,
-        "dataset_hash": dataset_hash,
+        settings.dataset_uri_tag: dataset_uri,
+        settings.dataset_hash_tag: dataset_hash,
         "airflow_dag_id": dag_id,
         "airflow_run_id": dag_run_id,
     }
@@ -135,7 +135,7 @@ def publish_training_run(
         registered = mlflow.register_model(
             model_info.model_uri,
             model_name,
-            tags={settings.approval_tag: ApprovalStatus.PENDING.value},
+            tags={settings.approval_tag: ApprovalStatus.UNCHECKED.value},
         )
     except TypeError:
         registered = mlflow.register_model(model_info.model_uri, model_name)
@@ -143,16 +143,16 @@ def publish_training_run(
             model_name,
             str(registered.version),
             settings.approval_tag,
-            ApprovalStatus.PENDING.value,
+            ApprovalStatus.UNCHECKED.value,
         )
     version = str(registered.version)
     registered_version = client.get_model_version(model_name, version)
     if (
         registered_version.tags.get(settings.approval_tag)
-        != ApprovalStatus.PENDING.value
+        != ApprovalStatus.UNCHECKED.value
     ):
         raise RuntimeError(
-            f"Registered model {model_name} version {version} is not pending approval."
+            f"Registered model {model_name} version {version} is not tagged unchecked."
         )
     return TrainingPublication(
         run_id=run_id,

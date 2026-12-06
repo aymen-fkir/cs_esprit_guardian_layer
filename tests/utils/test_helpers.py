@@ -1,9 +1,11 @@
+import hashlib
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
 from guardian_layer.utils.helpers import (
     epoch_seconds,
+    file_sha256,
     find_project_root,
     folder_sha256,
     require_text,
@@ -69,6 +71,12 @@ def test_folder_sha256_changes_with_a_file_name(tmp_path):
     before = folder_sha256(tmp_path / "a")
     (tmp_path / "a" / "x.bin").rename(tmp_path / "a" / "y.bin")
     assert folder_sha256(tmp_path / "a") != before
+
+
+def test_file_sha256_matches_hashlib(tmp_path):
+    path = tmp_path / "data.bin"
+    path.write_bytes(b"guardian" * 1000)
+    assert file_sha256(path) == hashlib.sha256(b"guardian" * 1000).hexdigest()
 
 
 def test_require_text_returns_text():

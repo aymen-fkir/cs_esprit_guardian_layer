@@ -1,15 +1,15 @@
-"""LoaderFactory: one model loader per MLflow flavor (#144, PR #177 review)."""
+"""LoaderFactory: one model loader per MLflow flavor (PR #177 review)."""
 
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from guardian_layer.mlops.triton.exceptions import UnsupportedFlavorError
-from guardian_layer.mlops.triton.factory import LoaderFactory
-from guardian_layer.mlops.triton.interface.loader import ModelLoader
-from guardian_layer.mlops.triton.loaders.xgboost import XGBoostLoader
-from guardian_layer.mlops.triton.schema import LoadedModel
+from guardian_layer.mlops.model_loading.exceptions import UnsupportedFlavorError
+from guardian_layer.mlops.model_loading.factory import LoaderFactory
+from guardian_layer.mlops.model_loading.interface.loader import ModelLoader
+from guardian_layer.mlops.model_loading.loaders.xgboost import XGBoostLoader
+from guardian_layer.mlops.model_loading.schema import LoadedModel
 
 
 class OtherLoader(ModelLoader):

@@ -1,1 +1,1 @@
-"""Contracts of the Triton export registries (#144)."""
+"""Contract of the Triton exporter registry (#144)."""

@@ -313,3 +313,23 @@ def test_short_cleaning_does_not_affect_a_long_model(tmp_path, monkeypatch):
     long_model().save(tmp_path / "model")
     use_cleaning(tmp_path, monkeypatch, "kalman", "none")
     assert BaselineModel.load(tmp_path / "model").keys == LONG_KEYS
+
+
+@pytest.mark.parametrize(
+    "field", ["threshold", "rate_threshold", "rate", "window_seconds"]
+)
+def test_meta_with_a_non_finite_number_is_refused(tmp_path, field):
+    by_rate().save(tmp_path / "model")
+    meta = tmp_path / "model" / "meta.json"
+    content = json.loads(meta.read_text())
+    if field == "threshold":
+        content["threshold"] = float("nan")
+    elif field == "rate_threshold":
+        content["rate_thresholds"]["1.0"] = float("nan")
+    elif field == "rate":
+        content["rate_thresholds"]["inf"] = 0.5
+    else:
+        content["window_seconds"] = float("inf")
+    meta.write_text(json.dumps(content))
+    with pytest.raises(ValueError, match="finite"):
+        BaselineModel.load(tmp_path / "model")

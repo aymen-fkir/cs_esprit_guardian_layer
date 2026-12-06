@@ -295,5 +295,6 @@ publication = publish_training_run(
 print(f"Local candidate artifacts: {run_dir.resolve()}")
 print(
     f"MLflow run {publication.run_id}; registered "
-    f"{publication.model_name} version {publication.model_version} (pending approval)."
+    f"{publication.model_name} version {publication.model_version} "
+    "(unchecked: the comparison gate runs next)."
 )

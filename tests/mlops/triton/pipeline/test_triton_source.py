@@ -14,11 +14,14 @@ from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
 from sklearn.linear_model import LogisticRegression
 from xgboost import XGBClassifier
 
+from guardian_layer.mlops.model_loading.exceptions import (
+    UnreadableModelError,
+    UnsupportedFlavorError,
+)
 from guardian_layer.mlops.triton.exceptions import (
     MissingDatasetError,
     MissingRunError,
     ModelVersionNotFoundError,
-    UnsupportedFlavorError,
     UnsupportedModelFormatError,
 )
 from guardian_layer.mlops.triton.pipeline.source import ModelSource
@@ -137,8 +140,23 @@ def test_corrupt_model_file_raises(tmp_path: Path) -> None:
         mlflow.xgboost.save_model(model, str(path))
         (path / "model.ubj").write_bytes(b"junk")
 
-    with pytest.raises(UnsupportedModelFormatError):
+    with pytest.raises(UnreadableModelError):
         source(FakeClient(), save_corrupt).fetch("short_window", "3", tmp_path)
+
+
+def save_unservable_format(path: Path) -> None:
+    mlflow.xgboost.save_model(train(), str(path))
+    mlmodel = Model.load(str(path / "MLmodel"))
+    mlmodel.flavors["xgboost"]["model_format"] = "deprecated"
+    mlmodel.save(str(path / "MLmodel"))
+
+
+def test_format_triton_cannot_serve_raises(tmp_path: Path) -> None:
+    # loading is shared with the gate; the Triton format check is the export's own
+    with pytest.raises(UnsupportedModelFormatError, match="deprecated"):
+        source(FakeClient(), save_unservable_format).fetch(
+            "short_window", "3", tmp_path
+        )
 
 
 def test_picks_registered_flavor_among_many(tmp_path: Path) -> None:

@@ -26,7 +26,11 @@ def test_unknown_mlflow_key_is_rejected() -> None:
 
 def test_approval_values() -> None:
     assert [status.value for status in ApprovalStatus] == [
+        "unchecked",
         "pending",
         "approved",
         "rejected",
+        "expired",
+        "deployable",
+        "deployed",
     ]

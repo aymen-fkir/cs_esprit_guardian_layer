@@ -1,4 +1,4 @@
-"""XGBoostLoader: an mlflow.xgboost folder -> file, sizes, predictions (#144)."""
+"""XGBoostLoader: an mlflow.xgboost folder -> file, sizes, predictions."""
 
 from pathlib import Path
 from typing import Any
@@ -9,11 +9,11 @@ import pytest
 from mlflow.models import Model
 from xgboost import XGBClassifier, XGBRegressor
 
-from guardian_layer.mlops.triton.exceptions import (
+from guardian_layer.mlops.model_loading.exceptions import (
+    UnreadableModelError,
     UnsupportedFlavorError,
-    UnsupportedModelFormatError,
 )
-from guardian_layer.mlops.triton.loaders.xgboost import XGBoostLoader
+from guardian_layer.mlops.model_loading.loaders.xgboost import XGBoostLoader
 
 FEATURES = np.random.default_rng(0).normal(size=(60, 4)).astype(np.float32)
 LABELS = np.arange(60) % 3
@@ -54,5 +54,5 @@ def test_non_classifier_rejected(tmp_path: Path) -> None:
 def test_unreadable_file_rejected(tmp_path: Path) -> None:
     flavor = saved(classifier(), tmp_path / "m")
     (tmp_path / "m" / "model.ubj").write_bytes(b"junk")
-    with pytest.raises(UnsupportedModelFormatError):
+    with pytest.raises(UnreadableModelError):
         XGBoostLoader().load(tmp_path / "m", flavor)

@@ -1,4 +1,4 @@
-"""Loader for models logged with mlflow.xgboost (#144)."""
+"""Loader for models logged with mlflow.xgboost."""
 
 from collections.abc import Mapping
 from pathlib import Path
@@ -7,24 +7,22 @@ from typing import Any
 from xgboost import XGBClassifier
 from xgboost.core import XGBoostError
 
-from guardian_layer.mlops.triton.exceptions import (
+from guardian_layer.mlops.model_loading.exceptions import (
+    UnreadableModelError,
     UnsupportedFlavorError,
-    UnsupportedModelFormatError,
 )
-from guardian_layer.mlops.triton.factory import LoaderFactory
-from guardian_layer.mlops.triton.interface.loader import ModelLoader
-from guardian_layer.mlops.triton.pipeline.formats import triton_format
-from guardian_layer.mlops.triton.schema import LoadedModel, ModelFile
+from guardian_layer.mlops.model_loading.factory import LoaderFactory
+from guardian_layer.mlops.model_loading.interface.loader import ModelLoader
+from guardian_layer.mlops.model_loading.schema import LoadedModel, ModelFile
 from mlflow import xgboost as mlflow_xgboost
 
 
 @LoaderFactory.register("xgboost")
 class XGBoostLoader(ModelLoader):
-    """An XGBoost classifier in a format the Triton FIL backend serves."""
+    """An XGBoost classifier, with its class probabilities."""
 
     def load(self, model_dir: Path, flavor: Mapping[str, Any]) -> LoadedModel:
         model_format = str(flavor["model_format"])
-        triton_format(model_format)  # unsupported format: fail before loading
         path = model_dir / str(flavor["data"])
         classifier = self.classifier(model_dir, path)
         file = ModelFile(
@@ -39,7 +37,7 @@ class XGBoostLoader(ModelLoader):
         try:
             model = mlflow_xgboost.load_model(str(model_dir))
         except XGBoostError as error:
-            raise UnsupportedModelFormatError(
+            raise UnreadableModelError(
                 f"XGBoost cannot read {path.name}: {error}"
             ) from error
         if not isinstance(model, XGBClassifier):

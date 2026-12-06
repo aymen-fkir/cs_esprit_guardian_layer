@@ -70,6 +70,12 @@ def folder_sha256(root: Path) -> str:
     return digest.hexdigest()
 
 
+def file_sha256(path: Path) -> str:
+    """sha256 of the file's bytes, read in chunks so large files fit in memory."""
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
 def require_text(value: object, error: Exception) -> str:
     """`value` when it is a non-empty string; otherwise raise `error`.
 

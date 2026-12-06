@@ -19,18 +19,19 @@ It logs in to MLflow as the `airflow` user, like the training runner: it needs `
 | Path | Role |
 |---|---|
 | `export.py` | `export_to_triton`, `build_dependencies` (wires every step from the settings), `export_payload` (the result as plain data for Airflow) |
-| `factory.py` | `LoaderFactory` (model loaders by MLflow flavor) and `ExporterFactory` (exporters by name) |
-| `interface/` | `ModelLoader` and `Exporter`, the abstract classes the registries hold |
-| `loaders/xgboost.py` | The `xgboost` flavor loader |
+| `factory.py` | `ExporterFactory` (exporters by name) |
+| `interface/` | `Exporter`, the abstract class the registry holds |
 | `exporters/fil.py` | `FilExporter`, registered as `fil`: the steps below |
 | `client.py` | `TritonClient` (tenacity retries) and its `triton_client(...)` context manager |
 | `pipeline/` | One file per step: source, sample, repository, model config, compare, expected results, formats |
 | `storage/publish.py` | Uploads the folder and sets the tags |
 | `schema.py`, `exceptions.py` | The dataclasses and the errors |
 
+The model itself is loaded by the shared `src/guardian_layer/mlops/model_loading/` package (`LoaderFactory`, `ModelLoader`, `loaders/xgboost.py`, `load_model`), which the comparison gate (#142) also uses to rescore the production model. The source then checks that Triton can serve the model's format (`pipeline/formats.py`), so a format with no Triton mapping still fails before any sampling.
+
 ### Add a model library
 
-Write one loader under `loaders/`, register it under its MLflow flavor name, and import its module in `loaders/__init__.py`:
+Write one loader under `mlops/model_loading/loaders/`, register it under its MLflow flavor name, and import its module in that folder's `__init__.py`:
 
 ```python
 @LoaderFactory.register("lightgbm")
