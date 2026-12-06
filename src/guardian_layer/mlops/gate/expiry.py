@@ -9,6 +9,8 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST, ErrorCode
 from mlflow.tracking import MlflowClient
 
 from guardian_layer.mlops.auth import configure_mlflow_authentication
@@ -29,6 +31,11 @@ from guardian_layer.utils.helpers import find_project_root
 from guardian_layer.utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+# the rejection reason of a pending version whose pending_since can't be read: it
+# can never be approved (can_approve refuses it), so it must not stay pending
+INVALID_PENDING_SINCE = "invalid pending_since"
+MISSING_CODE = ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
 
 
 def pending_versions(
@@ -52,19 +59,43 @@ def expire_candidates(
     expired: list[CandidateRef] = []
     for model_name in model_names:
         for ref in pending_versions(client, approval_tag, model_name):
-            try:
-                if now - lifecycle.pending_since(ref) <= max_age:
-                    continue
-                # re-checks the status: a version approved since the search is kept
-                lifecycle.expire(ref, ApprovalStatus.EXPIRED.value)
-            # one bad or changed version must not block the rest
-            except (UnknownStatusError, InvalidTransitionError) as error:
-                logger.warning(
-                    "skipping %s v%s: %s", ref.model_name, ref.version, error
-                )
-                continue
-            expired.append(ref)
+            if expire_one(lifecycle, ref, now, max_age):
+                expired.append(ref)
     return tuple(expired)
+
+
+def stale_reason(
+    lifecycle: CandidateLifecycle, ref: CandidateRef, now: datetime, max_age: timedelta
+) -> str | None:
+    """Why `ref` must expire, or None while it may still be reviewed."""
+    try:
+        since = lifecycle.pending_since(ref)
+    except UnknownStatusError as error:
+        logger.warning("expiring %s v%s: %s", ref.model_name, ref.version, error)
+        return INVALID_PENDING_SINCE
+    return ApprovalStatus.EXPIRED.value if now - since > max_age else None
+
+
+def expire_one(
+    lifecycle: CandidateLifecycle, ref: CandidateRef, now: datetime, max_age: timedelta
+) -> bool:
+    """Expire `ref` if it is stale; one bad or changed version never blocks the rest."""
+    try:
+        reason = stale_reason(lifecycle, ref, now, max_age)
+        if reason is None:
+            return False
+        # re-checks the status: a version approved since the search is kept
+        lifecycle.expire(ref, reason)
+    except (UnknownStatusError, InvalidTransitionError) as error:
+        logger.warning("skipping %s v%s: %s", ref.model_name, ref.version, error)
+        return False
+    except MlflowException as error:
+        # deleted since the search; any other MLflow error fails the run
+        if error.error_code != MISSING_CODE:
+            raise
+        logger.warning("skipping deleted %s v%s", ref.model_name, ref.version)
+        return False
+    return True
 
 
 def expire_stale_candidates() -> tuple[CandidateRef, ...]:

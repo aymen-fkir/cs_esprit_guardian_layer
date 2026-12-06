@@ -3,8 +3,12 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import pytest
+from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import INTERNAL_ERROR, RESOURCE_DOES_NOT_EXIST
+
 from gate.fakes import FakeRegistry
-from guardian_layer.mlops.gate.expiry import expire_candidates
+from guardian_layer.mlops.gate.expiry import INVALID_PENDING_SINCE, expire_candidates
 from guardian_layer.mlops.gate.storage.lifecycle import (
     CandidateLifecycle,
     LifecycleTags,
@@ -78,17 +82,62 @@ def test_no_candidate_is_noop() -> None:
     assert _expire(registry, ("m",)) == ()
 
 
-def test_bad_pending_since_skipped_others_expired() -> None:
+@pytest.mark.parametrize("value", ["2026-12-01T10:00", "yesterday", None])
+def test_bad_pending_since_is_expired_with_its_reason(value: str | None) -> None:
+    # it can never be approved (can_approve refuses it), so it must not stay pending
     registry = _registry(
         {
-            "bad": ("pending", timedelta(hours=100)),
+            "bad": ("pending", timedelta(hours=1)),
             "good": ("pending", timedelta(hours=100)),
         }
     )
-    # naive: the lifecycle refuses it, and the other model still expires
-    registry.version_tags[("bad", "1")][TAGS.pending_since_tag] = "2026-12-01T10:00"
-    assert _expire(registry, ("bad", "good")) == (CandidateRef("good", "1"),)
-    assert registry.version_tags[("bad", "1")][TAGS.approval_tag] == "pending"
+    bad = registry.version_tags[("bad", "1")]
+    if value is None:
+        del bad[TAGS.pending_since_tag]
+    else:
+        bad[TAGS.pending_since_tag] = value
+    assert _expire(registry, ("bad", "good")) == (
+        CandidateRef("bad", "1"),
+        CandidateRef("good", "1"),
+    )
+    assert bad[TAGS.approval_tag] == "expired"
+    assert bad[TAGS.rejection_reason_tag] == INVALID_PENDING_SINCE
+    assert registry.version_tags[("good", "1")][TAGS.rejection_reason_tag] == "expired"
+
+
+class DeletedAfterSearch(FakeRegistry):
+    """Model "gone" loses its versions right after expiry's search."""
+
+    def get_model_version(self, name: str, version: str) -> SimpleNamespace:
+        if name == "gone":
+            raise MlflowException("not found", RESOURCE_DOES_NOT_EXIST)
+        return super().get_model_version(name, version)
+
+
+def test_version_deleted_after_search_is_skipped() -> None:
+    registry = DeletedAfterSearch()
+    for model in ("gone", "m"):
+        registry.add_version(
+            model,
+            "1",
+            {
+                TAGS.approval_tag: "pending",
+                TAGS.pending_since_tag: (NOW - timedelta(hours=100)).isoformat(),
+            },
+        )
+    assert _expire(registry, ("gone", "m")) == (CandidateRef("m", "1"),)
+
+
+def test_other_mlflow_error_still_fails_the_run() -> None:
+    registry = DeletedAfterSearch()
+    registry.add_version("gone", "1", {TAGS.approval_tag: "pending"})
+    registry.get_model_version = _server_error  # type: ignore[method-assign]
+    with pytest.raises(MlflowException):
+        _expire(registry, ("gone",))
+
+
+def _server_error(name: str, version: str) -> SimpleNamespace:
+    raise MlflowException("server down", INTERNAL_ERROR)
 
 
 def test_expires_orphan_pending_version() -> None:

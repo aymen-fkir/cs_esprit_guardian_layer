@@ -40,10 +40,6 @@ from guardian_layer.training.datasets.config import load_s3_settings
 from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.helpers import find_project_root
 
-DATASET_URI_TAG = "dataset_uri"
-DATASET_HASH_TAG = "dataset_hash"
-
-
 # an old candidate with one of these statuses is tagged, not expired, when replaced
 SUPERSEDED_KEEP_STATUS = frozenset({ApprovalStatus.APPROVED, ApprovalStatus.DEPLOYABLE})
 
@@ -67,8 +63,11 @@ class ComparisonGate:
         if not result.passed:
             self._deps.lifecycle.reject(ref, result.rejection_reason)
             return ApprovalStatus.REJECTED
-        self._retire_old_candidate(ref)
+        old = self._deps.lifecycle.holder(ref.model_name, self._deps.candidate_alias)
+        # promote first: if it fails, the old candidate still holds the alias; if
+        # retiring then fails, expiry's tag search still finds the old pending one
         self._deps.lifecycle.promote(ref, now)
+        self._retire_old_candidate(ref, old)
         self._notify(ref, render_table(result), now)
         return ApprovalStatus.PENDING
 
@@ -84,14 +83,11 @@ class ComparisonGate:
         run_id = run_id_of(self._deps.client, ref)
         metrics = logged_metrics(self._deps.client, run_id)
         tags = self._deps.client.get_run(run_id).data.tags
-        missing = [
-            tag for tag in (DATASET_URI_TAG, DATASET_HASH_TAG) if not tags.get(tag)
-        ]
+        uri_tag, hash_tag = self._deps.dataset_uri_tag, self._deps.dataset_hash_tag
+        missing = [tag for tag in (uri_tag, hash_tag) if not tags.get(tag)]
         if missing:
             raise GateInputError(f"run {run_id} has no {missing} tags")
-        return CandidateRun(
-            run_id, metrics, tags[DATASET_URI_TAG], tags[DATASET_HASH_TAG]
-        )
+        return CandidateRun(run_id, metrics, tags[uri_tag], tags[hash_tag])
 
     def _production(self, ref: CandidateRef, candidate: CandidateRun) -> ProductionSide:
         version = self._deps.lifecycle.holder(
@@ -146,9 +142,8 @@ class ComparisonGate:
             )
             return Path(path).read_text(encoding="utf-8")
 
-    def _retire_old_candidate(self, ref: CandidateRef) -> None:
+    def _retire_old_candidate(self, ref: CandidateRef, old: str | None) -> None:
         lifecycle = self._deps.lifecycle
-        old = lifecycle.holder(ref.model_name, self._deps.candidate_alias)
         if old is None or old == ref.version:
             return
         old_ref = CandidateRef(ref.model_name, old)
@@ -156,7 +151,7 @@ class ComparisonGate:
         if status is ApprovalStatus.PENDING:
             lifecycle.expire(old_ref, "superseded")
         elif status in SUPERSEDED_KEEP_STATUS:
-            # keeps its status but loses the alias in promote(): tell reviewers why
+            # kept its status but lost the alias in promote(): tell reviewers why
             self._deps.client.set_model_version_tag(
                 old_ref.model_name,
                 old_ref.version,
@@ -203,6 +198,8 @@ def run_gate(model_name: str, version: str) -> ApprovalStatus:
         notified_tag=gate.notified_tag,
         superseded_by_tag=gate.superseded_by_tag,
         comparison_path_tag=gate.comparison_path_tag,
+        dataset_uri_tag=settings.mlflow.dataset_uri_tag,
+        dataset_hash_tag=settings.mlflow.dataset_hash_tag,
         ui_url=gate.mlflow_ui_url,
     )
     return ComparisonGate(deps).run(

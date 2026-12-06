@@ -66,6 +66,7 @@ class FakeSmtp:
         self._step("login")
 
     def send_message(self, message: EmailMessage) -> None:
+        self._step("send")
         self.messages.append(message)
 
 
@@ -94,6 +95,8 @@ def _notifier(
     factory: SmtpFactory,
     recipients: tuple[str, ...] = ("r@example.com",),
     sleep: Callable[[float], None] = time.sleep,
+    attempts: int = 2,
+    retry_delay: float = 2.0,
 ) -> EmailNotifier:
     return EmailNotifier(
         "smtp.example.com",
@@ -103,6 +106,8 @@ def _notifier(
         "pw",
         recipients,
         30.0,
+        attempts,
+        retry_delay,
         factory,  # type: ignore[arg-type]
         sleep,
     )
@@ -219,3 +224,23 @@ def test_disconnect_is_retried_once() -> None:
     with pytest.raises(NotificationError):
         _notifier(factory, sleep=_no_sleep).send_candidate_ready(REF, TABLE, LINK)
     assert len(factory.connections) == 2
+
+
+def test_attempts_and_delay_come_from_the_caller() -> None:
+    factory = SmtpFactory(fail=True)
+    delays: list[float] = []
+    notifier = _notifier(factory, sleep=delays.append, attempts=3, retry_delay=5.0)
+    with pytest.raises(NotificationError):
+        notifier.send_candidate_ready(REF, TABLE, LINK)
+    assert len(factory.connections) == 3
+    assert delays == [5.0, 5.0]
+
+
+def test_disconnect_while_sending_is_not_retried() -> None:
+    # the server may already have accepted the message: a retry could send it twice;
+    # the gate's rerun resends it, since notified_at is only written after a send
+    error = smtplib.SMTPServerDisconnected("server closed the connection")
+    factory = SmtpFactory(step_errors={"send": error})
+    with pytest.raises(NotificationError):
+        _notifier(factory, sleep=_no_sleep).send_candidate_ready(REF, TABLE, LINK)
+    assert len(factory.connections) == 1

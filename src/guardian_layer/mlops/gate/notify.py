@@ -23,8 +23,6 @@ from guardian_layer.utils.config import ComparisonGateSettings
 
 PASSWORD_FILE = "smtp_password.txt"
 REVIEWERS_FILE = "gate_reviewers.txt"
-RETRY_DELAY_SECONDS = 2.0
-SEND_ATTEMPTS = 2  # the first try plus one retry
 # a dropped or timed-out connection may get through on a second try; a refused
 # login, sender or recipient (any other SMTPException) never will
 TRANSIENT_ERRORS = (
@@ -45,6 +43,8 @@ class EmailNotifier:
         password: str,
         recipients: tuple[str, ...],
         timeout: float,
+        attempts: int,
+        retry_delay: float,
         smtp_factory: Callable[..., smtplib.SMTP] = smtplib.SMTP,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
@@ -57,6 +57,8 @@ class EmailNotifier:
         self._password = password
         self.recipients = recipients
         self._timeout = timeout
+        self._attempts = attempts
+        self._retry_delay = retry_delay
         self._smtp_factory = smtp_factory
         self._sleep = sleep
 
@@ -76,13 +78,21 @@ class EmailNotifier:
             # verify the server certificate before the password is sent
             smtp.starttls(context=ssl.create_default_context())
             smtp.login(self._username, self._password)
-            smtp.send_message(message)
+            try:
+                smtp.send_message(message)
+            # the server may have accepted it before the line dropped: a retry could
+            # email twice. Fail instead; the gate's rerun resends (no notified_at yet)
+            except TRANSIENT_ERRORS as error:
+                raise NotificationError(
+                    f"connection to {self._host}:{self._port} dropped while "
+                    f"sending: {error}"
+                ) from error
 
     def send_candidate_ready(self, ref: CandidateRef, table: str, link: str) -> None:
         """Email `table` (the logged comparison.md) and the review link."""
         attempts = Retrying(
-            stop=stop_after_attempt(SEND_ATTEMPTS),
-            wait=wait_fixed(RETRY_DELAY_SECONDS),
+            stop=stop_after_attempt(self._attempts),
+            wait=wait_fixed(self._retry_delay),
             retry=retry_if_exception_type(TRANSIENT_ERRORS),
             sleep=self._sleep,
             reraise=True,
@@ -107,4 +117,6 @@ def load_email_notifier(root: Path, settings: ComparisonGateSettings) -> EmailNo
         read_secret_file(root, PASSWORD_FILE),
         recipients,
         settings.smtp_timeout_seconds,
+        settings.smtp_send_attempts,
+        settings.smtp_retry_delay_seconds,
     )

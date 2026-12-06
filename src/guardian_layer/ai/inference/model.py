@@ -79,6 +79,12 @@ def read_meta(directory: Path) -> ModelMeta:
         )
     # .get: a model saved before the rate thresholds has a single threshold
     rates = {float(rate): t for rate, t in meta.get("rate_thresholds", {}).items()}
+    numbers = [meta["threshold"], *rates, *rates.values()]
+    if meta.get("window_seconds") is not None:
+        numbers.append(meta["window_seconds"])
+    # json reads NaN and Infinity; a NaN threshold would call every window normal
+    if not all(math.isfinite(number) for number in numbers):
+        raise ValueError(f"model meta has a number that is not finite: {numbers}")
     return ModelMeta(
         meta["method"],
         meta["threshold"],

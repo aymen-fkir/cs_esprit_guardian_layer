@@ -173,6 +173,8 @@ class GateDependencies:
     notified_tag: str
     superseded_by_tag: str
     comparison_path_tag: str
+    dataset_uri_tag: str
+    dataset_hash_tag: str
     ui_url: str
 
 

@@ -105,6 +105,8 @@ class World:
             notified_tag=GATE.notified_tag,
             superseded_by_tag=GATE.superseded_by_tag,
             comparison_path_tag=GATE.comparison_path_tag,
+            dataset_uri_tag=MLflowSettings().dataset_uri_tag,
+            dataset_hash_tag=MLflowSettings().dataset_hash_tag,
             ui_url="http://mlflow.example",
         )
         self.deps = deps
@@ -319,3 +321,34 @@ def test_resend_without_comparison_tag_fails() -> None:
     with pytest.raises(GateInputError):
         world.gate.run(NEW, NOW)
     assert world.notifier.sent == []
+
+
+class AliasDown(FakeRegistry):
+    """Moving an alias fails, like a dropped MLflow connection."""
+
+    def set_registered_model_alias(self, name: str, alias: str, version: str) -> None:
+        raise MlflowException("connection reset")
+
+
+def test_failed_promote_keeps_the_old_candidate() -> None:
+    world = World()
+    world.add_old_candidate("pending")
+    registry = AliasDown(**vars(world.registry))
+    gate = ComparisonGate(
+        replace(
+            world.deps, client=registry, lifecycle=CandidateLifecycle(registry, TAGS)
+        )
+    )
+    with pytest.raises(MlflowException):
+        gate.run(NEW, NOW)
+    assert registry.version_tags[(MODEL, OLD.version)][TAGS.approval_tag] == "pending"
+    assert registry.aliases[MODEL][GATE.candidate_alias] == OLD.version
+
+
+def test_dataset_tag_names_come_from_the_dependencies() -> None:
+    world = World()
+    world.registry.run_tags["run-3"] = {"data_at": "s3://d/x.parquet", "data_sha": "h"}
+    gate = ComparisonGate(
+        replace(world.deps, dataset_uri_tag="data_at", dataset_hash_tag="data_sha")
+    )
+    assert gate.run(NEW, NOW) is ApprovalStatus.PENDING

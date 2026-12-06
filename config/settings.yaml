@@ -183,6 +183,8 @@ mlflow:
   alias: "smoke"
   approval_tag: "approval_status"  # values: unchecked | pending | approved | rejected | expired | deployable | deployed
   training_experiment_prefix: "guardian-training"
+  dataset_uri_tag: "dataset_uri"  # training run tags the comparison gate reads
+  dataset_hash_tag: "dataset_hash"
 comparison_gate:
   # #142: candidate vs production gate; see docs/mlflow-setup.md
   candidate_alias: "candidate"
@@ -203,6 +205,8 @@ comparison_gate:
   smtp_host: "smtp.example.com"  # set at deploy time
   smtp_port: 587
   smtp_timeout_seconds: 30.0  # connect and reply timeout
+  smtp_send_attempts: 2  # first try plus retries on a dropped connection
+  smtp_retry_delay_seconds: 2.0
   smtp_sender: "guardian-mlops@example.com"
   smtp_username: "guardian-mlops"
   # reviewers open this in a browser; MLFLOW_TRACKING_URI is the Docker-internal address

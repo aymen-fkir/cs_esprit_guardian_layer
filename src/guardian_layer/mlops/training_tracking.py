@@ -104,8 +104,8 @@ def publish_training_run(
     dag_id, dag_run_id = airflow_context()
     tags = {
         "git_commit": git_commit(root),
-        "dataset_uri": dataset_uri,
-        "dataset_hash": dataset_hash,
+        settings.dataset_uri_tag: dataset_uri,
+        settings.dataset_hash_tag: dataset_hash,
         "airflow_dag_id": dag_id,
         "airflow_run_id": dag_run_id,
     }

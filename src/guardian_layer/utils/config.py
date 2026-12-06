@@ -314,6 +314,12 @@ class MLflowSettings(BaseModel):
         default="guardian-training",
         description="Prefix for the short- and long-window training experiments",
     )
+    dataset_uri_tag: str = Field(
+        default="dataset_uri", description="Training run tag: the dataset's S3 URI"
+    )
+    dataset_hash_tag: str = Field(
+        default="dataset_hash", description="Training run tag: the dataset's SHA-256"
+    )
 
 
 class ComparisonGateSettings(BaseModel):
@@ -350,6 +356,12 @@ class ComparisonGateSettings(BaseModel):
     smtp_port: int = Field(default=587, gt=0)
     smtp_timeout_seconds: FiniteFloat = Field(
         default=30.0, gt=0, description="Connect and reply timeout"
+    )
+    smtp_send_attempts: int = Field(
+        default=2, ge=1, description="First try plus retries on a dropped connection"
+    )
+    smtp_retry_delay_seconds: FiniteFloat = Field(
+        default=2.0, ge=0, description="Wait between SMTP attempts"
     )
     smtp_sender: str = Field(default="guardian-mlops@example.com")
     smtp_username: str = Field(default="guardian-mlops")
