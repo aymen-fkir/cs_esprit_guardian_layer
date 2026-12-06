@@ -141,8 +141,18 @@ def test_shell_scripts_have_unix_line_endings(root: Path) -> None:
 def test_only_mlflow_services_remain(mlops: dict[str, Any]) -> None:
     # Supabase holds the database and the bucket, so no local stand-ins are left
     # triton-validate (#144) holds no data: models arrive in its load requests
-    assert set(mlops["services"]) == {"mlflow", "mlflow-users-init", "triton-validate"}
-    assert "volumes" not in mlops
+    # the Triton repository volumes (#145) hold copies of the triton-models bucket
+    assert set(mlops["services"]) == {
+        "mlflow",
+        "mlflow-users-init",
+        "triton-validate",
+        "triton",
+        "triton-staging",
+        "triton-repository-init",
+        "mlflow-webhook-receiver",
+        "mlflow-webhook-init",
+    }
+    assert set(mlops["volumes"]) == {"triton_repository", "triton_repository_staging"}
 
 
 def test_mlflow_has_no_local_dependencies(mlops: dict[str, Any]) -> None:
@@ -196,3 +206,50 @@ def test_mlflow_fits_the_supabase_session_pool(
     text = (root / "mlflow/entrypoint.sh").read_text(encoding="utf-8")
     workers = int(text.split("--workers ", 1)[1].split()[0])
     assert workers * 3 * per_engine + 2 <= 15
+
+
+def secret_targets(svc: dict[str, Any]) -> dict[str, str]:
+    return {secret["source"]: secret["target"] for secret in svc["secrets"]}
+
+
+def test_mlflow_may_call_the_private_http_receiver(mlops: dict[str, Any]) -> None:
+    env = service(mlops, "mlflow")["environment"]
+    assert env["MLFLOW_WEBHOOK_ALLOWED_SCHEMES"] == "http,https"
+    assert env["MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS"] == "true"
+
+
+def test_webhook_receiver(mlops: dict[str, Any]) -> None:
+    receiver = service(mlops, "mlflow-webhook-receiver")
+    assert receiver["command"] == (
+        "uvicorn guardian_layer.mlops.webhook.app:app --host 0.0.0.0 --port 8090"
+    )
+    # only MLflow calls it, over shared-backend
+    assert "ports" not in receiver
+    assert secret_targets(receiver) == {
+        "mlflow_webhook_secret": "/app/secrets/mlflow_webhook_secret.txt",
+        "airflow_webhook_password": "/app/secrets/airflow_webhook_password.txt",
+    }
+    assert "/health" in " ".join(receiver["healthcheck"]["test"])
+
+
+def test_webhook_init_waits_for_healthy_mlflow(mlops: dict[str, Any]) -> None:
+    init = service(mlops, "mlflow-webhook-init")
+    assert init["depends_on"]["mlflow"]["condition"] == "service_healthy"
+    assert init["restart"] == "no"
+    assert secret_targets(init) == {
+        "mlflow_admin_password": "/app/secrets/mlflow_admin_password.txt",
+        "mlflow_webhook_secret": "/app/secrets/mlflow_webhook_secret.txt",
+    }
+    assert "ensure_webhook()" in " ".join(init["command"])
+
+
+def test_webhook_services_log_info_as_json(mlops: dict[str, Any]) -> None:
+    for name in ("mlflow-webhook-receiver", "mlflow-webhook-init"):
+        env = service(mlops, name)["environment"]
+        assert env["GUARDIAN_LAYER_LOG"] == "INFO", name
+        assert env["GUARDIAN_LAYER_LOG_FORMAT"] == "json", name
+
+
+def test_webhook_secrets_are_declared(mlops: dict[str, Any]) -> None:
+    for name in ("mlflow_webhook_secret", "airflow_webhook_password"):
+        assert mlops["secrets"][name] == {"file": f"./secrets/{name}.txt"}

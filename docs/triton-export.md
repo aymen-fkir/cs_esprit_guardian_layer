@@ -138,21 +138,23 @@ An export run while it is stopped fails with `TritonUnavailableError` and tags t
 docker compose -f docker-compose.mlops.yml create triton-validate
 ```
 
-After that the DAG uses only the container's name, through Docker's API, never the compose file. Trigger `triton_export` with:
+After that the DAG uses only the container's name, through Docker's API, never the compose file. The MLflow webhook receiver triggers `triton_export` when a version is approved (#145, `docs/triton-deploy.md`). By hand, trigger it with:
 
 ```json
-{"model_name": "short_window", "version": "3"}
+{"model_name": "short_window", "version": "3", "environment": "production"}
 ```
 
-`model_name` is `short_window` or `long_window_24h`, and `version` is a number; Airflow refuses anything else before a task runs. The tasks:
+`model_name` is `short_window`, `long_window_24h` or the staging test model `staging_short_window`, `version` is a number, and `environment` is `production` (the default) or `staging`; Airflow refuses anything else before a task runs. The tasks:
 
 1. `start_triton` starts `triton-validate` and waits up to 120 s until `/v2/health/ready` answers `200`. If the container was never created, it fails and names the `create` command above.
 2. `export_model` is a `@task.docker` task: Airflow runs its body, `export_payload(export_to_triton(model_name, version))`, in the `guardian-training:local` image on `shared-backend`, and stores the returned dict (model name, version, artifact URI, sha256, reused) in XCom. The MLflow password and S3 keys come from the read-only `airflow_training_secrets` volume.
 3. `stop_triton` stops Triton. It is a teardown task: it runs even when the export failed, and the run still ends `failed` when the export failed.
+4. `mark_deployable` (training image) calls `mark_ready_to_deploy(model_name, version)`: `approval_status` becomes `deployable`. It refuses a version that is not `approved`, does not hold `candidate` or is not `validated`, and that fails the run. On a `deployable` or `deployed` version it does nothing.
+5. `trigger_deploy` starts `deploy_model` with the same three values, run id `deploy__<environment>__<model_name>__v<version>`, without waiting. When that run already exists (a rerun of the export), it is skipped.
 
 If `model_name` was never registered, MLflow 3.18 answers `403 Permission denied`, not "not found": its auth check refuses any version of a model that does not exist. A missing version of a registered model fails with `ModelVersionNotFoundError`.
 
-Runs never overlap (`max_active_runs=1`, and Airflow runs one task at a time). A Triton someone started by hand is stopped when the DAG finishes. For #145: trigger `triton_export` once per version to deploy, and deploy only versions tagged `validated`.
+Runs never overlap (`max_active_runs=1`, and Airflow runs one task at a time). A Triton someone started by hand is stopped when the DAG finishes.
 
 ## Live tests
 

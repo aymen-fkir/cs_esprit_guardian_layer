@@ -1,0 +1,64 @@
+"""Hourly check that production Triton serves what MLflow calls production (#145).
+
+`reconcile` calls `reconcile_production` in the training image (a docker task, no
+command line). It emails and fails when a production model's READY versions on
+Triton differ from its `production` alias, or when Triton cannot be reached.
+Staging is not checked.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pendulum
+from airflow import DAG
+from airflow.decorators import task
+from docker.types import Mount
+
+TRAINING_IMAGE = "guardian-training:local"
+NETWORK_NAME = "shared-backend"
+SECRETS_VOLUME = "airflow_training_secrets"
+
+
+@task.docker(
+    image=TRAINING_IMAGE,
+    docker_url="unix://var/run/docker.sock",
+    network_mode=NETWORK_NAME,
+    mounts=[
+        Mount(
+            source=SECRETS_VOLUME,
+            target="/app/secrets",
+            type="volume",
+            read_only=True,
+        ),
+    ],
+    environment={
+        "MLFLOW_TRACKING_URI": "http://mlflow:5000",
+        "MLFLOW_TRACKING_USERNAME": "airflow",
+        # the logger defaults to WARNING; Fluent Bit ships these logs to OpenSearch
+        "GUARDIAN_LAYER_LOG": "INFO",
+        "GUARDIAN_LAYER_LOG_FORMAT": "json",
+    },
+    auto_remove="success",
+    mount_tmp_dir=False,
+    working_dir="/app",
+    execution_timeout=timedelta(minutes=10),
+)
+def reconcile() -> None:
+    # imported here: this body runs in the training image, not in Airflow
+    from guardian_layer.mlops.deploy.reconcile import reconcile_production
+
+    reconcile_production()
+
+
+with DAG(
+    dag_id="reconcile_triton",
+    description="Check production Triton serves the MLflow production versions.",
+    schedule="@hourly",
+    start_date=pendulum.datetime(2026, 1, 1, tz="UTC"),
+    catchup=False,
+    max_active_runs=1,
+    default_args={"owner": "guardian-layer", "retries": 0},
+    tags=["triton", "deploy"],
+) as dag:
+    reconciled = reconcile()

@@ -1,0 +1,29 @@
+"""Parse and structure tests for the `reconcile_triton` Airflow DAG (#145)."""
+
+from __future__ import annotations
+
+import pytest
+from test_triton_export_dag import DAGS_DIR, load_dag
+
+RECONCILE_DAG = DAGS_DIR / "reconcile_triton.py"
+
+
+def test_reconcile_dag(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SUPABASE_URL", "https://project.supabase.test")
+
+    mod = load_dag(monkeypatch, "reconcile_triton_test", RECONCILE_DAG)
+
+    assert mod.dag.kwargs["dag_id"] == "reconcile_triton"
+    assert mod.dag.kwargs["schedule"] == "@hourly"
+    assert mod.dag.kwargs["max_active_runs"] == 1
+    assert mod.dag.kwargs["catchup"] is False
+
+    options = mod.reconciled.kwargs
+    assert [(m["Source"], m["Target"], m["ReadOnly"]) for m in options["mounts"]] == [
+        ("airflow_training_secrets", "/app/secrets", True)
+    ]
+    env = options["environment"]
+    assert env["MLFLOW_TRACKING_USERNAME"] == "airflow"
+    assert env["GUARDIAN_LAYER_LOG"] == "INFO"
+    assert env["GUARDIAN_LAYER_LOG_FORMAT"] == "json"
+    assert not [key for key in env if key.startswith("SUPABASE")]

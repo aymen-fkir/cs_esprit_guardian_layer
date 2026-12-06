@@ -20,7 +20,8 @@ Dedicated, non-superuser PostgreSQL roles separate database and storage access b
 <br>`triton-models`: Full (`SELECT`, `INSERT`, `UPDATE`)<br>
 
 <br>`triton-backup`: Full (`SELECT`, `INSERT`, `UPDATE`) |
-| `inference_writer` | Triton Inference Service | Writes `public.model_outputs` | `triton-models`: Read-only (`SELECT`) |
+| `inference_writer` | Triton Inference Service | Writes `public.model_outputs` | `triton-models`: Read-only (`SELECT`); unchanged by #145 |
+| `authenticated`, deployer Auth user only (#145) | Triton deploy (`deploy_model` DAG), through the Storage API | None | `triton-models`, `triton-backup`: `SELECT`, `INSERT`, `UPDATE`, only for `auth.uid()` = the deployer's id |
 | `reader` | Streamlit Dashboard / Read Clients | Read-only (`SELECT`) on `public` tables | `mlflow-artifacts`: Read-only restricted to `plots/%` and `%/plots/%` |
 | `raw_data_writer` | Ingestion Pipeline | Writes raw telemetry tables | Schema `USAGE` only (no object access) |
 | `processed_writer` | Stream / Batch Processor | Writes processed telemetry tables | Schema `USAGE` only (no object access) |
@@ -54,7 +55,8 @@ source scripts/generate_db_secrets.sh
 1. **Explicit Schema & Table Grants:** Because PostgreSQL evaluates schema and table privileges *before* Row-Level Security (RLS) policies, roles are explicitly granted `USAGE` on schema `storage`, `SELECT` on `storage.buckets`, and minimum required DML privileges (`SELECT`, `INSERT`, `UPDATE`) on `storage.objects`.
 2. **Append-Only Immutability:** `UPDATE` grants and `FOR UPDATE` RLS policies are omitted on `mlflow-artifacts` (for `mlflow_user`) and `datasets` (for `training_writer`) so historical runs and dataset snapshots cannot be overwritten in place.
 3. **Path-Scoped Visualization Access:** The `reader` role (used by Streamlit) can only read objects under `plots/%` or `%/plots/%` inside `mlflow-artifacts`, preventing exposure of serialized model binaries or raw run artifacts.
-4. **Idempotent Execution:** Policies are dropped (`DROP POLICY IF EXISTS`) and recreated inside a single `BEGIN ... COMMIT` transaction. (On initial runs, PostgreSQL emits harmless `NOTICE: policy ... does not exist, skipping` messages prior to creating each policy.)
+4. **One Auth User for the Triton Deploy (#145):** The deploy logs in to the Storage API as a dedicated Supabase Auth user (email in `triton_deploy.supabase_user_email`, password in `secrets/supabase_deploy_password.txt`), so its requests carry that user's JWT and RLS applies. Its six policies match `auth.uid()` against the user's id; replace `<deployer-uuid>` in a copy of the file before applying (left as is, the `::uuid` cast fails and the whole transaction rolls back). Uploads are upserts, which need `SELECT`, `INSERT` and `UPDATE`. No `DELETE`. Steps in `docs/triton-deploy.md`.
+5. **Idempotent Execution:** Policies are dropped (`DROP POLICY IF EXISTS`) and recreated inside a single `BEGIN ... COMMIT` transaction. (On initial runs, PostgreSQL emits harmless `NOTICE: policy ... does not exist, skipping` messages prior to creating each policy.)
 
 ### Summary of Active `storage.objects` Policies
 
@@ -72,6 +74,12 @@ source scripts/generate_db_secrets.sh
 | `training_writer_insert_triton_backup` | `training_writer` | `INSERT` | `bucket_id = 'triton-backup'` |
 | `training_writer_update_triton_backup` | `training_writer` | `UPDATE` | `bucket_id = 'triton-backup'` |
 | `inference_writer_select_models` | `inference_writer` | `SELECT` | `bucket_id = 'triton-models'` |
+| `triton_deployer_select_models` | `authenticated` | `SELECT` | `auth.uid() = '<deployer-uuid>' AND bucket_id = 'triton-models'` |
+| `triton_deployer_insert_models` | `authenticated` | `INSERT` | same |
+| `triton_deployer_update_models` | `authenticated` | `UPDATE` | same (`USING` and `WITH CHECK`) |
+| `triton_deployer_select_backup` | `authenticated` | `SELECT` | `auth.uid() = '<deployer-uuid>' AND bucket_id = 'triton-backup'` |
+| `triton_deployer_insert_backup` | `authenticated` | `INSERT` | same |
+| `triton_deployer_update_backup` | `authenticated` | `UPDATE` | same (`USING` and `WITH CHECK`) |
 | `reader_select_mlflow_plots` | `reader` | `SELECT` | `bucket_id = 'mlflow-artifacts' AND (name LIKE 'plots/%' OR name LIKE '%/plots/%')` |
 
 ---
