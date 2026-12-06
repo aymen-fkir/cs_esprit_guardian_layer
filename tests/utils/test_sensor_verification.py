@@ -5,8 +5,6 @@ from unittest.mock import patch
 import pytest
 from pydantic import ValidationError
 
-from guardian_layer.managers.buffer_manger import BufferManager
-from guardian_layer.utils.channels import FlushChannel
 from guardian_layer.utils.schema import Anomalies, Metadata, Sensor
 from guardian_layer.utils.sensor_verification import SensorValidator
 
@@ -179,24 +177,6 @@ def test_all_failed_checks_are_reported_during_sensor_creation() -> None:
         "upper_range",
     ):
         assert field in error_message
-
-
-def test_invalid_sensor_is_rejected_before_reaching_buffer_manager() -> None:
-    manager = BufferManager(FlushChannel())
-
-    with pytest.raises(ValidationError, match="value must be finite"):
-        make_sensor(sensor_id="invalid-reading", value=float("nan"))
-
-    assert manager.buffers == {}
-
-
-def test_valid_reading_is_buffered_unchanged() -> None:
-    manager = BufferManager(FlushChannel())
-    sensor = make_sensor(value=1.5)
-    manager.create(sensor.sensor_id)
-    assert manager.add(sensor).ok
-    assert manager.buffers["sensor-1"].readings[0] is sensor
-    assert sensor.quality_flags == []
 
 
 def test_untrusted_sensor_still_validates() -> None:

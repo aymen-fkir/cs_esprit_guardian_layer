@@ -17,6 +17,9 @@ from pyflink.datastream.connectors.kafka import (
 )
 from pyflink.table import StreamTableEnvironment
 
+from guardian_layer.consumer_producer.kafka_consumer.jobs.functions import (
+    DecryptJwe,
+)
 from guardian_layer.consumer_producer.kafka_consumer.jobs.static_check import (
     ANOMALY,
     PARSED_SENSOR_TYPE,
@@ -33,9 +36,20 @@ from guardian_layer.consumer_producer.kafka_consumer.shared.kafka import (
     get_kafka_properties,
 )
 
+
+def _env_flag(name: str, *, default: bool) -> bool:
+    raw = os.getenv(name, "").strip().lower()
+    if not raw:
+        return default
+    return raw in ("1", "true", "yes")
+
+
+ENVIRONMENT = os.getenv("ENVIRONMENT", "prod").strip().lower()
+JWE_DECRYPT = _env_flag("JWE_DECRYPT", default=True)
+JWE_PEER = os.getenv("JWE_PEER", "guardian").strip().lower()
 ANOMALY_TOPIC = os.getenv("KAFKA_ANOMALY_TOPIC", "telemetry-anomaly")
 VERIFICATION_TOPIC = os.getenv("KAFKA_VERIFICATION_TOPIC", "model-verification")
-# its own group: sharing the Orchestrator's would split the partitions between them
+# its own group so offsets are tracked independently of raw-ingestor
 GROUP_ID = os.getenv("STATIC_CHECK_GROUP_ID", "guardian-processor-static-check")
 PARALLELISM = int(os.getenv("STATIC_CHECK_PARALLELISM", "3"))
 WINDOW_SECONDS = int(os.getenv("STATIC_CHECK_WINDOW_SECONDS", "20"))
@@ -67,19 +81,41 @@ def main():
     table_env = StreamTableEnvironment.create(env)
     table_env.get_config().set("pipeline.name", "static-check-pipeline")
 
-    # invalid records leave here, so key_by below cannot fail on a bad one
-    parsed = env.from_source(
+    raw = env.from_source(
         source=validated_source(),
         watermark_strategy=WatermarkStrategy.no_watermarks(),
         source_name="telemetry-validated",
-    ).process(ParseSensor(), output_type=PARSED_SENSOR_TYPE)
+    )
+
+    rejected_streams = []
+    if ENVIRONMENT == "prod" and JWE_DECRYPT:
+        decrypted = raw.process(
+            DecryptJwe(
+                peer=JWE_PEER,
+                environment=ENVIRONMENT,
+                decrypt_enabled=JWE_DECRYPT,
+            ),
+            output_type=Types.STRING(),
+        )
+        rejected_streams.append(decrypted.get_side_output(REJECTED))
+    else:
+        decrypted = raw
+
+    # invalid records leave here, so key_by below cannot fail on a bad one
+    parsed = decrypted.process(ParseSensor(), output_type=PARSED_SENSOR_TYPE)
+    rejected_streams.append(parsed.get_side_output(REJECTED))
 
     checked = parsed.key_by(
         lambda row: row[0],
         key_type=Types.STRING(),
     ).process(StaticCheckWindow(WINDOW_SECONDS), output_type=KEYED_RECORD_TYPE)
 
-    dlq = parsed.get_side_output(REJECTED).map(
+    rejected = (
+        rejected_streams[0].union(*rejected_streams[1:])
+        if len(rejected_streams) > 1
+        else rejected_streams[0]
+    )
+    dlq = rejected.map(
         lambda body: Row(None, body),
         output_type=KEYED_RECORD_TYPE,
     )

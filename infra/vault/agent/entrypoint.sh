@@ -17,6 +17,7 @@ mkdir -p \
   "${SECRETS_DIR}/comm/brain/guardian" \
   "${SECRETS_DIR}/comm/guardian/twin" \
   "${SECRETS_DIR}/comm/guardian/brain" \
+  "${SECRETS_DIR}/comm/guardian/guardian" \
   "${SECRETS_DIR}/broker/kafka"
 chown -R "${VAULT_UID}:${FLINK_GID}" "${SECRETS_DIR}"
 find "${SECRETS_DIR}" -type d -exec chmod 2750 {} +
@@ -30,6 +31,18 @@ read_first_file() {
   done
   return 1
 }
+
+ENV_MODE="$(printf '%s' "${ENVIRONMENT:-dev}" | tr '[:upper:]' '[:lower:]')"
+
+if [ "$ENV_MODE" != "prod" ]; then
+  echo "INFO: Vault Agent disabled in ENVIRONMENT=${ENV_MODE} (activated only when ENVIRONMENT=prod; services fall back to .env and ./secrets/)." >&2
+  : > "$READY_MARKER"
+  trap 'rm -f "$READY_MARKER"; exit 0' TERM INT
+  while :; do
+    sleep 3600 &
+    wait $!
+  done
+fi
 
 ROLE_ID="${VAULT_ROLE_ID:-}"
 if [ -z "$ROLE_ID" ]; then
@@ -47,19 +60,7 @@ if [ -z "$SECRET_ID" ]; then
     "/run/secrets/vault_secret_id" || true)"
 fi
 
-ENV_MODE="$(printf '%s' "${ENVIRONMENT:-dev}" | tr '[:upper:]' '[:lower:]')"
-
 if [ -z "${VAULT_ADDR:-}" ] || [ -z "$ROLE_ID" ] || [ -z "$SECRET_ID" ]; then
-  if [ "$ENV_MODE" = "dev" ]; then
-    echo "WARN: Vault Agent idle in ENVIRONMENT=dev (set VAULT_ADDR and AppRole role_id/secret_id under ./vault/secrets/ or env to enable key sync)." >&2
-    : > "$READY_MARKER"
-    trap 'rm -f "$READY_MARKER"; exit 0' TERM INT
-    while :; do
-      sleep 3600 &
-      wait $!
-    done
-  fi
-
   echo "ERROR: VAULT_ADDR, role_id, and secret_id are required when ENVIRONMENT=${ENV_MODE}." >&2
   exit 1
 fi

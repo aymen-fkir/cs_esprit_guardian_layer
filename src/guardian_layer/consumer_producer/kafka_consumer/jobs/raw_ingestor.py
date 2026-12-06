@@ -15,6 +15,9 @@ from pyflink.datastream.functions import ProcessFunction
 from pyflink.datastream.output_tag import OutputTag
 from urllib3.exceptions import HTTPError
 
+from guardian_layer.consumer_producer.kafka_consumer.jobs.functions import (
+    DecryptJwe,
+)
 from guardian_layer.consumer_producer.kafka_consumer.shared.dlq import (
     REJECTED,
     reject,
@@ -22,6 +25,13 @@ from guardian_layer.consumer_producer.kafka_consumer.shared.dlq import (
 from guardian_layer.models.sensor import Sensor
 
 logger = logging.getLogger(__name__)
+
+
+def _env_flag(name: str, *, default: bool) -> bool:
+    raw = os.getenv(name, "").strip().lower()
+    if not raw:
+        return default
+    return raw in ("1", "true", "yes")
 
 
 class ValidateValidatedReading(ProcessFunction):
@@ -243,10 +253,40 @@ def build_pipeline(
     *,
     dlq_sink=None,
     writer: InfluxDBWriter | None = None,
+    environment: str | None = None,
+    jwe_decrypt: bool = False,
+    jwe_peer: str = "guardian",
+    vault_secrets_dir: str | None = None,
 ):
-    """Attach validation, InfluxDB writing, and DLQ routing to ``stream``."""
-    valid = stream.process(ValidateValidatedReading(), output_type=Types.STRING())
-    rejected = valid.get_side_output(REJECTED)
+    """Attach optional JWE decryption, validation, InfluxDB writing, and DLQ routing."""
+    rejected_streams = []
+    resolved_env = (
+        (environment if environment is not None else os.getenv("ENVIRONMENT", "prod"))
+        .strip()
+        .lower()
+    )
+    if resolved_env == "prod" and jwe_decrypt:
+        decrypted = stream.process(
+            DecryptJwe(
+                vault_secrets_dir=vault_secrets_dir,
+                peer=jwe_peer,
+                environment=resolved_env,
+                decrypt_enabled=True,
+            ),
+            output_type=Types.STRING(),
+        )
+        rejected_streams.append(decrypted.get_side_output(REJECTED))
+    else:
+        decrypted = stream
+
+    valid = decrypted.process(ValidateValidatedReading(), output_type=Types.STRING())
+    rejected_streams.append(valid.get_side_output(REJECTED))
+    rejected = (
+        rejected_streams[0].union(*rejected_streams[1:])
+        if len(rejected_streams) > 1
+        else rejected_streams[0]
+    )
+
     written = valid.process(writer or InfluxDBWriter(), output_type=Types.STRING())
     written.sink_to(_discarding_sink())
     if dlq_sink is not None:
@@ -265,6 +305,10 @@ def main():
     )
 
     parallelism = int(os.getenv("PARALLELISM", "6"))
+    environment = os.getenv("ENVIRONMENT", "prod").strip().lower()
+    jwe_decrypt = _env_flag("JWE_DECRYPT", default=True)
+    jwe_peer = os.getenv("JWE_PEER", "guardian").strip().lower()
+
     flink = StreamExecutionEnvironment.get_execution_environment()
     flink.set_parallelism(parallelism)
     flink.enable_checkpointing(30_000)
@@ -274,5 +318,12 @@ def main():
         watermark_strategy=WatermarkStrategy.no_watermarks(),
         source_name="telemetry-validated-ingestor",
     )
-    build_pipeline(flink, validated, dlq_sink=kafka_sink(DLQ_TOPIC))
+    build_pipeline(
+        flink,
+        validated,
+        dlq_sink=kafka_sink(DLQ_TOPIC),
+        environment=environment,
+        jwe_decrypt=jwe_decrypt,
+        jwe_peer=jwe_peer,
+    )
     flink.execute("guardian-processor-raw-ingestor")

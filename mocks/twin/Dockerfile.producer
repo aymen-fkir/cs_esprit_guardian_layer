@@ -44,9 +44,14 @@ RUN pip install \
     -r requirements.txt \
     && rm -rf /wheels requirements.txt
 
-RUN mkdir -p /app/src/guardian_layer/utils /app/mocks/twin \
+RUN mkdir -p /app/src/guardian_layer/utils \
+             /app/src/guardian_layer/consumer_producer/kafka_consumer/jobs \
+             /app/mocks/twin \
     && touch /app/src/guardian_layer/__init__.py \
              /app/src/guardian_layer/utils/__init__.py \
+             /app/src/guardian_layer/consumer_producer/__init__.py \
+             /app/src/guardian_layer/consumer_producer/kafka_consumer/__init__.py \
+             /app/src/guardian_layer/consumer_producer/kafka_consumer/jobs/__init__.py \
              /app/mocks/__init__.py \
              /app/mocks/twin/__init__.py
 
@@ -54,6 +59,8 @@ COPY src/guardian_layer/models/ /app/src/guardian_layer/models/
 COPY src/guardian_layer/utils/schema.py \
      src/guardian_layer/utils/sensor_verification.py \
      /app/src/guardian_layer/utils/
+COPY src/guardian_layer/consumer_producer/kafka_consumer/jobs/jwe.py \
+     /app/src/guardian_layer/consumer_producer/kafka_consumer/jobs/jwe.py
 COPY mocks/twin/ /app/mocks/twin/
 
 RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin appuser \

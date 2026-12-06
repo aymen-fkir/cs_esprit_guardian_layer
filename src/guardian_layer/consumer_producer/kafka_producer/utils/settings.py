@@ -54,6 +54,12 @@ class KafkaSettings(BaseModel):
     )
 
     def model_post_init(self, context: Any, /) -> None:
+        is_prod = os.environ.get("ENVIRONMENT", "dev").strip().lower() == "prod"
+        vault_dir = (
+            os.environ.get("VAULT_SECRETS_DIR", "/vault/secrets").strip()
+            or "/vault/secrets"
+        )
+
         self.bootstrap_servers = os.environ.get(
             "KAFKA_BOOTSTRAP",
             os.environ.get("KAFKA_BOOTSTRAP_SERVERS", self.bootstrap_servers),
@@ -61,18 +67,37 @@ class KafkaSettings(BaseModel):
         self.security_protocol = os.environ.get(
             "KAFKA_SECURITY_PROTOCOL", self.security_protocol
         )
-        self.ssl_ca_location = os.environ.get(
-            "KAFKA_SSL_CA_LOCATION", self.ssl_ca_location
+
+        ca_override = os.environ.get("KAFKA_SSL_CA_LOCATION", "").strip()
+        if ca_override:
+            self.ssl_ca_location = ca_override
+        elif is_prod:
+            self.ssl_ca_location = f"{vault_dir}/broker/kafka/ca.crt"
+
+        pw_source = (
+            os.environ.get("KAFKA_PASSWORD_FILE", "").strip()
+            or os.environ.get("KAFKA_PASSWORD", "").strip()
         )
-        password_path = Path(os.environ.get("KAFKA_PASSWORD", self.password))
-        self.password = (
-            password_path.read_text().strip()
-            if password_path.is_file() and password_path.exists()
-            else self.password
-        )
+        if not pw_source:
+            if is_prod:
+                pw_source = f"{vault_dir}/broker/kafka/{self.username}.password"
+            elif Path("/run/secrets/kafka_broadcast_password").is_file():
+                pw_source = "/run/secrets/kafka_broadcast_password"
+            else:
+                pw_source = self.password
+
+        if pw_source:
+            password_path = Path(pw_source)
+            self.password = (
+                password_path.read_text(encoding="utf-8").strip()
+                if password_path.is_file()
+                else pw_source
+            )
 
         if not self.password:
-            raise ValueError("Kafka password must be provided via settings.yaml")
+            raise ValueError(
+                "Kafka password must be provided via Vault, env, or secrets"
+            )
 
 
 class Settings(BaseSettings):

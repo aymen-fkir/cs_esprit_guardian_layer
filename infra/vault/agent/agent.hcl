@@ -1,8 +1,10 @@
-# Vault Agent sidecar configuration for Flink JobManager & TaskManagers.
+# Vault Agent sidecar configuration for Guardian processing services.
+# Activated ONLY when ENVIRONMENT=prod (entrypoint.sh stays idle otherwise).
 # Vault Agent authenticates via AppRole, keeps the client token renewed, polls
 # KV v2 secrets on `static_secret_render_interval` to pick up key rotations,
-# and atomically renders keys into the shared `vault_keys` Docker volume
-# (`/vault/secrets`), which Flink services mount read-only.
+# renders both current and previous KV v2 versions for restart-safe rotation
+# overlap, and atomically writes secrets into the shared `vault_keys` Docker
+# volume (`/vault/secrets`), which services mount read-only.
 #
 # Connection settings (VAULT_ADDR, VAULT_NAMESPACE, VAULT_CACERT,
 # VAULT_SKIP_VERIFY) are read automatically from environment variables.
@@ -40,7 +42,7 @@ template_config {
 }
 
 # ---------------------------------------------------------------------------
-# Public encryption/verification keys (readable by Flink JobManager/TaskManagers)
+# Public encryption keys (current + previous KV v2 version for active_after)
 # Supports both `rotate_keys.py` schema (`public_key`, `kid`, `fingerprint`)
 # and `generate_keys.sh` schema (`key`).
 # ---------------------------------------------------------------------------
@@ -78,6 +80,23 @@ EOH
 }
 
 template {
+  destination      = "/vault/secrets/comm/twin/guardian/public.prev.json"
+  perms            = "0644"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/metadata/comm/twin/guardian/public" -}}
+{{- $ver := parseInt (printf "%v" .Data.current_version) -}}
+{{- if gt $ver 1 -}}
+{{- $prev := printf "secret/data/comm/twin/guardian/public?version=%d" ($ver | subtract 1) -}}
+{{- with secret $prev -}}
+{{ .Data | toJSON }}
+{{- end -}}
+{{- else -}}{}{{- end -}}
+{{- end -}}
+EOH
+}
+
+template {
   destination      = "/vault/secrets/comm/brain/guardian/public.pem"
   perms            = "0644"
   create_dest_dirs = true
@@ -109,8 +128,75 @@ EOH
   }
 }
 
+template {
+  destination      = "/vault/secrets/comm/brain/guardian/public.prev.json"
+  perms            = "0644"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/metadata/comm/brain/guardian/public" -}}
+{{- $ver := parseInt (printf "%v" .Data.current_version) -}}
+{{- if gt $ver 1 -}}
+{{- $prev := printf "secret/data/comm/brain/guardian/public?version=%d" ($ver | subtract 1) -}}
+{{- with secret $prev -}}
+{{ .Data | toJSON }}
+{{- end -}}
+{{- else -}}{}{{- end -}}
+{{- end -}}
+EOH
+}
+
+template {
+  destination      = "/vault/secrets/comm/guardian/guardian/public.pem"
+  perms            = "0644"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/data/comm/guardian/guardian/public" -}}
+{{- if .Data.data.public_key }}{{ .Data.data.public_key }}{{ else if .Data.data.key }}{{ .Data.data.key }}{{ end -}}
+{{- end -}}
+EOH
+}
+
+template {
+  destination      = "/vault/secrets/comm/guardian/guardian/public.json"
+  perms            = "0644"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/data/comm/guardian/guardian/public" -}}
+{{ .Data | toJSON }}
+{{- end -}}
+EOH
+
+  exec {
+    command = [
+      "/bin/sh",
+      "/vault/config/notify-rotation.sh",
+      "comm/guardian/guardian/public",
+      "/vault/secrets/comm/guardian/guardian/public.json",
+    ]
+    timeout = "5s"
+  }
+}
+
+template {
+  destination      = "/vault/secrets/comm/guardian/guardian/public.prev.json"
+  perms            = "0644"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/metadata/comm/guardian/guardian/public" -}}
+{{- $ver := parseInt (printf "%v" .Data.current_version) -}}
+{{- if gt $ver 1 -}}
+{{- $prev := printf "secret/data/comm/guardian/guardian/public?version=%d" ($ver | subtract 1) -}}
+{{- with secret $prev -}}
+{{ .Data | toJSON }}
+{{- end -}}
+{{- else -}}{}{{- end -}}
+{{- end -}}
+EOH
+}
+
 # ---------------------------------------------------------------------------
 # Guardian private decryption keys (mode 0640, group 9999 `flink`)
+# Renders both latest and previous KV v2 versions for restart-safe overlap.
 # ---------------------------------------------------------------------------
 
 template {
@@ -146,6 +232,23 @@ EOH
 }
 
 template {
+  destination      = "/vault/secrets/comm/guardian/twin/private.prev.json"
+  perms            = "0640"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/metadata/comm/guardian/twin/private" -}}
+{{- $ver := parseInt (printf "%v" .Data.current_version) -}}
+{{- if gt $ver 1 -}}
+{{- $prev := printf "secret/data/comm/guardian/twin/private?version=%d" ($ver | subtract 1) -}}
+{{- with secret $prev -}}
+{{ .Data | toJSON }}
+{{- end -}}
+{{- else -}}{}{{- end -}}
+{{- end -}}
+EOH
+}
+
+template {
   destination      = "/vault/secrets/comm/guardian/brain/private.pem"
   perms            = "0640"
   create_dest_dirs = true
@@ -177,8 +280,74 @@ EOH
   }
 }
 
+template {
+  destination      = "/vault/secrets/comm/guardian/brain/private.prev.json"
+  perms            = "0640"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/metadata/comm/guardian/brain/private" -}}
+{{- $ver := parseInt (printf "%v" .Data.current_version) -}}
+{{- if gt $ver 1 -}}
+{{- $prev := printf "secret/data/comm/guardian/brain/private?version=%d" ($ver | subtract 1) -}}
+{{- with secret $prev -}}
+{{ .Data | toJSON }}
+{{- end -}}
+{{- else -}}{}{{- end -}}
+{{- end -}}
+EOH
+}
+
+template {
+  destination      = "/vault/secrets/comm/guardian/guardian/private.pem"
+  perms            = "0640"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/data/comm/guardian/guardian/private" -}}
+{{- if .Data.data.private_key }}{{ .Data.data.private_key }}{{ else if .Data.data.key }}{{ .Data.data.key }}{{ end -}}
+{{- end -}}
+EOH
+}
+
+template {
+  destination      = "/vault/secrets/comm/guardian/guardian/private.json"
+  perms            = "0640"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/data/comm/guardian/guardian/private" -}}
+{{ .Data | toJSON }}
+{{- end -}}
+EOH
+
+  exec {
+    command = [
+      "/bin/sh",
+      "/vault/config/notify-rotation.sh",
+      "comm/guardian/guardian/private",
+      "/vault/secrets/comm/guardian/guardian/private.json",
+    ]
+    timeout = "5s"
+  }
+}
+
+template {
+  destination      = "/vault/secrets/comm/guardian/guardian/private.prev.json"
+  perms            = "0640"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/metadata/comm/guardian/guardian/private" -}}
+{{- $ver := parseInt (printf "%v" .Data.current_version) -}}
+{{- if gt $ver 1 -}}
+{{- $prev := printf "secret/data/comm/guardian/guardian/private?version=%d" ($ver | subtract 1) -}}
+{{- with secret $prev -}}
+{{ .Data | toJSON }}
+{{- end -}}
+{{- else -}}{}{{- end -}}
+{{- end -}}
+EOH
+}
+
 # ---------------------------------------------------------------------------
-# Kafka broker CA certificate & Guardian SASL credentials
+# Kafka broker CA certificate & Guardian-stack SASL credentials
 # ---------------------------------------------------------------------------
 
 template {
@@ -198,6 +367,28 @@ template {
   create_dest_dirs = true
   contents         = <<EOH
 {{- with secret "secret/data/broker/kafka/guardian" -}}
+{{ .Data.data.password }}
+{{- end -}}
+EOH
+}
+
+template {
+  destination      = "/vault/secrets/broker/kafka/broadcast.password"
+  perms            = "0640"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/data/broker/kafka/broadcast" -}}
+{{ .Data.data.password }}
+{{- end -}}
+EOH
+}
+
+template {
+  destination      = "/vault/secrets/broker/kafka/action_taker.password"
+  perms            = "0640"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/data/broker/kafka/action_taker" -}}
 {{ .Data.data.password }}
 {{- end -}}
 EOH

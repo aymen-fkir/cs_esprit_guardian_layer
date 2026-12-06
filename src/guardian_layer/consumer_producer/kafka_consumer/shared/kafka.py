@@ -28,8 +28,26 @@ KEYED_RECORD_TYPE = Types.ROW_NAMED(
 )
 
 
-def _read_password() -> str | None:
-    password_file = os.getenv("KAFKA_PASSWORD_FILE")
+def _is_prod() -> bool:
+    return os.getenv("ENVIRONMENT", "prod").strip().lower() == "prod"
+
+
+def _vault_secrets_dir() -> str:
+    return os.getenv("VAULT_SECRETS_DIR", "/vault/secrets").strip() or "/vault/secrets"
+
+
+def _read_password(username: str) -> str | None:
+    password_file = os.getenv("KAFKA_PASSWORD_FILE", "").strip()
+    if not password_file:
+        if _is_prod():
+            password_file = f"{_vault_secrets_dir()}/broker/kafka/{username}.password"
+        else:
+            env_password = os.getenv("KAFKA_PASSWORD")
+            if env_password:
+                return env_password
+            fallback_file = "/run/secrets/kafka_client_password"
+            if os.path.isfile(fallback_file):
+                password_file = fallback_file
     if password_file:
         try:
             with open(password_file, encoding="utf-8") as f:
@@ -42,12 +60,19 @@ def _read_password() -> str | None:
 
 
 def get_kafka_properties() -> dict[str, str]:
-    """Build Kafka SASL/security client properties from environment variables."""
-    properties: dict[str, str] = {}
-    username = os.getenv("KAFKA_USERNAME") or os.getenv("KAFKA_USER")
-    password = _read_password()
+    """Build Kafka SASL/security client properties from environment variables.
 
-    if username and password:
+    In ``ENVIRONMENT=prod``, CA and SASL password default to Vault Agent rendered
+    paths under ``VAULT_SECRETS_DIR``; outside ``prod``, they fall back to
+    ``.env`` / local Docker secret files.
+    """
+    properties: dict[str, str] = {}
+    username = (os.getenv("KAFKA_USERNAME") or os.getenv("KAFKA_USER") or "").strip()
+    if not username:
+        return properties
+
+    password = _read_password(username)
+    if password:
         login_module = os.getenv(
             "KAFKA_LOGIN_MODULE",
             "org.apache.flink.kafka.shaded.org.apache.kafka.common.security.plain.PlainLoginModule",
@@ -59,9 +84,13 @@ def get_kafka_properties() -> dict[str, str]:
             f'{login_module} required username="{username}" password="{password}";'
         )
         if "SSL" in security_protocol:
-            ca_location = os.getenv(
-                "KAFKA_SSL_CA_LOCATION", "/etc/kafka/secrets/ca.crt"
-            )
+            ca_location = os.getenv("KAFKA_SSL_CA_LOCATION", "").strip()
+            if not ca_location:
+                ca_location = (
+                    f"{_vault_secrets_dir()}/broker/kafka/ca.crt"
+                    if _is_prod()
+                    else "/etc/kafka/secrets/ca.crt"
+                )
             if ca_location:
                 properties["ssl.truststore.type"] = os.getenv(
                     "KAFKA_SSL_TRUSTSTORE_TYPE", "PEM"

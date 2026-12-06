@@ -63,11 +63,25 @@ class MockTwinService:
         topic: str = "telemetry-validated",
         flush: bool = True,
         on_delivery: Any = None,
+        encryptor: Any = None,
+        payload_format: str | None = None,
     ) -> int:
         """Send generated telemetry batch to Kafka message broker topic."""
+        resolved_format = (
+            payload_format
+            if payload_format is not None
+            else ("twin" if topic == "telemetry-ingest" else "sensor")
+        )
         sent_count = 0
         for idx, r in enumerate(batch.readings, start=1):
-            payload = r.model_dump_json() if hasattr(r, "model_dump_json") else str(r)
+            if resolved_format == "twin" and isinstance(r, Sensor):
+                payload = _sensor_to_twin_payload(r, idx)
+            else:
+                payload = (
+                    r.model_dump_json() if hasattr(r, "model_dump_json") else str(r)
+                )
+            if encryptor is not None:
+                payload = encryptor(payload)
             if producer is not None:
                 data_bytes = (
                     payload.encode("utf-8")
@@ -536,6 +550,45 @@ class MockTwinService:
         )
 
 
+def _sensor_to_twin_payload(reading: Sensor, fallback_seq: int) -> str:
+    """Serialize a Sensor into TwinSensorReading JSON for telemetry-ingest."""
+    meta = reading.metadata
+    seq = meta.packet_order if meta is not None else fallback_seq
+    location: dict[str, Any] | str | None = None
+    if meta is not None and meta.lat is not None and meta.lon is not None:
+        location = {"lat": meta.lat, "lon": meta.lon}
+    elif meta is not None and meta.zone_id:
+        location = meta.zone_id
+
+    payload: dict[str, Any] = {
+        "device_id": reading.sensor_id,
+        "device_type": reading.cluster_id,
+        "reading_id": reading.reading_id or f"r-{reading.sensor_id}-{seq}",
+        "value": reading.value,
+        "unit": reading.unit,
+        "ts": reading.timestamp.isoformat(),
+        "seq": seq,
+        "status": reading.status,
+        "location": location,
+    }
+    if meta is not None:
+        if meta.zone_id:
+            payload["zone_id"] = meta.zone_id
+        if meta.lower_range is not None:
+            payload["lower_range"] = meta.lower_range
+        if meta.upper_range is not None:
+            payload["upper_range"] = meta.upper_range
+    return json.dumps(payload)
+
+
+def _is_prod() -> bool:
+    return os.getenv("ENVIRONMENT", "dev").strip().lower() == "prod"
+
+
+def _vault_secrets_dir() -> str:
+    return os.getenv("VAULT_SECRETS_DIR", "/vault/secrets").strip() or "/vault/secrets"
+
+
 def _env_bool(name: str, default: bool = False) -> bool:
     raw = os.getenv(name)
     if raw is None or not raw.strip():
@@ -543,14 +596,39 @@ def _env_bool(name: str, default: bool = False) -> bool:
     return raw.strip().lower() in ("1", "true", "yes", "on")
 
 
-def _read_kafka_password() -> str:
+def _read_kafka_password(username: str = "twin") -> str:
     password_file = os.getenv("KAFKA_PASSWORD_FILE", "").strip()
+    if not password_file:
+        if _is_prod():
+            password_file = f"{_vault_secrets_dir()}/broker/kafka/{username}.password"
+        else:
+            env_password = os.getenv("KAFKA_PASSWORD", "").strip()
+            if env_password:
+                return env_password
+            fallback = Path("/run/secrets/kafka_twin_password")
+            if fallback.is_file():
+                password_file = str(fallback)
     if password_file:
         path = Path(password_file)
         if not path.exists():
             raise RuntimeError(f"KAFKA_PASSWORD_FILE does not exist: {password_file}")
         return path.read_text(encoding="utf-8").strip()
     return os.getenv("KAFKA_PASSWORD", "").strip()
+
+
+def _build_jwe_encryptor():
+    """Return a Twin -> Guardian JWE encryptor in prod, or None outside prod."""
+    if not _is_prod() or not _env_bool("JWE_ENCRYPT_OUTPUT", True):
+        return None
+    from guardian_layer.consumer_producer.kafka_consumer.jobs.jwe import (
+        VaultJweKeyRing,
+    )
+
+    vault_dir = _vault_secrets_dir()
+    peer = os.getenv("JWE_OUTPUT_PEER", "guardian").strip().lower()
+    grace_s = float(os.getenv("VAULT_ROTATION_GRACE_SECONDS", "3600"))
+    keyring = VaultJweKeyRing(vault_dir, owner="twin", rotation_grace_s=grace_s)
+    return lambda plaintext: keyring.encrypt_for_peer(plaintext, peer=peer)
 
 
 def build_kafka_producer_config_from_env(
@@ -583,7 +661,7 @@ def build_kafka_producer_config_from_env(
             username = (
                 os.getenv("KAFKA_USERNAME") or os.getenv("KAFKA_USER") or "twin"
             ).strip()
-            password = _read_kafka_password()
+            password = _read_kafka_password(username)
             if not password:
                 raise RuntimeError(
                     "KAFKA_PASSWORD_FILE (or KAFKA_PASSWORD) must be set when "
@@ -593,9 +671,13 @@ def build_kafka_producer_config_from_env(
             conf["sasl.username"] = username
             conf["sasl.password"] = password
         if "SSL" in security_protocol.upper():
-            ca_location = os.getenv(
-                "KAFKA_SSL_CA_LOCATION", "/etc/kafka/secrets/ca.crt"
-            ).strip()
+            ca_location = os.getenv("KAFKA_SSL_CA_LOCATION", "").strip()
+            if not ca_location:
+                ca_location = (
+                    f"{_vault_secrets_dir()}/broker/kafka/ca.crt"
+                    if _is_prod()
+                    else "/etc/kafka/secrets/ca.crt"
+                )
             if ca_location:
                 conf["ssl.ca.location"] = ca_location
 
@@ -758,6 +840,18 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--batch-size must be a positive integer")
 
     twin = MockTwinService(seed=args.seed)
+    encryptor = _build_jwe_encryptor()
+    if encryptor is not None:
+        logger.info(
+            "Mock twin JWE encryption ENABLED (ENVIRONMENT=prod, peer=%s, vault=%s)",
+            os.getenv("JWE_OUTPUT_PEER", "guardian").strip().lower(),
+            _vault_secrets_dir(),
+        )
+    else:
+        logger.info(
+            "Mock twin JWE encryption disabled (ENVIRONMENT=%s)",
+            os.getenv("ENVIRONMENT", "dev"),
+        )
     producer = None
     delivery_errors: list[str] = []
     delivered_count = 0
@@ -823,6 +917,7 @@ def main(argv: list[str] | None = None) -> int:
                 topic=args.topic,
                 flush=False,
                 on_delivery=_on_delivery if producer is not None else None,
+                encryptor=encryptor,
             )
             total_sent += sent
             if now_mono >= next_log_at:
@@ -869,6 +964,7 @@ def main(argv: list[str] | None = None) -> int:
                 topic=args.topic,
                 flush=True,
                 on_delivery=_on_delivery if producer is not None else None,
+                encryptor=encryptor,
             )
             total_sent += sent
             logger.info(

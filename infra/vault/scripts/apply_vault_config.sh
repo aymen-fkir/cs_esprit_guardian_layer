@@ -267,7 +267,7 @@ seed_comm_keys() {
         local a b
         for a in guardian twin brain; do
             for b in guardian twin brain; do
-                [[ "$a" == "$b" ]] && continue
+                [[ "$a" == "$b" && "$a" != "guardian" ]] && continue
                 if ! vault kv metadata get -mount="$VAULT_KV_MOUNT" "comm/$a/$b/public" >/dev/null 2>&1 \
                     || ! vault kv metadata get -mount="$VAULT_KV_MOUNT" "comm/$a/$b/private" >/dev/null 2>&1; then
                     needs_seed=true
@@ -351,10 +351,14 @@ verify_rbac() {
     # guardian-app
     tok="$(_approle_temp_token guardian-app)"
     _assert_can_read guardian-app "$tok" "broker/kafka/guardian"
+    _assert_can_read guardian-app "$tok" "broker/kafka/broadcast"
+    _assert_can_read guardian-app "$tok" "broker/kafka/action_taker"
     _assert_can_read guardian-app "$tok" "broker/kafka/ca"
     _assert_can_read guardian-app "$tok" "supabase_db_roles/reader"
     _assert_can_read guardian-app "$tok" "supabase_db_roles/mlflow_user"
     _assert_can_read guardian-app "$tok" "comm/guardian/twin/private"
+    _assert_can_read guardian-app "$tok" "comm/guardian/guardian/private"
+    _assert_can_read guardian-app "$tok" "comm/guardian/guardian/public"
     _assert_can_read guardian-app "$tok" "comm/twin/guardian/public"
     _assert_cannot_read guardian-app "$tok" "broker/kafka/brain"
     _assert_cannot_read guardian-app "$tok" "broker/kafka/twin"

@@ -26,7 +26,6 @@ from guardian_layer.consumer_producer.kafka_consumer.jobs.jwe import (
     load_jwe_public_key,
     parse_jwe_parts,
 )
-from guardian_layer.orchestrator import Orchestrator
 
 
 def _rsa_pems(key_size: int = 2048) -> tuple[str, str]:
@@ -395,10 +394,8 @@ def test_decrypt_jwe_raises_when_vault_key_missing_in_prod(tmp_path: Path):
         list(op.process_element(token, ctx))
 
 
-def test_encrypt_jwe_process_function_and_orchestrator_helpers(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    g_twin_priv, g_twin_pub = _rsa_pems()
+def test_encrypt_jwe_process_function(tmp_path: Path):
+    g_twin_priv, _ = _rsa_pems()
     g_brain_priv, g_brain_pub = _rsa_pems()
 
     # Guardian reads comm/guardian/twin/private + comm/brain/guardian/public
@@ -451,34 +448,334 @@ def test_encrypt_jwe_process_function_and_orchestrator_helpers(
         == payload
     )
 
-    # Orchestrator helpers + optional encrypted Kafka confirmation in prod
-    monkeypatch.setenv("VAULT_SECRETS_DIR", str(tmp_path))
-    monkeypatch.setenv("ENVIRONMENT", "prod")
-    monkeypatch.setenv("VAULT_ENCRYPT_CONFIRMATIONS", "true")
 
-    produced: list[dict[str, Any]] = []
-
-    class _FakeProducer:
-        def produce(self, topic: str, key: bytes, value: bytes) -> None:
-            produced.append({"topic": topic, "key": key, "value": value})
-
-        def poll(self, timeout: float) -> None:
-            _ = timeout
-
-    orch = Orchestrator(producer=_FakeProducer())  # type: ignore[arg-type]
-    inbound = encrypt_jwe(payload, load_jwe_public_key(g_twin_pub), kid="gt-1")
-    assert orch.decrypt_from_peer(inbound, peer="twin") == payload
-
-    verdict = orch.publish_confirmation("z1-wl1", trusted=True, reading_id="r-jwe")
-    assert verdict["state"] == "TRUSTED"
-    assert len(produced) == 1
-    wire_text = produced[0]["value"].decode("utf-8")
-    assert len(wire_text.split(".")) == 5
-    parsed_verdict, _ = parse_jwe_parts(wire_text)
-    decrypted_verdict = json.loads(
-        decrypt_jwe_with_candidates(parsed_verdict, [("bg-1", brain_priv_key)]).decode(
-            "utf-8"
-        )
+def test_guardian_internal_encrypt_and_consumer_decrypt_in_prod_and_dev(tmp_path: Path):
+    from guardian_layer.consumer_producer.kafka_consumer.jobs.raw_ingestor import (
+        ValidateValidatedReading,
     )
-    assert decrypted_verdict["verdict_id"] == verdict["verdict_id"]
-    assert decrypted_verdict["sig"] == verdict["sig"]
+    from guardian_layer.consumer_producer.kafka_consumer.jobs.static_check import (
+        ParseSensor,
+    )
+
+    priv_pem, pub_pem = _x25519_pems()
+    _write_directional_channel(
+        tmp_path,
+        sender="guardian",
+        receiver="guardian",
+        priv_pem=priv_pem,
+        pub_pem=pub_pem,
+        kid="gg-1",
+    )
+
+    sensor_json = json.dumps(
+        {
+            "sensor_id": "z1-wl1",
+            "cluster_id": "water_level",
+            "reading_id": "r-z1-wl1-1",
+            "value": 3.5,
+            "unit": "m",
+            "timestamp": "2026-11-30T08:30:00Z",
+            "status": "ok",
+            "metadata": {
+                "lat": 36.8,
+                "lon": 10.1,
+                "packet_order": 1,
+                "type": "water_level",
+                "lower_range": 0.0,
+                "upper_range": 12.0,
+                "zone_id": "z1",
+            },
+            "quality_flags": [],
+        }
+    )
+
+    ctx: Any = None
+    # In prod: job.py encrypts with peer="guardian"; internal consumers decrypt
+    enc_prod = EncryptJwe(
+        vault_secrets_dir=str(tmp_path),
+        peer="guardian",
+        environment="prod",
+        encrypt_enabled=True,
+    )
+    enc_prod.open(ctx)
+    encrypted = list(enc_prod.process_element(sensor_json, ctx))
+    assert len(encrypted) == 1
+    assert len(encrypted[0].split(".")) == 5
+
+    dec_prod = DecryptJwe(
+        vault_secrets_dir=str(tmp_path),
+        peer="guardian",
+        environment="prod",
+        decrypt_enabled=True,
+    )
+    dec_prod.open(ctx)
+    decrypted = list(dec_prod.process_element(encrypted[0], ctx))
+    assert decrypted == [sensor_json]
+
+    # Decrypted payload flows cleanly through raw_ingestor and static_check parsers
+    ingestor_out = list(ValidateValidatedReading().process_element(decrypted[0], ctx))
+    assert len(ingestor_out) == 1 and isinstance(ingestor_out[0], str)
+
+    static_out = list(ParseSensor().process_element(decrypted[0], ctx))
+    assert len(static_out) == 1
+    assert static_out[0][1] == "z1-wl1"
+
+    # In dev: both EncryptJwe and DecryptJwe pass plaintext through untouched
+    enc_dev = EncryptJwe(
+        vault_secrets_dir=str(tmp_path),
+        peer="guardian",
+        environment="dev",
+        encrypt_enabled=True,
+    )
+    enc_dev.open(ctx)
+    dev_wire = list(enc_dev.process_element(sensor_json, ctx))
+    assert dev_wire == [sensor_json]
+
+    dec_dev = DecryptJwe(
+        vault_secrets_dir=str(tmp_path),
+        peer="guardian",
+        environment="dev",
+        decrypt_enabled=True,
+    )
+    dec_dev.open(ctx)
+    assert list(dec_dev.process_element(dev_wire[0], ctx)) == [sensor_json]
+
+
+def test_jwe_cold_start_restart_mid_rotation_reads_prev_private_key(tmp_path: Path):
+    priv1, pub1 = _x25519_pems()
+    priv2, pub2 = _x25519_pems()
+
+    channel_dir = tmp_path / "comm" / "guardian" / "twin"
+    channel_dir.mkdir(parents=True, exist_ok=True)
+    _write_json(
+        channel_dir / "private.json",
+        {"data": {"private_key": priv2, "kid": "gt-v2", "active_after": 0}},
+    )
+    _write_json(
+        channel_dir / "private.prev.json",
+        {"data": {"private_key": priv1, "kid": "gt-v1", "active_after": 0}},
+    )
+
+    # Fresh keyring simulating a cold-started TaskManager with empty retired cache
+    fresh_ring = VaultJweKeyRing(tmp_path, poll_interval_s=0.0)
+    old_token = encrypt_jwe('{"seq":1}', load_jwe_public_key(pub1), kid="gt-v1")
+    new_token = encrypt_jwe('{"seq":2}', load_jwe_public_key(pub2), kid="gt-v2")
+
+    assert fresh_ring.decrypt_from_peer(old_token, peer="twin") == '{"seq":1}'
+    assert fresh_ring.decrypt_from_peer(new_token, peer="twin") == '{"seq":2}'
+
+
+def test_jwe_sender_active_after_gates_new_public_key(tmp_path: Path):
+    import time
+
+    priv1, pub1 = _x25519_pems()
+    priv2, pub2 = _x25519_pems()
+
+    pub_dir = tmp_path / "comm" / "guardian" / "guardian"
+    pub_dir.mkdir(parents=True, exist_ok=True)
+    future_ts = int(time.time()) + 3600
+
+    # Latest key is not active yet; previous key must be selected for encryption
+    pub_path = pub_dir / "public.json"
+    _write_json(
+        pub_path,
+        {
+            "data": {
+                "public_key": pub2,
+                "kid": "gg-v2",
+                "active_after": future_ts,
+                "fingerprint": hashlib.sha256(pub2.encode("utf-8")).hexdigest(),
+            }
+        },
+    )
+    _write_json(
+        pub_dir / "public.prev.json",
+        {
+            "data": {
+                "public_key": pub1,
+                "kid": "gg-v1",
+                "active_after": 0,
+                "fingerprint": hashlib.sha256(pub1.encode("utf-8")).hexdigest(),
+            }
+        },
+    )
+
+    ring = VaultJweKeyRing(tmp_path, poll_interval_s=0.0, min_refresh_s=0.0)
+    token_during_overlap = ring.encrypt_for_peer('{"phase":"overlap"}', peer="guardian")
+    parsed_overlap, kid_overlap = parse_jwe_parts(token_during_overlap)
+    assert kid_overlap == "gg-v1"
+    assert (
+        decrypt_jwe_with_candidates(
+            parsed_overlap, [("gg-v1", load_jwe_private_key(priv1))]
+        ).decode("utf-8")
+        == '{"phase":"overlap"}'
+    )
+
+    # Once active_after is in the past, sender switches to v2
+    prev_st = pub_path.stat()
+    _write_json(
+        pub_path,
+        {
+            "data": {
+                "public_key": pub2,
+                "kid": "gg-v2",
+                "active_after": int(time.time()) - 10,
+                "fingerprint": hashlib.sha256(pub2.encode("utf-8")).hexdigest(),
+            }
+        },
+    )
+    os.utime(pub_path, ns=(prev_st.st_atime_ns, prev_st.st_mtime_ns + 1_000_000_000))
+
+    token_after_overlap = ring.encrypt_for_peer('{"phase":"active"}', peer="guardian")
+    parsed_active, kid_active = parse_jwe_parts(token_after_overlap)
+    assert kid_active == "gg-v2"
+    assert (
+        decrypt_jwe_with_candidates(
+            parsed_active, [("gg-v2", load_jwe_private_key(priv2))]
+        ).decode("utf-8")
+        == '{"phase":"active"}'
+    )
+
+
+def test_decrypt_jwe_explicit_prod_ignores_taskmanager_dev_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    priv_pem, pub_pem = _x25519_pems()
+    _write_directional_channel(
+        tmp_path,
+        sender="twin",
+        receiver="guardian",
+        priv_pem=priv_pem,
+        pub_pem=pub_pem,
+        kid="gt-drift",
+    )
+
+    # Simulate TaskManager running with ENVIRONMENT=dev while job was submitted in prod
+    monkeypatch.setenv("ENVIRONMENT", "dev")
+    monkeypatch.setenv("JWE_DECRYPT", "false")
+
+    op = DecryptJwe(
+        vault_secrets_dir=str(tmp_path),
+        peer="twin",
+        environment="prod",
+        decrypt_enabled=True,
+    )
+    ctx: Any = None
+    op.open(ctx)
+
+    plaintext = '{"device_id":"z1-wl1","value":1.5}'
+    token = encrypt_jwe(plaintext, load_jwe_public_key(pub_pem), kid="gt-drift")
+    assert list(op.process_element(token, ctx)) == [plaintext]
+
+    rejected = list(op.process_element(plaintext, ctx))
+    assert len(rejected) == 1
+    assert isinstance(rejected[0], tuple)
+    assert rejected[0][0] == REJECTED
+    assert json.loads(rejected[0][1])["error_code"] == "E150_NOT_JWE"
+
+
+def test_mock_twin_to_guardian_to_consumers_full_jwe_roundtrip(tmp_path: Path):
+    import importlib.util
+
+    from guardian_layer.consumer_producer.kafka_consumer.jobs.functions import (
+        EnrichAndTransform,
+        ParseJson,
+    )
+    from guardian_layer.utils.helpers import find_project_root
+
+    root = find_project_root()
+    assert root is not None
+    spec = importlib.util.spec_from_file_location(
+        "mock_twin_service", root / "mocks" / "twin" / "twin_service.py"
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    MockTwinService = mod.MockTwinService
+
+    twin_priv, twin_pub = _x25519_pems()
+    guard_priv, guard_pub = _x25519_pems()
+
+    # Twin reads comm/guardian/twin/public; Guardian reads comm/guardian/twin/private
+    # and comm/guardian/guardian/{public,private}.
+    _write_directional_channel(
+        tmp_path,
+        sender="twin",
+        receiver="guardian",
+        priv_pem=twin_priv,
+        pub_pem=twin_pub,
+        kid="t2g-1",
+    )
+    _write_directional_channel(
+        tmp_path,
+        sender="guardian",
+        receiver="guardian",
+        priv_pem=guard_priv,
+        pub_pem=guard_pub,
+        kid="g2g-1",
+    )
+
+    twin_ring = VaultJweKeyRing(tmp_path, owner="twin", poll_interval_s=0.0)
+    captured: list[bytes] = []
+
+    class _CaptureProducer:
+        def produce(self, topic: str, key: bytes, value: bytes, **_kw: Any) -> None:
+            assert topic == "telemetry-ingest"
+            captured.append(value)
+
+        def poll(self, _timeout: float) -> None:
+            pass
+
+        def flush(self, _timeout: float) -> int:
+            return 0
+
+    twin = MockTwinService(seed=42)
+    batch = twin.generate_bulk_batch(count=3, scenario="normal")
+    sent = twin.send_telemetry_to_broker(
+        batch,
+        producer=_CaptureProducer(),
+        topic="telemetry-ingest",
+        encryptor=lambda p: twin_ring.encrypt_for_peer(p, peer="guardian"),
+    )
+    assert sent == 3
+    assert len(captured) == 3
+
+    ctx: Any = None
+    dec_twin = DecryptJwe(
+        vault_secrets_dir=str(tmp_path),
+        peer="twin",
+        environment="prod",
+        decrypt_enabled=True,
+    )
+    dec_twin.open(ctx)
+    parse = ParseJson()
+    transform = EnrichAndTransform("twin_v1")
+    transform.open(ctx)
+    enc_guard = EncryptJwe(
+        vault_secrets_dir=str(tmp_path),
+        peer="guardian",
+        environment="prod",
+        encrypt_enabled=True,
+    )
+    enc_guard.open(ctx)
+    dec_guard = DecryptJwe(
+        vault_secrets_dir=str(tmp_path),
+        peer="guardian",
+        environment="prod",
+        decrypt_enabled=True,
+    )
+    dec_guard.open(ctx)
+
+    for raw_bytes in captured:
+        wire = raw_bytes.decode("utf-8")
+        assert len(wire.split(".")) == 5  # JWE compact on telemetry-ingest
+        (plain_twin,) = list(dec_twin.process_element(wire, ctx))
+        assert isinstance(plain_twin, str)
+        (parsed,) = list(parse.process_element(plain_twin, ctx))
+        assert isinstance(parsed, str)
+        (sensor_json,) = list(transform.process_element(parsed, ctx))
+        assert isinstance(sensor_json, str)
+        (enc_validated,) = list(enc_guard.process_element(sensor_json, ctx))
+        assert len(enc_validated.split(".")) == 5  # JWE compact on telemetry-validated
+        (dec_validated,) = list(dec_guard.process_element(enc_validated, ctx))
+        assert dec_validated == sensor_json

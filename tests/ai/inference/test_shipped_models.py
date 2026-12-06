@@ -1,7 +1,17 @@
+from pathlib import Path
+
+import guardian_layer
 from guardian_layer.ai.inference import BaselineModel
-from guardian_layer.orchestrator import DEFAULT_LONG_MODEL_DIR, DEFAULT_SHORT_MODEL_DIR
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.config import get_settings
+
+_MODELS_BIN = Path(guardian_layer.__file__).parent / "ai" / "models_bin"
+DEFAULT_SHORT_MODEL_DIR = (
+    _MODELS_BIN / "short_window-20261107T175856Z-1-001" / "short_window"
+)
+DEFAULT_LONG_MODEL_DIR = (
+    _MODELS_BIN / "long_window-20261107T175846Z-1-001" / "long_window" / "24h"
+)
 
 
 def test_shipped_models_read_the_configured_keys():
