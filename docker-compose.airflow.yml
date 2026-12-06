@@ -27,12 +27,16 @@ services:
         cp /run/secrets/mlflow_airflow_password /training-secrets/mlflow_airflow_password.txt
         cp /run/secrets/s3_access_key /training-secrets/s3_access_key.txt
         cp /run/secrets/s3_secret_key /training-secrets/s3_secret_key.txt
+        cp /run/secrets/smtp_password /training-secrets/smtp_password.txt
+        cp /run/secrets/gate_reviewers /training-secrets/gate_reviewers.txt
         chmod 0444 /training-secrets/*.txt
         echo "Training runtime secrets staged."
     secrets:
       - mlflow_airflow_password
       - s3_access_key
       - s3_secret_key
+      - smtp_password
+      - gate_reviewers
     volumes:
       - training_secrets:/training-secrets
     networks:
@@ -115,3 +119,7 @@ secrets:
     file: ./secrets/s3_access_key.txt
   s3_secret_key:
     file: ./secrets/s3_secret_key.txt
+  smtp_password:
+    file: ./secrets/smtp_password.txt
+  gate_reviewers:
+    file: ./secrets/gate_reviewers.txt
