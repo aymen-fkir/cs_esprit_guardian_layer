@@ -1,16 +1,8 @@
 from __future__ import annotations
 
-import json
-
-from gate.fakes import FakeRegistry
-from guardian_layer.mlops.gate.artifacts import (
-    attempt_folder,
-    log_comparison,
-    render_table,
-)
-from guardian_layer.mlops.gate.notify import review_link
-from guardian_layer.mlops.gate.rules import evaluate
-from guardian_layer.mlops.gate.schema import (
+from guardian_layer.mlops.gate.pipeline.report import render_table
+from guardian_layer.mlops.gate.pipeline.rules import evaluate
+from guardian_layer.mlops.gate.utils.schema import (
     CandidateRef,
     ComparisonResult,
     GateMetrics,
@@ -37,18 +29,6 @@ def _result(production: GateMetrics | None, note: str = "") -> ComparisonResult:
     )
 
 
-def test_comparison_json_round_trips() -> None:
-    data = json.loads(json.dumps(_result(PRODUCTION).to_dict()))
-    assert data["verdict"] == "pass"
-    assert data["production_version"] == "2"
-    assert [rule["rule"] for rule in data["rules"]] == [
-        "f1_macro",
-        "fpr",
-        "model_size_mb",
-    ]
-    assert data["thresholds"]["max_size_ratio"] == THRESHOLDS.max_size_ratio
-
-
 def test_table_first_model_shows_dash() -> None:
     table = render_table(_result(None))
     assert "| f1_macro | 0.8100 | - |" in table
@@ -73,25 +53,3 @@ def test_table_shows_rejection_reason() -> None:
     table = render_table(result)
     assert "**Verdict:** fail" in table
     assert result.rejection_reason in table
-
-
-def test_review_link_uses_ui_url() -> None:
-    assert (
-        review_link("http://mlflow.example/", REF)
-        == "http://mlflow.example/#/models/guardian-short/versions/3"
-    )
-
-
-def test_log_comparison_paths() -> None:
-    registry = FakeRegistry()
-    log_comparison(registry, "run-3", _result(PRODUCTION), "comparison/a1")
-    assert registry.logged_dicts[("run-3", "comparison/a1/comparison.json")][
-        "verdict"
-    ] == ("pass")
-    assert "| rule |" in registry.logged_texts[("run-3", "comparison/a1/comparison.md")]
-
-
-def test_each_attempt_gets_its_own_folder() -> None:
-    first, second = attempt_folder(), attempt_folder()
-    assert first != second
-    assert first.startswith("comparison/") and second.startswith("comparison/")

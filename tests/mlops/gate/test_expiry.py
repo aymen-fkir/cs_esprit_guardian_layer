@@ -4,8 +4,11 @@ from datetime import UTC, datetime, timedelta
 
 from gate.fakes import FakeRegistry
 from guardian_layer.mlops.gate.expiry import expire_candidates
-from guardian_layer.mlops.gate.lifecycle import CandidateLifecycle, LifecycleTags
-from guardian_layer.mlops.gate.schema import CandidateRef
+from guardian_layer.mlops.gate.storage.lifecycle import (
+    CandidateLifecycle,
+    LifecycleTags,
+)
+from guardian_layer.mlops.gate.utils.schema import CandidateRef
 from guardian_layer.utils.config import ComparisonGateSettings, MLflowSettings
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)

@@ -3,9 +3,9 @@ from __future__ import annotations
 import pytest
 
 from gate.fakes import FakeRegistry
-from guardian_layer.mlops.gate.client import run_id_of
 from guardian_layer.mlops.gate.exceptions import GateInputError
-from guardian_layer.mlops.gate.schema import CandidateRef
+from guardian_layer.mlops.gate.utils.helpers import review_link, run_id_of
+from guardian_layer.mlops.gate.utils.schema import CandidateRef
 
 REF = CandidateRef("guardian-short", "3")
 
@@ -23,3 +23,10 @@ def test_run_id_of_without_a_run_raises(run_id: str | None) -> None:
     registry.version_runs[(REF.model_name, REF.version)] = run_id  # type: ignore[assignment]
     with pytest.raises(GateInputError):
         run_id_of(registry, REF)
+
+
+def test_review_link_uses_ui_url() -> None:
+    assert (
+        review_link("http://mlflow.example/", REF)
+        == "http://mlflow.example/#/models/guardian-short/versions/3"
+    )

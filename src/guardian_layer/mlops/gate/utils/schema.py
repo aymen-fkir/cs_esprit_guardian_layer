@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, FiniteFloat
 
 from guardian_layer.mlops.gate.exceptions import GateInputError
-from guardian_layer.utils.config import ComparisonGateSettings
+from guardian_layer.utils.config import ComparisonGateSettings, MLflowSettings
+
+if TYPE_CHECKING:  # runtime imports would be circular: these modules import schema
+    from guardian_layer.mlops.gate.client import RegistryClient
+    from guardian_layer.mlops.gate.notify import EmailNotifier
+    from guardian_layer.mlops.gate.pipeline.scoring import ProductionScorer
+    from guardian_layer.mlops.gate.storage.lifecycle import CandidateLifecycle
 
 
 class GateMetrics(BaseModel):
@@ -127,3 +134,52 @@ class Eligibility:
 
     eligible: bool
     reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class LifecycleTags:
+    approval_tag: str
+    candidate_alias: str
+    rejection_reason_tag: str
+    pending_since_tag: str
+
+    @classmethod
+    def from_settings(
+        cls, mlflow: MLflowSettings, gate: ComparisonGateSettings
+    ) -> LifecycleTags:
+        return cls(
+            approval_tag=mlflow.approval_tag,
+            candidate_alias=gate.candidate_alias,
+            rejection_reason_tag=gate.rejection_reason_tag,
+            pending_since_tag=gate.pending_since_tag,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class GateDependencies:
+    client: RegistryClient
+    lifecycle: CandidateLifecycle
+    scorer: ProductionScorer
+    notifier: EmailNotifier
+    thresholds: GateThresholds
+    production_alias: str
+    candidate_alias: str
+    notified_tag: str
+    superseded_by_tag: str
+    comparison_path_tag: str
+    ui_url: str
+
+
+@dataclass(frozen=True, slots=True)
+class CandidateRun:
+    run_id: str
+    metrics: GateMetrics
+    dataset_uri: str
+    dataset_hash: str
+
+
+@dataclass(frozen=True, slots=True)
+class ProductionSide:
+    version: str | None
+    metrics: GateMetrics | None
+    note: str

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from guardian_layer.mlops.gate.schema import RuleContext, RuleResult
+from guardian_layer.mlops.gate.utils.schema import RuleContext, RuleResult
 
 Rule = Callable[[RuleContext], RuleResult]
 

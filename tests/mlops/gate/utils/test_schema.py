@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from guardian_layer.mlops.gate.exceptions import GateInputError
-from guardian_layer.mlops.gate.schema import CandidateRef
+from guardian_layer.mlops.gate.utils.schema import CandidateRef
 
 
 def test_candidate_ref_accepts_a_numbered_version() -> None:

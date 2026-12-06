@@ -19,19 +19,13 @@ from tenacity import (
 
 from guardian_layer.mlops.credentials import read_secret_file
 from guardian_layer.mlops.gate.exceptions import NotificationError
-from guardian_layer.mlops.gate.schema import CandidateRef
+from guardian_layer.mlops.gate.utils.schema import CandidateRef
 from guardian_layer.utils.config import ComparisonGateSettings
 
 PASSWORD_FILE = "smtp_password.txt"
 REVIEWERS_FILE = "gate_reviewers.txt"
 RETRY_DELAY_SECONDS = 2.0
 SEND_ATTEMPTS = 2  # the first try plus one retry
-
-
-def review_link(ui_url: str, ref: CandidateRef) -> str:
-    """MLflow UI page of the version; `ui_url` is the browser address, not the
-    Docker-internal tracking URI."""
-    return f"{ui_url.rstrip('/')}/#/models/{ref.model_name}/versions/{ref.version}"
 
 
 class EmailNotifier:

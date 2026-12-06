@@ -7,7 +7,6 @@ status last; reject and expire drop the alias first.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from mlflow.exceptions import MlflowException
@@ -23,11 +22,13 @@ from guardian_layer.mlops.gate.exceptions import (
     InvalidTransitionError,
     UnknownStatusError,
 )
-from guardian_layer.mlops.gate.schema import CandidateRef, Eligibility
+from guardian_layer.mlops.gate.utils.schema import (
+    CandidateRef,
+    Eligibility,
+    LifecycleTags,
+)
 from guardian_layer.models.mlops import ApprovalStatus
 from guardian_layer.utils.config import (
-    ComparisonGateSettings,
-    MLflowSettings,
     get_settings,
 )
 
@@ -49,25 +50,6 @@ ELIGIBLE_STATUSES = frozenset({ApprovalStatus.PENDING, ApprovalStatus.APPROVED})
 MISSING_ALIAS_CODES = frozenset(
     ErrorCode.Name(code) for code in (INVALID_PARAMETER_VALUE, RESOURCE_DOES_NOT_EXIST)
 )
-
-
-@dataclass(frozen=True, slots=True)
-class LifecycleTags:
-    approval_tag: str
-    candidate_alias: str
-    rejection_reason_tag: str
-    pending_since_tag: str
-
-    @classmethod
-    def from_settings(
-        cls, mlflow: MLflowSettings, gate: ComparisonGateSettings
-    ) -> LifecycleTags:
-        return cls(
-            approval_tag=mlflow.approval_tag,
-            candidate_alias=gate.candidate_alias,
-            rejection_reason_tag=gate.rejection_reason_tag,
-            pending_since_tag=gate.pending_since_tag,
-        )
 
 
 class CandidateLifecycle:

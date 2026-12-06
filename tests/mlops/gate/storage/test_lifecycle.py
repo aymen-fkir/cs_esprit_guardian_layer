@@ -11,12 +11,12 @@ from guardian_layer.mlops.gate.exceptions import (
     InvalidTransitionError,
     UnknownStatusError,
 )
-from guardian_layer.mlops.gate.lifecycle import (
+from guardian_layer.mlops.gate.storage.lifecycle import (
     ALLOWED_TRANSITIONS,
     CandidateLifecycle,
     LifecycleTags,
 )
-from guardian_layer.mlops.gate.schema import CandidateRef
+from guardian_layer.mlops.gate.utils.schema import CandidateRef
 from guardian_layer.models.mlops import ApprovalStatus
 from guardian_layer.utils.config import ComparisonGateSettings, MLflowSettings
 

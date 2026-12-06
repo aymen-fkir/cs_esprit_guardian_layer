@@ -117,7 +117,7 @@ The limits, tag names, aliases, SMTP server and `mlflow_ui_url` (the browser add
 
 **Expiry.** The Airflow DAG `expire_candidates` calls `expire_stale_candidates()` from `guardian_layer.mlops.gate.expiry` hourly, in the training image: a `pending` candidate older than `candidate_max_age_hours` (default 48) becomes `expired` with `rejection_reason=expired` and loses the alias. `approved` candidates do not expire.
 
-**Enforcement.** Approving (#143) and deploying (#145) must call `guardian_layer.mlops.gate.lifecycle.is_eligible(model_name, version)` first: a version is eligible only when it holds `candidate` and is `approved`, or `pending` and younger than `candidate_max_age_hours`. Editing the tag by hand does not make a version eligible.
+**Enforcement.** Approving (#143) and deploying (#145) must call `guardian_layer.mlops.gate.storage.lifecycle.is_eligible(model_name, version)` first: a version is eligible only when it holds `candidate` and is `approved`, or `pending` and younger than `candidate_max_age_hours`. Editing the tag by hand does not make a version eligible.
 
 ## 6. Smoke test and live tests
 

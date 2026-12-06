@@ -9,8 +9,11 @@ from mlflow.tracking import MlflowClient
 
 from guardian_layer.mlops.auth import configure_mlflow_authentication
 from guardian_layer.mlops.gate.exceptions import UnknownStatusError
-from guardian_layer.mlops.gate.lifecycle import CandidateLifecycle, LifecycleTags
-from guardian_layer.mlops.gate.schema import CandidateRef
+from guardian_layer.mlops.gate.storage.lifecycle import (
+    CandidateLifecycle,
+    LifecycleTags,
+)
+from guardian_layer.mlops.gate.utils.schema import CandidateRef
 from guardian_layer.mlops.horizons import HORIZONS
 from guardian_layer.models.mlops import ApprovalStatus
 from guardian_layer.utils.config import get_settings

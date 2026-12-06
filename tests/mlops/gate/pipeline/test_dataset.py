@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from guardian_layer.mlops.gate.dataset import fetch_dataset
 from guardian_layer.mlops.gate.exceptions import DatasetMismatchError, GateInputError
+from guardian_layer.mlops.gate.pipeline.dataset import fetch_dataset
 
 PAYLOAD = b"x"
 GOOD_HASH = hashlib.sha256(PAYLOAD).hexdigest()

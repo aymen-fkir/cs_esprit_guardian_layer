@@ -3,8 +3,8 @@
 import pytest
 from pydantic import ValidationError
 
-from guardian_layer.mlops.gate.rules import RULE_REGISTRY, evaluate
-from guardian_layer.mlops.gate.schema import (
+from guardian_layer.mlops.gate.pipeline.rules import RULE_REGISTRY, evaluate
+from guardian_layer.mlops.gate.utils.schema import (
     CandidateRef,
     ComparisonResult,
     GateMetrics,

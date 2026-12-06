@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from guardian_layer.mlops.gate.artifacts import render_table
 from guardian_layer.mlops.gate.exceptions import NotificationError
 from guardian_layer.mlops.gate.notify import EmailNotifier, load_email_notifier
-from guardian_layer.mlops.gate.rules import evaluate
-from guardian_layer.mlops.gate.schema import (
+from guardian_layer.mlops.gate.pipeline.rules import evaluate
+from guardian_layer.mlops.gate.storage.artifacts import render_table
+from guardian_layer.mlops.gate.utils.schema import (
     CandidateRef,
     ComparisonResult,
     GateMetrics,

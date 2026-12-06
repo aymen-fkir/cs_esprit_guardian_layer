@@ -18,19 +18,19 @@ from sklearn.metrics import f1_score
 
 from gate.fakes import FakeRegistry
 from guardian_layer.ai.inference.model import BaselineModel
-from guardian_layer.mlops.gate import scoring
 from guardian_layer.mlops.gate.exceptions import (
     DatasetMismatchError,
     GateInputError,
     ProductionScoringError,
 )
-from guardian_layer.mlops.gate.schema import CandidateRef
-from guardian_layer.mlops.gate.scoring import (
+from guardian_layer.mlops.gate.pipeline import scoring
+from guardian_layer.mlops.gate.pipeline.scoring import (
     ProductionScorer,
     load_test_split,
     logged_metrics,
     score,
 )
+from guardian_layer.mlops.gate.utils.schema import CandidateRef
 from guardian_layer.models.processing import ModelMeta
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.config import get_settings

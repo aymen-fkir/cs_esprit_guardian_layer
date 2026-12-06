@@ -1,21 +1,8 @@
-"""Comparison artifacts logged on the candidate's run (#142)."""
+"""The comparison.md body: candidate vs production per rule (#142)."""
 
 from __future__ import annotations
 
-import uuid
-
-from guardian_layer.mlops.gate.client import RegistryClient
-from guardian_layer.mlops.gate.schema import ComparisonResult, GateMetrics
-
-COMPARISON_DIR = "comparison"
-JSON_FILE = "comparison.json"
-MARKDOWN_FILE = "comparison.md"
-
-
-def attempt_folder() -> str:
-    """A new folder per gate attempt: the artifact store (Supabase) is append-only,
-    so a rerun after a crash could not rewrite the first attempt's files."""
-    return f"{COMPARISON_DIR}/{uuid.uuid4().hex[:8]}"
+from guardian_layer.mlops.gate.utils.schema import ComparisonResult, GateMetrics
 
 
 def _metric(metrics: GateMetrics | None, name: str) -> str:
@@ -43,10 +30,3 @@ def render_table(result: ComparisonResult) -> str:
     if result.production_note:
         lines.append(f"**Note:** {result.production_note}")
     return "\n".join(lines) + "\n"
-
-
-def log_comparison(
-    client: RegistryClient, run_id: str, result: ComparisonResult, folder: str
-) -> None:
-    client.log_dict(run_id, result.to_dict(), f"{folder}/{JSON_FILE}")
-    client.log_text(run_id, render_table(result), f"{folder}/{MARKDOWN_FILE}")

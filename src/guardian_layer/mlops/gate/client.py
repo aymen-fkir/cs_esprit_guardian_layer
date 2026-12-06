@@ -4,10 +4,6 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
-from guardian_layer.mlops.gate.exceptions import GateInputError
-from guardian_layer.mlops.gate.schema import CandidateRef
-from guardian_layer.utils.helpers import require_text
-
 
 class RegistryClient(Protocol):
     def get_model_version(self, name: str, version: str) -> Any: ...
@@ -35,11 +31,3 @@ class RegistryClient(Protocol):
     def download_artifacts(
         self, run_id: str, path: str, dst_path: str | None = None
     ) -> str: ...
-
-
-def run_id_of(client: RegistryClient, ref: CandidateRef) -> str:
-    """The run that logged `ref`; MLflow may return None for a version with no run."""
-    run_id = client.get_model_version(ref.model_name, ref.version).run_id
-    return require_text(
-        run_id, GateInputError(f"{ref.model_name} v{ref.version} has no run id")
-    )

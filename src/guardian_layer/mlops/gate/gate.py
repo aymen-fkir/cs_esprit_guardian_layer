@@ -3,36 +3,36 @@
 from __future__ import annotations
 
 import tempfile
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 from mlflow.tracking import MlflowClient
 
 from guardian_layer.mlops.auth import configure_mlflow_authentication
-from guardian_layer.mlops.gate.artifacts import (
+from guardian_layer.mlops.gate.exceptions import GateInputError, ProductionScoringError
+from guardian_layer.mlops.gate.notify import (
+    load_email_notifier,
+)
+from guardian_layer.mlops.gate.pipeline.report import render_table
+from guardian_layer.mlops.gate.pipeline.rules import evaluate
+from guardian_layer.mlops.gate.pipeline.scoring import ProductionScorer, logged_metrics
+from guardian_layer.mlops.gate.storage.artifacts import (
     MARKDOWN_FILE,
     attempt_folder,
     log_comparison,
-    render_table,
 )
-from guardian_layer.mlops.gate.client import RegistryClient, run_id_of
-from guardian_layer.mlops.gate.exceptions import GateInputError, ProductionScoringError
-from guardian_layer.mlops.gate.lifecycle import CandidateLifecycle, LifecycleTags
-from guardian_layer.mlops.gate.notify import (
-    EmailNotifier,
-    load_email_notifier,
-    review_link,
-)
-from guardian_layer.mlops.gate.rules import evaluate
-from guardian_layer.mlops.gate.schema import (
+from guardian_layer.mlops.gate.storage.lifecycle import CandidateLifecycle
+from guardian_layer.mlops.gate.utils.helpers import review_link, run_id_of
+from guardian_layer.mlops.gate.utils.schema import (
     CandidateRef,
+    CandidateRun,
     ComparisonResult,
-    GateMetrics,
+    GateDependencies,
     GateThresholds,
+    LifecycleTags,
+    ProductionSide,
     RuleContext,
 )
-from guardian_layer.mlops.gate.scoring import ProductionScorer, logged_metrics
 from guardian_layer.models.mlops import ApprovalStatus
 from guardian_layer.training.datasets.cache import cache_root
 from guardian_layer.training.datasets.client import create_s3_client
@@ -42,36 +42,6 @@ from guardian_layer.utils.helpers import find_project_root
 
 DATASET_URI_TAG = "dataset_uri"
 DATASET_HASH_TAG = "dataset_hash"
-
-
-@dataclass(frozen=True, slots=True)
-class GateDependencies:
-    client: RegistryClient
-    lifecycle: CandidateLifecycle
-    scorer: ProductionScorer
-    notifier: EmailNotifier
-    thresholds: GateThresholds
-    production_alias: str
-    candidate_alias: str
-    notified_tag: str
-    superseded_by_tag: str
-    comparison_path_tag: str
-    ui_url: str
-
-
-@dataclass(frozen=True, slots=True)
-class CandidateRun:
-    run_id: str
-    metrics: GateMetrics
-    dataset_uri: str
-    dataset_hash: str
-
-
-@dataclass(frozen=True, slots=True)
-class ProductionSide:
-    version: str | None
-    metrics: GateMetrics | None
-    note: str
 
 
 class ComparisonGate:

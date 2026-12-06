@@ -15,8 +15,11 @@ from guardian_layer.mlops.gate.exceptions import (
     ProductionScoringError,
 )
 from guardian_layer.mlops.gate.gate import ComparisonGate, GateDependencies
-from guardian_layer.mlops.gate.lifecycle import CandidateLifecycle, LifecycleTags
-from guardian_layer.mlops.gate.schema import (
+from guardian_layer.mlops.gate.storage.lifecycle import (
+    CandidateLifecycle,
+    LifecycleTags,
+)
+from guardian_layer.mlops.gate.utils.schema import (
     CandidateRef,
     GateMetrics,
     GateThresholds,
