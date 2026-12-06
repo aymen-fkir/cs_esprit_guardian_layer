@@ -11,14 +11,23 @@ from __future__ import annotations
 
 import math
 import tempfile
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
 import polars as pl
 from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST, ErrorCode
 from pydantic import ValidationError
 from sklearn.metrics import confusion_matrix, f1_score
+from tenacity import (
+    Retrying,
+    retry_if_exception,
+    stop_after_attempt,
+    wait_exponential,
+)
 
 from guardian_layer.ai.inference.model import anomaly_scores, read_meta
 from guardian_layer.mlops.gate.client import RegistryClient
@@ -38,6 +47,17 @@ from guardian_layer.training.datasets.client import S3Client
 
 META_ARTIFACT = "training/model"  # meta.json sits beside the model file
 GATE_METRICS = ("f1_macro", "fpr", "model_size_mb")
+MISSING_CODE = ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
+
+
+def is_transient(error: BaseException) -> bool:
+    """A failure a later try can get past: a dropped connection or a server error,
+    not a missing artifact, an unreadable model or a changed meta.json."""
+    if isinstance(error, ModelLoadingError):
+        return False
+    if isinstance(error, MlflowException):
+        return error.error_code != MISSING_CODE
+    return isinstance(error, OSError)
 
 
 def load_test_split(
@@ -103,12 +123,16 @@ class ProductionScorer:
         client: RegistryClient,
         s3: S3Client,
         cache_dir: Path,
+        attempts: int,
         download: Download = download_artifacts,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._client = client
         self._s3 = s3
         self._cache_dir = cache_dir
+        self._attempts = attempts
         self._download = download
+        self._sleep = sleep
 
     def metrics(
         self, production: CandidateRef, dataset_uri: str, dataset_hash: str
@@ -117,26 +141,40 @@ class ProductionScorer:
         dataset = fetch_dataset(self._s3, dataset_uri, dataset_hash, self._cache_dir)
         run_id = run_id_of(self._client, production)
         size = logged_metrics(self._client, run_id).model_size_mb
-        with tempfile.TemporaryDirectory() as tmp:
-            try:
-                f1, fpr = self._rescore(production, run_id, dataset, Path(tmp))
-            # download (MlflowException), a missing meta key (KeyError), a changed
-            # feature or class list (ValueError), a flavor with no loader or an
-            # unreadable model file (ModelLoadingError) all mean production can't
-            # be rescored: fall back to its logged metrics
-            except (
-                MlflowException,
-                OSError,
-                KeyError,
-                ValueError,
-                GateInputError,
-                ModelLoadingError,
-            ) as error:
-                raise ProductionScoringError(
-                    f"{production.model_name} v{production.version} could not be "
-                    f"scored on {dataset_uri}: {error}"
-                ) from error
+        # a dropped download is retried; anything else, or running out of tries,
+        # fails the gate: comparing against production's logged metrics would
+        # measure the two models on different datasets (review on #180)
+        attempts = Retrying(
+            stop=stop_after_attempt(self._attempts),
+            wait=wait_exponential(multiplier=2, max=30),
+            retry=retry_if_exception(is_transient),
+            sleep=self._sleep,
+            reraise=True,
+        )
+        try:
+            f1, fpr = attempts(self._rescore_once, production, run_id, dataset)
+        # download (MlflowException, OSError), a missing meta key (KeyError), a
+        # changed feature or class list (ValueError), a flavor with no loader or an
+        # unreadable model file (ModelLoadingError): production can't be rescored
+        except (
+            MlflowException,
+            OSError,
+            KeyError,
+            ValueError,
+            GateInputError,
+            ModelLoadingError,
+        ) as error:
+            raise ProductionScoringError(
+                f"{production.model_name} v{production.version} could not be "
+                f"scored on {dataset_uri}: {error}"
+            ) from error
         return GateMetrics(f1_macro=f1, fpr=fpr, model_size_mb=size)
+
+    def _rescore_once(
+        self, production: CandidateRef, run_id: str, dataset: Path
+    ) -> tuple[float, float]:
+        with tempfile.TemporaryDirectory() as tmp:  # a clean folder per try
+            return self._rescore(production, run_id, dataset, Path(tmp))
 
     def _rescore(
         self, production: CandidateRef, run_id: str, dataset: Path, workdir: Path

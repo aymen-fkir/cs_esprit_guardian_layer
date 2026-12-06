@@ -17,7 +17,7 @@ CANDIDATE = GateMetrics(f1_macro=0.81, fpr=0.04, model_size_mb=1.0)
 PRODUCTION = GateMetrics(f1_macro=0.80, fpr=0.05, model_size_mb=1.0)
 
 
-def _result(production: GateMetrics | None, note: str = "") -> ComparisonResult:
+def _result(production: GateMetrics | None) -> ComparisonResult:
     return ComparisonResult(
         candidate=REF,
         production_version=None if production is None else "2",
@@ -25,7 +25,6 @@ def _result(production: GateMetrics | None, note: str = "") -> ComparisonResult:
         production_metrics=production,
         thresholds=THRESHOLDS,
         rules=evaluate(RuleContext(CANDIDATE, production, THRESHOLDS)),
-        production_note=note,
     )
 
 
@@ -33,11 +32,6 @@ def test_table_first_model_shows_dash() -> None:
     table = render_table(_result(None))
     assert "| f1_macro | 0.8100 | - |" in table
     assert "**Verdict:** pass" in table
-
-
-def test_table_shows_production_note() -> None:
-    table = render_table(_result(PRODUCTION, note="used logged metrics"))
-    assert "used logged metrics" in table
 
 
 def test_table_shows_rejection_reason() -> None:

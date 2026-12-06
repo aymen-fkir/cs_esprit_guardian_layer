@@ -175,6 +175,10 @@ class SavedModel:
         return dst
 
 
+def _no_sleep(seconds: float) -> None:
+    pass
+
+
 def _no_download(uri: str, dst: Path) -> Path:
     raise MlflowException(f"no model at {uri}")
 
@@ -184,6 +188,7 @@ def _scorer(
     registry: FakeRegistry | None = None,
     download: scoring.Download = _no_download,
     payload: bytes = PAYLOAD,
+    attempts: int = 3,
 ) -> ProductionScorer:
     registry = registry or MetaRegistry()
     registry.add_version(PROD.model_name, PROD.version, {}, run_id="prod-run")
@@ -192,7 +197,14 @@ def _scorer(
         "fpr": 0.1,
         "model_size_mb": 2.0,
     }
-    return ProductionScorer(registry, FakeS3(payload), tmp_path / "cache", download)
+    return ProductionScorer(
+        registry,
+        FakeS3(payload),
+        tmp_path / "cache",
+        attempts,
+        download,
+        sleep=_no_sleep,
+    )
 
 
 def _refuse_meta(directory: Path) -> ModelMeta:
@@ -284,3 +296,52 @@ def test_flavor_without_a_loader_raises_scoring_error(tmp_path: Path) -> None:
         scorer.metrics(
             PROD, "s3://datasets/d.parquet", hashlib.sha256(payload).hexdigest()
         )
+
+
+class FlakyDownload:
+    """Fails `failures` times with a dropped connection, then saves `model`."""
+
+    def __init__(self, model: object, failures: int) -> None:
+        self.saved = SavedModel(model)
+        self.failures = failures
+        self.calls = 0
+
+    def __call__(self, uri: str, dst: Path) -> Path:
+        self.calls += 1
+        if self.calls <= self.failures:
+            raise ConnectionError("connection reset")
+        return self.saved(uri, dst)
+
+
+def test_retries_a_dropped_download_then_scores(tmp_path: Path) -> None:
+    model, meta_dir, payload = _trained(tmp_path)
+    download = FlakyDownload(model.classifier, failures=1)
+    scorer = _scorer(tmp_path, MetaRegistry(meta_dir), download, payload)
+    metrics = scorer.metrics(
+        PROD, "s3://datasets/d.parquet", hashlib.sha256(payload).hexdigest()
+    )
+    assert download.calls == 2
+    assert metrics.model_size_mb == 2.0
+
+
+def test_gives_up_after_attempts(tmp_path: Path) -> None:
+    model, meta_dir, payload = _trained(tmp_path)
+    download = FlakyDownload(model.classifier, failures=10)
+    scorer = _scorer(tmp_path, MetaRegistry(meta_dir), download, payload, attempts=3)
+    with pytest.raises(ProductionScoringError):
+        scorer.metrics(
+            PROD, "s3://datasets/d.parquet", hashlib.sha256(payload).hexdigest()
+        )
+    assert download.calls == 3
+
+
+def test_permanent_error_is_not_retried(tmp_path: Path) -> None:
+    _, meta_dir, payload = _trained(tmp_path)
+    sklearn_model = LogisticRegression().fit([[0.0], [1.0]], [0, 1])
+    download = SavedModel(sklearn_model, "sklearn")
+    scorer = _scorer(tmp_path, MetaRegistry(meta_dir), download, payload)
+    with pytest.raises(ProductionScoringError, match="flavor"):
+        scorer.metrics(
+            PROD, "s3://datasets/d.parquet", hashlib.sha256(payload).hexdigest()
+        )
+    assert len(download.uris) == 1

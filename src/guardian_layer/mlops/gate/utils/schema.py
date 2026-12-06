@@ -8,7 +8,11 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, FiniteFloat
 
 from guardian_layer.mlops.gate.exceptions import GateInputError
-from guardian_layer.utils.config import ComparisonGateSettings, MLflowSettings
+from guardian_layer.utils.config import (
+    ComparisonGateSettings,
+    MLflowSettings,
+    TritonExportSettings,
+)
 
 if TYPE_CHECKING:  # runtime imports would be circular: these modules import schema
     from guardian_layer.mlops.gate.client import RegistryClient
@@ -86,7 +90,6 @@ class ComparisonResult:
     thresholds: GateThresholds
     rules: tuple[RuleResult, ...]
     # set when production could not be rescored and its logged metrics were used
-    production_note: str = ""
 
     @property
     def passed(self) -> bool:
@@ -124,7 +127,6 @@ class ComparisonResult:
                 for result in self.rules
             ],
             "rejection_reason": self.rejection_reason,
-            "production_note": self.production_note,
         }
 
 
@@ -142,16 +144,21 @@ class LifecycleTags:
     candidate_alias: str
     rejection_reason_tag: str
     pending_since_tag: str
+    export_tag: str
 
     @classmethod
     def from_settings(
-        cls, mlflow: MLflowSettings, gate: ComparisonGateSettings
+        cls,
+        mlflow: MLflowSettings,
+        gate: ComparisonGateSettings,
+        triton: TritonExportSettings,
     ) -> LifecycleTags:
         return cls(
             approval_tag=mlflow.approval_tag,
             candidate_alias=gate.candidate_alias,
             rejection_reason_tag=gate.rejection_reason_tag,
             pending_since_tag=gate.pending_since_tag,
+            export_tag=triton.export_tag,
         )
 
 
@@ -182,4 +189,3 @@ class CandidateRun:
 class ProductionSide:
     version: str | None
     metrics: GateMetrics | None
-    note: str

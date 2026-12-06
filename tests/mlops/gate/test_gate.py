@@ -25,7 +25,11 @@ from guardian_layer.mlops.gate.utils.schema import (
     GateThresholds,
 )
 from guardian_layer.models.mlops import ApprovalStatus
-from guardian_layer.utils.config import ComparisonGateSettings, MLflowSettings
+from guardian_layer.utils.config import (
+    ComparisonGateSettings,
+    MLflowSettings,
+    TritonExportSettings,
+)
 
 MODEL = "guardian-short"
 NEW = CandidateRef(MODEL, "3")
@@ -33,7 +37,7 @@ OLD = CandidateRef(MODEL, "2")
 PROD = CandidateRef(MODEL, "1")
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
 GATE = ComparisonGateSettings()
-TAGS = LifecycleTags.from_settings(MLflowSettings(), GATE)
+TAGS = LifecycleTags.from_settings(MLflowSettings(), GATE, TritonExportSettings())
 GOOD = {"f1_macro": 0.80, "fpr": 0.05, "model_size_mb": 1.0}
 PROD_SCORE = GateMetrics(f1_macro=0.80, fpr=0.05, model_size_mb=1.0)
 
@@ -183,23 +187,24 @@ def test_pass_supersedes_old_candidate() -> None:
     assert world.candidate_holder() == NEW.version
 
 
-def test_pass_with_approved_old_candidate_keeps_its_status() -> None:
+@pytest.mark.parametrize("status", ["approved", "deployable"])
+def test_pass_with_approved_old_candidate_keeps_its_status(status: str) -> None:
     world = World()
-    world.add_old_candidate("approved")
+    world.add_old_candidate(status)
     assert world.gate.run(NEW, NOW) is ApprovalStatus.PENDING
     old = world.tags(OLD)
-    assert old[TAGS.approval_tag] == "approved"
+    assert old[TAGS.approval_tag] == status
     assert TAGS.rejection_reason_tag not in old
     assert old[GATE.superseded_by_tag] == NEW.version
     assert world.candidate_holder() == NEW.version
 
 
-def test_unloadable_production_falls_back_to_logged_metrics() -> None:
+def test_scoring_failure_fails_the_gate() -> None:
     world = World(scorer=FakeScorer(ProductionScoringError("features changed")))
-    assert world.gate.run(NEW, NOW) is ApprovalStatus.PENDING  # logged prod is worse
-    data = world.logged_json()
-    assert "features changed" in data["production_note"]
-    assert data["production_metrics"]["fpr"] == 0.20
+    with pytest.raises(ProductionScoringError):
+        world.gate.run(NEW, NOW)
+    assert world.tags(NEW)[TAGS.approval_tag] == "unchecked"
+    assert world.registry.logged_dicts == {}
 
 
 def test_bad_dataset_stops_gate() -> None:

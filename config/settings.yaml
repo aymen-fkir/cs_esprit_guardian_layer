@@ -199,8 +199,10 @@ comparison_gate:
   first_model_max_fpr: 0.1
   first_model_max_size_mb: 50.0
   candidate_max_age_hours: 48.0
+  rescore_attempts: 3  # tries at rescoring production before the gate fails
   smtp_host: "smtp.example.com"  # set at deploy time
   smtp_port: 587
+  smtp_timeout_seconds: 30.0  # connect and reply timeout
   smtp_sender: "guardian-mlops@example.com"
   smtp_username: "guardian-mlops"
   # reviewers open this in a browser; MLFLOW_TRACKING_URI is the Docker-internal address

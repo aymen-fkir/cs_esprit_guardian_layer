@@ -84,9 +84,11 @@ Every registered model version carries the tag `approval_status` (key: the `mlfl
 |---|---|---|
 | `unchecked` | registration | not compared with production yet |
 | `pending` | comparison gate | passed the gate; holds the `candidate` alias and waits for a reviewer |
-| `approved` | reviewer (#143) | may be deployed (#145) while it holds `candidate` |
+| `approved` | reviewer (#143) | approved; waits for a validated Triton export |
 | `rejected` | gate or reviewer | failed a rule, or a reviewer said no |
 | `expired` | gate or hourly job | pending for longer than `candidate_max_age_hours`, or replaced by a newer candidate |
+| `deployable` | `mark_deployable` | approved, holds `candidate` and its `triton_export` tag is `validated` (#144); may be deployed (#145) |
+| `deployed` | deployment (#145) | served by Triton |
 
 ```
 unchecked ──gate pass──▶ pending ──reviewer──▶ approved   (#143/#145)
@@ -100,9 +102,9 @@ Any other status change is refused. At most one version per model holds the `can
 **The gate.** The training DAGs (#146) call `run_gate(model_name, version)` from `guardian_layer.mlops.gate.gate` in an Airflow task that runs in the training image (no command line). It returns `pending` (passed) or `rejected`; a rejection is a result, not a failed task. Besides the MLflow login, the task needs `SUPABASE_S3_ENDPOINT` and `SUPABASE_S3_REGION` (or the `MLFLOW_S3_*` pair) in its environment and the S3 key files in `secrets/`, because the gate downloads the candidate's dataset from S3 itself; `triton_export.py` shows the environment mapping. It only acts on an `unchecked` version: a rerun on any other status changes nothing, except that a `pending` version whose email never went out gets it again. The gate:
 
 1. reads the candidate run's `f1_macro`, `fpr` and `model_size_mb` metrics and its `dataset_uri` / `dataset_hash` tags (missing or not finite: the version stays `unchecked` and the call raises);
-2. downloads that dataset (its SHA-256 must match `dataset_hash`) and rescores the `production` alias holder on its test split, so both models are measured on the same rows. The model is loaded through its MLflow flavor with the shared loaders in `mlops/model_loading` (the ones the Triton export uses), so any classic ML library with a registered loader works; its threshold, feature columns and classes come from the run's `training/model/meta.json`. If the production model can no longer be loaded (no loader for its flavor, an unreadable file, or features, cleaning or classes that changed since it was trained), it compares production's logged metrics instead and says so in the comparison;
+2. downloads that dataset (its SHA-256 must match `dataset_hash`) and rescores the `production` alias holder on its test split, so both models are measured on the same rows. The model is loaded through its MLflow flavor with the shared loaders in `mlops/model_loading` (the ones the Triton export uses), so any classic ML library with a registered loader works; its threshold, feature columns and classes come from the run's `training/model/meta.json`. A dropped download is retried up to `rescore_attempts` times. If production still can't be rescored, or can't be loaded at all (no loader for its flavor, an unreadable file, or features, cleaning or classes that changed since it was trained), the gate task fails and the version stays `unchecked`: the gate never compares against metrics measured on another dataset. After a feature change, that means a person must act before a new candidate can pass, for example by removing the `production` alias so the first-model limits apply;
 3. checks every rule and logs `comparison.json` and `comparison.md` on the candidate run (metrics, limits, thresholds used, verdict, reason) in a new `comparison/<id>/` folder per attempt, because the artifact store is append-only, and records that folder in the version's `comparison_path` tag;
-4. on pass: expires the previous `pending` candidate with `rejection_reason=superseded`, sets the `candidate` alias, `approval_status=pending` and `pending_since`, then emails the reviewers a link to the version and writes `notified_at`. A previous candidate that was already `approved` keeps `approved` but loses the alias and gets `superseded_by=<new version>`: it was replaced before it was deployed and is no longer deployable;
+4. on pass: expires the previous `pending` candidate with `rejection_reason=superseded`, sets the `candidate` alias, `approval_status=pending` and `pending_since`, then emails the reviewers a link to the version and writes `notified_at`. A previous candidate that was already `approved` or `deployable` keeps its status but loses the alias and gets `superseded_by=<new version>`: it was replaced before it was deployed and is no longer deployable;
 5. on fail: sets `approval_status=rejected` and `rejection_reason` (every failed rule) and removes the alias if the version held it.
 
 Rules (limits inclusive), with a production model / without one (first model):
@@ -115,9 +117,9 @@ Rules (limits inclusive), with a production model / without one (first model):
 
 The limits, tag names, aliases, SMTP server and `mlflow_ui_url` (the browser address used in the email link, not the Docker-internal `MLFLOW_TRACKING_URI`) are the `comparison_gate` block of `config/settings.yaml`; changing a limit needs no code change. Two secret files in `secrets/` hold the rest: `smtp_password.txt` and `gate_reviewers.txt` (one reviewer address per line).
 
-**Expiry.** The Airflow DAG `expire_candidates` calls `expire_stale_candidates()` from `guardian_layer.mlops.gate.expiry` hourly, in the training image: a `pending` candidate older than `candidate_max_age_hours` (default 48) becomes `expired` with `rejection_reason=expired` and loses the alias. `approved` candidates do not expire.
+**Expiry.** The Airflow DAG `expire_candidates` calls `expire_stale_candidates()` from `guardian_layer.mlops.gate.expiry` hourly, in the training image: every `pending` version older than `candidate_max_age_hours` (default 48) becomes `expired` with `rejection_reason=expired` and loses the alias if it holds it. It searches for pending versions rather than reading the `candidate` alias, so a pending version that lost the alias (a race or a manual edit) still expires. `approved` versions do not expire, and a version approved while the job runs is skipped.
 
-**Enforcement.** Approving (#143) and deploying (#145) must call `guardian_layer.mlops.gate.storage.lifecycle.is_eligible(model_name, version)` first: a version is eligible only when it holds `candidate` and is `approved`, or `pending` and younger than `candidate_max_age_hours`. Editing the tag by hand does not make a version eligible.
+**Enforcement.** Approving (#143) must call `guardian_layer.mlops.gate.can_approve(model_name, version)` first: it allows a version that holds `candidate`, is `pending` and is younger than `candidate_max_age_hours`. Deploying (#145) must call `can_deploy(model_name, version)`: it allows a version that holds `candidate` and is `deployable`. `CandidateLifecycle.mark_deployable` moves `approved` to `deployable` only when the version holds `candidate` and its `triton_export` tag is `validated`, and `mark_deployed` moves `deployable` to `deployed`; both write the status tag last. Which step calls `mark_deployable` is not wired yet. Editing the tag by hand does not make a version eligible.
 
 ## 6. Smoke test and live tests
 
@@ -243,4 +245,4 @@ curl -s -o /dev/null -w "%{http_code}\n" "http://127.0.0.1:5000/api/2.0/mlflow/e
 ## 9. Open points for the lead
 
 - Supabase S3 access keys bypass RLS and can reach every bucket, not only `mlflow-artifacts` ([Supabase docs](https://supabase.com/docs/guides/storage/s3/authentication)). So the append-only rule in `infra/supabase/bucket_access.sql` doesn't bind MLflow, which uses those keys.
-- Approvals are enforced by `is_eligible` (section 5): a manual `approved` tag on a version without the `candidate` alias is not deployable. `airflow` owns the versions it registers, so it can still write `approval_status=approved` on the current candidate; if only humans may approve, #143 needs separate permissions.
+- Approvals and deployments are enforced by `can_approve` and `can_deploy` (section 5): a manual `approved` tag on a version without the `candidate` alias is not deployable. `airflow` owns the versions it registers, so it can still write `approval_status=approved` on the current candidate; if only humans may approve, #143 needs separate permissions.

@@ -31,4 +31,6 @@ def test_approval_values() -> None:
         "approved",
         "rejected",
         "expired",
+        "deployable",
+        "deployed",
     ]

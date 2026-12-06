@@ -18,14 +18,20 @@ from guardian_layer.mlops.gate.storage.lifecycle import (
 )
 from guardian_layer.mlops.gate.utils.schema import CandidateRef
 from guardian_layer.models.mlops import ApprovalStatus
-from guardian_layer.utils.config import ComparisonGateSettings, MLflowSettings
+from guardian_layer.utils.config import (
+    ComparisonGateSettings,
+    MLflowSettings,
+    TritonExportSettings,
+)
 
 MODEL = "guardian-short"
 REF = CandidateRef(MODEL, "2")
 OTHER = CandidateRef(MODEL, "1")
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
 MAX_AGE = timedelta(hours=48)
-TAGS = LifecycleTags.from_settings(MLflowSettings(), ComparisonGateSettings())
+TAGS = LifecycleTags.from_settings(
+    MLflowSettings(), ComparisonGateSettings(), TritonExportSettings()
+)
 
 
 def _lifecycle(
@@ -141,7 +147,8 @@ def test_holder_is_none_without_alias() -> None:
     ("status", "has_alias", "age", "eligible"),
     [
         (ApprovalStatus.PENDING, True, timedelta(hours=1), True),
-        (ApprovalStatus.APPROVED, True, timedelta(hours=100), True),
+        (ApprovalStatus.APPROVED, True, timedelta(hours=1), False),
+        (ApprovalStatus.DEPLOYABLE, True, timedelta(hours=1), False),
         (ApprovalStatus.PENDING, True, MAX_AGE + timedelta(seconds=1), False),
         (ApprovalStatus.REJECTED, True, timedelta(hours=1), False),
         (ApprovalStatus.EXPIRED, True, timedelta(hours=1), False),
@@ -150,7 +157,7 @@ def test_holder_is_none_without_alias() -> None:
         (None, True, timedelta(hours=1), False),
     ],
 )
-def test_eligibility(
+def test_approval_check(
     status: ApprovalStatus | None, has_alias: bool, age: timedelta, eligible: bool
 ) -> None:
     registry, lifecycle = _lifecycle(status)
@@ -159,7 +166,7 @@ def test_eligibility(
     ).isoformat()
     if has_alias:
         registry.aliases[MODEL] = {TAGS.candidate_alias: REF.version}
-    result = lifecycle.eligibility(REF, NOW, MAX_AGE)
+    result = lifecycle.approval_check(REF, NOW, MAX_AGE)
     assert result.eligible is eligible
     if not eligible:
         assert result.reason
@@ -167,10 +174,10 @@ def test_eligibility(
         assert TAGS.approval_tag in result.reason
 
 
-def test_eligibility_pending_without_pending_since_is_not_eligible() -> None:
+def test_approval_check_pending_without_pending_since_is_not_eligible() -> None:
     registry, lifecycle = _lifecycle(ApprovalStatus.PENDING)
     registry.aliases[MODEL] = {TAGS.candidate_alias: REF.version}
-    result = lifecycle.eligibility(REF, NOW, MAX_AGE)
+    result = lifecycle.approval_check(REF, NOW, MAX_AGE)
     assert not result.eligible
     assert TAGS.pending_since_tag in result.reason
 
@@ -188,3 +195,116 @@ def test_reject_on_server_error_writes_nothing() -> None:
     with pytest.raises(MlflowException):
         lifecycle.reject(REF, "worse")
     assert registry.version_tags[(MODEL, REF.version)][TAGS.approval_tag] == "unchecked"
+
+
+def _tag_order(registry: FakeRegistry) -> list[str]:
+    return [call[3] for call in registry.calls if call[0] == "set_tag"]
+
+
+@pytest.mark.parametrize("action", ["reject", "expire"])
+def test_close_writes_reason_before_status(action: str) -> None:
+    status = ApprovalStatus.UNCHECKED if action == "reject" else ApprovalStatus.PENDING
+    registry, lifecycle = _lifecycle(status)
+    getattr(lifecycle, action)(REF, "worse")
+    order = _tag_order(registry)
+    # a service watching the status must find the reason already written
+    assert order.index(TAGS.rejection_reason_tag) < order.index(TAGS.approval_tag)
+    assert order[-1] == TAGS.approval_tag
+
+
+def test_naive_pending_since_is_refused() -> None:
+    registry, lifecycle = _lifecycle(ApprovalStatus.PENDING)
+    registry.version_tags[(MODEL, REF.version)][TAGS.pending_since_tag] = (
+        "2026-12-01T10:00:00"
+    )
+    with pytest.raises(UnknownStatusError, match="no timezone"):
+        lifecycle.pending_since(REF)
+
+
+def test_naive_pending_since_is_not_eligible() -> None:
+    registry, lifecycle = _lifecycle(ApprovalStatus.PENDING)
+    registry.aliases[MODEL] = {TAGS.candidate_alias: REF.version}
+    registry.version_tags[(MODEL, REF.version)][TAGS.pending_since_tag] = (
+        "2026-12-01T10:00:00"
+    )
+    result = lifecycle.approval_check(REF, NOW, MAX_AGE)
+    assert not result.eligible
+    assert "no timezone" in result.reason
+
+
+EXPORT_TAG = TritonExportSettings().export_tag
+
+
+def _approved_holder(export: str | None) -> tuple[FakeRegistry, CandidateLifecycle]:
+    registry, lifecycle = _lifecycle(ApprovalStatus.APPROVED)
+    registry.aliases[MODEL] = {TAGS.candidate_alias: REF.version}
+    if export is not None:
+        registry.version_tags[(MODEL, REF.version)][EXPORT_TAG] = export
+    return registry, lifecycle
+
+
+def test_mark_deployable_needs_validated_export() -> None:
+    registry, lifecycle = _approved_holder("validated")
+    lifecycle.mark_deployable(REF)
+    assert lifecycle.status(REF) is ApprovalStatus.DEPLOYABLE
+
+
+@pytest.mark.parametrize("export", ["failed", None])
+def test_mark_deployable_refuses_unvalidated_export(export: str | None) -> None:
+    registry, lifecycle = _approved_holder(export)
+    with pytest.raises(InvalidTransitionError, match=EXPORT_TAG):
+        lifecycle.mark_deployable(REF)
+    assert lifecycle.status(REF) is ApprovalStatus.APPROVED
+
+
+def test_mark_deployable_refuses_non_holder() -> None:
+    registry, lifecycle = _approved_holder("validated")
+    registry.aliases[MODEL] = {TAGS.candidate_alias: OTHER.version}
+    with pytest.raises(InvalidTransitionError, match=TAGS.candidate_alias):
+        lifecycle.mark_deployable(REF)
+    assert lifecycle.status(REF) is ApprovalStatus.APPROVED
+
+
+def test_mark_deployable_refuses_pending() -> None:
+    registry, lifecycle = _lifecycle(ApprovalStatus.PENDING)
+    registry.aliases[MODEL] = {TAGS.candidate_alias: REF.version}
+    registry.version_tags[(MODEL, REF.version)][EXPORT_TAG] = "validated"
+    with pytest.raises(InvalidTransitionError):
+        lifecycle.mark_deployable(REF)
+
+
+def test_mark_deployed_from_deployable() -> None:
+    registry, lifecycle = _lifecycle(ApprovalStatus.DEPLOYABLE)
+    lifecycle.mark_deployed(REF)
+    assert lifecycle.status(REF) is ApprovalStatus.DEPLOYED
+
+
+@pytest.mark.parametrize(
+    "status", [ApprovalStatus.APPROVED, ApprovalStatus.PENDING, ApprovalStatus.DEPLOYED]
+)
+def test_mark_deployed_refuses_other_statuses(status: ApprovalStatus) -> None:
+    _, lifecycle = _lifecycle(status)
+    with pytest.raises(InvalidTransitionError):
+        lifecycle.mark_deployed(REF)
+
+
+@pytest.mark.parametrize(
+    ("status", "has_alias", "deployable"),
+    [
+        (ApprovalStatus.DEPLOYABLE, True, True),
+        (ApprovalStatus.DEPLOYABLE, False, False),
+        (ApprovalStatus.APPROVED, True, False),
+        (ApprovalStatus.PENDING, True, False),
+        (ApprovalStatus.DEPLOYED, True, False),
+        (None, True, False),
+    ],
+)
+def test_deploy_check(
+    status: ApprovalStatus | None, has_alias: bool, deployable: bool
+) -> None:
+    registry, lifecycle = _lifecycle(status)
+    if has_alias:
+        registry.aliases[MODEL] = {TAGS.candidate_alias: REF.version}
+    result = lifecycle.deploy_check(REF)
+    assert result.eligible is deployable
+    assert result.reason

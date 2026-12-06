@@ -27,6 +27,4 @@ def render_table(result: ComparisonResult) -> str:
     lines += ["", f"**Verdict:** {'pass' if result.passed else 'fail'}"]
     if result.rejection_reason:
         lines.append(f"**Reason:** {result.rejection_reason}")
-    if result.production_note:
-        lines.append(f"**Note:** {result.production_note}")
     return "\n".join(lines) + "\n"

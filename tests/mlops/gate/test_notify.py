@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import smtplib
 import ssl
 import time
 from collections.abc import Callable
@@ -10,8 +11,8 @@ import pytest
 
 from guardian_layer.mlops.gate.exceptions import NotificationError
 from guardian_layer.mlops.gate.notify import EmailNotifier, load_email_notifier
+from guardian_layer.mlops.gate.pipeline.report import render_table
 from guardian_layer.mlops.gate.pipeline.rules import evaluate
-from guardian_layer.mlops.gate.storage.artifacts import render_table
 from guardian_layer.mlops.gate.utils.schema import (
     CandidateRef,
     ComparisonResult,
@@ -37,10 +38,18 @@ TABLE = render_table(RESULT)
 
 
 class FakeSmtp:
-    def __init__(self, host: str, port: int) -> None:
+    def __init__(
+        self, host: str, port: int, step_errors: dict[str, Exception] | None = None
+    ) -> None:
         self.events: list[str] = [f"connect {host}:{port}"]
         self.messages: list[EmailMessage] = []
         self.tls_context: ssl.SSLContext | None = None
+        self.step_errors = step_errors or {}  # step name -> error that step raises
+
+    def _step(self, name: str) -> None:
+        self.events.append(name)
+        if name in self.step_errors:
+            raise self.step_errors[name]
 
     def __enter__(self) -> FakeSmtp:
         return self
@@ -49,29 +58,35 @@ class FakeSmtp:
         self.events.append("quit")
 
     def starttls(self, *, context: ssl.SSLContext | None = None) -> None:
-        self.events.append("starttls")
         self.tls_context = context
+        self._step("starttls")
 
     def login(self, user: str, password: str) -> None:
         self.events.append(f"login {user}")
+        self._step("login")
 
     def send_message(self, message: EmailMessage) -> None:
         self.messages.append(message)
 
 
 class SmtpFactory:
-    """Records every connection; `fail` makes each one raise like a dropped server."""
+    """Records every connection; `fail` makes each one refused like a dropped server,
+    `step_errors` makes that step of every session raise."""
 
-    def __init__(self, fail: bool = False) -> None:
+    def __init__(
+        self, fail: bool = False, step_errors: dict[str, Exception] | None = None
+    ) -> None:
         self.fail = fail
+        self.step_errors = step_errors
         self.connections: list[FakeSmtp] = []
+        self.timeouts: list[float] = []
 
-    def __call__(self, host: str, port: int) -> FakeSmtp:
-        if self.fail:
-            self.connections.append(FakeSmtp(host, port))
-            raise OSError("connection refused")
-        connection = FakeSmtp(host, port)
+    def __call__(self, host: str, port: int, *, timeout: float) -> FakeSmtp:
+        self.timeouts.append(timeout)
+        connection = FakeSmtp(host, port, self.step_errors)
         self.connections.append(connection)
+        if self.fail:
+            raise ConnectionRefusedError("connection refused")
         return connection
 
 
@@ -87,6 +102,7 @@ def _notifier(
         "gate",
         "pw",
         recipients,
+        30.0,
         factory,  # type: ignore[arg-type]
         sleep,
     )
@@ -126,9 +142,9 @@ def test_email_retries_once_then_raises() -> None:
 class FailOnce(SmtpFactory):
     """The first connection drops; the retry gets through."""
 
-    def __call__(self, host: str, port: int) -> FakeSmtp:
+    def __call__(self, host: str, port: int, *, timeout: float) -> FakeSmtp:
         self.fail = not self.connections
-        return super().__call__(host, port)
+        return super().__call__(host, port, timeout=timeout)
 
 
 def test_email_retry_succeeds_after_a_dropped_connection() -> None:
@@ -172,3 +188,34 @@ def test_starttls_verifies_the_server_certificate() -> None:
     assert context is not None
     assert context.verify_mode == ssl.CERT_REQUIRED
     assert context.check_hostname
+
+
+def test_connects_with_the_timeout() -> None:
+    factory = SmtpFactory()
+    _notifier(factory).send_candidate_ready(REF, TABLE, LINK)
+    assert factory.timeouts == [30.0]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        smtplib.SMTPAuthenticationError(535, b"bad credentials"),
+        smtplib.SMTPRecipientsRefused({"r@example.com": (550, b"no such user")}),
+        ssl.SSLError("certificate verify failed"),
+    ],
+)
+def test_permanent_error_is_not_retried(error: Exception) -> None:
+    step = "starttls" if isinstance(error, ssl.SSLError) else "login"
+    factory = SmtpFactory(step_errors={step: error})
+    with pytest.raises(NotificationError) as raised:
+        _notifier(factory, sleep=_no_sleep).send_candidate_ready(REF, TABLE, LINK)
+    assert len(factory.connections) == 1
+    assert raised.value.__cause__ is error
+
+
+def test_disconnect_is_retried_once() -> None:
+    error = smtplib.SMTPServerDisconnected("server closed the connection")
+    factory = SmtpFactory(step_errors={"login": error})
+    with pytest.raises(NotificationError):
+        _notifier(factory, sleep=_no_sleep).send_candidate_ready(REF, TABLE, LINK)
+    assert len(factory.connections) == 2

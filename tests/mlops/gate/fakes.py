@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,6 +32,20 @@ class FakeRegistry:
     ) -> None:
         self.version_tags[(model, version)] = dict(tags)
         self.version_runs[(model, version)] = run_id or f"run-{model}-{version}"
+
+    def search_model_versions(self, filter_string: str) -> list[SimpleNamespace]:
+        """Only the form expiry sends: name = '<model>' and tags.<key> = '<value>'."""
+        match = re.fullmatch(
+            r"name = '([^']*)' and tags\.(\w+) = '([^']*)'", filter_string
+        )
+        assert match, f"unsupported filter {filter_string!r}"
+        model, key, value = match.groups()
+        self.calls.append(("search", filter_string))
+        return [
+            SimpleNamespace(name=name, version=version)
+            for (name, version), tags in self.version_tags.items()
+            if name == model and tags.get(key) == value
+        ]
 
     def get_model_version(self, name: str, version: str) -> SimpleNamespace:
         tags = self.version_tags[(name, version)]

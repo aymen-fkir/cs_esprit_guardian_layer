@@ -343,8 +343,14 @@ class ComparisonGateSettings(BaseModel):
     first_model_max_fpr: FiniteFloat = Field(default=0.1, ge=0)
     first_model_max_size_mb: FiniteFloat = Field(default=50.0, ge=0)
     candidate_max_age_hours: FiniteFloat = Field(default=48.0, gt=0)
+    rescore_attempts: int = Field(
+        default=3, ge=1, description="Tries at rescoring production before failing"
+    )
     smtp_host: str = Field(default="smtp.example.com", description="Set at deploy time")
     smtp_port: int = Field(default=587, gt=0)
+    smtp_timeout_seconds: FiniteFloat = Field(
+        default=30.0, gt=0, description="Connect and reply timeout"
+    )
     smtp_sender: str = Field(default="guardian-mlops@example.com")
     smtp_username: str = Field(default="guardian-mlops")
     mlflow_ui_url: str = Field(

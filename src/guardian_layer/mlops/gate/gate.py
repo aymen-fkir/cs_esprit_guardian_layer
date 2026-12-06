@@ -9,7 +9,7 @@ from pathlib import Path
 from mlflow.tracking import MlflowClient
 
 from guardian_layer.mlops.auth import configure_mlflow_authentication
-from guardian_layer.mlops.gate.exceptions import GateInputError, ProductionScoringError
+from guardian_layer.mlops.gate.exceptions import GateInputError
 from guardian_layer.mlops.gate.notify import (
     load_email_notifier,
 )
@@ -42,6 +42,10 @@ from guardian_layer.utils.helpers import find_project_root
 
 DATASET_URI_TAG = "dataset_uri"
 DATASET_HASH_TAG = "dataset_hash"
+
+
+# an old candidate with one of these statuses is tagged, not expired, when replaced
+SUPERSEDED_KEEP_STATUS = frozenset({ApprovalStatus.APPROVED, ApprovalStatus.DEPLOYABLE})
 
 
 class ComparisonGate:
@@ -94,19 +98,15 @@ class ComparisonGate:
             ref.model_name, self._deps.production_alias
         )
         if version is None or version == ref.version:
-            return ProductionSide(None, None, "")
-        production = CandidateRef(ref.model_name, version)
-        try:
-            metrics = self._deps.scorer.metrics(
-                production, candidate.dataset_uri, candidate.dataset_hash
-            )
-        except ProductionScoringError as error:
-            run_id = run_id_of(self._deps.client, production)
-            note = f"production rescoring failed: {error}; compared logged metrics"
-            return ProductionSide(
-                version, logged_metrics(self._deps.client, run_id), note
-            )
-        return ProductionSide(version, metrics, "")
+            return ProductionSide(None, None)
+        # ProductionScoringError propagates: the task fails and the version stays
+        # unchecked, so a rerun starts clean
+        metrics = self._deps.scorer.metrics(
+            CandidateRef(ref.model_name, version),
+            candidate.dataset_uri,
+            candidate.dataset_hash,
+        )
+        return ProductionSide(version, metrics)
 
     def _compare(
         self, ref: CandidateRef, candidate: CandidateRun, production: ProductionSide
@@ -121,7 +121,6 @@ class ComparisonGate:
             production_metrics=production.metrics,
             thresholds=self._deps.thresholds,
             rules=evaluate(context),
-            production_note=production.note,
         )
 
     def _log(self, ref: CandidateRef, run_id: str, result: ComparisonResult) -> None:
@@ -156,8 +155,8 @@ class ComparisonGate:
         status = lifecycle.status(old_ref)
         if status is ApprovalStatus.PENDING:
             lifecycle.expire(old_ref, "superseded")
-        elif status is ApprovalStatus.APPROVED:
-            # stays approved but loses the alias in promote(): tell reviewers why
+        elif status in SUPERSEDED_KEEP_STATUS:
+            # keeps its status but loses the alias in promote(): tell reviewers why
             self._deps.client.set_model_version_tag(
                 old_ref.model_name,
                 old_ref.version,
@@ -188,10 +187,14 @@ def run_gate(model_name: str, version: str) -> ApprovalStatus:
     deps = GateDependencies(
         client=client,
         lifecycle=CandidateLifecycle(
-            client, LifecycleTags.from_settings(settings.mlflow, gate)
+            client,
+            LifecycleTags.from_settings(settings.mlflow, gate, settings.triton_export),
         ),
         scorer=ProductionScorer(
-            client, create_s3_client(load_s3_settings(root)), cache_root() / "gate"
+            client,
+            create_s3_client(load_s3_settings(root)),
+            cache_root() / "gate",
+            gate.rescore_attempts,
         ),
         notifier=load_email_notifier(root, gate),
         thresholds=GateThresholds.from_settings(gate),

@@ -10,7 +10,6 @@ from email.message import EmailMessage
 from pathlib import Path
 
 from tenacity import (
-    RetryError,
     Retrying,
     retry_if_exception_type,
     stop_after_attempt,
@@ -26,6 +25,14 @@ PASSWORD_FILE = "smtp_password.txt"
 REVIEWERS_FILE = "gate_reviewers.txt"
 RETRY_DELAY_SECONDS = 2.0
 SEND_ATTEMPTS = 2  # the first try plus one retry
+# a dropped or timed-out connection may get through on a second try; a refused
+# login, sender or recipient (any other SMTPException) never will
+TRANSIENT_ERRORS = (
+    smtplib.SMTPServerDisconnected,
+    smtplib.SMTPConnectError,
+    ConnectionError,
+    TimeoutError,
+)
 
 
 class EmailNotifier:
@@ -37,7 +44,8 @@ class EmailNotifier:
         username: str,
         password: str,
         recipients: tuple[str, ...],
-        smtp_factory: Callable[[str, int], smtplib.SMTP] = smtplib.SMTP,
+        timeout: float,
+        smtp_factory: Callable[..., smtplib.SMTP] = smtplib.SMTP,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         if not recipients:
@@ -48,6 +56,7 @@ class EmailNotifier:
         self._username = username
         self._password = password
         self.recipients = recipients
+        self._timeout = timeout
         self._smtp_factory = smtp_factory
         self._sleep = sleep
 
@@ -62,7 +71,8 @@ class EmailNotifier:
         return message
 
     def _send(self, message: EmailMessage) -> None:
-        with self._smtp_factory(self._host, self._port) as smtp:
+        # bounds connect and every reply: a silent server can't hang the task
+        with self._smtp_factory(self._host, self._port, timeout=self._timeout) as smtp:
             # verify the server certificate before the password is sent
             smtp.starttls(context=ssl.create_default_context())
             smtp.login(self._username, self._password)
@@ -70,19 +80,20 @@ class EmailNotifier:
 
     def send_candidate_ready(self, ref: CandidateRef, table: str, link: str) -> None:
         """Email `table` (the logged comparison.md) and the review link."""
-        # smtplib errors are OSErrors; retry a dropped connection once
         attempts = Retrying(
             stop=stop_after_attempt(SEND_ATTEMPTS),
             wait=wait_fixed(RETRY_DELAY_SECONDS),
-            retry=retry_if_exception_type(OSError),
+            retry=retry_if_exception_type(TRANSIENT_ERRORS),
             sleep=self._sleep,
+            reraise=True,
         )
         try:
             attempts(self._send, self._message(ref, table, link))
-        except RetryError as error:
+        # SMTPException and ssl.SSLError are OSErrors: one error type for callers
+        except OSError as error:
             raise NotificationError(
-                f"could not email reviewers via {self._host}:{self._port}"
-            ) from error.last_attempt.exception()
+                f"could not email reviewers via {self._host}:{self._port}: {error}"
+            ) from error
 
 
 def load_email_notifier(root: Path, settings: ComparisonGateSettings) -> EmailNotifier:
@@ -95,4 +106,5 @@ def load_email_notifier(root: Path, settings: ComparisonGateSettings) -> EmailNo
         settings.smtp_username,
         read_secret_file(root, PASSWORD_FILE),
         recipients,
+        settings.smtp_timeout_seconds,
     )
