@@ -1,4 +1,4 @@
-"""Email reviewers when a candidate passes the gate (#142)."""
+"""Email reviewers when a candidate passes the gate (#142) or a deploy fails (#145)."""
 
 from __future__ import annotations
 
@@ -62,15 +62,19 @@ class EmailNotifier:
         self._smtp_factory = smtp_factory
         self._sleep = sleep
 
-    def _message(self, ref: CandidateRef, table: str, link: str) -> EmailMessage:
+    def _build(self, subject: str, body: str) -> EmailMessage:
         message = EmailMessage()
-        message["Subject"] = (
-            f"[Guardian] {ref.model_name} v{ref.version} is ready for review"
-        )
+        message["Subject"] = subject
         message["From"] = self._sender
         message["To"] = ", ".join(self.recipients)
-        message.set_content(f"Review it in MLflow: {link}\n\n{table}")
+        message.set_content(body)
         return message
+
+    def _message(self, ref: CandidateRef, table: str, link: str) -> EmailMessage:
+        return self._build(
+            f"[Guardian] {ref.model_name} v{ref.version} is ready for review",
+            f"Review it in MLflow: {link}\n\n{table}",
+        )
 
     def _send(self, message: EmailMessage) -> None:
         # bounds connect and every reply: a silent server can't hang the task
@@ -90,6 +94,13 @@ class EmailNotifier:
 
     def send_candidate_ready(self, ref: CandidateRef, table: str, link: str) -> None:
         """Email `table` (the logged comparison.md) and the review link."""
+        self._deliver(self._message(ref, table, link))
+
+    def send_alert(self, subject: str, text: str) -> None:
+        """Email a deploy or reconciliation alert (#145) to the same reviewers."""
+        self._deliver(self._build(subject, text))
+
+    def _deliver(self, message: EmailMessage) -> None:
         attempts = Retrying(
             stop=stop_after_attempt(self._attempts),
             wait=wait_fixed(self._retry_delay),
@@ -98,7 +109,7 @@ class EmailNotifier:
             reraise=True,
         )
         try:
-            attempts(self._send, self._message(ref, table, link))
+            attempts(self._send, message)
         # SMTPException and ssl.SSLError are OSErrors: one error type for callers
         except OSError as error:
             raise NotificationError(

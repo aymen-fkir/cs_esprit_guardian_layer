@@ -17,7 +17,7 @@ from guardian_layer.mlops.triton.exceptions import (
     TritonLoadError,
     TritonUnavailableError,
 )
-from guardian_layer.mlops.triton.schema import TritonErrorResponse
+from guardian_layer.mlops.triton.schema import ServedModel, TritonErrorResponse
 
 URL = "http://triton.test"
 HEADER = "Inference-Header-Content-Length"
@@ -215,3 +215,101 @@ def test_lifespan_closes_client_on_error() -> None:
     with pytest.raises(ValueError), triton_client(URL, 1.0, 0, 0.0, 1.0) as triton:
         raise ValueError("boom")
     assert triton.http.is_closed
+
+
+# --- #145: the deploy's calls -------------------------------------------------
+
+
+def test_load_from_repository_posts_without_body() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200)
+
+    client(httpx.MockTransport(handler)).load_from_repository("short_window")
+    assert seen[0].method == "POST"
+    assert seen[0].url.path == "/v2/repository/models/short_window/load"
+    assert seen[0].content == b""
+
+
+def test_wait_version_ready_polls_version_path() -> None:
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        return httpx.Response(200 if len(paths) == 3 else 400)
+
+    client(httpx.MockTransport(handler)).wait_version_ready("m", "3")
+    assert paths == ["/v2/models/m/versions/3/ready"] * 3
+
+
+def test_wait_version_ready_gives_up_after_attempt_cap() -> None:
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        return httpx.Response(400)
+
+    # load_timeout_s=1.0 and a sleep that never waits: the cap ends it, not the clock
+    with pytest.raises(TritonLoadError, match="m v3 not ready"):
+        client(httpx.MockTransport(handler)).wait_version_ready("m", "3")
+    assert len(paths) == 3  # ceil(1.0 / READY_POLL_S) + 1
+
+
+def test_repository_index_parses_entries() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        assert request.url.path == "/v2/repository/index"
+        return httpx.Response(
+            200,
+            json=[
+                {"name": "m", "version": "3", "state": "READY"},
+                {"name": "m", "version": "2", "state": "UNAVAILABLE", "reason": "x"},
+            ],
+        )
+
+    assert client(httpx.MockTransport(handler)).repository_index() == [
+        ServedModel("m", "3", "READY"),
+        ServedModel("m", "2", "UNAVAILABLE"),
+    ]
+
+
+def test_repository_index_skips_entries_without_version() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=[{"name": "m", "state": "UNAVAILABLE"}])
+
+    assert client(httpx.MockTransport(handler)).repository_index() == []
+
+
+def test_unreadable_index_is_a_triton_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"not": "a list"})
+
+    with pytest.raises(TritonLoadError, match="unreadable repository index"):
+        client(httpx.MockTransport(handler)).repository_index()
+
+
+def test_infer_with_version_uses_version_path() -> None:
+    seen: list[str] = []
+    probabilities = np.array([[0.2, 0.8]], dtype=np.float32)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        return binary_response(probabilities)
+
+    features = np.zeros((1, 3), dtype=np.float32)
+    result = client(httpx.MockTransport(handler)).infer("m", features, 1024, "3")
+    assert seen == ["/v2/models/m/versions/3/infer"]
+    np.testing.assert_array_equal(result, probabilities)
+
+
+def test_request_retries_503_then_succeeds() -> None:  # #144 deferred minor 1
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(503) if len(calls) == 1 else httpx.Response(200, json=[])
+
+    assert client(httpx.MockTransport(handler)).repository_index() == []
+    assert len(calls) == 2
