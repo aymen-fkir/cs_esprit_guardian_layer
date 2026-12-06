@@ -19,7 +19,13 @@ import numpy as np
 import numpy.typing as npt
 import polars as pl
 from mlflow.exceptions import MlflowException
-from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST, ErrorCode
+from mlflow.protos.databricks_pb2 import (
+    INVALID_PARAMETER_VALUE,
+    PERMISSION_DENIED,
+    RESOURCE_DOES_NOT_EXIST,
+    UNAUTHENTICATED,
+    ErrorCode,
+)
 from pydantic import ValidationError
 from sklearn.metrics import confusion_matrix, f1_score
 from tenacity import (
@@ -47,16 +53,30 @@ from guardian_layer.training.datasets.client import S3Client
 
 META_ARTIFACT = "training/model"  # meta.json sits beside the model file
 GATE_METRICS = ("f1_macro", "fpr", "model_size_mb")
-MISSING_CODE = ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
+# MLflow answers that a retry can't change
+PERMANENT_CODES = frozenset(
+    ErrorCode.Name(code)
+    for code in (
+        RESOURCE_DOES_NOT_EXIST,
+        PERMISSION_DENIED,
+        UNAUTHENTICATED,
+        INVALID_PARAMETER_VALUE,
+    )
+)
 
 
 def is_transient(error: BaseException) -> bool:
     """A failure a later try can get past: a dropped connection or a server error,
     not a missing artifact, an unreadable model or a changed meta.json."""
-    if isinstance(error, ModelLoadingError):
+    if isinstance(error, (ModelLoadingError, FileNotFoundError)):
         return False
     if isinstance(error, MlflowException):
-        return error.error_code != MISSING_CODE
+        return error.error_code not in PERMANENT_CODES
+    # requests' HTTPError (an OSError) carries the response: a 4xx (missing or
+    # forbidden artifact) stays the same on the next try
+    status = getattr(getattr(error, "response", None), "status_code", None)
+    if isinstance(status, int):
+        return status >= 500
     return isinstance(error, OSError)
 
 

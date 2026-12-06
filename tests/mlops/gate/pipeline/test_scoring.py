@@ -12,7 +12,14 @@ import numpy as np
 import numpy.typing as npt
 import polars as pl
 import pytest
+import requests
 from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import (
+    INTERNAL_ERROR,
+    PERMISSION_DENIED,
+    RESOURCE_DOES_NOT_EXIST,
+    UNAUTHENTICATED,
+)
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import f1_score
 
@@ -345,3 +352,28 @@ def test_permanent_error_is_not_retried(tmp_path: Path) -> None:
             PROD, "s3://datasets/d.parquet", hashlib.sha256(payload).hexdigest()
         )
     assert len(download.uris) == 1
+
+
+def _http_error(status: int) -> requests.HTTPError:
+    response = requests.Response()
+    response.status_code = status
+    return requests.HTTPError(f"{status}", response=response)
+
+
+@pytest.mark.parametrize(
+    ("error", "transient"),
+    [
+        (ConnectionError("reset"), True),
+        (TimeoutError("slow"), True),
+        (_http_error(503), True),
+        (MlflowException("boom", error_code=INTERNAL_ERROR), True),
+        (FileNotFoundError("meta.json"), False),
+        (_http_error(404), False),
+        (_http_error(403), False),
+        (MlflowException("gone", error_code=RESOURCE_DOES_NOT_EXIST), False),
+        (MlflowException("no", error_code=PERMISSION_DENIED), False),
+        (MlflowException("who", error_code=UNAUTHENTICATED), False),
+    ],
+)
+def test_is_transient(error: BaseException, transient: bool) -> None:
+    assert scoring.is_transient(error) is transient

@@ -89,7 +89,6 @@ class ComparisonResult:
     production_metrics: GateMetrics | None
     thresholds: GateThresholds
     rules: tuple[RuleResult, ...]
-    # set when production could not be rescored and its logged metrics were used
 
     @property
     def passed(self) -> bool:
