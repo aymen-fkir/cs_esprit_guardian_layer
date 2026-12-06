@@ -9,13 +9,19 @@ from __future__ import annotations
 
 import tempfile
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from contextlib import ExitStack
+from dataclasses import asdict
+from functools import partial
 from pathlib import Path
 
 from mlflow.tracking import MlflowClient
 
 from guardian_layer.mlops.auth import configure_mlflow_authentication
-from guardian_layer.mlops.deploy.exceptions import DeployRefusedError
+from guardian_layer.mlops.deploy.client import Alerter
+from guardian_layer.mlops.deploy.exceptions import (
+    DeployRefusedError,
+    RollbackMismatchError,
+)
 from guardian_layer.mlops.deploy.pipeline.export import ExportFetcher
 from guardian_layer.mlops.deploy.pipeline.health import HealthChecker
 from guardian_layer.mlops.deploy.pipeline.repository import RepositoryVolume
@@ -29,6 +35,7 @@ from guardian_layer.mlops.deploy.utils.schema import (
     DeployResult,
     DeployTarget,
     FetchedExport,
+    Progress,
 )
 from guardian_layer.mlops.gate.exceptions import UnknownStatusError
 from guardian_layer.mlops.gate.notify import load_email_notifier
@@ -39,22 +46,13 @@ from guardian_layer.mlops.gate.storage.lifecycle import (
 from guardian_layer.mlops.gate.utils.schema import CandidateRef, LifecycleTags
 from guardian_layer.mlops.triton.client import triton_client
 from guardian_layer.models.mlops import ApprovalStatus
-from guardian_layer.utils.config import SupabaseApiSettings, get_settings
+from guardian_layer.utils.config import Settings, SupabaseApiSettings, get_settings
 from guardian_layer.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 ALERT_SUBJECT = "[guardian-layer] deploy failed: {model} v{version} ({environment})"
-
-
-@dataclass
-class Progress:
-    """How far a deploy got, so a rollback undoes only what it changed."""
-
-    step: str = "check"
-    snapshot: AliasSnapshot | None = None
-    volume_touched: bool = False
-    aliases_started: bool = False
+NOTHING_CHANGED = "rollback: not needed, nothing served was changed"
 
 
 class ModelDeployer:
@@ -123,6 +121,7 @@ class ModelDeployer:
             if snapshot.served_version == version:
                 # a run killed after the load: Triton already has the new version
                 logger.info("Triton already serves %s v%s: resuming", name, version)
+                progress.resumed = True
             else:
                 self._upload(ref, target, progress, export, snapshot)
                 self._stage_and_load(ref, target, progress, snapshot)
@@ -181,6 +180,7 @@ class ModelDeployer:
     ) -> None:
         deps, name, version = self.deps, ref.model_name, ref.version
         self._step(ref, target, progress, "stage")
+        progress.model_existed = deps.volume.has_model(name)
         progress.volume_touched = True
         deps.volume.clean(name, snapshot.served_version, version)
         staged = deps.volume.staging_dir(name)
@@ -211,6 +211,31 @@ class ModelDeployer:
         self.deps.triton.load_from_repository(name)
         self.deps.triton.wait_version_ready(name, version)
 
+    def _verify_served(self, name: str, served: str | None) -> None:
+        """The unload swallows its errors: ask Triton what it serves now."""
+        found = ready_versions(self.deps.triton.repository_index(), name)
+        expected = [served] if served is not None else []
+        if found != expected:
+            raise RollbackMismatchError(
+                f"{name}: Triton serves {found}, expected {expected}"
+            )
+
+    def _attempt(
+        self,
+        ref: CandidateRef,
+        failed: list[str],
+        step: str,
+        action: Callable[[], None],
+    ) -> None:
+        """One rollback step: every step runs, and the original error wins."""
+        try:
+            action()
+        except Exception:
+            logger.exception(
+                "Rollback step %r failed for %s v%s", step, ref.model_name, ref.version
+            )
+            failed.append(step)
+
     def _roll_back(self, ref: CandidateRef, progress: Progress) -> list[str] | None:
         """None when nothing served had changed; else the rollback steps that failed."""
         snapshot = progress.snapshot
@@ -220,28 +245,34 @@ class ModelDeployer:
             return None
         deps, name = self.deps, ref.model_name
         failed: list[str] = []
-
-        def attempt(step: str, action: Callable[[], None]) -> None:
-            try:
-                action()
-            except Exception:  # every rollback step runs; the original error wins
-                logger.exception(
-                    "Rollback step %r failed for %s v%s", step, name, ref.version
-                )
-                failed.append(step)
-
         served = snapshot.served_version
         if progress.volume_touched:
-            attempt(
+            first_deploy = not progress.model_existed
+            self._attempt(
+                ref,
+                failed,
                 "restore volume",
-                lambda: deps.volume.roll_back(name, ref.version, served is None),
+                partial(deps.volume.roll_back, name, ref.version, first_deploy),
             )
             if served is None:
-                attempt("unload", lambda: deps.triton.unload(name))
+                self._attempt(ref, failed, "unload", partial(deps.triton.unload, name))
             else:
-                attempt(f"reload v{served}", lambda: self._reload(name, served))
+                self._attempt(
+                    ref,
+                    failed,
+                    f"reload v{served}",
+                    partial(self._reload, name, served),
+                )
+            self._attempt(
+                ref, failed, "verify Triton", partial(self._verify_served, name, served)
+            )
         if progress.aliases_started:
-            attempt("restore aliases", lambda: deps.aliases.restore(ref, snapshot))
+            self._attempt(
+                ref,
+                failed,
+                "restore aliases",
+                partial(deps.aliases.restore, ref, snapshot),
+            )
         return failed
 
     def _alert(
@@ -252,75 +283,116 @@ class ModelDeployer:
         error: Exception,
         failed: list[str] | None,
     ) -> None:
-        if failed is None:
-            rollback = "rollback: not needed, nothing served was changed"
+        if progress.resumed:  # an earlier run loaded it; this one leaves Triton alone
+            rollback = f"resumed: Triton serves v{ref.version}, not rolled back"
+            if failed:
+                rollback += f"; rollback failed at: {', '.join(failed)}"
+        elif failed is None:
+            rollback = NOTHING_CHANGED
         elif failed:
             rollback = f"rollback failed at: {', '.join(failed)}"
         else:
             rollback = "rollback: ok"
-        subject = ALERT_SUBJECT.format(
-            model=ref.model_name, version=ref.version, environment=target.environment
+        send_deploy_alert(
+            self.deps.alerter, ref, target.environment, progress.step, error, rollback
         )
-        text = "\n".join(
-            [
-                f"model: {ref.model_name}",
-                f"version: v{ref.version}",
-                f"environment: {target.environment}",
-                f"failed step: {progress.step}",
-                f"error: {error!r}",
-                rollback,
-            ]
-        )
-        try:
-            self.deps.alerter.send_alert(subject, text)
-        except Exception:  # never hides the deploy error
-            logger.exception("Could not send the deploy alert for %s", ref.model_name)
+
+
+def send_deploy_alert(
+    alerter: Alerter,
+    ref: CandidateRef,
+    environment: str,
+    step: str,
+    error: Exception,
+    rollback: str,
+) -> None:
+    subject = ALERT_SUBJECT.format(
+        model=ref.model_name, version=ref.version, environment=environment
+    )
+    text = "\n".join(
+        [
+            f"model: {ref.model_name}",
+            f"version: v{ref.version}",
+            f"environment: {environment}",
+            f"failed step: {step}",
+            f"error: {error!r}",
+            rollback,
+        ]
+    )
+    try:
+        alerter.send_alert(subject, text)
+    except Exception:  # never hides the deploy error
+        logger.exception("Could not send the deploy alert for %s", ref.model_name)
 
 
 def deploy_model(model_name: str, version: str, environment: str) -> DeployResult:
-    """Entry point of the deploy_model DAG."""
+    """Entry point of the deploy_model DAG.
+
+    A setup failure (MLflow auth, Supabase sign-in) emails an alert too; one before
+    the alerter exists (settings, mail secrets) only fails the Airflow task."""
     ref = CandidateRef(model_name, version)
     root = project_root()
-    configure_mlflow_authentication(root)
     settings = get_settings()
     target = DeployTarget.from_settings(environment, settings.triton_deploy)
     target.require(model_name)  # before any connection is opened
+    alerter = load_email_notifier(root, settings.comparison_gate)
+    with ExitStack() as stack:
+        try:
+            deps = build_dependencies(root, settings, target, alerter, stack)
+        except Exception as error:
+            send_deploy_alert(
+                alerter, ref, environment, "setup", error, NOTHING_CHANGED
+            )
+            raise
+        return ModelDeployer(deps).deploy(ref, target)
+
+
+def build_dependencies(
+    root: Path,
+    settings: Settings,
+    target: DeployTarget,
+    alerter: Alerter,
+    stack: ExitStack,
+) -> DeployDependencies:
+    """Every connection the deploy needs; `stack` closes the Triton client."""
+    configure_mlflow_authentication(root)
     export_settings = settings.triton_export
     gate = settings.comparison_gate
     client = MlflowClient()  # one client for the lifecycle, aliases and fetcher
     lifecycle = CandidateLifecycle(
         client, LifecycleTags.from_settings(settings.mlflow, gate, export_settings)
     )
-    with triton_client(
-        target.triton_url,
-        export_settings.request_timeout_s,
-        export_settings.retries,
-        export_settings.backoff_s,
-        export_settings.load_timeout_s,
-    ) as triton:
-        deps = DeployDependencies(
-            lifecycle=lifecycle,
-            aliases=AliasManager(
-                client,
-                lifecycle,
-                gate.production_alias,
-                settings.triton_deploy.previous_alias,
-                gate.candidate_alias,
-            ),
-            fetcher=ExportFetcher(client, export_settings),
-            buckets=connect_buckets(
-                root,
-                SupabaseApiSettings(),  # pyright: ignore[reportCallIssue]
-                settings.triton_deploy,
-                export_settings.backoff_s,
-            ),
-            triton=triton,
-            volume=RepositoryVolume(target.repository),
-            health=HealthChecker(triton, export_settings.max_batch_size),
-            alerter=load_email_notifier(root, gate),
-            settings=settings.triton_deploy,
+    triton = stack.enter_context(
+        triton_client(
+            target.triton_url,
+            export_settings.request_timeout_s,
+            export_settings.retries,
+            export_settings.backoff_s,
+            export_settings.load_timeout_s,
         )
-        return ModelDeployer(deps).deploy(ref, target)
+    )
+    return DeployDependencies(
+        lifecycle=lifecycle,
+        aliases=AliasManager(
+            client,
+            lifecycle,
+            gate.production_alias,
+            settings.triton_deploy.previous_alias,
+            gate.candidate_alias,
+        ),
+        fetcher=ExportFetcher(client, export_settings),
+        buckets=connect_buckets(
+            root,
+            SupabaseApiSettings(),  # pyright: ignore[reportCallIssue]
+            settings.triton_deploy,
+            export_settings.backoff_s,
+        ),
+        triton=triton,
+        volume=RepositoryVolume(target.repository),
+        health=HealthChecker(triton, export_settings.max_batch_size),
+        alerter=alerter,
+        settings=settings.triton_deploy,
+    )
 
 
 def mark_ready_to_deploy(model_name: str, version: str) -> None:

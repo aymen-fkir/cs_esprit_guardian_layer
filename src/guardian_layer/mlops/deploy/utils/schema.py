@@ -69,6 +69,18 @@ class AliasSnapshot:
     previous: str | None
 
 
+@dataclass(slots=True)
+class Progress:
+    """How far a deploy got, so a rollback undoes only what it changed."""
+
+    step: str = "check"
+    snapshot: AliasSnapshot | None = None
+    volume_touched: bool = False
+    model_existed: bool = False  # the model folder was on the volume before staging
+    resumed: bool = False  # Triton already served the version: this run loads nothing
+    aliases_started: bool = False
+
+
 @dataclass(frozen=True, slots=True)
 class FetchedExport:
     """A downloaded #144 export, checked against its sha256 tag."""

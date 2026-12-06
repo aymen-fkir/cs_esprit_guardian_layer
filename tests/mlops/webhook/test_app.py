@@ -10,9 +10,12 @@ from pathlib import Path
 
 import httpx
 import pytest
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
+from guardian_layer.mlops.webhook import app as app_module
 from guardian_layer.mlops.webhook.app import create_app
+from guardian_layer.mlops.webhook.utils.schema import Receiver
 from webhook.fakes import PASSWORD, SECRET, FakeAirflow, event, signed
 
 URL = "/webhooks/mlflow"
@@ -62,6 +65,20 @@ def test_valid_approved_event_triggers_export(
     }
     login = base64.b64encode(f"webhook-receiver:{PASSWORD}".encode()).decode()
     assert request.headers["authorization"] == f"Basic {login}"
+
+
+def test_handlers_and_receiver_live_at_module_level(client: TestClient) -> None:
+    # review I4: no handlers nested in create_app; the dataclass lives in utils/schema
+    endpoints = {
+        route.path: route.endpoint
+        for route in client.app.routes  # pyright: ignore[reportAttributeAccessIssue]
+        if isinstance(route, APIRoute)
+    }
+    assert endpoints == {
+        "/health": app_module.health,
+        "/webhooks/mlflow": app_module.mlflow_webhook,
+    }
+    assert isinstance(client.app.state.receiver, Receiver)  # pyright: ignore[reportAttributeAccessIssue]
 
 
 def test_wrong_signature_401(client: TestClient, airflow: FakeAirflow) -> None:

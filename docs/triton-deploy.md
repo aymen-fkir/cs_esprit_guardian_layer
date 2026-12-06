@@ -17,7 +17,7 @@ reviewer sets approval_status=approved (MLflow UI)
 
 - `mark_deployable` sets `approval_status=deployable`. It refuses a version that is not `approved`, does not hold `candidate`, or has no `triton_export=validated` tag; the export run then fails and no deploy starts. A rerun on a `deployable` or `deployed` version does nothing.
 - `deploy_model` runs `guardian_layer.mlops.deploy.deploy.deploy_model(model_name, version, environment)` in the training image. Steps, each logged at INFO: check (a `deployed` version is skipped), snapshot (what Triton serves, who holds `production` and `previous`), fetch the export from MLflow and check its sha256, back up the served version to `triton-backup`, upload the new one to `triton-models`, stage it on the repository volume, load it on Triton, health check (Triton's predictions on `expected/sample.parquet` within `triton_export_atol`, and only the new version `READY`), then aliases: `previous` → the old `production`, `production` → the new version, `candidate` removed, and `approval_status=deployed` last.
-- On failure after something served changed, it rolls back: the volume (old config and version folder), Triton (reload the old version, or unload on a first deploy), and the aliases. Then it emails `[guardian-layer] deploy failed: <model> v<n> (<environment>)` with the failed step, the error and the rollback result, and the task fails.
+- On failure after something served changed, it rolls back: the volume (old config and version folder), Triton (reload the old version, or unload if Triton served nothing), and the aliases. It then asks Triton what it serves: anything but the old version makes the rollback "failed at: verify Triton". Then it emails `[guardian-layer] deploy failed: <model> v<n> (<environment>)` with the failed step, the error and the rollback result, and the task fails. A setup failure (MLflow sign-in, Supabase sign-in) emails the same alert with step `setup`.
 - `reconcile_triton` runs hourly. For each production model it compares Triton's `READY` versions with the `production` alias. A mismatch, more than one `READY` version, or an unreachable Triton sends `[guardian-layer] Triton and production disagree: ...` and fails the task. Staging is not checked.
 
 | Environment | Triton | Repository volume | Bucket folders | Models |
@@ -59,7 +59,7 @@ uv run python -c "import pathlib, secrets; pathlib.Path('secrets/mlflow_webhook_
 1. Supabase, in the dashboard: create the deployer user (Authentication > Users > Add user, auto-confirm), with the email from `supabase_user_email` and the password in `secrets/supabase_deploy_password.txt`. Copy its user id. Check the `triton-models` and `triton-backup` buckets exist and are private.
 2. In a copy of `infra/supabase/bucket_access.sql`, replace every `<deployer-uuid>` with that id and run it in the SQL editor. Don't commit the id. See `docs/SupabaseBucketConfig.md`.
 3. Write the other two secret files and the `.env` values above.
-4. Rebuild the training image, which the receiver and the init use:
+4. Set `triton_deploy.supabase_user_email` in `config/settings.yaml` first: the image copies `config/` at build time. Then rebuild the training image, which the receiver and the init use:
 
    ```powershell
    docker compose -f docker-compose.airflow.yml --profile training-build build training-runner
@@ -88,20 +88,22 @@ uv run python -c "import pathlib, secrets; pathlib.Path('secrets/mlflow_webhook_
 
 ## When something goes wrong
 
-**A lost approval event** (Airflow was down through MLflow's retries; the reconciler can't see it, Triton still matches `production`). Start the export by hand, with the run id the receiver would have used:
+**A lost approval event** (Airflow was down through MLflow's retries; the reconciler can't see it, Triton still matches `production`). Start the export by hand, with the run id the receiver would have used (PowerShell 7.3 or later passes the inner double quotes as they are):
 
 ```powershell
-docker exec airflow airflow dags trigger triton_export --run-id approved__short_window__v3 --conf '{\"model_name\": \"short_window\", \"version\": \"3\", \"environment\": \"production\"}'
+docker exec airflow airflow dags trigger triton_export --run-id approved__short_window__v3 --conf '{"model_name": "short_window", "version": "3", "environment": "production"}'
 ```
 
 **A failed run.** Run ids are fixed, so a new trigger with the same id is refused (the receiver answers "already started"), and a rerun of `triton_export` skips `trigger_deploy`. Fix the cause, then clear the failed run in the Airflow UI (the run > Clear). The deploy starts again from its first step; a rolled-back version is still `deployable` and holds `candidate`.
 
 **A crash between alias moves** (the task was killed after the load: `approval_status` still `deployable`, `candidate` gone). Set `candidate` back on the version as MLflow `admin`, then clear the run. The deploy sees Triton already serves the version and resumes at the health check.
 
-**Rollback by hand** (the automatic rollback failed; the alert names the step):
+**A killed task** (the 30-minute `execution_timeout`, a worker restart). A killed deploy can't roll back or send an alert; Airflow only marks the run failed. The last `Deploy step` line in the task log says how far it got. Before `stage`, nothing served changed. From `stage` on, clearing the run is still safe: the next run removes what the killed one left on the volume, or resumes if Triton already serves the version. If that run fails too, roll back by hand.
 
-1. See what is on the volume: `docker run --rm -v triton_repository:/repo alpine:3.20.3 ls -R /repo/<model>`.
-2. Put the old version back. Its folder `<model>/<old>/` stays on the volume after a deploy; if it is gone, download `triton-backup/<model>/<old>/` (its `config.pbtxt` and model files). Put `config.pbtxt` at `<model>/config.pbtxt` and the model files in `<model>/<old>/`, and remove the newer version's folder: Triton serves the highest version folder.
+**Rollback by hand** (the automatic rollback failed; the alert names the step). Work on the volume as the training image's user (`10001:0`), or later deploys can't change the files you write:
+
+1. See what is on the volume: `docker run --rm --user 10001:0 -v triton_repository:/repo alpine:3.20.3 ls -R /repo/<model>`.
+2. Put the old version back. Its folder `<model>/<old>/` stays on the volume after a deploy. If it is gone, take its files from `triton-models/<model>/<old>/` (uploaded when `<old>` was deployed) or `triton-backup/<model>/<old>/`, into a local `restore/` folder. Then open a shell on the volume with `docker run --rm -it --user 10001:0 -v triton_repository:/repo -v ${PWD}/restore:/restore alpine:3.20.3 sh`. Put `config.pbtxt` at `<model>/config.pbtxt` and the model files in `<model>/<old>/`, and remove the newer version's folder: Triton serves the highest version folder.
 3. Load and check:
 
    ```powershell

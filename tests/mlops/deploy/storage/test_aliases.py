@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import logging
+from collections.abc import Iterator
+
+import pytest
 from gate.fakes import FakeRegistry
 
 from guardian_layer.mlops.deploy.storage.aliases import AliasManager
@@ -12,6 +16,7 @@ from guardian_layer.utils.config import (
     TritonExportSettings,
 )
 
+LOGGER = "guardian_layer.mlops.deploy.storage.aliases"
 M = "short_model"
 REF = CandidateRef(M, "3")
 TAGS = LifecycleTags.from_settings(
@@ -73,3 +78,36 @@ def test_restore_deletes_alias_without_snapshot_holder() -> None:
     registry.aliases[M]["previous"] = "3"  # a half-finished write
     aliases.restore(REF, AliasSnapshot(None, None, None))
     assert registry.aliases[M] == {"candidate": "3"}
+
+
+@pytest.fixture
+def alias_log(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[pytest.LogCaptureFixture]:
+    # caplog's handler on the module logger only: whether guardian_layer propagates
+    # to root depends on which test configured logging first
+    module_logger = logging.getLogger(LOGGER)
+    monkeypatch.setattr(module_logger, "propagate", False)
+    module_logger.addHandler(caplog.handler)
+    caplog.set_level(logging.INFO, logger=LOGGER)
+    yield caplog
+    module_logger.removeHandler(caplog.handler)
+
+
+def test_promote_and_restore_log_each_alias_move(
+    alias_log: pytest.LogCaptureFixture,
+) -> None:
+    # review I4: every alias write is logged, so a half-finished move can be traced
+    _, aliases = manager({"production": "2", "candidate": "3"})
+    snapshot = AliasSnapshot("2", "2", None)
+    aliases.promote(REF, snapshot)
+    aliases.restore(REF, snapshot)
+    messages = [record.getMessage() for record in alias_log.records]
+    assert messages == [
+        f"Alias previous -> {M} v2",
+        f"Alias production -> {M} v3",
+        f"Alias candidate removed from {M}",
+        f"Alias production -> {M} v2",
+        f"Alias previous removed from {M}",
+        f"Alias candidate -> {M} v3",
+    ]

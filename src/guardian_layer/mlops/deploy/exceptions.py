@@ -21,6 +21,10 @@ class HealthCheckError(DeployError):
     """Triton loaded the version but does not answer as the export expects."""
 
 
+class RollbackMismatchError(DeployError):
+    """After a rollback, Triton does not serve what it served before the deploy."""
+
+
 class BucketError(DeployError):
     """A Supabase Storage call failed for good (after retries, or permanently)."""
 

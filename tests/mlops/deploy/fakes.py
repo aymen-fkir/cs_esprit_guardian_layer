@@ -110,7 +110,8 @@ class FakeBuckets:
 @dataclass
 class FakeTriton:
     """Serves, like Triton with no version_policy, the highest version folder of a
-    model on `volume` that it was last asked to load."""
+    model on `volume` that it was last asked to load, until the next load or unload
+    (a model loaded at construction is read from the volume)."""
 
     volume: Path
     probas: list[list[float]] = field(default_factory=list)
@@ -119,23 +120,35 @@ class FakeTriton:
     # method name -> errors raised by its next calls, in order
     failures: dict[str, list[Exception]] = field(default_factory=dict)
     extra_index: list[ServedModel] = field(default_factory=list)
+    pinned: dict[str, str] = field(default_factory=dict)  # model -> version it loaded
+    unload_ignored: bool = False  # the real unload logs its errors and returns
 
     def _maybe_fail(self, name: str) -> None:
         pending = self.failures.get(name)
         if pending:
             raise pending.pop(0)
 
-    def _served(self, model: str) -> str | None:
+    def _highest(self, model: str) -> str | None:
         folder = self.volume / model
-        if model not in self.loaded or not (folder / "config.pbtxt").is_file():
+        if not (folder / "config.pbtxt").is_file():
             return None
         versions = [p.name for p in folder.iterdir() if p.is_dir() and p.name.isdigit()]
         return max(versions, key=int) if versions else None
+
+    def _served(self, model: str) -> str | None:
+        if model not in self.loaded:
+            return None
+        return self.pinned.get(model) or self._highest(model)
 
     def load_from_repository(self, model_name: str) -> None:
         self.calls.append(("load", model_name))
         self._maybe_fail("load")
         self.loaded.add(model_name)
+        highest = self._highest(model_name)
+        if highest is None:
+            self.pinned.pop(model_name, None)
+        else:
+            self.pinned[model_name] = highest
 
     def wait_version_ready(self, model_name: str, version: str) -> None:
         self.calls.append(("ready", model_name, version))
@@ -166,7 +179,9 @@ class FakeTriton:
 
     def unload(self, model_name: str) -> None:
         self.calls.append(("unload", model_name))
-        self.loaded.discard(model_name)
+        if not self.unload_ignored:
+            self.loaded.discard(model_name)
+            self.pinned.pop(model_name, None)
 
 
 @dataclass

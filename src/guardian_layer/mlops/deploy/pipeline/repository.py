@@ -33,6 +33,9 @@ class RepositoryVolume:
         for leftover in self._model(model).glob(f"{STAGING_PREFIX}*"):
             shutil.rmtree(leftover)
 
+    def has_model(self, model: str) -> bool:
+        return self._model(model).is_dir()
+
     def served_files(self, model: str, version: str) -> list[Path]:
         """The served config and version files, for the backup."""
         folder = self._model(model)
@@ -72,10 +75,13 @@ class RepositoryVolume:
         os.replace(folder / NEW_CONFIG, folder / CONFIG)
 
     def roll_back(self, model: str, version: str, first_deploy: bool) -> None:
-        """Undo `swap_in` (or a staging that never got that far)."""
+        """Undo `swap_in` (or a staging that never got that far).
+
+        `first_deploy`: the model folder did not exist before this deploy."""
         folder = self._model(model)
         if first_deploy:
-            shutil.rmtree(folder, ignore_errors=True)
+            if folder.exists():
+                shutil.rmtree(folder)
             return
         self._remove_staging(model)
         if (folder / version).exists():

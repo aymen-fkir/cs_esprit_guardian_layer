@@ -20,6 +20,7 @@ from guardian_layer.mlops.deploy.deploy import (
     mark_ready_to_deploy,
 )
 from guardian_layer.mlops.deploy.exceptions import (
+    BucketError,
     DeployInputError,
     DeployRefusedError,
     ExportIntegrityError,
@@ -215,7 +216,7 @@ def test_load_failure_rolls_back(world: World) -> None:
     assert not (world.model_dir() / "3").exists()
     assert world.config() == "v2 cfg"
     assert world.triton.calls.count(("load", M)) == 2
-    assert world.triton.calls[-1] == ("ready", M, "2")
+    assert world.triton.calls[-2:] == [("ready", M, "2"), ("index",)]
     assert world.registry.aliases[M] == {"production": "2", "candidate": "3"}
     assert status(world) == "deployable"
     (subject, text), *_ = world.alerter.sent
@@ -228,7 +229,7 @@ def test_health_mismatch_rolls_back(world: World) -> None:
         world.deployer.deploy(REF, world.target)
     assert not (world.model_dir() / "3").exists()
     assert world.config() == "v2 cfg"
-    assert world.triton.calls[-1] == ("ready", M, "2")
+    assert world.triton.calls[-2:] == [("ready", M, "2"), ("index",)]
     assert status(world) == "deployable"
     assert len(world.alerter.sent) == 1
 
@@ -238,7 +239,7 @@ def test_alias_failure_restores_aliases_and_triton(world: World) -> None:
     with pytest.raises(MlflowException, match="down"):
         world.deployer.deploy(REF, world.target)
     assert world.registry.aliases[M] == {"production": "2", "candidate": "3"}
-    assert world.triton.calls[-1] == ("ready", M, "2")
+    assert world.triton.calls[-2:] == [("ready", M, "2"), ("index",)]
     assert not (world.model_dir() / "3").exists()
     assert status(world) == "deployable"
 
@@ -274,6 +275,35 @@ def test_first_deploy_failure_unloads_and_removes_model_folder(
     assert world.registry.aliases[M] == {"candidate": "3"}
 
 
+def test_rollback_reports_triton_still_serving_the_failed_version(
+    tmp_path: Path,
+) -> None:
+    # review I2: the real unload swallows its errors, so ask Triton what it serves
+    world = build(tmp_path, served=())
+    world.triton.unload_ignored = True
+    world.triton.failures["ready"] = [TritonLoadError("boom")]
+    with pytest.raises(TritonLoadError, match="boom"):
+        world.deployer.deploy(REF, world.target)
+    ((_, text),) = world.alerter.sent
+    assert "rollback failed at: verify Triton" in text
+    assert "rollback: ok" not in text
+
+
+def test_rollback_keeps_versions_on_the_volume_when_nothing_was_served(
+    tmp_path: Path,
+) -> None:
+    # review I1: v2 on the volume but not loaded; the rollback must not wipe it
+    world = build(tmp_path)
+    world.triton.loaded.clear()
+    world.triton.probas = [[0.5, 0.5], [0.5, 0.5]]
+    with pytest.raises(HealthCheckError):
+        world.deployer.deploy(REF, world.target)
+    assert (world.model_dir() / "2" / "model.ubj").read_bytes() == b"v2"
+    assert world.config() == "v2 cfg"
+    assert not (world.model_dir() / "3").exists()
+    assert ("unload", M) in world.triton.calls
+
+
 def test_resume_when_triton_already_serves_version(tmp_path: Path) -> None:
     # Review Focus 3: a deploy killed after the load, status still deployable
     world = build(tmp_path, served=("2", "3"))
@@ -300,6 +330,21 @@ def test_resume_failure_restores_aliases_without_touching_triton(
     assert world.registry.aliases[M] == {"production": "2", "candidate": "3"}
     assert ("load", M) not in world.triton.calls
     assert (world.model_dir() / "3").exists()
+
+
+def test_resume_failure_alert_says_triton_serves_the_new_version(
+    tmp_path: Path,
+) -> None:
+    # review minor 3: a failed resume leaves Triton on v3; the alert must say so
+    world = build(tmp_path, served=("2", "3"))
+    world.registry.aliases[M] = {"production": "2", "candidate": "3"}
+    world.registry.version_tags[(M, "3")]["approval_status"] = "deployable"
+    world.triton.probas = [[0.5, 0.5], [0.5, 0.5]]
+    with pytest.raises(HealthCheckError):
+        world.deployer.deploy(REF, world.target)
+    ((_, text),) = world.alerter.sent
+    assert "resumed: Triton serves v3, not rolled back" in text
+    assert "nothing served was changed" not in text
 
 
 def test_alert_subject_format(world: World) -> None:
@@ -360,3 +405,30 @@ def test_mark_ready_to_deploy_calls_mark_deployable(patched_lifecycle: World) ->
     patched_lifecycle.registry.version_tags[(M, "3")]["approval_status"] = "approved"
     mark_ready_to_deploy(M, "3")
     assert status(patched_lifecycle) == "deployable"
+
+
+def refuse_sign_in(*args: object) -> None:
+    raise BucketError("sign-in refused")
+
+
+def test_setup_failure_sends_an_alert(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # review I3: a failure before the deployer exists (sign-in, MLflow auth) still
+    # emails an alert
+    alerter = FakeAlerter()
+    monkeypatch.setattr(deploy_module, "project_root", lambda: tmp_path)
+    monkeypatch.setattr(
+        deploy_module, "configure_mlflow_authentication", lambda _: None
+    )
+    monkeypatch.setattr(deploy_module, "load_email_notifier", lambda *_: alerter)
+    monkeypatch.setattr(deploy_module, "MlflowClient", DeployRegistry)
+    monkeypatch.setattr(deploy_module, "SupabaseApiSettings", lambda: None)
+    monkeypatch.setattr(deploy_module, "connect_buckets", refuse_sign_in)
+    with pytest.raises(BucketError, match="sign-in refused"):
+        deploy_module.deploy_model(M, "3", "production")
+    ((subject, text),) = alerter.sent
+    assert subject == "[guardian-layer] deploy failed: short_window v3 (production)"
+    assert "failed step: setup" in text
+    assert "sign-in refused" in text
+    assert "rollback: not needed, nothing served was changed" in text

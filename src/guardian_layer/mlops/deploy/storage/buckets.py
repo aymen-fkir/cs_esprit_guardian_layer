@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Sequence
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -82,8 +83,8 @@ class SupabaseBuckets:
             data = path.read_bytes()
             self._call(
                 f"upload {bucket}/{key}",
-                lambda key=key, data=data: self.storage.from_(bucket).upload(
-                    key, data, {"upsert": "true"}
+                partial(
+                    self.storage.from_(bucket).upload, key, data, {"upsert": "true"}
                 ),
             )
         logger.info("Uploaded %d files to %s/%s", len(files), bucket, prefix)
@@ -91,7 +92,7 @@ class SupabaseBuckets:
     def download_folder(self, bucket: str, prefix: str, dest: Path) -> list[Path]:
         folder = prefix.rstrip("/")
         entries = self._call(
-            f"list {bucket}/{prefix}", lambda: self.storage.from_(bucket).list(folder)
+            f"list {bucket}/{prefix}", partial(self.storage.from_(bucket).list, folder)
         )
         names = sorted(e["name"] for e in entries if e.get("id"))  # no id: a folder
         if not names:
@@ -100,9 +101,7 @@ class SupabaseBuckets:
         for name in names:
             data = self._call(
                 f"download {bucket}/{prefix}{name}",
-                lambda name=name: self.storage.from_(bucket).download(
-                    f"{prefix}{name}"
-                ),
+                partial(self.storage.from_(bucket).download, f"{prefix}{name}"),
             )
             (dest / name).write_bytes(data)
             written.append(dest / name)

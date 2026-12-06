@@ -23,6 +23,11 @@ logger = get_logger(__name__)
 PROBA_PREFIX = "proba_"
 
 
+def proba_index(column: str) -> int:
+    """proba_10 sorts after proba_9."""
+    return int(column.removeprefix(PROBA_PREFIX))
+
+
 class HealthChecker:
     def __init__(self, triton: TritonApi, max_batch_size: int) -> None:
         self.triton = triton
@@ -37,7 +42,7 @@ class HealthChecker:
         )
         probas = sorted(
             (c for c in sample.columns if c.startswith(PROBA_PREFIX)),
-            key=lambda c: int(c.removeprefix(PROBA_PREFIX)),
+            key=proba_index,
         )
         expected = sample.select(probas).to_numpy().astype(np.float32)
         actual = self.triton.infer(
