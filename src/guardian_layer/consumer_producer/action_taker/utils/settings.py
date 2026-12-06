@@ -33,6 +33,33 @@ class KafkaSettings(BaseModel):
     auto_offset_reset: Literal["earliest", "latest"] = "earliest"
     pause_seconds: float = Field(default=5.0, gt=0)
 
+    def model_post_init(self, context: Any, /) -> None:
+        is_prod = os.environ.get("ENVIRONMENT", "dev").strip().lower() == "prod"
+        vault_dir = Path(
+            os.environ.get("VAULT_SECRETS_DIR", "/vault/secrets").strip()
+            or "/vault/secrets"
+        )
+
+        bootstrap_override = os.environ.get("KAFKA_BOOTSTRAP", "").strip()
+        if bootstrap_override:
+            self.bootstrap_servers = bootstrap_override
+
+        pw_override = os.environ.get("KAFKA_PASSWORD_FILE", "").strip()
+        if pw_override:
+            self.password_file = Path(pw_override)
+        elif is_prod and self.password_file == Path(
+            "/run/secrets/kafka_action_taker_password"
+        ):
+            self.password_file = (
+                vault_dir / "broker" / "kafka" / f"{self.username}.password"
+            )
+
+        ca_override = os.environ.get("KAFKA_SSL_CA_LOCATION", "").strip()
+        if ca_override:
+            self.ssl_ca_location = Path(ca_override)
+        elif is_prod and self.ssl_ca_location == Path("/etc/kafka/secrets/ca.crt"):
+            self.ssl_ca_location = vault_dir / "broker" / "kafka" / "ca.crt"
+
     def client_config(self) -> dict[str, Any]:
         """confluent-kafka Consumer config; never log it, it holds the password."""
         password = SecretStr(self.password_file.read_text(encoding="utf-8").strip())

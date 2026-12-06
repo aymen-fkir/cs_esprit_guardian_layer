@@ -7,7 +7,9 @@ import os
 from pathlib import Path
 from typing import Any
 
+import pytest
 from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import x25519
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from guardian_layer.consumer_producer.kafka_consumer.jobs.functions import (
@@ -224,3 +226,40 @@ def _verify_confirmation(pub_src: Ed25519PrivateKey, msg: dict[str, Any]) -> Non
     )
     canonical = json.dumps({k: msg[k] for k in keys}, sort_keys=True).encode("utf-8")
     pub_src.public_key().verify(base64.b64decode(msg["sig"]), canonical)
+
+
+def test_verify_signature_rejects_x25519_channel_key_at_startup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    x_priv = x25519.X25519PrivateKey.generate()
+    x_pub_pem = (
+        x_priv.public_key()
+        .public_bytes(
+            serialization.Encoding.PEM,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        .decode("utf-8")
+    )
+    channel_dir = tmp_path / "comm" / "twin" / "guardian"
+    channel_dir.mkdir(parents=True)
+    (channel_dir / "public.json").write_text(
+        json.dumps(
+            {
+                "data": {
+                    "public_key": x_pub_pem,
+                    "kid": "twin-guardian-x25519",
+                    "fingerprint": hashlib.sha256(x_pub_pem.encode()).hexdigest(),
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv("VAULT_ALLOW_CHANNEL_KEY", "true")
+    op = VerifySignature(
+        skip_verification=False,
+        vault_secrets_dir=str(tmp_path),
+        key_source="vault",
+    )
+    with pytest.raises(ValueError, match="Ed25519"):
+        op.open(None)

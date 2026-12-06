@@ -12,3 +12,13 @@ kafka_tx_min_isr: 2
 kafka_default_replication_factor: 3
 kafka_min_insync_replicas: 2
 repo_root: "{{ playbook_dir }}/../../../.."
+
+# Vault secret delivery: active in prod (ENVIRONMENT=prod or kafka_use_vault=true);
+# falls back to local {{ repo_root }}/secrets/ otherwise.
+kafka_use_vault: "{{ (lookup('env', 'ENVIRONMENT') | default('dev', true) | lower) == 'prod' }}"
+vault_addr: "{{ lookup('env', 'VAULT_ADDR') | default('', true) }}"
+vault_namespace: "{{ lookup('env', 'VAULT_NAMESPACE') | default('admin', true) }}"
+vault_kv_mount: "{{ lookup('env', 'VAULT_KV_MOUNT') | default('secret', true) }}"
+vault_kafka_broker_role_id: "{{ lookup('env', 'KAFKA_BROKER_VAULT_ROLE_ID') | default('', true) }}"
+vault_kafka_broker_secret_id: "{{ lookup('env', 'KAFKA_BROKER_VAULT_SECRET_ID') | default('', true) }}"
+vault_validate_certs: "{{ (lookup('env', 'VAULT_SKIP_VERIFY') | default('false', true) | lower) != 'true' }}"

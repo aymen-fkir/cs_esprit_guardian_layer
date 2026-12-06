@@ -21,7 +21,9 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 log = logging.getLogger("key-rotation")
 
 SERVICES = ("guardian", "twin", "brain")
-PAIRS = [(a, b) for a in SERVICES for b in SERVICES if a != b]
+PAIRS = [(a, b) for a in SERVICES for b in SERVICES if a != b] + [
+    ("guardian", "guardian")
+]
 OVERLAP = int(os.getenv("ROTATION_OVERLAP_SECONDS", "3600"))
 
 

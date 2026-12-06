@@ -55,7 +55,13 @@ def test_flink_services_mount_vault_keys_read_only(
     processing_compose: dict[str, Any],
 ):
     services = processing_compose["services"]
-    for name in ("jobmanager", "taskmanager", "job-submitter"):
+    for name in (
+        "jobmanager",
+        "taskmanager",
+        "job-submitter",
+        "raw-ingestor-submitter",
+        "static-check-submitter",
+    ):
         svc = services[name]
         assert "vault_keys:/vault/secrets:ro" in svc["volumes"]
         assert svc["environment"]["VAULT_SECRETS_DIR"] == "/vault/secrets"
@@ -64,15 +70,30 @@ def test_flink_services_mount_vault_keys_read_only(
         assert "JWE_PEER" in svc["environment"]
         assert "JWE_ENCRYPT_OUTPUT" in svc["environment"]
         assert "JWE_OUTPUT_PEER" in svc["environment"]
+        assert svc["depends_on"]["vault-agent"]["condition"] == "service_healthy"
 
-    assert (
-        services["jobmanager"]["depends_on"]["vault-agent"]["condition"]
-        == "service_healthy"
-    )
-    assert (
-        services["taskmanager"]["depends_on"]["vault-agent"]["condition"]
-        == "service_healthy"
-    )
+    for name in ("device-metadata-producer", "action-taker"):
+        svc = services[name]
+        assert "vault_keys:/vault/secrets:ro" in svc["volumes"]
+        assert svc["environment"]["VAULT_SECRETS_DIR"] == "/vault/secrets"
+        assert "ENVIRONMENT" in svc["environment"]
+        assert "9999" in svc["group_add"]
+        assert svc["depends_on"]["vault-agent"]["condition"] == "service_healthy"
+
+    # Verify vault-agent healthcheck waits for rendered secrets in prod mode
+    hc_cmd = " ".join(services["vault-agent"]["healthcheck"]["test"])
+    assert "/tmp/vault-agent.ready" in hc_cmd
+    for required_file in (
+        "/vault/secrets/comm/guardian/twin/private.json",
+        "/vault/secrets/comm/guardian/guardian/private.json",
+        "/vault/secrets/comm/guardian/guardian/public.json",
+        "/vault/secrets/comm/brain/guardian/public.json",
+        "/vault/secrets/broker/kafka/ca.crt",
+        "/vault/secrets/broker/kafka/guardian.password",
+        "/vault/secrets/broker/kafka/broadcast.password",
+        "/vault/secrets/broker/kafka/action_taker.password",
+    ):
+        assert required_file in hc_cmd
 
 
 def test_vault_agent_hcl_configures_approle_and_rotation_templates(root: Path):
@@ -81,14 +102,97 @@ def test_vault_agent_hcl_configures_approle_and_rotation_templates(root: Path):
     assert "static_secret_render_interval" in hcl
     assert "secret/data/comm/guardian/twin/private" in hcl
     assert "secret/data/comm/guardian/brain/private" in hcl
+    assert "secret/data/comm/guardian/guardian/private" in hcl
+    assert "secret/data/comm/guardian/guardian/public" in hcl
     assert "secret/data/comm/twin/guardian/public" in hcl
     assert "secret/data/comm/brain/guardian/public" in hcl
     assert "/vault/secrets/comm/guardian/twin/private.json" in hcl
+    assert "/vault/secrets/comm/guardian/twin/private.prev.json" in hcl
     assert "/vault/secrets/comm/guardian/brain/private.json" in hcl
+    assert "/vault/secrets/comm/guardian/brain/private.prev.json" in hcl
+    assert "/vault/secrets/comm/guardian/guardian/private.json" in hcl
+    assert "/vault/secrets/comm/guardian/guardian/private.prev.json" in hcl
+    assert "/vault/secrets/comm/guardian/guardian/public.json" in hcl
+    assert "/vault/secrets/comm/guardian/guardian/public.prev.json" in hcl
     assert "/vault/secrets/comm/twin/guardian/public.json" in hcl
+    assert "/vault/secrets/comm/twin/guardian/public.prev.json" in hcl
     assert "/vault/secrets/comm/brain/guardian/public.json" in hcl
-    assert hcl.count("/vault/config/notify-rotation.sh") == 4
-    assert hcl.count("exec {") == 4
+    assert "/vault/secrets/comm/brain/guardian/public.prev.json" in hcl
+    assert "/vault/secrets/broker/kafka/ca.crt" in hcl
+    assert "/vault/secrets/broker/kafka/guardian.password" in hcl
+    assert "/vault/secrets/broker/kafka/broadcast.password" in hcl
+    assert "/vault/secrets/broker/kafka/action_taker.password" in hcl
+    assert hcl.count("/vault/config/notify-rotation.sh") == 6
+    assert hcl.count("exec {") == 6
+    assert 'parseInt (printf "%v" .Data.current_version)' in hcl
+    assert "($ver | subtract 1)" in hcl
+    assert "?version=%d" in hcl
+    assert "with secret $prev" in hcl
+    assert "10 64" not in hcl
+
+    twin_hcl = (root / "infra/vault/agent/twin-agent.hcl").read_text(encoding="utf-8")
+    assert "?version=%d" in twin_hcl
+    assert "with secret $prev" in twin_hcl
+
+
+def test_vault_agent_entrypoint_only_activates_in_prod(root: Path):
+    entrypoint = (root / "infra/vault/agent/entrypoint.sh").read_text(encoding="utf-8")
+    assert 'if [ "$ENV_MODE" != "prod" ]; then' in entrypoint
+    assert "comm/guardian/guardian" in entrypoint
+
+
+def test_kafka_secret_resolution_switches_between_prod_vault_and_dev_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from guardian_layer.consumer_producer.action_taker.utils.settings import (
+        KafkaSettings as ActionTakerKafkaSettings,
+    )
+    from guardian_layer.consumer_producer.kafka_consumer.shared.kafka import (
+        get_kafka_properties,
+    )
+    from guardian_layer.consumer_producer.kafka_producer.utils.settings import (
+        KafkaSettings as ProducerKafkaSettings,
+    )
+
+    broker_dir = tmp_path / "broker" / "kafka"
+    broker_dir.mkdir(parents=True)
+    (broker_dir / "ca.crt").write_text("CA-PEM", encoding="utf-8")
+    (broker_dir / "guardian.password").write_text("vault-guardian-pw", encoding="utf-8")
+    (broker_dir / "broadcast.password").write_text(
+        "vault-broadcast-pw", encoding="utf-8"
+    )
+    (broker_dir / "action_taker.password").write_text("vault-at-pw", encoding="utf-8")
+
+    # Prod: all three resolve from VAULT_SECRETS_DIR/broker/kafka/*
+    monkeypatch.setenv("ENVIRONMENT", "prod")
+    monkeypatch.setenv("VAULT_SECRETS_DIR", str(tmp_path))
+    monkeypatch.setenv("KAFKA_USERNAME", "guardian")
+    monkeypatch.delenv("KAFKA_PASSWORD_FILE", raising=False)
+    monkeypatch.delenv("KAFKA_PASSWORD", raising=False)
+    monkeypatch.delenv("KAFKA_SSL_CA_LOCATION", raising=False)
+
+    flink_props = get_kafka_properties()
+    assert 'password="vault-guardian-pw"' in flink_props["sasl.jaas.config"]
+    assert flink_props["ssl.truststore.location"] == str(broker_dir / "ca.crt")
+
+    prod_producer = ProducerKafkaSettings()
+    assert prod_producer.password == "vault-broadcast-pw"
+    assert prod_producer.ssl_ca_location == str(broker_dir / "ca.crt")
+
+    prod_at = ActionTakerKafkaSettings()
+    assert prod_at.password_file == broker_dir / "action_taker.password"
+    assert prod_at.ssl_ca_location == broker_dir / "ca.crt"
+
+    # Dev: fall back to .env / local secret paths instead of Vault
+    monkeypatch.setenv("ENVIRONMENT", "dev")
+    monkeypatch.setenv("KAFKA_PASSWORD", "dev-env-pw")
+    dev_flink_props = get_kafka_properties()
+    assert 'password="dev-env-pw"' in dev_flink_props["sasl.jaas.config"]
+    assert dev_flink_props["ssl.truststore.location"] == "/etc/kafka/secrets/ca.crt"
+
+    dev_at = ActionTakerKafkaSettings()
+    assert dev_at.password_file == Path("/run/secrets/kafka_action_taker_password")
+    assert dev_at.ssl_ca_location == Path("/etc/kafka/secrets/ca.crt")
 
 
 def test_notify_rotation_script_triggers_post_without_waiting(

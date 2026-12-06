@@ -144,6 +144,16 @@ class VerifySignature(ProcessFunction):
                 allow_channel_key=allow_channel,
                 rotation_grace_s=grace_s,
             )
+            if allow_channel:
+                channel_file = vault_provider._find_channel_file()
+                if channel_file is not None and not vault_provider._read_key_file(
+                    channel_file, refresh=True
+                ):
+                    raise ValueError(
+                        f"VAULT_ALLOW_CHANNEL_KEY=true points to {channel_file}, "
+                        "which does not contain a valid Ed25519 public key "
+                        "(comm/* channel keys are X25519 encryption keys)"
+                    )
             if key_source == "vault":
                 provider = vault_provider
             else:
@@ -316,7 +326,7 @@ class EncryptJwe(ProcessFunction):
             (
                 self._peer
                 if self._peer is not None
-                else os.getenv("JWE_OUTPUT_PEER", "brain")
+                else os.getenv("JWE_OUTPUT_PEER", "guardian")
             )
             .strip()
             .lower()
