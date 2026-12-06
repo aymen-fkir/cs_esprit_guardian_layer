@@ -24,10 +24,10 @@ It logs in to MLflow as the `airflow` user, like the training runner: it needs `
 | `exporters/fil.py` | `FilExporter`, registered as `fil`: the steps below |
 | `client.py` | `TritonClient` (tenacity retries) and its `triton_client(...)` context manager |
 | `pipeline/` | One file per step: source, sample, repository, model config, compare, expected results, formats |
-
-The model itself is loaded by the shared `src/guardian_layer/mlops/model_loading/` package (`LoaderFactory`, `ModelLoader`, `loaders/xgboost.py`, `load_model`), which the comparison gate (#142) also uses to rescore the production model. The source then checks that Triton can serve the model's format (`pipeline/formats.py`), so a format with no Triton mapping still fails before any sampling.
 | `storage/publish.py` | Uploads the folder and sets the tags |
 | `schema.py`, `exceptions.py` | The dataclasses and the errors |
+
+The model itself is loaded by the shared `src/guardian_layer/mlops/model_loading/` package (`LoaderFactory`, `ModelLoader`, `loaders/xgboost.py`, `load_model`), which the comparison gate (#142) also uses to rescore the production model. The source then checks that Triton can serve the model's format (`pipeline/formats.py`), so a format with no Triton mapping still fails before any sampling.
 
 ### Add a model library
 
