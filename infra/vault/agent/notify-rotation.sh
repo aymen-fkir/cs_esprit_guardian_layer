@@ -40,8 +40,6 @@ else
   exit 0
 fi
 
-
-
 fire_post() {
   target_url="$1"
 
@@ -60,8 +58,6 @@ fire_post() {
       </dev/null >/dev/null 2>&1 &
   fi
 }
-
-
 
 OLD_IFS="$IFS"
 IFS=','

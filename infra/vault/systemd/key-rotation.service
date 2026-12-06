@@ -4,8 +4,8 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-# Contains VAULT_ADDR, VAULT_CACERT, ROTATOR_ROLE_ID, ROTATOR_SECRET_ID, ALERT_WEBHOOK_URL (chmod 600, never in git)
+# Contains VAULT_ADDR, VAULT_NAMESPACE, VAULT_CACERT, ROTATOR_ROLE_ID, ROTATOR_SECRET_ID, ALERT_WEBHOOK_URL (chmod 600, never in git)
 EnvironmentFile=/etc/guardian/rotator.env
 WorkingDirectory=/opt/guardian_layer
-ExecStart=/opt/guardian_layer/.venv/bin/python vault/rotate_keys.py
+ExecStart=/opt/guardian_layer/.venv/bin/python infra/vault/scripts/rotate_keys.py
 # A non-zero exit code marks the unit as failed: visible in `systemctl --failed` and the journal

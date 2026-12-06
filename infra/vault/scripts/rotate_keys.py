@@ -12,7 +12,7 @@ from pathlib import Path
 import httpx
 import hvac
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import x25519
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from guardian_layer.utils.helpers import find_project_root
@@ -22,12 +22,11 @@ log = logging.getLogger("key-rotation")
 
 SERVICES = ("guardian", "twin", "brain")
 PAIRS = [(a, b) for a in SERVICES for b in SERVICES if a != b]
-KEY_SIZE = int(os.getenv("ROTATION_KEY_SIZE", "4096"))
 OVERLAP = int(os.getenv("ROTATION_OVERLAP_SECONDS", "3600"))
 
 
 def new_keypair() -> tuple[str, str]:
-    key = rsa.generate_private_key(public_exponent=65537, key_size=KEY_SIZE)
+    key = x25519.X25519PrivateKey.generate()
     priv = key.private_bytes(
         serialization.Encoding.PEM,
         serialization.PrivateFormat.PKCS8,
@@ -50,21 +49,23 @@ def rotate_pair(client: hvac.Client, owner: str, peer: str, overlap: int) -> Non
     kid = f"{owner}-{peer}-{now}-{secrets.token_hex(4)}"
     base = f"comm/{owner}/{peer}"
     kv = client.secrets.kv.v2
-    # 1) public key first: peers can verify the new key immediately
+    # 1) private key first: receiver can decrypt with the new X25519 key
+    #    before any peer starts encrypting with the corresponding public key
+    kv.create_or_update_secret(
+        f"{base}/private",
+        {"private_key": priv, "kid": kid, "active_after": now + overlap},
+        mount_point="secret",
+    )
+    # 2) public key second: includes active_after for sender-side overlap
     kv.create_or_update_secret(
         f"{base}/public",
         {
             "public_key": pub,
             "kid": kid,
             "created_at": now,
+            "active_after": now + overlap,
             "fingerprint": hashlib.sha256(pub.encode()).hexdigest(),
         },
-        mount_point="secret",
-    )
-    # 2) private key: the owner switches to it only after the overlap window
-    kv.create_or_update_secret(
-        f"{base}/private",
-        {"private_key": priv, "kid": kid, "active_after": now + overlap},
         mount_point="secret",
     )
 
@@ -120,7 +121,9 @@ def rotate_all(client: hvac.Client, overlap: int | None = None) -> int:
 def main() -> int:
     try:
         client = hvac.Client(
-            url=os.environ["VAULT_ADDR"], verify=os.getenv("VAULT_CACERT", True)
+            url=os.environ["VAULT_ADDR"],
+            namespace=os.getenv("VAULT_NAMESPACE") or None,
+            verify=os.getenv("VAULT_CACERT", True),
         )
         client.auth.approle.login(
             role_id=os.environ["ROTATOR_ROLE_ID"],

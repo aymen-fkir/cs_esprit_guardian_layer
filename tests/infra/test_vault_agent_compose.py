@@ -38,15 +38,15 @@ def test_vault_agent_service_and_shared_volume(
     vault_agent = services["vault-agent"]
     assert vault_agent["image"].startswith("hashicorp/vault:")
     assert "vault_keys:/vault/secrets" in vault_agent["volumes"]
-    assert "./vault/agent:/vault/config:ro" in vault_agent["volumes"]
+    assert "./infra/vault/agent:/vault/config:ro" in vault_agent["volumes"]
     assert "healthcheck" in vault_agent
     assert "vault_keys" in processing_compose["volumes"]
     assert "ROTATION_WEBHOOK_URL" in vault_agent["environment"]
     assert "ROTATION_WEBHOOK_TIMEOUT" in vault_agent["environment"]
 
-    assert (root / "vault/agent/agent.hcl").is_file()
-    assert (root / "vault/agent/entrypoint.sh").is_file()
-    notify_script = root / "vault/agent/notify-rotation.sh"
+    assert (root / "infra/vault/agent/agent.hcl").is_file()
+    assert (root / "infra/vault/agent/entrypoint.sh").is_file()
+    notify_script = root / "infra/vault/agent/notify-rotation.sh"
     assert notify_script.is_file()
     assert os.access(notify_script, os.X_OK)
 
@@ -76,7 +76,7 @@ def test_flink_services_mount_vault_keys_read_only(
 
 
 def test_vault_agent_hcl_configures_approle_and_rotation_templates(root: Path):
-    hcl = (root / "vault/agent/agent.hcl").read_text(encoding="utf-8")
+    hcl = (root / "infra/vault/agent/agent.hcl").read_text(encoding="utf-8")
     assert 'method "approle"' in hcl
     assert "static_secret_render_interval" in hcl
     assert "secret/data/comm/guardian/twin/private" in hcl
@@ -108,7 +108,7 @@ def test_notify_rotation_script_triggers_post_without_waiting(
     if sh is None:
         pytest.skip("sh not installed in test environment")
 
-    script = root / "vault/agent/notify-rotation.sh"
+    script = root / "infra/vault/agent/notify-rotation.sh"
     secret_file = tmp_path / "public.json"
     secret_file.write_text(
         json.dumps({"data": {"public_key": "pem", "kid": "kid-rotated-1"}}),

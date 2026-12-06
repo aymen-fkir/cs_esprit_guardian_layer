@@ -40,7 +40,7 @@ template_config {
 }
 
 # ---------------------------------------------------------------------------
-# Public verification keys (readable by Flink JobManager/TaskManagers)
+# Public encryption/verification keys (readable by Flink JobManager/TaskManagers)
 # Supports both `rotate_keys.py` schema (`public_key`, `kid`, `fingerprint`)
 # and `generate_keys.sh` schema (`key`).
 # ---------------------------------------------------------------------------
@@ -110,7 +110,7 @@ EOH
 }
 
 # ---------------------------------------------------------------------------
-# Guardian private signing keys (mode 0640, group 9999 `flink`)
+# Guardian private decryption keys (mode 0640, group 9999 `flink`)
 # ---------------------------------------------------------------------------
 
 template {
@@ -175,4 +175,30 @@ EOH
     ]
     timeout = "5s"
   }
+}
+
+# ---------------------------------------------------------------------------
+# Kafka broker CA certificate & Guardian SASL credentials
+# ---------------------------------------------------------------------------
+
+template {
+  destination      = "/vault/secrets/broker/kafka/ca.crt"
+  perms            = "0644"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/data/broker/kafka/ca" -}}
+{{ .Data.data.ca_crt }}
+{{- end -}}
+EOH
+}
+
+template {
+  destination      = "/vault/secrets/broker/kafka/guardian.password"
+  perms            = "0640"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/data/broker/kafka/guardian" -}}
+{{ .Data.data.password }}
+{{- end -}}
+EOH
 }
