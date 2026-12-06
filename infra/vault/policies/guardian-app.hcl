@@ -1,0 +1,19 @@
+# Directional communication keys (X25519 JWE)
+path "secret/data/comm/guardian/twin/private"      { capabilities = ["read"] }
+path "secret/data/comm/guardian/brain/private"     { capabilities = ["read"] }
+path "secret/data/comm/twin/guardian/public"       { capabilities = ["read"] }
+path "secret/data/comm/brain/guardian/public"      { capabilities = ["read"] }
+path "secret/metadata/comm/guardian/twin/private"  { capabilities = ["read"] }
+path "secret/metadata/comm/guardian/brain/private" { capabilities = ["read"] }
+path "secret/metadata/comm/twin/guardian/public"   { capabilities = ["read"] }
+path "secret/metadata/comm/brain/guardian/public"  { capabilities = ["read"] }
+
+# Kafka broker auth (own credentials + shared public CA certificate)
+path "secret/data/broker/kafka/guardian"     { capabilities = ["read"] }
+path "secret/metadata/broker/kafka/guardian" { capabilities = ["read"] }
+path "secret/data/broker/kafka/ca"           { capabilities = ["read"] }
+path "secret/metadata/broker/kafka/ca"       { capabilities = ["read"] }
+
+# Supabase PostgreSQL service role credentials (Guardian-only)
+path "secret/data/supabase_db_roles/*"     { capabilities = ["read"] }
+path "secret/metadata/supabase_db_roles/*" { capabilities = ["read", "list"] }

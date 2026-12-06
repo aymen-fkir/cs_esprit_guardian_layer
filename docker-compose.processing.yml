@@ -80,7 +80,7 @@ services:
       ROTATION_WEBHOOK_URL: ${ROTATION_WEBHOOK_URL:-${GUARDIAN_ROTATION_URL:-}}
       ROTATION_WEBHOOK_TIMEOUT: ${ROTATION_WEBHOOK_TIMEOUT:-2}
     volumes:
-      - ./vault/agent:/vault/config:ro
+      - ./infra/vault/agent:/vault/config:ro
       - ./vault/secrets:/vault/auth:ro
       - ./vault/tls:/vault/tls:ro
       - vault_keys:/vault/secrets
