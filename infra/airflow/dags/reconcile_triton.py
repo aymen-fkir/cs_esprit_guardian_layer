@@ -8,6 +8,7 @@ Staging is not checked.
 
 from __future__ import annotations
 
+import os
 from datetime import timedelta
 
 import pendulum
@@ -19,6 +20,27 @@ from training_alerts import send_failure_alert
 TRAINING_IMAGE = "guardian-training:local"
 NETWORK_NAME = "shared-backend"
 SECRETS_VOLUME = "airflow_training_secrets"
+SMTP_ENV_KEYS = (
+    "GUARDIAN_SMTP_HOST",
+    "GUARDIAN_SMTP_PORT",
+    "GUARDIAN_SMTP_SENDER",
+    "GUARDIAN_SMTP_USERNAME",
+)
+
+
+def _reconcile_environment() -> dict[str, str]:
+    env = {
+        "MLFLOW_TRACKING_URI": "http://mlflow:5000",
+        "MLFLOW_TRACKING_USERNAME": "airflow",
+        # the logger defaults to WARNING; Fluent Bit ships these logs to OpenSearch
+        "GUARDIAN_LAYER_LOG": "INFO",
+        "GUARDIAN_LAYER_LOG_FORMAT": "json",
+    }
+    for key in SMTP_ENV_KEYS:
+        value = os.environ.get(key, "").strip()
+        if value:
+            env[key] = value
+    return env
 
 
 @task.docker(
@@ -33,13 +55,7 @@ SECRETS_VOLUME = "airflow_training_secrets"
             read_only=True,
         ),
     ],
-    environment={
-        "MLFLOW_TRACKING_URI": "http://mlflow:5000",
-        "MLFLOW_TRACKING_USERNAME": "airflow",
-        # the logger defaults to WARNING; Fluent Bit ships these logs to OpenSearch
-        "GUARDIAN_LAYER_LOG": "INFO",
-        "GUARDIAN_LAYER_LOG_FORMAT": "json",
-    },
+    environment=_reconcile_environment(),
     auto_remove="success",
     mount_tmp_dir=False,
     working_dir="/app",

@@ -182,3 +182,12 @@ def test_kept_version_none_when_only_the_new_version_is_there(
     assert volume.kept_version(MODEL, "3") is None
     serve(volume, "3")  # killed after the swap
     assert volume.kept_version(MODEL, "3") is None
+
+
+def test_clean_when_nothing_served_removes_all_leftovers_and_config(
+    volume: RepositoryVolume,
+) -> None:
+    model = serve(volume, "2", config="v2")
+    (model / "config.pbtxt.new").write_text("half", encoding="utf-8")
+    volume.clean(MODEL, served=None, version="3")
+    assert list(model.iterdir()) == []

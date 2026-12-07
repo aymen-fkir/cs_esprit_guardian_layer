@@ -50,6 +50,10 @@ export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
 # The basic-auth app signs its CSRF tokens with this key and refuses to start without it
 MLFLOW_FLASK_SERVER_SECRET_KEY="$(read_secret /run/secrets/mlflow_flask_secret_key)"
 export MLFLOW_FLASK_SERVER_SECRET_KEY
+# Fernet key used to encrypt webhook secrets in Postgres; without it MLflow generates
+# an ephemeral key on each start and cannot decrypt existing webhooks after a restart
+MLFLOW_WEBHOOK_SECRET_ENCRYPTION_KEY="$(read_secret /run/secrets/mlflow_webhook_encryption_key)"
+export MLFLOW_WEBHOOK_SECRET_ENCRYPTION_KEY
 # boto3 reads the endpoint from MLFLOW_S3_ENDPOINT_URL, set in compose
 
 # psycopg2 is the driver installed in mlflow/requirements.txt; plain postgresql://

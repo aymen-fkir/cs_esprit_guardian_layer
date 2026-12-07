@@ -15,6 +15,10 @@ DEPLOY_DAG = DAGS_DIR / "deploy_model.py"
 def test_deploy_model_dag(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SUPABASE_URL", "https://project.supabase.test")
     monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
+    monkeypatch.setenv("GUARDIAN_SMTP_HOST", "smtp.real.test")
+    monkeypatch.setenv("GUARDIAN_SMTP_PORT", "2525")
+    monkeypatch.setenv("GUARDIAN_SMTP_SENDER", "alerts@real.test")
+    monkeypatch.setenv("GUARDIAN_SMTP_USERNAME", "alerts-user")
 
     mod = load_dag(monkeypatch, "deploy_model_test", DEPLOY_DAG)
 
@@ -50,6 +54,10 @@ def test_deploy_model_dag(monkeypatch: pytest.MonkeyPatch) -> None:
     assert env["SUPABASE_PUBLISHABLE_KEY"] == "sb_publishable_test"
     assert env["GUARDIAN_LAYER_LOG"] == "INFO"
     assert env["GUARDIAN_LAYER_LOG_FORMAT"] == "json"
+    assert env["GUARDIAN_SMTP_HOST"] == "smtp.real.test"
+    assert env["GUARDIAN_SMTP_PORT"] == "2525"
+    assert env["GUARDIAN_SMTP_SENDER"] == "alerts@real.test"
+    assert env["GUARDIAN_SMTP_USERNAME"] == "alerts-user"
     assert mod.deployed.args == (
         "{{ params.model_name }}",
         "{{ params.version }}",

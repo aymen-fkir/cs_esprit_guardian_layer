@@ -50,6 +50,7 @@ Every password and key is a Docker secret: a file in `secrets/` (git-ignored). E
 | `secrets/mlflow_admin_password.txt` | MLflow `admin` user | shared team value, from the lead |
 | `secrets/mlflow_airflow_password.txt` | MLflow `airflow` service user | shared team value, from the lead |
 | `secrets/mlflow_flask_secret_key.txt` | key the login pages sign their CSRF tokens with; keep it the same across restarts | long random value, e.g. `openssl rand -hex 32 > secrets/mlflow_flask_secret_key.txt` |
+| `secrets/mlflow_webhook_encryption_key.txt` | Fernet key MLflow encrypts webhook secrets in Postgres with (#145); keep it the same across restarts | Fernet key, e.g. `uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())" > secrets/mlflow_webhook_encryption_key.txt` |
 | `secrets/smtp_password.txt` | SMTP login the comparison gate emails reviewers with (#142) | from the lead |
 | `secrets/gate_reviewers.txt` | reviewer addresses the gate emails, one per line (#142) | from the lead |
 

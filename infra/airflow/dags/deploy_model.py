@@ -33,6 +33,29 @@ REPOSITORY_VOLUMES = {
     "triton_repository": "/triton/production",
     "triton_repository_staging": "/triton/staging",
 }
+SMTP_ENV_KEYS = (
+    "GUARDIAN_SMTP_HOST",
+    "GUARDIAN_SMTP_PORT",
+    "GUARDIAN_SMTP_SENDER",
+    "GUARDIAN_SMTP_USERNAME",
+)
+
+
+def _deploy_environment() -> dict[str, str]:
+    env = {
+        "MLFLOW_TRACKING_URI": "http://mlflow:5000",
+        "MLFLOW_TRACKING_USERNAME": "airflow",
+        "SUPABASE_URL": os.environ.get("SUPABASE_URL", ""),
+        "SUPABASE_PUBLISHABLE_KEY": os.environ.get("SUPABASE_PUBLISHABLE_KEY", ""),
+        # the logger defaults to WARNING; Fluent Bit ships these logs to OpenSearch
+        "GUARDIAN_LAYER_LOG": "INFO",
+        "GUARDIAN_LAYER_LOG_FORMAT": "json",
+    }
+    for key in SMTP_ENV_KEYS:
+        value = os.environ.get(key, "").strip()
+        if value:
+            env[key] = value
+    return env
 
 
 @task.docker(
@@ -53,15 +76,7 @@ REPOSITORY_VOLUMES = {
             for volume, path in REPOSITORY_VOLUMES.items()
         ),
     ],
-    environment={
-        "MLFLOW_TRACKING_URI": "http://mlflow:5000",
-        "MLFLOW_TRACKING_USERNAME": "airflow",
-        "SUPABASE_URL": os.environ.get("SUPABASE_URL", ""),
-        "SUPABASE_PUBLISHABLE_KEY": os.environ.get("SUPABASE_PUBLISHABLE_KEY", ""),
-        # the logger defaults to WARNING; Fluent Bit ships these logs to OpenSearch
-        "GUARDIAN_LAYER_LOG": "INFO",
-        "GUARDIAN_LAYER_LOG_FORMAT": "json",
-    },
+    environment=_deploy_environment(),
     auto_remove="success",
     mount_tmp_dir=False,
     working_dir="/app",

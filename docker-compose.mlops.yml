@@ -52,6 +52,7 @@ services:
       - mlflow_db_password
       - mlflow_admin_password
       - mlflow_flask_secret_key
+      - mlflow_webhook_encryption_key
       - s3_access_key
       - s3_secret_key
     healthcheck:
@@ -274,6 +275,9 @@ secrets:
   # HMAC key MLflow signs webhook deliveries with; the receiver checks it
   mlflow_webhook_secret:
     file: ./secrets/mlflow_webhook_secret.txt
+  # Fernet key MLflow encrypts webhook secrets in Postgres with; must stay the same across restarts
+  mlflow_webhook_encryption_key:
+    file: ./secrets/mlflow_webhook_encryption_key.txt
   # the receiver's Airflow login (user webhook-receiver, made by airflow-users-init)
   airflow_webhook_password:
     file: ./secrets/airflow_webhook_password.txt

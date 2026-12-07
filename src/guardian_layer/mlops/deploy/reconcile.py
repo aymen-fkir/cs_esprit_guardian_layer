@@ -42,7 +42,14 @@ class Reconciler:
         self.production_alias = production_alias
 
     def _alert(self, models: Sequence[str], text: str) -> None:
-        self.alerter.send_plain(ALERT_SUBJECT.format(models=", ".join(models)), text)
+        try:
+            self.alerter.send_plain(
+                ALERT_SUBJECT.format(models=", ".join(models)), text
+            )
+        except Exception:  # never hides ReconciliationError or skips remaining models
+            logger.exception(
+                "Could not send the reconciliation alert for %s", ", ".join(models)
+            )
 
     def _problem(self, served: list[str], holder: str | None) -> str | None:
         if not served and holder is None:

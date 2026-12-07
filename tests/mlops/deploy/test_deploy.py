@@ -399,7 +399,8 @@ def test_failed_deploy_rolls_back_past_a_killed_deploys_leftover(
     tmp_path: Path,
 ) -> None:
     # review: v2's deploy was killed after its swap and never rerun; the v3
-    # rollback must bring v1 back, not load the unchecked v2
+    # rollback must bring v1 back, not load the unchecked v2, and the backup of v1
+    # must carry v1's config rather than v2's
     world = build(tmp_path, served=("1",))
     world.triton.pinned[M] = "1"
     (world.model_dir() / "2").mkdir()
@@ -408,10 +409,27 @@ def test_failed_deploy_rolls_back_past_a_killed_deploys_leftover(
     break_health(world)
     with pytest.raises(HealthCheckError):
         world.deployer.deploy(REF, world.target)
+    assert world.buckets.objects[("triton-backup", f"{M}/1/config.pbtxt")] == b"v1 cfg"
     assert not (world.model_dir() / "2").exists()
     assert world.config() == "v1 cfg"
     ((_, text),) = world.alerter.sent
     assert "rollback: ok" in text
+
+
+def test_failed_first_deploy_cleans_killed_earlier_version_leftover(
+    tmp_path: Path,
+) -> None:
+    # v2's first deploy was killed after swap_in (nothing served or promoted);
+    # a failed v3 deploy must clean v2 and remove the model folder on rollback
+    world = build(tmp_path, served=())
+    (world.model_dir() / "2").mkdir(parents=True)
+    (world.model_dir() / "2" / "model.ubj").write_bytes(b"v2")
+    (world.model_dir() / "config.pbtxt").write_text("v2 cfg", "utf-8")
+    break_health(world)
+    with pytest.raises(HealthCheckError):
+        world.deployer.deploy(REF, world.target)
+    assert ("unload", M) in world.triton.calls
+    assert not world.model_dir().exists()
 
 
 def test_failed_retry_of_a_first_deploy_killed_in_staging_removes_the_folder(

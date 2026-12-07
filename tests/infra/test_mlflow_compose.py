@@ -80,12 +80,15 @@ def test_mlflow_secrets(mlops: dict[str, Any]) -> None:
         "mlflow_db_password",
         "mlflow_admin_password",
         "mlflow_flask_secret_key",
+        "mlflow_webhook_encryption_key",
         "s3_access_key",
         "s3_secret_key",
     } <= set(service(mlops, "mlflow")["secrets"])
-    assert {"mlflow_admin_password", "mlflow_flask_secret_key"} <= mlops[
-        "secrets"
-    ].keys()
+    assert {
+        "mlflow_admin_password",
+        "mlflow_flask_secret_key",
+        "mlflow_webhook_encryption_key",
+    } <= mlops["secrets"].keys()
 
 
 def test_entrypoint_serves_artifacts_with_basic_auth(root: Path) -> None:
@@ -96,6 +99,7 @@ def test_entrypoint_serves_artifacts_with_basic_auth(root: Path) -> None:
         "--app-name basic-auth",
         "--allowed-hosts",
         "MLFLOW_AUTH_CONFIG_PATH",
+        "MLFLOW_WEBHOOK_SECRET_ENCRYPTION_KEY",
     ):
         assert part in text, part
 
@@ -251,5 +255,9 @@ def test_webhook_services_log_info_as_json(mlops: dict[str, Any]) -> None:
 
 
 def test_webhook_secrets_are_declared(mlops: dict[str, Any]) -> None:
-    for name in ("mlflow_webhook_secret", "airflow_webhook_password"):
+    for name in (
+        "mlflow_webhook_secret",
+        "mlflow_webhook_encryption_key",
+        "airflow_webhook_password",
+    ):
         assert mlops["secrets"][name] == {"file": f"./secrets/{name}.txt"}

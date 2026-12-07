@@ -159,6 +159,8 @@ def test_triton_export_dag_parses_with_expected_wiring(
     assert env["MLFLOW_S3_REGION"] == "eu-west-1"
     assert env["SUPABASE_S3_ENDPOINT"] == "https://s3.supabase.test"
     assert env["SUPABASE_S3_REGION"] == "eu-central-1"
+    assert env["GUARDIAN_LAYER_LOG"] == "INFO"
+    assert env["GUARDIAN_LAYER_LOG_FORMAT"] == "json"
 
 
 def test_mark_deployable_runs_in_the_training_image(
@@ -208,3 +210,5 @@ def test_triton_export_dag_falls_back_to_supabase_s3_env(
     assert env["MLFLOW_S3_REGION"] == "eu-central-1"
     assert env["SUPABASE_S3_ENDPOINT"] == "https://s3.supabase.test"
     assert env["SUPABASE_S3_REGION"] == "eu-central-1"
+    assert env["GUARDIAN_LAYER_LOG"] == "INFO"
+    assert env["GUARDIAN_LAYER_LOG_FORMAT"] == "json"

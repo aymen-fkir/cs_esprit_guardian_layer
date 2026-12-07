@@ -10,6 +10,10 @@ RECONCILE_DAG = DAGS_DIR / "reconcile_triton.py"
 
 def test_reconcile_dag(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SUPABASE_URL", "https://project.supabase.test")
+    monkeypatch.setenv("GUARDIAN_SMTP_HOST", "smtp.real.test")
+    monkeypatch.setenv("GUARDIAN_SMTP_PORT", "2525")
+    monkeypatch.setenv("GUARDIAN_SMTP_SENDER", "alerts@real.test")
+    monkeypatch.setenv("GUARDIAN_SMTP_USERNAME", "alerts-user")
 
     mod = load_dag(monkeypatch, "reconcile_triton_test", RECONCILE_DAG)
 
@@ -30,4 +34,8 @@ def test_reconcile_dag(monkeypatch: pytest.MonkeyPatch) -> None:
     assert env["MLFLOW_TRACKING_USERNAME"] == "airflow"
     assert env["GUARDIAN_LAYER_LOG"] == "INFO"
     assert env["GUARDIAN_LAYER_LOG_FORMAT"] == "json"
+    assert env["GUARDIAN_SMTP_HOST"] == "smtp.real.test"
+    assert env["GUARDIAN_SMTP_PORT"] == "2525"
+    assert env["GUARDIAN_SMTP_SENDER"] == "alerts@real.test"
+    assert env["GUARDIAN_SMTP_USERNAME"] == "alerts-user"
     assert not [key for key in env if key.startswith("SUPABASE")]

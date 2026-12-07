@@ -129,8 +129,13 @@ class ModelDeployer:
             self._step(ref, target, progress, "fetch")
             export = deps.fetcher.fetch(ref, Path(tmp) / "export")
             if not progress.resumed:
+                # remove crash leftovers before backup and kept_version so a killed
+                # swap never corrupts the backup config or leaves an unchecked version
+                deps.volume.clean(
+                    name, snapshot.served_version or snapshot.production, version
+                )
                 self._upload(ref, target, progress, export, snapshot)
-                self._stage_and_load(ref, target, progress, snapshot)
+                self._stage_and_load(ref, target, progress)
 
             self._step(ref, target, progress, "health")
             deps.health.check(name, version, export)
@@ -182,13 +187,11 @@ class ModelDeployer:
         ref: CandidateRef,
         target: DeployTarget,
         progress: Progress,
-        snapshot: AliasSnapshot,
     ) -> None:
         deps, name, version = self.deps, ref.model_name, ref.version
         self._step(ref, target, progress, "stage")
         progress.kept_version = deps.volume.kept_version(name, version)
         progress.volume_touched = True
-        deps.volume.clean(name, snapshot.served_version, version)
         staged = deps.volume.staging_dir(name)
         deps.buckets.download_folder(
             deps.settings.models_bucket,

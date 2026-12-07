@@ -47,6 +47,7 @@ Secret files in `secrets/` (git-ignored, one value per file):
 |---|---|---|
 | `secrets/supabase_deploy_password.txt` | the deploy task (staged into `airflow_training_secrets`) | the deployer Auth user's password |
 | `secrets/mlflow_webhook_secret.txt` | `mlflow-webhook-init`, `mlflow-webhook-receiver` | long random value |
+| `secrets/mlflow_webhook_encryption_key.txt` | `mlflow` | Fernet key MLflow encrypts stored webhook secrets with (must stay the same across restarts) |
 | `secrets/airflow_webhook_password.txt` | `airflow-users-init`, `mlflow-webhook-receiver` | long random value |
 
 The alerts use the gate's mail files, `secrets/smtp_password.txt` and `secrets/gate_reviewers.txt` (see `docs/mlflow-setup.md`). The stack starts without them, but `deploy_model` and `reconcile_triton` then fail at their first step, before they change anything.
@@ -55,6 +56,7 @@ A random value, written without a BOM:
 
 ```powershell
 uv run python -c "import pathlib, secrets; pathlib.Path('secrets/mlflow_webhook_secret.txt').write_text(secrets.token_urlsafe(32))"
+uv run python -c "import pathlib; from cryptography.fernet import Fernet; pathlib.Path('secrets/mlflow_webhook_encryption_key.txt').write_text(Fernet.generate_key().decode())"
 ```
 
 ## One-time setup

@@ -8,6 +8,7 @@ from gate.fakes import FakeRegistry
 from deploy.fakes import FakeAlerter, FakeTriton
 from guardian_layer.mlops.deploy.exceptions import ReconciliationError
 from guardian_layer.mlops.deploy.reconcile import Reconciler
+from guardian_layer.mlops.gate.exceptions import NotificationError
 from guardian_layer.mlops.gate.storage.lifecycle import CandidateLifecycle
 from guardian_layer.mlops.gate.utils.schema import LifecycleTags
 from guardian_layer.mlops.triton.exceptions import TritonUnavailableError
@@ -133,3 +134,35 @@ def test_checks_every_model_before_raising(tmp_path: Path) -> None:
         "[guardian-layer] Triton and production disagree: short_window",
         "[guardian-layer] Triton and production disagree: long_window_24h",
     ]
+
+
+class BrokenAlerter:
+    def send_plain(self, subject: str, body: str) -> None:
+        raise NotificationError("smtp down")
+
+
+def test_alert_failure_still_checks_all_models_and_raises_reconciliation_error(
+    tmp_path: Path,
+) -> None:
+    index = [ServedModel(M, "2", "READY"), ServedModel(L, "5", "READY")]
+    triton = FakeTriton(volume=tmp_path, extra_index=index)
+    registry = registry_with({M: "3", L: "6"})
+    reconciler = Reconciler(
+        triton, CandidateLifecycle(registry, TAGS), BrokenAlerter(), "production"
+    )
+    with pytest.raises(ReconciliationError) as caught:
+        reconciler.check([M, L])
+    assert M in str(caught.value) and L in str(caught.value)
+
+
+def test_alert_failure_on_triton_down_preserves_reconciliation_error(
+    tmp_path: Path,
+) -> None:
+    triton = FakeTriton(volume=tmp_path)
+    triton.failures["index"] = [TritonUnavailableError("no answer")]
+    registry = registry_with({M: "3"})
+    reconciler = Reconciler(
+        triton, CandidateLifecycle(registry, TAGS), BrokenAlerter(), "production"
+    )
+    with pytest.raises(ReconciliationError, match="unreachable"):
+        reconciler.check([M, L])

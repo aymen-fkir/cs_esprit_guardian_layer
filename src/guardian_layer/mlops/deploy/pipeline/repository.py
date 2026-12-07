@@ -56,8 +56,9 @@ class RepositoryVolume:
     def clean(self, model: str, served: str | None, version: str) -> None:
         """Remove what a killed deploy may have left; never the served version.
 
-        Leftovers: `version`, and any version above the served one (a killed deploy
-        of a version that lost candidate), because Triton loads the highest folder."""
+        Leftovers: `version`, any version above the served one (a killed deploy of a
+        version that lost candidate), or every version when nothing is served/promoted,
+        because Triton loads the highest folder."""
         folder = self._model(model)
         if not folder.is_dir():
             return
@@ -68,14 +69,14 @@ class RepositoryVolume:
             if p.is_dir()
             and p.name.isdigit()
             and p.name != served
-            and (
-                p.name == version or (served is not None and int(p.name) > int(served))
-            )
+            and (served is None or p.name == version or int(p.name) > int(served))
         ]
         # no .new but a .previous: the killed swap_in already put the new config in
         swapped = not (folder / NEW_CONFIG).exists()
         previous = folder / PREVIOUS_CONFIG
-        if leftovers and swapped and previous.is_file():
+        if served is None:
+            (folder / CONFIG).unlink(missing_ok=True)
+        elif leftovers and swapped and previous.is_file():
             os.replace(previous, folder / CONFIG)
         for name in (NEW_CONFIG, PREVIOUS_CONFIG):
             (folder / name).unlink(missing_ok=True)

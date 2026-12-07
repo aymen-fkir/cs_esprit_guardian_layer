@@ -91,6 +91,7 @@ def _stop_triton() -> None:
         ),
         "SUPABASE_S3_ENDPOINT": os.environ.get("SUPABASE_S3_ENDPOINT", ""),
         "SUPABASE_S3_REGION": os.environ.get("SUPABASE_S3_REGION", ""),
+        **LOG_ENV,
     },
     auto_remove="success",
     mount_tmp_dir=False,
