@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import smtplib
 import ssl
 import time
@@ -88,8 +89,20 @@ class EmailNotifier:
                     f"sending: {error}"
                 ) from error
 
+    def send_plain(self, subject: str, body: str) -> None:
+        """Email `subject`/`body` to the configured reviewers (#146 alerts)."""
+        message = EmailMessage()
+        message["Subject"] = subject
+        message["From"] = self._sender
+        message["To"] = ", ".join(self.recipients)
+        message.set_content(body)
+        self._deliver(message)
+
     def send_candidate_ready(self, ref: CandidateRef, table: str, link: str) -> None:
         """Email `table` (the logged comparison.md) and the review link."""
+        self._deliver(self._message(ref, table, link))
+
+    def _deliver(self, message: EmailMessage) -> None:
         attempts = Retrying(
             stop=stop_after_attempt(self._attempts),
             wait=wait_fixed(self._retry_delay),
@@ -98,7 +111,7 @@ class EmailNotifier:
             reraise=True,
         )
         try:
-            attempts(self._send, self._message(ref, table, link))
+            attempts(self._send, message)
         # SMTPException and ssl.SSLError are OSErrors: one error type for callers
         except OSError as error:
             raise NotificationError(
@@ -109,11 +122,18 @@ class EmailNotifier:
 def load_email_notifier(root: Path, settings: ComparisonGateSettings) -> EmailNotifier:
     reviewers = read_secret_file(root, REVIEWERS_FILE)
     recipients = tuple(line.strip() for line in reviewers.splitlines() if line.strip())
+    host = os.environ.get("GUARDIAN_SMTP_HOST", "").strip() or settings.smtp_host
+    port_raw = os.environ.get("GUARDIAN_SMTP_PORT", "").strip()
+    port = int(port_raw) if port_raw else settings.smtp_port
+    sender = os.environ.get("GUARDIAN_SMTP_SENDER", "").strip() or settings.smtp_sender
+    username = (
+        os.environ.get("GUARDIAN_SMTP_USERNAME", "").strip() or settings.smtp_username
+    )
     return EmailNotifier(
-        settings.smtp_host,
-        settings.smtp_port,
-        settings.smtp_sender,
-        settings.smtp_username,
+        host,
+        port,
+        sender,
+        username,
         read_secret_file(root, PASSWORD_FILE),
         recipients,
         settings.smtp_timeout_seconds,

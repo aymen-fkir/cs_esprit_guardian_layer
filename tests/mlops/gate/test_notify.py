@@ -177,6 +177,24 @@ def test_load_notifier_reads_secret_files(tmp_path: Path) -> None:
     assert notifier.recipients == ("a@example.com", "b@example.com")
 
 
+def test_load_notifier_respects_smtp_env_overrides(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    secrets = tmp_path / "secrets"
+    secrets.mkdir()
+    (secrets / "smtp_password.txt").write_text("s3cret\n", encoding="utf-8")
+    (secrets / "gate_reviewers.txt").write_text("a@example.com\n", encoding="utf-8")
+    monkeypatch.setenv("GUARDIAN_SMTP_HOST", "smtp.override.internal")
+    monkeypatch.setenv("GUARDIAN_SMTP_PORT", "2525")
+    monkeypatch.setenv("GUARDIAN_SMTP_SENDER", "ops@override.internal")
+    monkeypatch.setenv("GUARDIAN_SMTP_USERNAME", "ops-user")
+    notifier = load_email_notifier(tmp_path, ComparisonGateSettings())
+    assert notifier._host == "smtp.override.internal"
+    assert notifier._port == 2525
+    assert notifier._sender == "ops@override.internal"
+    assert notifier._username == "ops-user"
+
+
 def test_load_notifier_blank_reviewers_rejected(tmp_path: Path) -> None:
     secrets = tmp_path / "secrets"
     secrets.mkdir()
