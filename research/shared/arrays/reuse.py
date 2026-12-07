@@ -20,17 +20,9 @@ from guardian_layer.utils.schema import (
     SourceReadings,
     WindowChunk,
 )
-from research.shared.arrays.columns import sensor_columns, window_rows
-from research.shared.arrays.interface import TableRunner
-from research.shared.arrays.readings import reading_times
+from research.shared.arrays.interface import TableColumns, TableRunner
 from research.shared.arrays.runner import ArrayRunner, require_buildable, window_bounds
-from research.shared.arrays.schema import (
-    ArraySetup,
-    RunnerInputs,
-    SensorColumns,
-    WindowSeries,
-)
-from research.shared.arrays.series import window_series
+from research.shared.arrays.schema import RunnerInputs, SensorColumns, WindowSeries
 from research.shared.cache import load_pickle, save_pickle
 from research.shared.parallel import run_chunk_calls
 
@@ -67,7 +59,7 @@ def cached_clean_columns(inputs: RunnerInputs) -> dict[int, SensorColumns]:
     clean = clean_columns(
         inputs.builder,
         inputs.data,
-        ArrayRunner(inputs.setup, inputs.pool.workers),
+        ArrayRunner(inputs.table, inputs.pool.workers),
         inputs.pool.chunks,
         inputs.feature_keys,
     )
@@ -86,42 +78,39 @@ def window_starts(builder: LabelledWindows, data: SourceReadings) -> IntArray:
 def changed_columns(
     series: WindowSeries,
     chunk: WindowChunk,
-    setup: ArraySetup,
+    table: TableColumns,
     changed: frozenset[int],
 ) -> dict[int, SensorColumns]:
     """The columns of the window's changed sensor-windows, by group."""
-    if not any(sensor.group in changed for sensor in series.long):
+    if not any(sensor.group in changed for sensor in table.row_sensors(series)):
         return {}
     picked = WindowSeries(
         base=[sensor for sensor in series.base if sensor.group in changed],
         long=[sensor for sensor in series.long if sensor.group in changed],
     )
-    return {column.group: column for column in sensor_columns(picked, chunk, setup)}
+    return {column.group: column for column in table.sensor_columns(picked, chunk)}
 
 
 def reuse_chunk_rows(
     chunk: WindowChunk,
-    setup: ArraySetup,
+    table: TableColumns,
     clean: dict[int, SensorColumns],
     changed: frozenset[int],
 ) -> ChunkRows:
     """The chunk's rows: the changed sensor-windows built, the others taken from
     ``clean``; module-level for loky."""
     require_buildable(chunk)
-    times = reading_times(chunk.base, chunk.slot_seconds, chunk.slot)
+    times = table.times(chunk)
     rows: list[list[float]] = []
     kept: list[int] = []
     for start, stop in window_bounds(chunk.window):
-        series = window_series(chunk, slice(start, stop), times, chunk.preprocessor)
-        fresh = changed_columns(series, chunk, setup, changed)
+        series = table.series(chunk, slice(start, stop), times)
+        fresh = changed_columns(series, chunk, table, changed)
         columns = [
             fresh[sensor.group] if sensor.group in fresh else clean[sensor.group]
-            for sensor in series.long
+            for sensor in table.row_sensors(series)
         ]
-        base_order = [sensor.sensor_id for sensor in series.base]
-        for group, row in window_rows(
-            columns, base_order, setup, chunk.preprocessor, chunk.feature_keys
-        ):
+        for group, row in table.window_rows(columns, series, chunk):
             kept.append(group)
             rows.append(row)
     return ChunkRows(rows, np.array(kept, dtype=np.int64))
@@ -133,13 +122,13 @@ class ReuseRunner(TableRunner):
 
     def __init__(
         self,
-        setup: ArraySetup,
+        table: TableColumns,
         workers: int,
         clean: dict[int, SensorColumns],
         clean_values: FloatArray,
         window_start: IntArray,
     ) -> None:
-        self.setup = setup
+        self.table = table
         self.workers = workers
         self.clean = clean
         self.clean_values = clean_values
@@ -158,6 +147,6 @@ class ReuseRunner(TableRunner):
             # each worker gets only its chunk's share of the clean columns
             part = {g: self.clean[g] for g in np.unique(chunk.group).tolist()}
             work.append(
-                delayed(reuse_chunk_rows)(chunk, self.setup, part, self.changed(chunk))
+                delayed(reuse_chunk_rows)(chunk, self.table, part, self.changed(chunk))
             )
         return cast(list[ChunkRows], run_chunk_calls(work, self.workers))

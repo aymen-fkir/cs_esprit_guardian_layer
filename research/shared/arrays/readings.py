@@ -10,13 +10,19 @@ from guardian_layer.utils.helpers import epoch_seconds
 from guardian_layer.utils.schema import BoolArray, FloatArray, IntArray
 
 
-def reading_times(base: datetime, slot_seconds: float, slot: IntArray) -> FloatArray:
+def reading_times(
+    base: datetime, slot_seconds: float, slot: IntArray, whole_seconds: bool = False
+) -> FloatArray:
     """Each reading's epoch seconds, made as table_sensors and timestamp_seconds make
-    them (a timedelta rounded to microseconds, then .timestamp()), once per slot."""
+    them (a timedelta rounded to microseconds, then .timestamp()), once per slot;
+    ``whole_seconds``: cut as whole_second_window cuts them (no microseconds)."""
     distinct, inverse = np.unique(slot, return_inverse=True)
+    stamps = (
+        base + timedelta(seconds=step * slot_seconds) for step in distinct.tolist()
+    )
     seconds = [
-        epoch_seconds(base + timedelta(seconds=step * slot_seconds))
-        for step in distinct.tolist()
+        epoch_seconds(stamp.replace(microsecond=0) if whole_seconds else stamp)
+        for stamp in stamps
     ]
     return np.array(seconds, dtype=np.float64)[inverse]
 

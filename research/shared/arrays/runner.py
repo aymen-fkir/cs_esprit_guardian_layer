@@ -8,12 +8,9 @@ from joblib import delayed
 
 from guardian_layer.ai.datasets.windows import trusted_error
 from guardian_layer.utils.schema import ChunkRows, WindowChunk
-from research.shared.arrays.columns import sensor_columns, window_rows
 from research.shared.arrays.exceptions import UntrustedChunk
-from research.shared.arrays.interface import TableRunner
-from research.shared.arrays.readings import reading_times
-from research.shared.arrays.schema import ArrayRows, ArraySetup, SensorColumns
-from research.shared.arrays.series import window_series
+from research.shared.arrays.interface import TableColumns, TableRunner
+from research.shared.arrays.schema import ArrayRows, SensorColumns
 from research.shared.parallel import ChunkPool, run_chunk_calls
 
 logger = logging.getLogger(__name__)
@@ -38,21 +35,18 @@ def require_buildable(chunk: WindowChunk) -> None:
         raise ValueError(error)
 
 
-def array_chunk_rows(chunk: WindowChunk, setup: ArraySetup) -> ArrayRows:
+def array_chunk_rows(chunk: WindowChunk, table: TableColumns) -> ArrayRows:
     """chunk_rows of a trusted chunk, from its arrays; module-level for loky."""
     require_buildable(chunk)
-    times = reading_times(chunk.base, chunk.slot_seconds, chunk.slot)
+    times = table.times(chunk)
     rows: list[list[float]] = []
     kept: list[int] = []
     columns: list[SensorColumns] = []
     bounds = window_bounds(chunk.window)
     for start, stop in bounds:
-        series = window_series(chunk, slice(start, stop), times, chunk.preprocessor)
-        window_columns = sensor_columns(series, chunk, setup)
-        base_order = [sensor.sensor_id for sensor in series.base]
-        for group, row in window_rows(
-            window_columns, base_order, setup, chunk.preprocessor, chunk.feature_keys
-        ):
+        series = table.series(chunk, slice(start, stop), times)
+        window_columns = table.sensor_columns(series, chunk)
+        for group, row in table.window_rows(window_columns, series, chunk):
             kept.append(group)
             rows.append(row)
         columns.extend(window_columns)
@@ -74,13 +68,13 @@ class ArrayRunner(TableRunner):
     """The chunks' rows from their arrays in loky workers; keeps the per-sensor
     columns of its last run (the fault-free pass of the seed reuse)."""
 
-    def __init__(self, setup: ArraySetup, workers: int) -> None:
-        self.setup = setup
+    def __init__(self, table: TableColumns, workers: int) -> None:
+        self.table = table
         self.workers = workers
         self.columns: list[SensorColumns] = []
 
     def run(self, chunks: list[WindowChunk]) -> list[ChunkRows]:
-        calls = (delayed(array_chunk_rows)(c, self.setup) for c in chunks)
+        calls = (delayed(array_chunk_rows)(c, self.table) for c in chunks)
         done = cast(list[ArrayRows], run_chunk_calls(calls, self.workers))
         self.columns = [column for part in done for column in part.columns]
         return [part.rows for part in done]

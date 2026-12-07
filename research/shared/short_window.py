@@ -39,6 +39,9 @@ from guardian_layer.utils.schema import (
     SourceReadings,
     WindowDataset,
 )
+from research.shared.arrays.registry import make_runner
+from research.shared.arrays.schema import RunnerInputs
+from research.shared.arrays.short_columns import ShortColumns
 from research.shared.cache import load_pickle, save_pickle
 from research.shared.data import data_key, join_parts, source_readings, train_kinds
 from research.shared.exceptions import KindCoverageError, MissingMetadataError
@@ -329,21 +332,35 @@ def whole_second_window(
 
 
 def grid_part(
+    name: str,
     data: SourceReadings,
     injection_seed: int,
-    process: Process = wide_window,
+    whole_second: bool = False,
+    clean: str | None = None,
     preprocess: PreprocessSettings | None = None,
 ) -> WindowDataset:
     """One grid source's 20 s sensor-windows (wide_keys) from its readings ``data``,
-    short-window kinds injected; ``preprocess``: settings other than the defaults (a
-    cleaning setup). Its window chunks run in the chunk pool; the copy's readings
-    are trusted."""
+    short-window kinds injected: wide_window's, or whole_second_window's; ``clean``:
+    a section 10 filter; ``preprocess``: settings other than the defaults (a cleaning
+    setup). Built by the short_window table_runner, its window chunks in the chunk
+    pool; the copy's readings are trusted."""
+    process: Process = whole_second_window if whole_second else wide_window
+    if clean is not None:
+        process = partial(process, clean=clean)
+    runner_name = get_research_settings().short_window.table_runner
     builder = LabelledWindows(
         short_settings(),
         method="none",
         preprocessor=PreProcess("none", settings=preprocess),
     )
-    pool = sized_pool(builder, data)
+    pool = sized_pool(builder, data, runner_name)
+    columns = ShortColumns(
+        None if clean is None else CLEAN_REGISTRY[clean],
+        whole_second,
+        tuple(get_research_settings().common.methods[1:]),
+    )
+    clean_path = short_clean_path(name, whole_second, clean, preprocess)
+    inputs = RunnerInputs(pool, columns, builder, data, wide_keys(), clean_path)
     return builder.build(
         data,
         injection_seed,
@@ -351,7 +368,7 @@ def grid_part(
         process,
         wide_keys(),
         chunks=pool.chunks,
-        run=pool.run,
+        run=make_runner(runner_name, inputs).run,
         trusted=True,
     )
 
@@ -359,13 +376,16 @@ def grid_part(
 def grid_parts(
     name: str,
     injection_seed: int,
-    processes: tuple[Process, ...],
+    whole_seconds: tuple[bool, ...],
+    clean: str | None,
     preprocess: PreprocessSettings | None,
 ) -> list[WindowDataset]:
-    """One grid source's parts, one per process, from one read of it (#169)."""
+    """One grid source's parts, one per whole_second choice, from one read of it
+    (#169)."""
     data = source_readings(name)
     return [
-        grid_part(data, injection_seed, process, preprocess) for process in processes
+        grid_part(name, data, injection_seed, whole, clean, preprocess)
+        for whole in whole_seconds
     ]
 
 
@@ -415,10 +435,9 @@ def short_tables(
     short_sources = settings.short_window.short_sources
     generator_train_seeds = settings.short_window.generator_train_seeds
     seeds = settings.evaluation.seeds
-    process, whole = wide_window, whole_second_window
+    process: Process = wide_window
     if clean is not None:
         process = partial(wide_window, clean=clean)
-        whole = partial(whole_second_window, clean=clean)
     runs = (*generator_train_seeds, *seeds)
     # whole_second is built from the same read of grid_frequency_100ms (#169)
     whole_source = short_sources[1]
@@ -426,7 +445,8 @@ def short_tables(
         grid_parts(
             name,
             injection_seed,
-            (process, whole) if name == whole_source else (process,),
+            (False, True) if name == whole_source else (False,),
+            clean,
             preprocess,
         )
         for name in short_sources
@@ -455,6 +475,25 @@ def table_cache_path(
 ) -> Path:
     """Where short_tables of this seed (filter, settings) are cached, keyed by
     everything they read."""
+    key = short_key(clean, preprocess)
+    return cache_root() / "short_tables" / f"seed{injection_seed}_{key}.pkl"
+
+
+def short_clean_path(
+    name: str,
+    whole_second: bool,
+    clean: str | None,
+    preprocess: PreprocessSettings | None,
+) -> Path:
+    """Where the seed reuse caches a grid part's fault-free columns: the short
+    tables' key, no seed (#169)."""
+    part = "whole_second" if whole_second else "wide"
+    key = short_key(clean, preprocess)
+    return cache_root() / "short_clean_columns" / f"{name}_{part}_{key}.pkl"
+
+
+def short_key(clean: str | None, preprocess: PreprocessSettings | None) -> str:
+    """The short tables' cache key: everything they read but the injection seed."""
     research = get_research_settings()
     settings = get_settings().preprocess if preprocess is None else preprocess
     # a section 10 filter ignores the settings' cleaning: leaving it out keeps the
@@ -486,11 +525,16 @@ def table_cache_path(
             short_kinds(),
             settings.model_dump(mode="json", exclude=ignored),
             *filtered,
+            # only for the array runner: the object tables keep their names
+            *(
+                ["runner", "arrays"]
+                if research.short_window.table_runner == "arrays"
+                else []
+            ),
         ],
         sort_keys=True,
     )
-    key = hashlib.sha1(read.encode()).hexdigest()[:12]
-    return cache_root() / "short_tables" / f"seed{injection_seed}_{key}.pkl"
+    return hashlib.sha1(read.encode()).hexdigest()[:12]
 
 
 def cached_short_tables(

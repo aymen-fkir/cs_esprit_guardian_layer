@@ -94,6 +94,7 @@ class ShortWindowSettings(BaseModel):
     source_rate: dict[str, FiniteFloat]
     twin_sensors: int
     false_alarm_budget: FiniteFloat
+    table_runner: TableRunnerName
 
 
 class LongWindowSettings(BaseModel):

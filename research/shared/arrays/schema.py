@@ -1,13 +1,18 @@
 """The array table build's types (#169)."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from guardian_layer.ai.datasets.windows import LabelledWindows
-from guardian_layer.pipelines.long_preprocess import LongPreProcess
 from guardian_layer.utils.config import LongWindowSettings
 from guardian_layer.utils.schema import ChunkRows, FloatArray, SourceReadings
 from research.shared.parallel import ChunkPool
+
+if TYPE_CHECKING:  # interface.py reads this module's types
+    from research.shared.arrays.interface import TableColumns
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,18 +54,9 @@ class SensorColumns:
     own_values: FloatArray
     mean: float  # of the normalized values: the spatial deltas
     last: float
-    slope: float  # the long slope: the neighbour slope delta
+    slope: float  # the long slope: the neighbour slope delta (0 in a short table)
     lat: float | None
     lon: float | None
-
-
-@dataclass(frozen=True, slots=True)
-class ArraySetup:
-    """What the array runner builds besides the chunk's own settings."""
-
-    long_preprocess: LongPreProcess
-    wide: bool
-    extra_methods: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,7 +72,7 @@ class RunnerInputs:
     """What any table runner may be built from."""
 
     pool: ChunkPool
-    setup: ArraySetup
+    table: TableColumns  # the long or the short columns
     builder: LabelledWindows
     data: SourceReadings  # the source's readings, no fault injected
     feature_keys: tuple[str, ...]

@@ -179,6 +179,9 @@ short_window:
     generator: 1.0
   twin_sensors: 42
   false_alarm_budget: 0.04
+  # objects: windows built as Sensor objects; arrays: the grid sources from their
+  # chunk arrays (#169), the same rows; the generator runs stay objects
+  table_runner: arrays
 long_window:
   long_sources:
   - array_of_things

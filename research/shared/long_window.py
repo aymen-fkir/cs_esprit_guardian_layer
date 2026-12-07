@@ -26,13 +26,9 @@ from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.config import LongWindowSettings, get_settings
 from guardian_layer.utils.dataset_config import get_dataset_settings
 from guardian_layer.utils.schema import Sensor, SourceReadings, WindowDataset
+from research.shared.arrays.columns import LongColumns
 from research.shared.arrays.registry import make_runner
-from research.shared.arrays.schema import (
-    ArraySetup,
-    LongTableSpec,
-    RunnerInputs,
-    TablePlan,
-)
+from research.shared.arrays.schema import LongTableSpec, RunnerInputs, TablePlan
 from research.shared.cache import load_pickle, save_pickle
 from research.shared.data import data_key, join_parts, source_readings
 from research.shared.parallel import sized_pool
@@ -203,7 +199,7 @@ def long_part(
     pool = sized_pool(builder, data, runner_name)
     inputs = RunnerInputs(
         pool,
-        ArraySetup(long_preprocess, wide, long_extra_methods()),
+        LongColumns(long_preprocess, wide, long_extra_methods()),
         builder,
         data,
         keys,

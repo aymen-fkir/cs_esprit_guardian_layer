@@ -9,12 +9,48 @@ from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.long_preprocess import LongPreProcess
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.schema import FloatArray, SensorSummary, WindowChunk
-from research.shared.arrays.schema import (
-    ArraySetup,
-    SensorColumns,
-    SensorWindow,
-    WindowSeries,
-)
+from research.shared.arrays.interface import TableColumns
+from research.shared.arrays.readings import reading_times
+from research.shared.arrays.schema import SensorColumns, SensorWindow, WindowSeries
+from research.shared.arrays.series import window_series
+
+
+class LongColumns(TableColumns):
+    """The long tables' rows (long_and_base, or wide_long_window when ``wide``)."""
+
+    def __init__(
+        self,
+        long_preprocess: LongPreProcess,
+        wide: bool,
+        extra_methods: tuple[str, ...],
+    ) -> None:
+        self.long_preprocess = long_preprocess
+        self.wide = wide
+        self.extra_methods = extra_methods
+
+    def times(self, chunk: WindowChunk) -> FloatArray:
+        return reading_times(chunk.base, chunk.slot_seconds, chunk.slot)
+
+    def series(
+        self, chunk: WindowChunk, rows: slice, times: FloatArray
+    ) -> WindowSeries:
+        return window_series(chunk, rows, times, chunk.preprocessor)
+
+    def row_sensors(self, series: WindowSeries) -> list[SensorWindow]:
+        return series.long
+
+    def sensor_columns(
+        self, series: WindowSeries, chunk: WindowChunk
+    ) -> list[SensorColumns]:
+        return sensor_columns(series, chunk, self)
+
+    def window_rows(
+        self, columns: list[SensorColumns], series: WindowSeries, chunk: WindowChunk
+    ) -> list[tuple[int, list[float]]]:
+        base_order = [sensor.sensor_id for sensor in series.base]
+        return window_rows(
+            columns, base_order, self, chunk.preprocessor, chunk.feature_keys
+        )
 
 
 def decoupling_columns(
@@ -42,10 +78,15 @@ def decoupling_columns(
 
 
 def base_features(
-    sensor: SensorWindow, preprocessor: PreProcess, decompose: Decompose, method: str
+    sensor: SensorWindow,
+    cleaned: FloatArray,
+    preprocessor: PreProcess,
+    decompose: Decompose,
+    method: str,
 ) -> tuple[dict[str, float], float, float]:
     """process_window's columns of one sensor but the spatial ones, then the mean and
-    last of its normalized values (what the spatial ones read)."""
+    last of its normalized values (what the spatial ones read); ``cleaned`` is
+    ``preprocessor.clean`` of its raw values."""
     times, value_range = sensor.times, sensor.value_range
     values = preprocessor.normalize(sensor.raw, value_range)
     features = {
@@ -53,21 +94,31 @@ def base_features(
         **sensor.counters,
         **decompose.caller(method, preprocessor.resample(times, values)),
     }
-    features |= preprocessor.cleaned_short_features(
-        decompose, times, preprocessor.clean(sensor.raw)
-    )
+    features |= preprocessor.cleaned_short_features(decompose, times, cleaned)
     return features, float(values.mean()), float(values[-1])
 
 
+def own_vector(
+    own: dict[str, float], shared: dict[tuple[str, ...], tuple[str, ...]]
+) -> tuple[tuple[str, ...], FloatArray]:
+    """A sensor's own columns as (keys, values): the keys interned, so every
+    window's key tuple points at one copy of each name, one tuple per key set."""
+    keys = tuple(map(sys.intern, own))
+    return shared.setdefault(keys, keys), np.array(list(own.values()), np.float64)
+
+
 def sensor_columns(
-    series: WindowSeries, chunk: WindowChunk, setup: ArraySetup
+    series: WindowSeries, chunk: WindowChunk, setup: LongColumns
 ) -> list[SensorColumns]:
     """Each long sensor's columns, in series.long order; a long sensor with no base
     series raises KeyError, as long_and_base does."""
+    pre = chunk.preprocessor
     base = {
         sensor.sensor_id: (
             sensor,
-            *base_features(sensor, chunk.preprocessor, chunk.decompose, chunk.method),
+            *base_features(
+                sensor, pre.clean(sensor.raw), pre, chunk.decompose, chunk.method
+            ),
         )
         for sensor in series.base
     }
@@ -82,15 +133,14 @@ def sensor_columns(
             own |= decoupling_columns(
                 setup.long_preprocess, sensor.times, sensor.raw, setup.extra_methods
             )
-        # interned: every window's key tuple points at one copy of each name
-        keys = tuple(map(sys.intern, own))
+        own_keys, own_values = own_vector(own, shared)
         columns.append(
             SensorColumns(
                 group=sensor.group,
                 sensor_id=sensor.sensor_id,
                 cluster=sensor.cluster,
-                own_keys=shared.setdefault(keys, keys),
-                own_values=np.array(list(own.values()), dtype=np.float64),
+                own_keys=own_keys,
+                own_values=own_values,
                 mean=mean,
                 last=last,
                 slope=slope,
@@ -104,7 +154,7 @@ def sensor_columns(
 def window_rows(
     columns: list[SensorColumns],
     base_order: list[str],
-    setup: ArraySetup,
+    setup: LongColumns,
     preprocessor: PreProcess,
     feature_keys: tuple[str, ...],
 ) -> list[tuple[int, list[float]]]:

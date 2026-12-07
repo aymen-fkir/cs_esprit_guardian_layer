@@ -65,6 +65,17 @@ def window_series(
 ) -> WindowSeries:
     """The window's base series (finite, deduplicated) and long series (finite, one
     reading per sensor and time); ``times`` are the chunk's reading_times."""
+    return WindowSeries(
+        base=base_series(chunk, rows, times, preprocessor),
+        long=unique_series(chunk, rows, times),
+    )
+
+
+def base_series(
+    chunk: WindowChunk, rows: slice, times: FloatArray, preprocessor: PreProcess
+) -> list[SensorWindow]:
+    """windows.window_series of the window: finite, deduplicated, each sensor's
+    readings by time, sensors in first surviving arrival order."""
     table, settings = chunk.sensors, preprocessor.settings
     sensor, order = chunk.sensor[rows], chunk.packet_order[rows]
     values, when, group = chunk.values[rows], times[rows], chunk.group[rows]
@@ -102,6 +113,18 @@ def window_series(
                 lon=sensor_lon,
             )
         )
+    return base
+
+
+def unique_series(
+    chunk: WindowChunk, rows: slice, times: FloatArray
+) -> list[SensorWindow]:
+    """The long rows' unique_readings of the window: finite, the first reading of
+    each sensor and time, sensors in first finite arrival order."""
+    table = chunk.sensors
+    sensor, order = chunk.sensor[rows], chunk.packet_order[rows]
+    values, when, group = chunk.values[rows], times[rows], chunk.group[rows]
+    finite = np.flatnonzero(np.isfinite(values))
     unique = finite[first_arrivals(sensor[finite], when[finite].view(np.int64))]
     long = []
     for part in by_sensor(unique, sensor):
@@ -121,4 +144,4 @@ def window_series(
                 lon=None,
             )
         )
-    return WindowSeries(base=base, long=long)
+    return long

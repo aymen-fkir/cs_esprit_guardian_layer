@@ -20,7 +20,7 @@ def object_runner(inputs: RunnerInputs) -> TableRunner:
 def reuse_runner(inputs: RunnerInputs) -> TableRunner:
     """The array runner, building only what the seed's faults changed."""
     return ReuseRunner(
-        inputs.setup,
+        inputs.table,
         inputs.pool.workers,
         cached_clean_columns(inputs),
         inputs.data.readings.value,
