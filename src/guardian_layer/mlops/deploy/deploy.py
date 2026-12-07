@@ -8,23 +8,24 @@ raised again so the Airflow task fails. Every failure emails an alert.
 from __future__ import annotations
 
 import tempfile
-from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import asdict
-from functools import partial
 from pathlib import Path
 
 from mlflow.tracking import MlflowClient
 
 from guardian_layer.mlops.auth import configure_mlflow_authentication
 from guardian_layer.mlops.deploy.client import Alerter
-from guardian_layer.mlops.deploy.exceptions import (
-    DeployRefusedError,
-    RollbackMismatchError,
+from guardian_layer.mlops.deploy.exceptions import DeployRefusedError
+from guardian_layer.mlops.deploy.notify import (
+    NOTHING_CHANGED,
+    rollback_summary,
+    send_deploy_alert,
 )
 from guardian_layer.mlops.deploy.pipeline.export import ExportFetcher
 from guardian_layer.mlops.deploy.pipeline.health import HealthChecker
 from guardian_layer.mlops.deploy.pipeline.repository import RepositoryVolume
+from guardian_layer.mlops.deploy.pipeline.rollback import Rollback
 from guardian_layer.mlops.deploy.storage.aliases import AliasManager
 from guardian_layer.mlops.deploy.storage.buckets import connect_buckets
 from guardian_layer.mlops.deploy.utils.helpers import project_root, ready_versions
@@ -51,13 +52,11 @@ from guardian_layer.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-ALERT_SUBJECT = "[guardian-layer] deploy failed: {model} v{version} ({environment})"
-NOTHING_CHANGED = "rollback: not needed, nothing served was changed"
-
 
 class ModelDeployer:
     def __init__(self, deps: DeployDependencies) -> None:
         self.deps = deps
+        self.rollback = Rollback(deps.volume, deps.triton, deps.aliases)
 
     def deploy(self, ref: CandidateRef, target: DeployTarget) -> DeployResult:
         target.require(ref.model_name)  # a bad DAG param: Airflow shows it, no alert
@@ -65,7 +64,7 @@ class ModelDeployer:
         try:
             return self._run(ref, target, progress)
         except Exception as error:
-            failed = self._roll_back(ref, progress)
+            failed = self.rollback.run(ref, progress)
             self._alert(ref, target, progress, error, failed)
             raise
 
@@ -207,74 +206,6 @@ class ModelDeployer:
                 "Could not tidy %s; the next deploy cleans it", ref.model_name
             )
 
-    def _reload(self, name: str, version: str) -> None:
-        self.deps.triton.load_from_repository(name)
-        self.deps.triton.wait_version_ready(name, version)
-
-    def _verify_served(self, name: str, served: str | None) -> None:
-        """The unload swallows its errors: ask Triton what it serves now."""
-        found = ready_versions(self.deps.triton.repository_index(), name)
-        expected = [served] if served is not None else []
-        if found != expected:
-            raise RollbackMismatchError(
-                f"{name}: Triton serves {found}, expected {expected}"
-            )
-
-    def _attempt(
-        self,
-        ref: CandidateRef,
-        failed: list[str],
-        step: str,
-        action: Callable[[], None],
-    ) -> None:
-        """One rollback step: every step runs, and the original error wins."""
-        try:
-            action()
-        except Exception:
-            logger.exception(
-                "Rollback step %r failed for %s v%s", step, ref.model_name, ref.version
-            )
-            failed.append(step)
-
-    def _roll_back(self, ref: CandidateRef, progress: Progress) -> list[str] | None:
-        """None when nothing served had changed; else the rollback steps that failed."""
-        snapshot = progress.snapshot
-        if snapshot is None or not (
-            progress.volume_touched or progress.aliases_started
-        ):
-            return None
-        deps, name = self.deps, ref.model_name
-        failed: list[str] = []
-        served = snapshot.served_version
-        if progress.volume_touched:
-            first_deploy = not progress.model_existed
-            self._attempt(
-                ref,
-                failed,
-                "restore volume",
-                partial(deps.volume.roll_back, name, ref.version, first_deploy),
-            )
-            if served is None:
-                self._attempt(ref, failed, "unload", partial(deps.triton.unload, name))
-            else:
-                self._attempt(
-                    ref,
-                    failed,
-                    f"reload v{served}",
-                    partial(self._reload, name, served),
-                )
-            self._attempt(
-                ref, failed, "verify Triton", partial(self._verify_served, name, served)
-            )
-        if progress.aliases_started:
-            self._attempt(
-                ref,
-                failed,
-                "restore aliases",
-                partial(deps.aliases.restore, ref, snapshot),
-            )
-        return failed
-
     def _alert(
         self,
         ref: CandidateRef,
@@ -283,46 +214,14 @@ class ModelDeployer:
         error: Exception,
         failed: list[str] | None,
     ) -> None:
-        if progress.resumed:  # an earlier run loaded it; this one leaves Triton alone
-            rollback = f"resumed: Triton serves v{ref.version}, not rolled back"
-            if failed:
-                rollback += f"; rollback failed at: {', '.join(failed)}"
-        elif failed is None:
-            rollback = NOTHING_CHANGED
-        elif failed:
-            rollback = f"rollback failed at: {', '.join(failed)}"
-        else:
-            rollback = "rollback: ok"
         send_deploy_alert(
-            self.deps.alerter, ref, target.environment, progress.step, error, rollback
+            self.deps.alerter,
+            ref,
+            target.environment,
+            progress.step,
+            error,
+            rollback_summary(ref.version, progress.resumed, failed),
         )
-
-
-def send_deploy_alert(
-    alerter: Alerter,
-    ref: CandidateRef,
-    environment: str,
-    step: str,
-    error: Exception,
-    rollback: str,
-) -> None:
-    subject = ALERT_SUBJECT.format(
-        model=ref.model_name, version=ref.version, environment=environment
-    )
-    text = "\n".join(
-        [
-            f"model: {ref.model_name}",
-            f"version: v{ref.version}",
-            f"environment: {environment}",
-            f"failed step: {step}",
-            f"error: {error!r}",
-            rollback,
-        ]
-    )
-    try:
-        alerter.send_alert(subject, text)
-    except Exception:  # never hides the deploy error
-        logger.exception("Could not send the deploy alert for %s", ref.model_name)
 
 
 def deploy_model(model_name: str, version: str, environment: str) -> DeployResult:

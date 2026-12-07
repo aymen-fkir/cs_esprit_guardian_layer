@@ -130,4 +130,17 @@ Run before the first production deploy, with the user's OK. Staging uses `triton
 
 | Date | Steps | Result |
 |---|---|---|
-| | | |
+| 2026-12-07 | 1 | `triton-staging` ready on 8020 with an empty index. |
+| 2026-12-07 | 2 | v1–v3 of a synthetic test model (see notes), approved as `admin`. |
+| 2026-12-07 | 3 | v1 deployed: Triton serves v1, `production`=1, status `deployed`. |
+| 2026-12-07 | 4 | v2 deployed: only v2 `READY` (v1 unloaded), `production`=2, `previous`=1, `triton-backup/staging/staging_short_window/1/` holds v1. A probe sending a request every 0.1 s got 200 throughout and switched from v1 to v2 answers. After a restart, Triton reloaded v2 by itself. |
+| 2026-12-07 | 5 | v3 unapproved: export passed, `mark_deployable` refused ("no approval_status tag"), no deploy. v3 altered and approved: health check failed ("max diff 0.5 > atol 1e-05"), Triton serves v2 again, v3's folder removed, `production`=2, `previous`=1, `candidate` still on v3, status still `deployable`. Probe got 200 throughout. |
+| 2026-12-07 | 6 | `triton-staging` stopped. |
+
+Notes on the 2026-12-07 run:
+
+- The shared MLflow had no `short_window` versions, so the test model was a small XGBoost classifier trained on synthetic data (8 `feat_*` columns, 4 classes) and logged with its test Parquet as `dataset_uri`. v1–v3 share one run.
+- The alert email was not checked: SMTP held placeholders. The alert path was checked by the log line `Could not send the deploy alert for staging_short_window`.
+- The MLflow webhook was not created (`mlflow-webhook-init` not run), so the receiver's 400 for staging names was not seen. Deploys were started from `triton_export`.
+- The deployer upserted an existing object in `triton-models` and `triton-backup` (bytes unchanged). Upload without the UPDATE policy was not tried on the shared project.
+- `triton-models` and `triton-backup` keep Supabase's default 50 MB per-file limit, so a larger model file fails at upload.

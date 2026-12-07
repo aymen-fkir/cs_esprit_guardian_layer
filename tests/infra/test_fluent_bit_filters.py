@@ -43,8 +43,12 @@ EXPECTED_GROUPS = {
     "airflow-scheduler": "airflow",
     "mlflow": "mlflow",
     "mlflow-users-init": "mlflow",
+    "mlflow-webhook-receiver": "mlflow",
+    "mlflow-webhook-init": "mlflow",
     "triton": "triton",
     "triton-validate": "triton",
+    "triton-staging": "triton",
+    "triton-repository-init": "triton",
 }
 
 

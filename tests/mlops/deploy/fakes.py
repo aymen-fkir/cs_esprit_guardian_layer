@@ -11,6 +11,8 @@ import numpy.typing as npt
 import polars as pl
 from gate.fakes import FakeRegistry
 
+from guardian_layer.mlops.deploy.utils.schema import AliasSnapshot
+from guardian_layer.mlops.gate.utils.schema import CandidateRef
 from guardian_layer.mlops.triton.schema import ServedModel
 from guardian_layer.utils.helpers import folder_sha256
 
@@ -187,6 +189,29 @@ class FakeTriton:
 @dataclass
 class FakeAlerter:
     sent: list[tuple[str, str]] = field(default_factory=list)
+    error: Exception | None = None  # raised by every send when set
 
     def send_alert(self, subject: str, text: str) -> None:
+        if self.error is not None:
+            raise self.error
         self.sent.append((subject, text))
+
+
+@dataclass
+class FakeAliases:
+    """Records alias restores; raises `error` instead when it is set."""
+
+    restored: list[tuple[str, AliasSnapshot]] = field(default_factory=list)
+    error: Exception | None = None
+
+    def restore(self, ref: CandidateRef, snapshot: AliasSnapshot) -> None:
+        if self.error is not None:
+            raise self.error
+        self.restored.append((ref.version, snapshot))
+
+
+class BrokenVolume:
+    """A repository volume whose rollback always fails."""
+
+    def roll_back(self, model: str, version: str, first_deploy: bool) -> None:
+        raise OSError(f"cannot restore {model} v{version}")
