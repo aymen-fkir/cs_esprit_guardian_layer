@@ -7,6 +7,7 @@ carry NaN, and NaN is how XGBoost marks a missing feature.
 
 import base64
 import json
+import math
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -33,7 +34,7 @@ from guardian_layer.mlops.triton.exceptions import (
     TritonUnavailableError,
 )
 from guardian_layer.mlops.triton.pipeline.model_config import INPUT_NAME, OUTPUT_NAME
-from guardian_layer.mlops.triton.schema import TritonErrorResponse
+from guardian_layer.mlops.triton.schema import ServedModel, TritonErrorResponse
 from guardian_layer.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -93,26 +94,78 @@ class TritonClient:
     def is_ready(self, model_name: str) -> bool:
         return self.http.get(f"/v2/models/{model_name}/ready").status_code == 200
 
+    def load_from_repository(self, model_name: str) -> None:
+        """Load without a body: Triton re-reads the model's folder (#145)."""
+        self.request(
+            "POST",
+            f"/v2/repository/models/{model_name}/load",
+            timeout=self.load_timeout_s,
+        )
+        logger.info("Triton loaded %s from its repository", model_name)
+
+    def wait_version_ready(self, model_name: str, version: str) -> None:
+        """Poll one version's ready endpoint, bounded by time and by attempts.
+
+        The attempt cap keeps a test with a fake sleep off the real clock."""
+        attempts = math.ceil(self.load_timeout_s / READY_POLL_S) + 1
+        polling = Retrying(
+            stop=stop_after_delay(self.load_timeout_s) | stop_after_attempt(attempts),
+            wait=wait_fixed(READY_POLL_S),
+            retry=retry_if_result(is_false)
+            | retry_if_exception_type(httpx.TransportError),
+            sleep=self.sleep,
+        )
+        path = f"/v2/models/{model_name}/versions/{version}/ready"
+        try:
+            polling(lambda: self.http.get(path).status_code == 200)
+        except RetryError as error:
+            raise TritonLoadError(
+                f"{model_name} v{version} not ready after {self.load_timeout_s:g} s"
+            ) from error
+
+    def repository_index(self) -> list[ServedModel]:
+        """Every model version Triton knows; a model never loaded has no version."""
+        response = self.request("POST", "/v2/repository/index", json={})
+        try:
+            entries = response.json()
+            if not isinstance(entries, list):
+                raise TypeError(f"expected a list, got {type(entries).__name__}")
+            return [
+                ServedModel(str(e["name"]), str(e["version"]), str(e["state"]))
+                for e in entries
+                if "version" in e
+            ]
+        except (TypeError, KeyError, ValueError) as error:
+            raise TritonLoadError(f"unreadable repository index: {error!r}") from error
+
     def infer(
         self,
         model_name: str,
         features: npt.NDArray[np.float32],
         max_batch_size: int,
+        version: str | None = None,
     ) -> npt.NDArray[np.float32]:
         batches = [
-            self.infer_batch(model_name, features[start : start + max_batch_size])
+            self.infer_batch(
+                model_name, features[start : start + max_batch_size], version
+            )
             for start in range(0, len(features), max_batch_size)
         ]
         return np.concatenate(batches)
 
     def infer_batch(
-        self, model_name: str, features: npt.NDArray[np.float32]
+        self,
+        model_name: str,
+        features: npt.NDArray[np.float32],
+        version: str | None = None,
     ) -> npt.NDArray[np.float32]:
         raw = np.ascontiguousarray(features, dtype="<f4").tobytes()
         header = infer_header(features, len(raw))
+        # a given version is asked for by name, so a reload cannot answer instead
+        target = model_name if version is None else f"{model_name}/versions/{version}"
         response = self.request(
             "POST",
-            f"/v2/models/{model_name}/infer",
+            f"/v2/models/{target}/infer",
             content=header + raw,
             headers={
                 HEADER_LENGTH: str(len(header)),

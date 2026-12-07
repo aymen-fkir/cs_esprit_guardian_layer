@@ -1,4 +1,4 @@
-"""Airflow stages MLflow/S3 secrets and shares logs with Fluent Bit (#139/#146)."""
+"""Airflow stages its secrets and shares logs with Fluent Bit (#139/#145/#146)."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ REQUIRED_SECRETS = {
     "mlflow_airflow_password": "./secrets/mlflow_airflow_password.txt",
     "s3_access_key": "./secrets/s3_access_key.txt",
     "s3_secret_key": "./secrets/s3_secret_key.txt",
+    "supabase_deploy_password": "./secrets/supabase_deploy_password.txt",
 }
 
 OPTIONAL_HOST_SECRETS = ("smtp_password.txt", "gate_reviewers.txt")
@@ -24,7 +25,7 @@ def _load(filename: str) -> dict[str, Any]:
     return yaml.safe_load((root / filename).read_text())
 
 
-def test_training_secrets_require_mlflow_and_s3_only() -> None:
+def test_training_secrets_require_mlflow_s3_and_deploy_only() -> None:
     compose = _load("docker-compose.airflow.yml")
     for name, file in REQUIRED_SECRETS.items():
         assert compose["secrets"][name] == {"file": file}
@@ -38,6 +39,32 @@ def test_training_secrets_require_mlflow_and_s3_only() -> None:
         assert f"cp /run/secrets/{name} /training-secrets/{name}.txt" in command
     for filename in OPTIONAL_HOST_SECRETS:
         assert f"/host-secrets/{filename}" in command
+
+
+def test_airflow_passes_api_auth_and_supabase_settings() -> None:
+    env = _load("docker-compose.airflow.yml")["services"]["airflow"]["environment"]
+    # the webhook receiver logs in with basic auth; the UI keeps its session login
+    assert env["AIRFLOW__API__AUTH_BACKENDS"] == (
+        "airflow.api.auth.backend.basic_auth,airflow.api.auth.backend.session"
+    )
+    assert env["SUPABASE_URL"] == "${SUPABASE_URL:-}"
+    assert env["SUPABASE_PUBLISHABLE_KEY"] == "${SUPABASE_PUBLISHABLE_KEY:-}"
+
+
+def test_users_init_creates_the_webhook_user_once() -> None:
+    compose = _load("docker-compose.airflow.yml")
+    init = compose["services"]["airflow-users-init"]
+    assert init["restart"] == "no"
+    assert init["secrets"] == ["airflow_webhook_password"]
+    assert compose["secrets"]["airflow_webhook_password"] == {
+        "file": "./secrets/airflow_webhook_password.txt"
+    }
+    command = "\n".join(init["command"])
+    # a rerun skips the user instead of failing on it
+    assert "airflow users list | grep -q webhook-receiver ||" in command
+    # User can start DAG runs; Op could also change connections and variables
+    assert "--username webhook-receiver --role User" in command
+    assert "/run/secrets/airflow_webhook_password" in command
 
 
 def test_airflow_logs_volume_and_project_match_fluent_bit() -> None:

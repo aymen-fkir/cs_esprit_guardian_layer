@@ -230,6 +230,34 @@ triton_export:
   atol_tag: "triton_export_atol"  # tolerance used, for #145's post-deploy check
   error_tag: "triton_export_error"  # short failure reason
   dataset_uri_tag: "dataset_uri"  # run tag naming the training Parquet (#140/#141)
+triton_deploy:  # #145, see docs/triton-deploy.md
+  models_bucket: "triton-models"
+  backup_bucket: "triton-backup"
+  previous_alias: "previous"
+  supabase_user_email: "triton-deployer@example.com"  # set at deploy time
+  bucket_timeout_s: 60.0
+  bucket_retries: 3
+  environments:
+    production:
+      triton_url: "http://triton:8000"
+      repository_path: "/triton/production"
+      bucket_prefix: ""
+      model_names: ["short_window", "long_window_24h"]
+    staging:
+      triton_url: "http://triton-staging:8000"
+      repository_path: "/triton/staging"
+      bucket_prefix: "staging/"
+      model_names: ["staging_short_window"]
+
+mlflow_webhook:  # #145
+  replay_window_s: 300
+  airflow_url: "http://airflow:8080"
+  airflow_user: "webhook-receiver"
+  export_dag_id: "triton_export"
+  request_timeout_s: 10.0
+  webhook_name: "deploy-on-approval"
+  receiver_url: "http://mlflow-webhook-receiver:8090/webhooks/mlflow"
+
 dataset_builder:
   # #140: processed_readings → window features → labeled Parquet → datasets bucket
   bucket: datasets

@@ -173,11 +173,12 @@ def test_kafka_secret_resolution_switches_between_prod_vault_and_dev_fallback(
 
     flink_props = get_kafka_properties()
     assert 'password="vault-guardian-pw"' in flink_props["sasl.jaas.config"]
-    assert flink_props["ssl.truststore.location"] == str(broker_dir / "ca.crt")
+    # the code joins with "/": compare as paths so Windows separators match too
+    assert Path(flink_props["ssl.truststore.location"]) == broker_dir / "ca.crt"
 
     prod_producer = ProducerKafkaSettings()
     assert prod_producer.password == "vault-broadcast-pw"
-    assert prod_producer.ssl_ca_location == str(broker_dir / "ca.crt")
+    assert Path(prod_producer.ssl_ca_location) == broker_dir / "ca.crt"
 
     prod_at = ActionTakerKafkaSettings()
     assert prod_at.password_file == broker_dir / "action_taker.password"

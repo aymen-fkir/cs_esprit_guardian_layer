@@ -1,4 +1,4 @@
-"""Email reviewers when a candidate passes the gate (#142)."""
+"""Email reviewers when a candidate passes the gate (#142) or a deploy fails (#145)."""
 
 from __future__ import annotations
 
@@ -63,15 +63,19 @@ class EmailNotifier:
         self._smtp_factory = smtp_factory
         self._sleep = sleep
 
-    def _message(self, ref: CandidateRef, table: str, link: str) -> EmailMessage:
+    def _build(self, subject: str, body: str) -> EmailMessage:
         message = EmailMessage()
-        message["Subject"] = (
-            f"[Guardian] {ref.model_name} v{ref.version} is ready for review"
-        )
+        message["Subject"] = subject
         message["From"] = self._sender
         message["To"] = ", ".join(self.recipients)
-        message.set_content(f"Review it in MLflow: {link}\n\n{table}")
+        message.set_content(body)
         return message
+
+    def _message(self, ref: CandidateRef, table: str, link: str) -> EmailMessage:
+        return self._build(
+            f"[Guardian] {ref.model_name} v{ref.version} is ready for review",
+            f"Review it in MLflow: {link}\n\n{table}",
+        )
 
     def _send(self, message: EmailMessage) -> None:
         # bounds connect and every reply: a silent server can't hang the task
@@ -90,13 +94,8 @@ class EmailNotifier:
                 ) from error
 
     def send_plain(self, subject: str, body: str) -> None:
-        """Email `subject`/`body` to the configured reviewers (#146 alerts)."""
-        message = EmailMessage()
-        message["Subject"] = subject
-        message["From"] = self._sender
-        message["To"] = ", ".join(self.recipients)
-        message.set_content(body)
-        self._deliver(message)
+        """Email `subject`/`body` to the configured reviewers (#145, #146 alerts)."""
+        self._deliver(self._build(subject, body))
 
     def send_candidate_ready(self, ref: CandidateRef, table: str, link: str) -> None:
         """Email `table` (the logged comparison.md) and the review link."""

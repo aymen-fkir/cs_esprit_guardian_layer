@@ -262,3 +262,40 @@ def test_disconnect_while_sending_is_not_retried() -> None:
     with pytest.raises(NotificationError):
         _notifier(factory, sleep=_no_sleep).send_candidate_ready(REF, TABLE, LINK)
     assert len(factory.connections) == 1
+
+
+# --- #145: deploy and reconcile alerts ------------------------------------------
+
+ALERT_SUBJECT = "[guardian-layer] deploy failed: short_window v3 (production)"
+
+
+def test_send_plain_sends_subject_and_text_to_reviewers() -> None:
+    factory = SmtpFactory()
+    notifier = _notifier(factory, ("a@example.com", "b@example.com"))
+    notifier.send_plain(ALERT_SUBJECT, "step: load\nrollback: ok")
+    (connection,) = factory.connections
+    assert connection.events[:3] == [
+        "connect smtp.example.com:587",
+        "starttls",
+        "login gate",
+    ]
+    (message,) = connection.messages
+    assert message["Subject"] == ALERT_SUBJECT
+    assert message["To"] == "a@example.com, b@example.com"
+    assert message["From"] == "gate@example.com"
+    assert message.get_content() == "step: load\nrollback: ok\n"
+
+
+def test_send_plain_retries_a_dropped_connection() -> None:
+    factory = FailOnce()
+    _notifier(factory, sleep=_no_sleep).send_plain(ALERT_SUBJECT, "text")
+    assert len(factory.connections) == 2
+    assert len(factory.connections[1].messages) == 1
+
+
+def test_send_plain_disconnect_while_sending_is_not_retried() -> None:
+    error = smtplib.SMTPServerDisconnected("server closed the connection")
+    factory = SmtpFactory(step_errors={"send": error})
+    with pytest.raises(NotificationError):
+        _notifier(factory, sleep=_no_sleep).send_plain(ALERT_SUBJECT, "text")
+    assert len(factory.connections) == 1

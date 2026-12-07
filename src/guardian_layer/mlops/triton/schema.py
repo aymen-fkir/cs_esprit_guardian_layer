@@ -102,6 +102,15 @@ class TritonErrorResponse:
 
 
 @dataclass(frozen=True, slots=True)
+class ServedModel:
+    """One entry of Triton's repository index: a model version and its state (#145)."""
+
+    name: str
+    version: str
+    state: str
+
+
+@dataclass(frozen=True, slots=True)
 class ExportDependencies:
     """The steps an exporter runs, wired once by `export.build_dependencies`."""
 

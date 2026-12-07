@@ -159,4 +159,57 @@ USING (
   )
 );
 
+-- ============================================================================
+-- 5. Triton deploy (#145): one Supabase Auth user, Read/Write on triton-models
+--    and triton-backup through the Storage API (upsert needs SELECT, INSERT and
+--    UPDATE). No DELETE.
+-- ============================================================================
+-- Replace every <deployer-uuid> with that user's id (Dashboard > Authentication >
+-- Users) before applying. Left as is, the ::uuid cast fails and the whole file
+-- rolls back. docs/SupabaseBucketConfig.md has the steps.
+
+DROP POLICY IF EXISTS "triton_deployer_select_models" ON storage.objects;
+CREATE POLICY "triton_deployer_select_models"
+ON storage.objects
+FOR SELECT
+TO authenticated
+USING (auth.uid() = '<deployer-uuid>'::uuid AND bucket_id = 'triton-models');
+
+DROP POLICY IF EXISTS "triton_deployer_insert_models" ON storage.objects;
+CREATE POLICY "triton_deployer_insert_models"
+ON storage.objects
+FOR INSERT
+TO authenticated
+WITH CHECK (auth.uid() = '<deployer-uuid>'::uuid AND bucket_id = 'triton-models');
+
+DROP POLICY IF EXISTS "triton_deployer_update_models" ON storage.objects;
+CREATE POLICY "triton_deployer_update_models"
+ON storage.objects
+FOR UPDATE
+TO authenticated
+USING (auth.uid() = '<deployer-uuid>'::uuid AND bucket_id = 'triton-models')
+WITH CHECK (auth.uid() = '<deployer-uuid>'::uuid AND bucket_id = 'triton-models');
+
+DROP POLICY IF EXISTS "triton_deployer_select_backup" ON storage.objects;
+CREATE POLICY "triton_deployer_select_backup"
+ON storage.objects
+FOR SELECT
+TO authenticated
+USING (auth.uid() = '<deployer-uuid>'::uuid AND bucket_id = 'triton-backup');
+
+DROP POLICY IF EXISTS "triton_deployer_insert_backup" ON storage.objects;
+CREATE POLICY "triton_deployer_insert_backup"
+ON storage.objects
+FOR INSERT
+TO authenticated
+WITH CHECK (auth.uid() = '<deployer-uuid>'::uuid AND bucket_id = 'triton-backup');
+
+DROP POLICY IF EXISTS "triton_deployer_update_backup" ON storage.objects;
+CREATE POLICY "triton_deployer_update_backup"
+ON storage.objects
+FOR UPDATE
+TO authenticated
+USING (auth.uid() = '<deployer-uuid>'::uuid AND bucket_id = 'triton-backup')
+WITH CHECK (auth.uid() = '<deployer-uuid>'::uuid AND bucket_id = 'triton-backup');
+
 COMMIT;

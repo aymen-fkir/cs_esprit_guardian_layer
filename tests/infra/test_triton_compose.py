@@ -1,5 +1,5 @@
-"""docker-compose.mlops.yml: the validation Triton #144 loads exports into, checked
-without running Docker."""
+"""docker-compose.mlops.yml: the validation Triton #144 loads exports into and the
+serving Tritons #145 deploys to, checked without running Docker."""
 
 from typing import Any
 
@@ -11,11 +11,25 @@ from guardian_layer.utils.helpers import find_project_root
 MLOPS_FILE = "docker-compose.mlops.yml"
 
 
+# serving service -> (its repository volume, its host ports)
+SERVING = {
+    "triton": (
+        "triton_repository",
+        ["127.0.0.1:8000:8000", "127.0.0.1:8001:8001", "127.0.0.1:8002:8002"],
+    ),
+    "triton-staging": ("triton_repository_staging", ["127.0.0.1:8020:8000"]),
+}
+
+
 @pytest.fixture(scope="module")
-def triton() -> dict[str, Any]:
+def mlops() -> dict[str, Any]:
     root = find_project_root()
     assert root is not None
-    mlops = yaml.safe_load((root / MLOPS_FILE).read_text(encoding="utf-8"))
+    return yaml.safe_load((root / MLOPS_FILE).read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def triton(mlops: dict[str, Any]) -> dict[str, Any]:
     return mlops["services"]["triton-validate"]
 
 
@@ -61,3 +75,53 @@ def test_starts_only_with_its_profile(triton: dict[str, Any]) -> None:
     # lead on #144: "service started only when an export runs"; the caller starts it
     assert triton["profiles"] == ["triton-validate"]
     assert triton["restart"] == "no"
+
+
+@pytest.mark.parametrize("name", list(SERVING))
+def test_serving_triton(mlops: dict[str, Any], name: str) -> None:
+    service = mlops["services"][name]
+    volume, ports = SERVING[name]
+    assert service["image"] == "nvcr.io/nvidia/tritonserver:26.10-py3"
+    for flag in (
+        "--model-repository=/models",
+        "--model-control-mode=explicit",
+        "--disable-auto-complete-config",
+        # explicit mode loads nothing at start; this reloads what the volume holds
+        "--load-model=*",
+        # one broken model folder (a killed first deploy) must not stop the rest
+        "--exit-on-error=false",
+    ):
+        assert flag in command(service)
+    assert service["volumes"] == [f"{volume}:/models:ro"]
+    assert service["ports"] == ports
+    assert service["mem_limit"] == "2g"
+    assert "/v2/health/ready" in " ".join(service["healthcheck"]["test"])
+    assert service["networks"] == ["shared-backend"]
+    # the deploy DAG's task containers mount the volume by this name
+    assert mlops["volumes"][volume] == {"name": volume}
+
+
+def test_production_triton_always_runs(mlops: dict[str, Any]) -> None:
+    service = mlops["services"]["triton"]
+    assert service["restart"] == "unless-stopped"
+    assert "profiles" not in service
+
+
+def test_staging_triton_starts_only_with_its_profile(mlops: dict[str, Any]) -> None:
+    service = mlops["services"]["triton-staging"]
+    assert service["profiles"] == ["triton-staging"]
+    assert service["restart"] == "no"
+
+
+def test_repository_init_gives_both_volumes_to_the_training_user(
+    mlops: dict[str, Any],
+) -> None:
+    init = mlops["services"]["triton-repository-init"]
+    assert init["restart"] == "no"
+    assert {mount.split(":")[0] for mount in init["volumes"]} == {
+        "triton_repository",
+        "triton_repository_staging",
+    }
+    script = "\n".join(init["command"])
+    targets = [mount.split(":")[1] for mount in init["volumes"]]
+    assert f"chown -R 10001:0 {' '.join(targets)}" in script

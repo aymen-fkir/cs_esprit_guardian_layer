@@ -8,9 +8,16 @@ for the fields themselves are not read.
 import os
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Self
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    FiniteFloat,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -371,12 +378,21 @@ class ComparisonGateSettings(BaseModel):
     )
 
 
+# the names ExporterFactory registers; a test keeps the two equal. A Literal, not a
+# validator importing the factory: settings load in images that have no mlflow
+ExporterName = Literal["fil"]
+
+DeployEnvironment = Literal["production", "staging"]
+
+
 class TritonExportSettings(BaseModel):
     """How an MLflow model version is exported to Triton and validated (#144);
     see docs/triton-export.md."""
 
     model_config = ConfigDict(extra="forbid")
-    exporter_name: str = Field(default="fil", description="Registered exporter name")
+    exporter_name: ExporterName = Field(
+        default="fil", description="Registered exporter name"
+    )
     validation_url: str = Field(
         default="http://triton-validate:8000", description="Validation Triton HTTP API"
     )
@@ -402,6 +418,103 @@ class TritonExportSettings(BaseModel):
     dataset_uri_tag: str = Field(
         default="dataset_uri", description="Run tag naming the training Parquet"
     )
+
+
+class DeployEnvironmentSettings(BaseModel):
+    """One Triton the deploy serves (#145): API, model volume, bucket folder."""
+
+    model_config = ConfigDict(extra="forbid")
+    triton_url: str = Field(description="Triton HTTP API, Docker-internal")
+    repository_path: str = Field(description="Model repository volume in the task")
+    bucket_prefix: str = Field(default="", description='"" or a folder ending in /')
+    model_names: list[str] = Field(min_length=1, description="Models it may serve")
+
+    @field_validator("bucket_prefix")
+    @classmethod
+    def check_prefix(cls, prefix: str) -> str:
+        if prefix and not prefix.endswith("/"):
+            raise ValueError(f"bucket_prefix {prefix!r} must be empty or end with /")
+        return prefix
+
+    @field_validator("model_names")
+    @classmethod
+    def check_names(cls, names: list[str]) -> list[str]:
+        if len(set(names)) != len(names) or not all(names):
+            raise ValueError(f"model_names must be unique and non-empty: {names}")
+        return names
+
+
+def _default_environments() -> dict[DeployEnvironment, DeployEnvironmentSettings]:
+    return {
+        "production": DeployEnvironmentSettings(
+            triton_url="http://triton:8000",
+            repository_path="/triton/production",
+            model_names=["short_window", "long_window_24h"],
+        ),
+        "staging": DeployEnvironmentSettings(
+            triton_url="http://triton-staging:8000",
+            repository_path="/triton/staging",
+            bucket_prefix="staging/",
+            model_names=["staging_short_window"],
+        ),
+    }
+
+
+class TritonDeploySettings(BaseModel):
+    """Deploying approved versions to Triton (#145); see docs/triton-deploy.md.
+
+    Triton timeouts and retries are triton_export's. The deployer's Supabase password
+    is a secret file, not a setting."""
+
+    model_config = ConfigDict(extra="forbid")
+    models_bucket: str = Field(default="triton-models", description="Served exports")
+    backup_bucket: str = Field(default="triton-backup", description="Replaced versions")
+    previous_alias: str = Field(default="previous", description="Last production")
+    supabase_user_email: str = Field(
+        default="triton-deployer@example.com", description="Deployer Auth user"
+    )
+    bucket_timeout_s: float = Field(default=60.0, gt=0, description="Storage calls")
+    bucket_retries: int = Field(default=3, ge=0, description="Retries on 5xx/no answer")
+    environments: dict[DeployEnvironment, DeployEnvironmentSettings] = Field(
+        default_factory=_default_environments
+    )
+
+    @model_validator(mode="after")
+    def check_disjoint(self) -> Self:
+        # a staging deploy must never touch a production model, and the reverse
+        seen: dict[str, str] = {}
+        for name, environment in self.environments.items():
+            for model in environment.model_names:
+                if model in seen:
+                    raise ValueError(f"{model} is in both {seen[model]} and {name}")
+                seen[model] = name
+        return self
+
+
+class MlflowWebhookSettings(BaseModel):
+    """The MLflow webhook that starts a deploy on approval (#145)."""
+
+    model_config = ConfigDict(extra="forbid")
+    replay_window_s: int = Field(default=300, gt=0, description="Max timestamp skew")
+    airflow_url: str = Field(default="http://airflow:8080", description="Airflow API")
+    airflow_user: str = Field(default="webhook-receiver", description="Airflow login")
+    export_dag_id: str = Field(default="triton_export", description="DAG started")
+    request_timeout_s: float = Field(default=10.0, gt=0, description="Airflow calls")
+    webhook_name: str = Field(default="deploy-on-approval", description="In MLflow")
+    receiver_url: str = Field(
+        default="http://mlflow-webhook-receiver:8090/webhooks/mlflow",
+        description="Where MLflow posts the events",
+    )
+
+
+class SupabaseApiSettings(BaseSettings):
+    """SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY from the environment (#145).
+
+    Not part of Settings, which reads the YAML file only."""
+
+    model_config = SettingsConfigDict(env_prefix="SUPABASE_", extra="ignore")
+    url: str = Field(min_length=1)
+    publishable_key: str = Field(min_length=1)
 
 
 class DatasetBuilderSettings(BaseModel):
@@ -480,6 +593,8 @@ class Settings(BaseSettings):
         default_factory=ComparisonGateSettings
     )
     triton_export: TritonExportSettings = Field(default_factory=TritonExportSettings)
+    triton_deploy: TritonDeploySettings = Field(default_factory=TritonDeploySettings)
+    mlflow_webhook: MlflowWebhookSettings = Field(default_factory=MlflowWebhookSettings)
     dataset_builder: DatasetBuilderSettings = Field(
         default_factory=DatasetBuilderSettings
     )
