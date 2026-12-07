@@ -3,14 +3,16 @@ that builds each research table's window chunks, sized per build (#134)."""
 
 import logging
 import os
+from collections.abc import Iterable
 from dataclasses import dataclass
 from threading import Lock
-from typing import cast
+from typing import Any, cast
 
 import numpy as np
 import psutil
-from joblib import Parallel, cpu_count, delayed
+from joblib import Parallel, cpu_count, delayed, parallel_config
 from joblib.externals.loky import get_reusable_executor
+from threadpoolctl import threadpool_limits
 
 from guardian_layer.ai.datasets.windows import LabelledWindows, chunk_rows
 from guardian_layer.utils.schema import ChunkRows, SourceReadings, WindowChunk
@@ -120,6 +122,21 @@ def window_sizes(builder: LabelledWindows, data: SourceReadings) -> WindowSizes:
     return WindowSizes(len(counts), int(counts.sum()), int(counts.max(initial=0)))
 
 
+def run_chunk_calls(calls: Iterable[Any], workers: int) -> list[Any]:
+    """Each delayed call's result, in order, in loky workers (one worker: in this
+    process, as joblib runs it). Every process uses blas_threads BLAS threads, so a
+    table is the same to the last bit on any machine. The arguments go through the
+    pipe: joblib would first write each array over 1 MB to a temp file, which cost
+    intel_lab's long build about 1.3 s a seed (#169)."""
+    threads = get_research_settings().parallel.blas_threads
+    # Parallel returns a list here (its stubs say generator)
+    with (
+        parallel_config(backend="loky", inner_max_num_threads=threads, max_nbytes=None),
+        threadpool_limits(limits=threads, user_api="blas"),
+    ):
+        return Parallel(n_jobs=workers, return_as="list")(calls)
+
+
 class ChunkPool:
     """loky workers that turn one build's window chunks into rows. Builds run one
     after another, so there is no nested pool; every pool shares loky's one
@@ -134,9 +151,9 @@ class ChunkPool:
         """chunk_rows of each chunk, in the chunks' order; a chunk's error re-raises."""
         # a Parallel per run: loky reuses its workers while the arguments match, and
         # a held one would break once another loky user (another n_jobs) replaced
-        # the shared executor; Parallel returns a list here (its stubs say generator)
-        parallel = Parallel(n_jobs=self.workers, return_as="list")
-        return cast(list[ChunkRows], parallel(delayed(chunk_rows)(c) for c in chunks))
+        # the shared executor
+        calls = (delayed(chunk_rows)(c) for c in chunks)
+        return cast(list[ChunkRows], run_chunk_calls(calls, self.workers))
 
 
 def pool_workers(

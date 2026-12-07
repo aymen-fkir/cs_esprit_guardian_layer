@@ -149,6 +149,7 @@ class ParallelSettings(BaseModel):
     memory_share: FiniteFloat = Field(gt=0, le=1)
     chunks_per_worker: PositiveInt
     polars_threads: PositiveInt
+    blas_threads: PositiveInt
 
 
 class ResearchSettings(BaseSettings):

@@ -278,3 +278,7 @@ parallel:
   chunks_per_worker: 4
   # polars threads per process: the workers already use every core between them
   polars_threads: 1
+  # BLAS threads per process, workers and 1-worker builds alike: joblib would give a
+  # worker cores // workers, and the SVD's last bits follow the thread count, so the
+  # same table would differ from machine to machine
+  blas_threads: 1

@@ -10,7 +10,7 @@ again for every window from the merged columns.
 from typing import cast
 
 import numpy as np
-from joblib import Parallel, delayed
+from joblib import delayed
 
 from guardian_layer.ai.datasets.windows import LabelledWindows, process_window
 from guardian_layer.utils.schema import (
@@ -32,6 +32,7 @@ from research.shared.arrays.schema import (
 )
 from research.shared.arrays.series import window_series
 from research.shared.cache import load_pickle, save_pickle
+from research.shared.parallel import run_chunk_calls
 
 
 def clean_columns(
@@ -159,5 +160,4 @@ class ReuseRunner(TableRunner):
             work.append(
                 delayed(reuse_chunk_rows)(chunk, self.setup, part, self.changed(chunk))
             )
-        parallel = Parallel(n_jobs=self.workers, return_as="list")
-        return cast(list[ChunkRows], parallel(work))
+        return cast(list[ChunkRows], run_chunk_calls(work, self.workers))

@@ -4,7 +4,7 @@ import logging
 from typing import cast
 
 import numpy as np
-from joblib import Parallel, delayed
+from joblib import delayed
 
 from guardian_layer.ai.datasets.windows import trusted_error
 from guardian_layer.utils.schema import ChunkRows, WindowChunk
@@ -14,7 +14,7 @@ from research.shared.arrays.interface import TableRunner
 from research.shared.arrays.readings import reading_times
 from research.shared.arrays.schema import ArrayRows, ArraySetup, SensorColumns
 from research.shared.arrays.series import window_series
-from research.shared.parallel import ChunkPool
+from research.shared.parallel import ChunkPool, run_chunk_calls
 
 logger = logging.getLogger(__name__)
 
@@ -80,11 +80,7 @@ class ArrayRunner(TableRunner):
         self.columns: list[SensorColumns] = []
 
     def run(self, chunks: list[WindowChunk]) -> list[ChunkRows]:
-        # a Parallel per run, as ChunkPool.run; it returns a list here
-        parallel = Parallel(n_jobs=self.workers, return_as="list")
-        done = cast(
-            list[ArrayRows],
-            parallel(delayed(array_chunk_rows)(c, self.setup) for c in chunks),
-        )
+        calls = (delayed(array_chunk_rows)(c, self.setup) for c in chunks)
+        done = cast(list[ArrayRows], run_chunk_calls(calls, self.workers))
         self.columns = [column for part in done for column in part.columns]
         return [part.rows for part in done]
