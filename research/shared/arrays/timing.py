@@ -4,6 +4,8 @@ order of the next latency parts.
 Run as ``uv run python -m research.shared.arrays.timing <source> [--wide]``. The
 source is read from the real cache; the builds write into a scratch cache root, so
 the arrays runner starts with no clean columns (seed 0) and then reuses them (seed 1).
+An untimed build runs first, in its own scratch cache: the first build in a process
+is ~20 s slower, and that would land on the first timed runner.
 """
 
 import argparse
@@ -15,6 +17,7 @@ from unittest import mock
 import yaml
 
 from guardian_layer.utils.helpers import find_project_root
+from guardian_layer.utils.schema import SourceReadings
 from research.shared.long_window import long_part, long_source
 from research.shared.parallel import reset_chunk_pool
 from research.shared.settings import get_research_settings, reset_research_settings
@@ -36,6 +39,20 @@ def runner_config(runner: str, folder: Path) -> Path:
     return path
 
 
+def warm_up(
+    source: str, data: SourceReadings, window_seconds: float, folder: Path, wide: bool
+) -> None:
+    """One untimed arrays build, in its own scratch cache: it takes the process's
+    one-time start-up, so the timed runs start warm."""
+    env = {
+        "GUARDIAN_RESEARCH_CONFIG": str(runner_config("arrays", folder)),
+        "GUARDIAN_DATA_DIR": str(folder / "warm_up"),
+    }
+    with mock.patch.dict("os.environ", env):
+        reset_research_settings()
+        long_part(source, data, window_seconds, 0, wide=wide)
+
+
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", help="a long source, e.g. intel_lab")
@@ -51,6 +68,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"{args.source}: read in {time.perf_counter() - start:.1f} s", flush=True)
     with tempfile.TemporaryDirectory() as scratch:
         folder = Path(scratch)
+        warm_up(args.source, data, window_seconds, folder, args.wide)
         for runner, seed in RUNS:
             env = {
                 "GUARDIAN_RESEARCH_CONFIG": str(runner_config(runner, folder)),

@@ -10,7 +10,7 @@ another file (it must exist).
 import os
 from pathlib import Path
 from threading import Lock
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import (
     BaseModel,
@@ -27,6 +27,9 @@ from pydantic_settings import (
 )
 
 from guardian_layer.utils.helpers import find_project_root
+
+# how the window chunks become rows: Sensor objects or the chunk arrays (#169)
+TableRunnerName = Literal["objects", "arrays"]
 
 
 class CommonSettings(BaseModel):
@@ -104,8 +107,7 @@ class LongWindowSettings(BaseModel):
     long_cache_version: int
     live_hours: int
     long_only: tuple[str, ...]
-    # how the window chunks become rows: Sensor objects (today) or the chunk arrays
-    table_runner: Literal["objects", "arrays"]
+    table_runner: TableRunnerName
 
 
 class CleaningSettings(BaseModel):
@@ -141,7 +143,8 @@ class ParallelSettings(BaseModel):
 
     workers: PositiveInt | None
     worker_base_gb: FiniteFloat = Field(gt=0)
-    window_reading_gb: FiniteFloat = Field(gt=0)
+    # per table runner: a window's readings as Sensor objects or as arrays
+    window_reading_gb: dict[TableRunnerName, Annotated[FiniteFloat, Field(gt=0)]]
     chunk_reading_gb: FiniteFloat = Field(gt=0)
     memory_share: FiniteFloat = Field(gt=0, le=1)
     chunks_per_worker: PositiveInt

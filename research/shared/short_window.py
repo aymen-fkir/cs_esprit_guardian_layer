@@ -14,6 +14,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from threading import Lock
 from typing import cast
 
 import numpy as np
@@ -35,6 +36,7 @@ from guardian_layer.utils.schema import (
     FloatArray,
     LabeledReading,
     Sensor,
+    SourceReadings,
     WindowDataset,
 )
 from research.shared.cache import load_pickle, save_pickle
@@ -278,6 +280,36 @@ def generator_readings(seed: int, duration: int) -> list[LabeledReading]:
     return readings
 
 
+_generator_lock = Lock()
+# the generator runs read in this process, by seed, length and the settings they are
+# made and read with: every short table builds the same ones (#169)
+_generator_runs: dict[tuple[int, int, str], SourceReadings] = {}
+
+
+def generator_source(seed: int, duration: int) -> SourceReadings:
+    """A clean generator run read for the short windows, made once a process: every
+    short table builds the same runs (#169), 2 s each to make. Building never
+    changes the readings it is given."""
+    sensors = get_research_settings().evaluation.sensors
+    settings = short_settings()
+    read_with = json.dumps([sensors, settings.model_dump(mode="json")], sort_keys=True)
+    key = (seed, duration, read_with)
+    with _generator_lock:
+        data = _generator_runs.get(key)
+    if data is None:
+        builder = LabelledWindows(settings, method="none")
+        data = builder.read("generator", generator_readings(seed, duration))
+        with _generator_lock:
+            _generator_runs[key] = data
+    return data
+
+
+def reset_generator_runs() -> None:
+    """Forget the generator runs read so far (tests)."""
+    with _generator_lock:
+        _generator_runs.clear()
+
+
 def whole_second_window(
     preprocessor: PreProcess,
     decompose: Decompose,
@@ -297,20 +329,20 @@ def whole_second_window(
 
 
 def grid_part(
-    name: str,
+    data: SourceReadings,
     injection_seed: int,
     process: Process = wide_window,
     preprocess: PreprocessSettings | None = None,
 ) -> WindowDataset:
-    """One grid source's 20 s sensor-windows (wide_keys), short-window kinds
-    injected; ``preprocess``: settings other than the defaults (a cleaning setup).
-    Its window chunks run in the chunk pool; the copy's readings are trusted."""
+    """One grid source's 20 s sensor-windows (wide_keys) from its readings ``data``,
+    short-window kinds injected; ``preprocess``: settings other than the defaults (a
+    cleaning setup). Its window chunks run in the chunk pool; the copy's readings
+    are trusted."""
     builder = LabelledWindows(
         short_settings(),
         method="none",
         preprocessor=PreProcess("none", settings=preprocess),
     )
-    data = source_readings(name)
     pool = sized_pool(builder, data)
     return builder.build(
         data,
@@ -322,6 +354,19 @@ def grid_part(
         run=pool.run,
         trusted=True,
     )
+
+
+def grid_parts(
+    name: str,
+    injection_seed: int,
+    processes: tuple[Process, ...],
+    preprocess: PreprocessSettings | None,
+) -> list[WindowDataset]:
+    """One grid source's parts, one per process, from one read of it (#169)."""
+    data = source_readings(name)
+    return [
+        grid_part(data, injection_seed, process, preprocess) for process in processes
+    ]
 
 
 def generator_part(
@@ -338,8 +383,7 @@ def generator_part(
         method="none",
         preprocessor=PreProcess("none", settings=preprocess),
     )
-    duration = get_research_settings().generator_duration
-    data = builder.read("generator", generator_readings(seed, duration))
+    data = generator_source(seed, get_research_settings().generator_duration)
     pool = sized_pool(builder, data)
     return builder.build(
         data,
@@ -376,17 +420,25 @@ def short_tables(
         process = partial(wide_window, clean=clean)
         whole = partial(whole_second_window, clean=clean)
     runs = (*generator_train_seeds, *seeds)
+    # whole_second is built from the same read of grid_frequency_100ms (#169)
+    whole_source = short_sources[1]
     grids = [
-        grid_part(name, injection_seed, process, preprocess) for name in short_sources
+        grid_parts(
+            name,
+            injection_seed,
+            (process, whole) if name == whole_source else (process,),
+            preprocess,
+        )
+        for name in short_sources
     ]
-    whole_second = grid_part(short_sources[1], injection_seed, whole, preprocess)
+    whole_second = grids[1][1]
     generated = [
         generator_part(seed, injection_seed, process, preprocess) for seed in runs
     ]
     trained = len(generator_train_seeds)
     return ShortTables(
         train=join_parts(
-            [*grids, *generated[:trained]],
+            [*(parts[0] for parts in grids), *generated[:trained]],
             [*short_sources, *(f"generator_{s}" for s in generator_train_seeds)],
         ),
         generator=join_parts(

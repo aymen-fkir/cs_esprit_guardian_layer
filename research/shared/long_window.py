@@ -199,7 +199,8 @@ def long_part(
     # wide (section 13): also every long decoupling candidate
     process = partial(wide_long_window if wide else long_and_base, long_preprocess)
     keys = wide_long_columns() if wide else long_columns()
-    pool = sized_pool(builder, data)
+    runner_name = get_research_settings().long_window.table_runner
+    pool = sized_pool(builder, data, runner_name)
     inputs = RunnerInputs(
         pool,
         ArraySetup(long_preprocess, wide, long_extra_methods()),
@@ -210,7 +211,7 @@ def long_part(
     )
     try:
         # inside: the seed reuse's fault-free pass refuses a source as build does
-        runner = make_runner(get_research_settings().long_window.table_runner, inputs)
+        runner = make_runner(runner_name, inputs)
         return builder.build(
             data,
             injection_seed,

@@ -219,7 +219,7 @@ long_window:
   - lw_trend_scatter_ratio
   # objects: windows built as Sensor objects; arrays: from the chunk arrays (#169),
   # the same rows, much faster
-  table_runner: objects
+  table_runner: arrays
 cleaning:
   clean_window: 5
   ema_alpha: 0.3
@@ -259,11 +259,16 @@ recheck:
   matched_title: Test 1, {}, at the baseline's false alarms
 parallel:
   workers: null  # null: sized per build from this machine's cores and free RAM
-  # a worker holds one window's readings as Sensors at a time: worker_base_gb plus
-  # window_reading_gb per reading of the build's largest window (measured on the
-  # long, short and datasets builds: 0.17 GB and 2.65-3.1 KB a reading; margin added)
+  # a worker holds one window's readings at a time: worker_base_gb plus, per reading
+  # of the build's largest window, window_reading_gb of its table runner. As Sensors
+  # (objects; the short and datasets builds too): measured on the long, short and
+  # datasets builds, 0.17 GB and 2.65-3.1 KB a reading. As arrays: 0.3 KB a reading,
+  # the peak RSS growth of a worker building intel_lab's largest window (#169).
+  # Margins added
   worker_base_gb: 0.5
-  window_reading_gb: 3.5e-6
+  window_reading_gb:
+    objects: 3.5e-6
+    arrays: 4.0e-7
   # the chunks in flight, all workers together: chunk_reading_gb per reading of the
   # source, over chunks_per_worker (measured 0.11-0.35 KB a reading)
   chunk_reading_gb: 2.5e-7

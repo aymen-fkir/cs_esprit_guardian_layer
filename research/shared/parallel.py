@@ -4,6 +4,7 @@ that builds each research table's window chunks, sized per build (#134)."""
 import logging
 import os
 from dataclasses import dataclass
+from threading import Lock
 from typing import cast
 
 import numpy as np
@@ -13,7 +14,11 @@ from joblib.externals.loky import get_reusable_executor
 
 from guardian_layer.ai.datasets.windows import LabelledWindows, chunk_rows
 from guardian_layer.utils.schema import ChunkRows, SourceReadings, WindowChunk
-from research.shared.settings import get_research_settings
+from research.shared.settings import (
+    ParallelSettings,
+    TableRunnerName,
+    get_research_settings,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +36,22 @@ class WindowSizes:
     largest: int  # the readings of its largest window
 
 
+@dataclass(frozen=True, slots=True)
+class PoolSize:
+    """One build's windows, the table runner and settings it was sized for, and the
+    workers it got."""
+
+    sizes: WindowSizes
+    runner: TableRunnerName
+    settings: ParallelSettings
+    workers: int
+
+
+_pool_lock = Lock()
+# the last pool sized_pool made, until reset_chunk_pool stops its workers
+_last_pool: PoolSize | None = None
+
+
 def worker_count(
     cores: int, available_gb: float, memory_per_worker_gb: float, override: int | None
 ) -> int:
@@ -40,8 +61,8 @@ def worker_count(
 
 
 def worker_memory_gb(largest: int, base_gb: float, reading_gb: float) -> float:
-    """One worker's peak for a build: it holds one window (``largest`` readings) as
-    Sensors at a time."""
+    """One worker's peak for a build: it holds one window (``largest`` readings) at
+    a time."""
     return base_gb + largest * reading_gb
 
 
@@ -59,14 +80,14 @@ def usable_memory_gb(
     return available_gb * memory_share - in_flight
 
 
-def machine_workers(sizes: WindowSizes) -> int:
-    """Workers for one build of these windows on this machine's cores and free RAM
-    now; a warning when even one worker may not fit (a window is never split: its
-    features read it whole)."""
+def machine_workers(sizes: WindowSizes, runner: TableRunnerName) -> int:
+    """Workers for one build of these windows by this table runner on this machine's
+    cores and free RAM now; a warning when even one worker may not fit (a window is
+    never split: its features read it whole)."""
     settings = get_research_settings().parallel
     available_gb = psutil.virtual_memory().available / 1024**3
     needed = worker_memory_gb(
-        sizes.largest, settings.worker_base_gb, settings.window_reading_gb
+        sizes.largest, settings.worker_base_gb, settings.window_reading_gb[runner]
     )
     usable = usable_memory_gb(
         available_gb,
@@ -118,20 +139,47 @@ class ChunkPool:
         return cast(list[ChunkRows], parallel(delayed(chunk_rows)(c) for c in chunks))
 
 
-def sized_pool(builder: LabelledWindows, data: SourceReadings) -> ChunkPool:
-    """A pool for one build of ``data``: workers sized from its windows and the free
-    RAM at this moment, a few chunks a worker."""
-    sizes = window_sizes(builder, data)
-    workers = machine_workers(sizes)
+def pool_workers(
+    sizes: WindowSizes, runner: TableRunnerName, settings: ParallelSettings
+) -> int:
+    """Workers for one build: the last build's when it was of the same windows by the
+    same runner and settings (its workers already hold that build's peak: nothing
+    to stop, #169), else machine_workers."""
+    global _last_pool
+    with _pool_lock:
+        last = _last_pool
+    if last is not None and (last.sizes, last.runner, last.settings) == (
+        sizes,
+        runner,
+        settings,
+    ):
+        # shortcut: the free RAM is not read again, so another program's growth since
+        # the last build goes unseen; reset_chunk_pool forces a fresh count
+        return last.workers
+    workers = machine_workers(sizes, runner)
     if workers < (cpu_count()):
         # idle loky workers of an earlier, larger build keep their peak RAM for up to
         # 300 s (and a 1-worker build runs in this process, beside them): stop them,
-        # then read the free RAM again; shortcut: a build below the cores always
-        # restarts its workers (a few seconds), track loky's size if that adds up
+        # then read the free RAM again
         reset_chunk_pool()
-        workers = machine_workers(sizes)
-    chunks_per_worker = get_research_settings().parallel.chunks_per_worker
-    chunks = chunk_count(sizes.windows, workers, chunks_per_worker)
+        workers = machine_workers(sizes, runner)
+    with _pool_lock:
+        _last_pool = PoolSize(sizes, runner, settings, workers)
+    return workers
+
+
+def sized_pool(
+    builder: LabelledWindows,
+    data: SourceReadings,
+    runner: TableRunnerName = "objects",
+) -> ChunkPool:
+    """A pool for one build of ``data`` by this table runner (the short and datasets
+    builds run the objects one): workers sized from its windows and the free RAM,
+    a few chunks a worker."""
+    sizes = window_sizes(builder, data)
+    settings = get_research_settings().parallel
+    workers = pool_workers(sizes, runner, settings)
+    chunks = chunk_count(sizes.windows, workers, settings.chunks_per_worker)
     logger.info(
         "%s: %d workers, %d chunks (%s)", data.info.source, workers, chunks, sizes
     )
@@ -140,5 +188,9 @@ def sized_pool(builder: LabelledWindows, data: SourceReadings) -> ChunkPool:
 
 def reset_chunk_pool() -> None:
     """Stop loky's idle workers (tests, or after changing the settings): the next
-    pool's workers start fresh, reading the settings files as they are then."""
+    pool's workers start fresh, reading the settings files as they are then, and
+    its size is measured again."""
+    global _last_pool
     get_reusable_executor().shutdown(wait=True, kill_workers=True)
+    with _pool_lock:
+        _last_pool = None
