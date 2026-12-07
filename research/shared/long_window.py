@@ -10,6 +10,8 @@ import dataclasses
 import hashlib
 import json
 import logging
+import shutil
+import tempfile
 from functools import partial
 from pathlib import Path
 from typing import Any, cast
@@ -25,6 +27,8 @@ from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.config import LongWindowSettings, get_settings
 from guardian_layer.utils.dataset_config import get_dataset_settings
 from guardian_layer.utils.schema import Sensor, SourceReadings, WindowDataset
+from research.shared.arrays.registry import make_runner
+from research.shared.arrays.schema import ArraySetup, LongTableSpec, RunnerInputs
 from research.shared.cache import load_pickle, save_pickle
 from research.shared.data import data_key, join_parts, source_readings
 from research.shared.parallel import sized_pool
@@ -172,15 +176,16 @@ def quietly(
 
 def long_part(
     name: str,
+    data: SourceReadings,
     window_seconds: float,
     injection_seed: int,
     long_window: LongWindowSettings | None = None,
     wide: bool = False,
 ) -> WindowDataset | None:
-    """One source's long windows, faults injected with this seed, built with these
-    long-window settings (their cleaning: section 12); None when it has no clean
-    window to inject into (printed). Its window chunks run in the chunk pool; the
-    copy's readings are trusted."""
+    """One source's long windows from its readings ``data``, faults injected with
+    this seed, built with these long-window settings (their cleaning: section 12);
+    None when it has no clean window to inject into (printed). Its window chunks run
+    in the chunk pool; the copy's readings are trusted."""
     if long_window is None:
         long_window = get_settings().long_window
     long_preprocess = LongPreProcess(PreProcess(), Decompose(), long_window)
@@ -189,17 +194,27 @@ def long_part(
     )
     # wide (section 13): also every long decoupling candidate
     process = partial(wide_long_window if wide else long_and_base, long_preprocess)
-    data = long_source(name)  # a read error stops long_table, as before
+    keys = wide_long_columns() if wide else long_columns()
     pool = sized_pool(builder, data)
+    inputs = RunnerInputs(
+        pool,
+        ArraySetup(long_preprocess, wide, long_extra_methods()),
+        builder,
+        data,
+        keys,
+        clean_columns_path(name, window_seconds, long_window, wide),
+    )
     try:
+        # inside: the seed reuse's fault-free pass refuses a source as build does
+        runner = make_runner(get_research_settings().long_window.table_runner, inputs)
         return builder.build(
             data,
             injection_seed,
             long_kinds(),
             partial(quietly, process),
-            wide_long_columns() if wide else long_columns(),
+            keys,
             chunks=pool.chunks,
-            run=pool.run,
+            run=runner.run,
             trusted=True,
         )
     except ValueError as error:  # no clean sensor-window with min_samples readings
@@ -207,17 +222,16 @@ def long_part(
         return None
 
 
-def long_table_path(
+def long_key(
     window_seconds: float,
-    injection_seed: int,
     sources: tuple[str, ...],
-    long_window: LongWindowSettings | None = None,
-    wide: bool = False,
-) -> Path:
-    """Where long_table is cached, keyed by everything it reads."""
-    if long_window is None:
-        long_window = get_settings().long_window
+    long_window: LongWindowSettings,
+    wide: bool,
+) -> str:
+    """The cache key of the long tables of these sources: everything they read but
+    the injection seed."""
     dataset_settings = get_dataset_settings().long_window(window_seconds)
+    runner = get_research_settings().long_window.table_runner
     read = json.dumps(
         [
             get_research_settings().long_window.long_cache_version,
@@ -233,12 +247,37 @@ def long_table_path(
             long_columns(),
             # only when wide: the keys of the tables built before it stay
             *(["wide", wide_long_columns()] if wide else []),
+            # only for the array runner: the object tables keep their names
+            *(["runner", "arrays"] if runner == "arrays" else []),
         ],
         sort_keys=True,
     )
-    key = hashlib.sha1(read.encode()).hexdigest()[:12]
+    return hashlib.sha1(read.encode()).hexdigest()[:12]
+
+
+def long_table_path(
+    window_seconds: float,
+    injection_seed: int,
+    sources: tuple[str, ...],
+    long_window: LongWindowSettings | None = None,
+    wide: bool = False,
+) -> Path:
+    """Where long_table is cached, keyed by everything it reads."""
+    if long_window is None:
+        long_window = get_settings().long_window
+    key = long_key(window_seconds, sources, long_window, wide)
     name = f"{window_name(window_seconds)}_seed{injection_seed}_{key}.pkl"
     return cache_root() / "long_tables" / name
+
+
+def clean_columns_path(
+    name: str, window_seconds: float, long_window: LongWindowSettings, wide: bool
+) -> Path:
+    """Where the seed reuse caches a source's fault-free columns: the long tables'
+    key with this source alone, and no seed (#169)."""
+    key = long_key(window_seconds, (name,), long_window, wide)
+    file = f"{window_name(window_seconds)}_{name}_{key}.pkl"
+    return cache_root() / "long_clean_columns" / file
 
 
 def long_table(
@@ -255,16 +294,93 @@ def long_table(
         sources = settings.long_sources
     path = long_table_path(window_seconds, injection_seed, sources, long_window, wide)
     if path.exists():
-        # the file holds the table by field name: written by this function only
-        return WindowDataset(**cast(dict[str, Any], load_pickle(path)))
+        return load_table(path)
     parts = {
-        name: long_part(name, window_seconds, injection_seed, long_window, wide)
+        # a read error stops long_table, as before
+        name: long_part(
+            name, long_source(name), window_seconds, injection_seed, long_window, wide
+        )
         for name in sources
     }
     # a source with no clean window to inject into came back as None: left out
     built = {name: part for name, part in parts.items() if part is not None}
     table = join_parts(list(built.values()), list(built))
+    save_table(table, path)
+    return table
+
+
+def save_table(table: WindowDataset, path: Path) -> None:
+    """Pickle the table by field name; an interrupted write is not cached."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fields = {f.name: getattr(table, f.name) for f in dataclasses.fields(table)}
-    save_pickle(fields, path)  # an interrupted write is not cached
-    return table
+    save_pickle(fields, path)
+
+
+def load_table(path: Path) -> WindowDataset:
+    # the file holds the table by field name: written by save_table only
+    return WindowDataset(**cast(dict[str, Any], load_pickle(path)))
+
+
+def spec_path(
+    window_seconds: float, spec: LongTableSpec, sources: tuple[str, ...]
+) -> Path:
+    return long_table_path(
+        window_seconds, spec.seed, sources, spec.long_window, spec.wide
+    )
+
+
+def build_parts(
+    window_seconds: float,
+    specs: list[LongTableSpec],
+    sources: tuple[str, ...],
+    scratch: Path,
+) -> None:
+    """Each spec's part of each source into ``scratch`` (as ``<spec>_<source>``;
+    none for a source long_part skipped), each source read once."""
+    for source_index, name in enumerate(sources):
+        data = long_source(name)  # a read error stops the run, as in long_table
+        for spec_index, spec in enumerate(specs):
+            part = long_part(
+                name, data, window_seconds, spec.seed, spec.long_window, spec.wide
+            )
+            if part is not None:
+                save_table(part, scratch / f"{spec_index}_{source_index}.pkl")
+
+
+def join_saved_parts(
+    spec_index: int, sources: tuple[str, ...], scratch: Path
+) -> WindowDataset:
+    """The spec's saved parts joined in ``sources`` order, skipped sources left out."""
+    built = {
+        name: load_table(scratch / f"{spec_index}_{source_index}.pkl")
+        for source_index, name in enumerate(sources)
+        if (scratch / f"{spec_index}_{source_index}.pkl").exists()
+    }
+    return join_parts(list(built.values()), list(built))
+
+
+def ensure_long_tables(
+    window_seconds: float,
+    specs: tuple[LongTableSpec, ...],
+    sources: tuple[str, ...] | None = None,
+) -> None:
+    """Cache the long table of every spec not cached yet, reading each source once
+    for all of them (#169); long_table then loads them. The parts wait on disk, one
+    table in memory at a time."""
+    if sources is None:
+        sources = get_research_settings().long_window.long_sources
+    missing = [
+        spec for spec in specs if not spec_path(window_seconds, spec, sources).exists()
+    ]
+    if not missing:
+        return
+    parts_root = cache_root() / "long_parts"
+    parts_root.mkdir(parents=True, exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(dir=parts_root))
+    try:
+        build_parts(window_seconds, missing, sources, scratch)
+        for spec_index, spec in enumerate(missing):
+            table = join_saved_parts(spec_index, sources, scratch)
+            save_table(table, spec_path(window_seconds, spec, sources))
+    finally:
+        shutil.rmtree(scratch)

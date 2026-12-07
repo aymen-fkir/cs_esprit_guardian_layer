@@ -2,6 +2,7 @@
 that builds each research table's window chunks, sized per build (#134)."""
 
 import logging
+import os
 from dataclasses import dataclass
 from typing import cast
 
@@ -15,6 +16,12 @@ from guardian_layer.utils.schema import ChunkRows, SourceReadings, WindowChunk
 from research.shared.settings import get_research_settings
 
 logger = logging.getLogger(__name__)
+
+# loky workers spawned later inherit this: N workers must not each start a polars
+# thread per core
+os.environ.setdefault(
+    "POLARS_MAX_THREADS", str(get_research_settings().parallel.polars_threads)
+)
 
 
 @dataclass(frozen=True, slots=True)

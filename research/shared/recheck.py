@@ -16,6 +16,7 @@ import numpy as np
 
 from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.schema import WindowDataset
+from research.shared.arrays.schema import LongTableSpec
 from research.shared.cleaning import (
     kalman_preprocess,
     score_tables,
@@ -32,6 +33,7 @@ from research.shared.long_scoring import (
     long_splits,
 )
 from research.shared.long_window import (
+    ensure_long_tables,
     long_columns,
     long_extra_methods,
     long_keys,
@@ -320,7 +322,13 @@ def long_experiment(
     settings = get_research_settings()
     columns = wide_long_columns() if wide else long_columns()
     runs: dict[str, list[Metrics]] = {name: [] for name in variants}
-    for injection_seed in settings.common.injection_seeds:
+    seeds = settings.common.injection_seeds
+    # every seed's table built first: each source read once (#169)
+    ensure_long_tables(
+        settings.cleaning.long_tune_window,
+        tuple(LongTableSpec(seed, None, wide) for seed in seeds),
+    )
+    for injection_seed in seeds:
         data = long_table(settings.cleaning.long_tune_window, injection_seed, wide=wide)
         for name, keys in variants.items():
             runs[name].append(long_recheck_score(data, keys, columns))
@@ -446,7 +454,13 @@ def recheck_tuning_score(keys: tuple[str, ...], wide: bool) -> dict[str, list[Me
     tuning_grid = settings.optimization.tuning_grid
     columns = wide_long_columns() if wide else long_columns()
     runs: dict[str, list[Metrics]] = {tuning_name(p): [] for p in tuning_grid}
-    for injection_seed in settings.common.injection_seeds:
+    seeds = settings.common.injection_seeds
+    # every seed's table built first: each source read once (#169)
+    ensure_long_tables(
+        settings.cleaning.long_tune_window,
+        tuple(LongTableSpec(seed, None, wide) for seed in seeds),
+    )
+    for injection_seed in seeds:
         data = long_table(settings.cleaning.long_tune_window, injection_seed, wide=wide)
         for params in tuning_grid:
             score = long_tuning_score(data, keys, columns, params)
@@ -518,7 +532,15 @@ def recheck_kalman_long_score(
     wide = not set(keys) <= set(long_columns())
     columns = wide_long_columns() if wide else long_columns()
     runs: dict[str, list[Metrics]] = {}
-    for setup in [None, *long_setups(shipped)]:
+    setups = [None, *long_setups(shipped)]
+    seed = settings.cleaning.long_tune_seed
+    # every setup's table built first: each source read once (#169)
+    ensure_long_tables(
+        settings.cleaning.long_tune_window,
+        tuple(LongTableSpec(seed, long_settings(setup), wide) for setup in setups),
+        settings.long_window.long_sources,
+    )
+    for setup in setups:
         name = settings.cleaning.baseline_name if setup is None else setup_name(setup)
         data = long_table(
             settings.cleaning.long_tune_window,

@@ -217,6 +217,9 @@ long_window:
   - lw_flat_run_share
   - lw_neighbour_slope_delta
   - lw_trend_scatter_ratio
+  # objects: windows built as Sensor objects; arrays: from the chunk arrays (#169),
+  # the same rows, much faster
+  table_runner: objects
 cleaning:
   clean_window: 5
   ema_alpha: 0.3
@@ -268,3 +271,5 @@ parallel:
   # rows and copies during the build, and for the other programs
   memory_share: 0.8
   chunks_per_worker: 4
+  # polars threads per process: the workers already use every core between them
+  polars_threads: 1

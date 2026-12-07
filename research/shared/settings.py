@@ -10,6 +10,7 @@ another file (it must exist).
 import os
 from pathlib import Path
 from threading import Lock
+from typing import Literal
 
 from pydantic import (
     BaseModel,
@@ -103,6 +104,8 @@ class LongWindowSettings(BaseModel):
     long_cache_version: int
     live_hours: int
     long_only: tuple[str, ...]
+    # how the window chunks become rows: Sensor objects (today) or the chunk arrays
+    table_runner: Literal["objects", "arrays"]
 
 
 class CleaningSettings(BaseModel):
@@ -142,6 +145,7 @@ class ParallelSettings(BaseModel):
     chunk_reading_gb: FiniteFloat = Field(gt=0)
     memory_share: FiniteFloat = Field(gt=0, le=1)
     chunks_per_worker: PositiveInt
+    polars_threads: PositiveInt
 
 
 class ResearchSettings(BaseSettings):
