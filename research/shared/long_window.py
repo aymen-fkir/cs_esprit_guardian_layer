@@ -379,15 +379,18 @@ def ensure_long_tables(
     from them."""
     if sources is None:
         sources = get_research_settings().long_window.long_sources
-    plans = [
-        TablePlan(spec, path, parts_folder(path))
+    # by path: two specs of one table (a seed listed twice, a setup stepped onto
+    # itself) build it once, and its parts are not deleted before the second join
+    by_path = {
+        path: TablePlan(spec, path, parts_folder(path))
         for spec in specs
         if not (
             path := long_table_path(
                 window_seconds, spec.seed, sources, spec.long_window, spec.wide
             )
         ).exists()
-    ]
+    }
+    plans = list(by_path.values())
     build_parts(window_seconds, plans, sources)
     for plan in plans:
         save_table(join_saved_parts(plan.parts, sources), plan.path)
