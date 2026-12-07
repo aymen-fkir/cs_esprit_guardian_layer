@@ -11,7 +11,6 @@ import hashlib
 import json
 import logging
 import shutil
-import tempfile
 from functools import partial
 from pathlib import Path
 from typing import Any, cast
@@ -28,7 +27,12 @@ from guardian_layer.utils.config import LongWindowSettings, get_settings
 from guardian_layer.utils.dataset_config import get_dataset_settings
 from guardian_layer.utils.schema import Sensor, SourceReadings, WindowDataset
 from research.shared.arrays.registry import make_runner
-from research.shared.arrays.schema import ArraySetup, LongTableSpec, RunnerInputs
+from research.shared.arrays.schema import (
+    ArraySetup,
+    LongTableSpec,
+    RunnerInputs,
+    TablePlan,
+)
 from research.shared.cache import load_pickle, save_pickle
 from research.shared.data import data_key, join_parts, source_readings
 from research.shared.parallel import sized_pool
@@ -309,11 +313,14 @@ def long_table(
     return table
 
 
+def table_fields(table: WindowDataset) -> dict[str, Any]:
+    return {f.name: getattr(table, f.name) for f in dataclasses.fields(table)}
+
+
 def save_table(table: WindowDataset, path: Path) -> None:
     """Pickle the table by field name; an interrupted write is not cached."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    fields = {f.name: getattr(table, f.name) for f in dataclasses.fields(table)}
-    save_pickle(fields, path)
+    save_pickle(table_fields(table), path)
 
 
 def load_table(path: Path) -> WindowDataset:
@@ -321,41 +328,46 @@ def load_table(path: Path) -> WindowDataset:
     return WindowDataset(**cast(dict[str, Any], load_pickle(path)))
 
 
-def spec_path(
-    window_seconds: float, spec: LongTableSpec, sources: tuple[str, ...]
-) -> Path:
-    return long_table_path(
-        window_seconds, spec.seed, sources, spec.long_window, spec.wide
-    )
+def parts_folder(table_path: Path) -> Path:
+    """Where ensure_long_tables keeps a table's source parts until it writes the
+    table: named after the table, so a failed run picks them up again."""
+    return cache_root() / "long_parts" / table_path.stem
+
+
+def save_part(part: WindowDataset | None, path: Path) -> None:
+    """A source's part of a table; None when long_part skipped the source."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    save_pickle(None if part is None else table_fields(part), path)
+
+
+def load_part(path: Path) -> WindowDataset | None:
+    # the file holds a part by field name, or None: written by save_part only
+    fields = load_pickle(path)
+    return None if fields is None else WindowDataset(**cast(dict[str, Any], fields))
 
 
 def build_parts(
-    window_seconds: float,
-    specs: list[LongTableSpec],
-    sources: tuple[str, ...],
-    scratch: Path,
+    window_seconds: float, missing: list[TablePlan], sources: tuple[str, ...]
 ) -> None:
-    """Each spec's part of each source into ``scratch`` (as ``<spec>_<source>``;
-    none for a source long_part skipped), each source read once."""
-    for source_index, name in enumerate(sources):
+    """Every missing table's part of each source on disk, each source read once; a
+    source whose parts are all there already is not read."""
+    for name in sources:
+        todo = [plan for plan in missing if not (plan.parts / f"{name}.pkl").exists()]
+        if not todo:
+            continue
         data = long_source(name)  # a read error stops the run, as in long_table
-        for spec_index, spec in enumerate(specs):
+        for plan in todo:
+            spec = plan.spec
             part = long_part(
                 name, data, window_seconds, spec.seed, spec.long_window, spec.wide
             )
-            if part is not None:
-                save_table(part, scratch / f"{spec_index}_{source_index}.pkl")
+            save_part(part, plan.parts / f"{name}.pkl")
 
 
-def join_saved_parts(
-    spec_index: int, sources: tuple[str, ...], scratch: Path
-) -> WindowDataset:
-    """The spec's saved parts joined in ``sources`` order, skipped sources left out."""
-    built = {
-        name: load_table(scratch / f"{spec_index}_{source_index}.pkl")
-        for source_index, name in enumerate(sources)
-        if (scratch / f"{spec_index}_{source_index}.pkl").exists()
-    }
+def join_saved_parts(parts: Path, sources: tuple[str, ...]) -> WindowDataset:
+    """A table's saved parts joined in ``sources`` order, skipped sources left out."""
+    saved = {name: load_part(parts / f"{name}.pkl") for name in sources}
+    built = {name: part for name, part in saved.items() if part is not None}
     return join_parts(list(built.values()), list(built))
 
 
@@ -366,21 +378,20 @@ def ensure_long_tables(
 ) -> None:
     """Cache the long table of every spec not cached yet, reading each source once
     for all of them (#169); long_table then loads them. The parts wait on disk, one
-    table in memory at a time."""
+    table in memory at a time; after a failure they stay, and the next call goes on
+    from them."""
     if sources is None:
         sources = get_research_settings().long_window.long_sources
-    missing = [
-        spec for spec in specs if not spec_path(window_seconds, spec, sources).exists()
+    plans = [
+        TablePlan(spec, path, parts_folder(path))
+        for spec in specs
+        if not (
+            path := long_table_path(
+                window_seconds, spec.seed, sources, spec.long_window, spec.wide
+            )
+        ).exists()
     ]
-    if not missing:
-        return
-    parts_root = cache_root() / "long_parts"
-    parts_root.mkdir(parents=True, exist_ok=True)
-    scratch = Path(tempfile.mkdtemp(dir=parts_root))
-    try:
-        build_parts(window_seconds, missing, sources, scratch)
-        for spec_index, spec in enumerate(missing):
-            table = join_saved_parts(spec_index, sources, scratch)
-            save_table(table, spec_path(window_seconds, spec, sources))
-    finally:
-        shutil.rmtree(scratch)
+    build_parts(window_seconds, plans, sources)
+    for plan in plans:
+        save_table(join_saved_parts(plan.parts, sources), plan.path)
+        shutil.rmtree(plan.parts)  # the table holds them now

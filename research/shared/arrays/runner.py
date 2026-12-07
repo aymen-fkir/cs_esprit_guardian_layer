@@ -27,7 +27,7 @@ def window_bounds(window: np.ndarray) -> list[tuple[int, int]]:
     return list(zip(starts.tolist(), stops.tolist(), strict=True))
 
 
-def check_chunk(chunk: WindowChunk) -> None:
+def require_buildable(chunk: WindowChunk) -> None:
     """Refuse a chunk the arrays may not build: untrusted, or failing the trusted
     path's checks."""
     if not chunk.trusted:
@@ -40,7 +40,7 @@ def check_chunk(chunk: WindowChunk) -> None:
 
 def array_chunk_rows(chunk: WindowChunk, setup: ArraySetup) -> ArrayRows:
     """chunk_rows of a trusted chunk, from its arrays; module-level for loky."""
-    check_chunk(chunk)
+    require_buildable(chunk)
     times = reading_times(chunk.base, chunk.slot_seconds, chunk.slot)
     rows: list[list[float]] = []
     kept: list[int] = []

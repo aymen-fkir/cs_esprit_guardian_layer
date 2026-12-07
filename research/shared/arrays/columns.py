@@ -1,6 +1,10 @@
 """A long window's rows from its series (#169): today's feature functions, called
 in today's order on the arrays, with no Sensor."""
 
+import sys
+
+import numpy as np
+
 from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.long_preprocess import LongPreProcess
 from guardian_layer.pipelines.preprocess import PreProcess
@@ -68,6 +72,7 @@ def sensor_columns(
         for sensor in series.base
     }
     columns = []
+    shared: dict[tuple[str, ...], tuple[str, ...]] = {}
     for sensor in series.long:
         window, features, mean, last = base[sensor.sensor_id]
         long_own, slope = setup.long_preprocess.long_features(sensor.times, sensor.raw)
@@ -77,12 +82,15 @@ def sensor_columns(
             own |= decoupling_columns(
                 setup.long_preprocess, sensor.times, sensor.raw, setup.extra_methods
             )
+        # interned: every window's key tuple points at one copy of each name
+        keys = tuple(map(sys.intern, own))
         columns.append(
             SensorColumns(
                 group=sensor.group,
                 sensor_id=sensor.sensor_id,
                 cluster=sensor.cluster,
-                own=own,
+                own_keys=shared.setdefault(keys, keys),
+                own_values=np.array(list(own.values()), dtype=np.float64),
                 mean=mean,
                 last=last,
                 slope=slope,
@@ -122,7 +130,9 @@ def window_rows(
     rows = []
     for sensor_id, slopes in neighbours.items():
         column = by_id[sensor_id]
-        # the spatial and neighbour keys are no other part's: merged last
-        row = column.own | spatial[sensor_id] | slopes
+        # the spatial and neighbour keys are no other part's: merged last; a float64
+        # gives back the float it stored, so the row is today's
+        own = dict(zip(column.own_keys, column.own_values.tolist(), strict=True))
+        row = own | spatial[sensor_id] | slopes
         rows.append((column.group, [row[key] for key in feature_keys]))
     return rows

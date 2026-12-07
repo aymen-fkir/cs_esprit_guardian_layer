@@ -43,7 +43,10 @@ class SensorColumns:
     group: int
     sensor_id: str
     cluster: str
-    own: dict[str, float]
+    # its own columns as a float vector: a dict of floats costs ~4 KB a
+    # sensor-window, and a source's clean columns stay in memory and on disk
+    own_keys: tuple[str, ...]  # one tuple shared by the window's sensors
+    own_values: FloatArray
     mean: float  # of the normalized values: the spatial deltas
     last: float
     slope: float  # the long slope: the neighbour slope delta
@@ -87,3 +90,13 @@ class LongTableSpec:
     seed: int
     long_window: LongWindowSettings | None  # None: the shipped settings
     wide: bool
+
+
+@dataclass(frozen=True, slots=True)
+class TablePlan:
+    """A long table ensure_long_tables still has to write: its spec, its cache
+    path and the folder its source parts wait in."""
+
+    spec: LongTableSpec
+    path: Path
+    parts: Path

@@ -23,7 +23,7 @@ from guardian_layer.utils.schema import (
 from research.shared.arrays.columns import sensor_columns, window_rows
 from research.shared.arrays.interface import TableRunner
 from research.shared.arrays.readings import reading_times
-from research.shared.arrays.runner import ArrayRunner, check_chunk, window_bounds
+from research.shared.arrays.runner import ArrayRunner, require_buildable, window_bounds
 from research.shared.arrays.schema import (
     ArraySetup,
     RunnerInputs,
@@ -106,7 +106,7 @@ def reuse_chunk_rows(
 ) -> ChunkRows:
     """The chunk's rows: the changed sensor-windows built, the others taken from
     ``clean``; module-level for loky."""
-    check_chunk(chunk)
+    require_buildable(chunk)
     times = reading_times(chunk.base, chunk.slot_seconds, chunk.slot)
     rows: list[list[float]] = []
     kept: list[int] = []
