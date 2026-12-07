@@ -208,6 +208,7 @@ volumes:
   grafana_data:
   fluent_bit_state:
   airflow_logs:
+    name: root_airflow_logs
 
 secrets:
   influxdb_username:
