@@ -62,7 +62,8 @@ def test_users_init_creates_the_webhook_user_once() -> None:
     command = "\n".join(init["command"])
     # a rerun skips the user instead of failing on it
     assert "airflow users list | grep -q webhook-receiver ||" in command
-    assert "--username webhook-receiver --role Op" in command
+    # User can start DAG runs; Op could also change connections and variables
+    assert "--username webhook-receiver --role User" in command
     assert "/run/secrets/airflow_webhook_password" in command
 
 

@@ -135,7 +135,7 @@ services:
       - |
         airflow db check-migrations -t 300
         airflow users list | grep -q webhook-receiver || airflow users create \
-          --username webhook-receiver --role Op \
+          --username webhook-receiver --role User \
           --firstname webhook --lastname receiver \
           --email webhook-receiver@guardian-layer.local \
           --password "$$(cat /run/secrets/airflow_webhook_password)"

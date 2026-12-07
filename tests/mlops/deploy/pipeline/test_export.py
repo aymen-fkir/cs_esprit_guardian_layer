@@ -47,9 +47,22 @@ def test_fetch_sha_mismatch_raises_before_returning(
 def test_fetch_missing_tags_raises_integrity_error(
     registry: DeployRegistry, tmp_path: Path
 ) -> None:
-    del registry.version_tags[("short_window", "3")]["triton_export_path"]
-    with pytest.raises(ExportIntegrityError, match="triton_export_path"):
+    del registry.version_tags[("short_window", "3")]["triton_export_sha256"]
+    with pytest.raises(ExportIntegrityError, match="triton_export_sha256"):
         fetcher(registry).fetch(REF, tmp_path / "dl")
+
+
+def test_fetch_without_a_path_tag_reads_the_old_export_root(
+    registry: DeployRegistry, tmp_path: Path
+) -> None:
+    # exports validated before #144 wrote triton_export_path sit at the root
+    # "triton"; #144's own reader falls back the same way (publish.py)
+    del registry.version_tags[("short_window", "3")]["triton_export_path"]
+    run = "run-short_window-3"
+    registry.exports[(run, "triton")] = registry.exports.pop((run, EXPORT_PATH))
+    export = fetcher(registry).fetch(REF, tmp_path / "dl")
+    assert export.root == tmp_path / "dl" / "triton"
+    assert export.sample_file().is_file()
 
 
 def test_fetch_bad_atol_raises_integrity_error(

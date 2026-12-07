@@ -88,6 +88,8 @@ def test_serving_triton(mlops: dict[str, Any], name: str) -> None:
         "--disable-auto-complete-config",
         # explicit mode loads nothing at start; this reloads what the volume holds
         "--load-model=*",
+        # one broken model folder (a killed first deploy) must not stop the rest
+        "--exit-on-error=false",
     ):
         assert flag in command(service)
     assert service["volumes"] == [f"{volume}:/models:ro"]

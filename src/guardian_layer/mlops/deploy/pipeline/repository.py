@@ -54,22 +54,36 @@ class RepositoryVolume:
         return [folder / CONFIG, *files]
 
     def clean(self, model: str, served: str | None, version: str) -> None:
-        """Remove what a killed deploy may have left; never the served version."""
+        """Remove what a killed deploy may have left; never the served version.
+
+        Leftovers: `version`, and any version above the served one (a killed deploy
+        of a version that lost candidate), because Triton loads the highest folder."""
         folder = self._model(model)
         if not folder.is_dir():
             return
         self._remove_staging(model)
-        unserved = version != served and (folder / version).exists()
+        leftovers = [
+            p
+            for p in folder.iterdir()
+            if p.is_dir()
+            and p.name.isdigit()
+            and p.name != served
+            and (
+                p.name == version or (served is not None and int(p.name) > int(served))
+            )
+        ]
         # no .new but a .previous: the killed swap_in already put the new config in
         swapped = not (folder / NEW_CONFIG).exists()
         previous = folder / PREVIOUS_CONFIG
-        if unserved and swapped and previous.is_file():
+        if leftovers and swapped and previous.is_file():
             os.replace(previous, folder / CONFIG)
         for name in (NEW_CONFIG, PREVIOUS_CONFIG):
             (folder / name).unlink(missing_ok=True)
-        if unserved:
-            logger.info("Removing unserved %s/%s left on the volume", model, version)
-            shutil.rmtree(folder / version)
+        for leftover in leftovers:
+            logger.info(
+                "Removing unserved %s/%s left on the volume", model, leftover.name
+            )
+            shutil.rmtree(leftover)
 
     def staging_dir(self, model: str) -> Path:
         folder = self._model(model) / f"{STAGING_PREFIX}{uuid4().hex[:8]}"

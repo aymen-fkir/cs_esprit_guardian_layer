@@ -46,7 +46,8 @@ class ExportFetcher:
         equals the tag the validation wrote and its files are all there."""
         version = self.registry.get_model_version(ref.model_name, ref.version)
         tags: dict[str, str] = dict(version.tags)
-        path = self._tag(ref, tags, self.tags.artifact_path_tag)
+        # exports validated before #144 wrote the path tag sit at the root (publish.py)
+        path = tags.get(self.tags.artifact_path_tag) or self.tags.artifact_path
         expected = self._tag(ref, tags, self.tags.sha_tag)
         atol = self._atol(ref, tags)
         dest.mkdir(parents=True, exist_ok=True)  # MLflow wants it to exist

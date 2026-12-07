@@ -126,7 +126,9 @@ services:
 
   # Production Triton (#145): serves what the deploy DAG writes to the volume.
   # --load-model=* makes a restart load whatever is there; explicit mode loads
-  # nothing by default. Read-only: only the deploy task writes the repository.
+  # nothing by default. --exit-on-error=false: a model folder a killed first
+  # deploy left half-written must not stop the others (reconcile_triton reports
+  # it). Read-only: only the deploy task writes the repository.
   triton:
     image: nvcr.io/nvidia/tritonserver:26.10-py3
     restart: unless-stopped
@@ -136,6 +138,7 @@ services:
       - --model-control-mode=explicit
       - --disable-auto-complete-config
       - --load-model=*
+      - --exit-on-error=false
     volumes:
       - triton_repository:/models:ro
     ports:

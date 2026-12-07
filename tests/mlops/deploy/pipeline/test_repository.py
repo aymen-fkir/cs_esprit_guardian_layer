@@ -152,6 +152,20 @@ def test_clean_drops_previous_left_by_a_finished_deploy(
     assert (model / "config.pbtxt").read_text(encoding="utf-8") == "v3"
 
 
+def test_clean_removes_a_killed_deploys_version_above_the_served_one(
+    volume: RepositoryVolume,
+) -> None:
+    # review: v3's deploy was killed after its swap and never rerun (v3 lost
+    # candidate); Triton loads the highest folder, so a reload must not find v3
+    model = serve(volume, "2", config="v3")
+    (model / "1").mkdir()  # an older version: stays, as after any deploy
+    (model / "3").mkdir()
+    (model / "config.pbtxt.previous").write_text("v2", encoding="utf-8")
+    volume.clean(MODEL, served="2", version="4")
+    assert sorted(p.name for p in model.iterdir()) == ["1", "2", "config.pbtxt"]
+    assert (model / "config.pbtxt").read_text(encoding="utf-8") == "v2"
+
+
 def test_kept_version_is_the_highest_other_version(volume: RepositoryVolume) -> None:
     model = serve(volume, "2")
     for name in ("10", "11", ".staging-ab12cd34"):

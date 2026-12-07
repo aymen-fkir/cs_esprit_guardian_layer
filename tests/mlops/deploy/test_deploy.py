@@ -395,6 +395,25 @@ def test_failed_resume_of_a_first_deploy_unloads_and_removes_the_folder(
     assert not world.model_dir().exists()
 
 
+def test_failed_deploy_rolls_back_past_a_killed_deploys_leftover(
+    tmp_path: Path,
+) -> None:
+    # review: v2's deploy was killed after its swap and never rerun; the v3
+    # rollback must bring v1 back, not load the unchecked v2
+    world = build(tmp_path, served=("1",))
+    world.triton.pinned[M] = "1"
+    (world.model_dir() / "2").mkdir()
+    (world.model_dir() / "config.pbtxt.previous").write_text("v1 cfg", "utf-8")
+    (world.model_dir() / "config.pbtxt").write_text("v2 cfg", "utf-8")
+    break_health(world)
+    with pytest.raises(HealthCheckError):
+        world.deployer.deploy(REF, world.target)
+    assert not (world.model_dir() / "2").exists()
+    assert world.config() == "v1 cfg"
+    ((_, text),) = world.alerter.sent
+    assert "rollback: ok" in text
+
+
 def test_failed_retry_of_a_first_deploy_killed_in_staging_removes_the_folder(
     tmp_path: Path,
 ) -> None:
