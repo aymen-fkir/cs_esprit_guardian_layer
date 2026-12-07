@@ -33,8 +33,19 @@ class RepositoryVolume:
         for leftover in self._model(model).glob(f"{STAGING_PREFIX}*"):
             shutil.rmtree(leftover)
 
-    def has_model(self, model: str) -> bool:
-        return self._model(model).is_dir()
+    def kept_version(self, model: str, version: str) -> str | None:
+        """The highest version folder other than `version`: what a rollback keeps.
+
+        None when there is none, as after a killed first deploy."""
+        folder = self._model(model)
+        if not folder.is_dir():
+            return None
+        others = [
+            p.name
+            for p in folder.iterdir()
+            if p.is_dir() and p.name.isdigit() and p.name != version
+        ]
+        return max(others, key=int) if others else None
 
     def served_files(self, model: str, version: str) -> list[Path]:
         """The served config and version files, for the backup."""

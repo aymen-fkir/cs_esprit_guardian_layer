@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -318,33 +319,93 @@ def test_resume_when_triton_already_serves_version(tmp_path: Path) -> None:
     assert (world.model_dir() / "3" / "model.ubj").exists()
 
 
-def test_resume_failure_restores_aliases_without_touching_triton(
-    tmp_path: Path,
-) -> None:
+def killed_after_load(tmp_path: Path) -> World:
+    """A deploy killed after the load: Triton serves v3, the aliases still say v2."""
     world = build(tmp_path, served=("2", "3"))
     world.registry.aliases[M] = {"production": "2", "candidate": "3"}
-    world.registry.version_tags[(M, "3")]["approval_status"] = "deployable"
+    # what swap_in kept for a rollback
+    (world.model_dir() / "config.pbtxt.previous").write_text("v2 cfg", "utf-8")
+    return world
+
+
+def break_fetch(world: World) -> None:
+    world.registry.version_tags[(M, "3")]["triton_export_sha256"] = "0" * 64
+
+
+def break_health(world: World) -> None:
+    world.triton.probas = [[0.5, 0.5], [0.5, 0.5]]
+
+
+def break_aliases(world: World) -> None:
     world.registry.failures[("set_alias", "production")] = MlflowException("down")
+
+
+@pytest.mark.parametrize(
+    ("break_step", "error"),
+    [
+        (break_fetch, ExportIntegrityError),
+        (break_health, HealthCheckError),
+        (break_aliases, MlflowException),
+    ],
+)
+def test_failed_resume_rolls_back_to_the_previous_version(
+    tmp_path: Path, break_step: Callable[[World], None], error: type[Exception]
+) -> None:
+    # review: a failed resume must not leave the unchecked v3 serving
+    world = killed_after_load(tmp_path)
+    break_step(world)
+    with pytest.raises(error):
+        world.deployer.deploy(REF, world.target)
+    assert not (world.model_dir() / "3").exists()
+    assert world.config() == "v2 cfg"
+    assert world.triton.calls[-2:] == [("ready", M, "2"), ("index",)]
+    assert world.registry.aliases[M] == {"production": "2", "candidate": "3"}
+    assert status(world) == "deployable"
+    ((_, text),) = world.alerter.sent
+    assert "resumed: an earlier run loaded v3; rollback: ok" in text
+
+
+def test_failed_resume_after_the_alias_move_keeps_triton_on_v3(
+    tmp_path: Path,
+) -> None:
+    # the killed run moved production, so v3 had passed its health check
+    world = killed_after_load(tmp_path)
+    world.registry.aliases[M] = {"production": "3", "previous": "2", "candidate": "3"}
+    break_aliases(world)
     with pytest.raises(MlflowException):
         world.deployer.deploy(REF, world.target)
-    assert world.registry.aliases[M] == {"production": "2", "candidate": "3"}
     assert ("load", M) not in world.triton.calls
-    assert (world.model_dir() / "3").exists()
+    assert (world.model_dir() / "3" / "model.ubj").exists()
+    assert world.registry.aliases[M] == {
+        "production": "3",
+        "previous": "2",
+        "candidate": "3",
+    }
 
 
-def test_resume_failure_alert_says_triton_serves_the_new_version(
+def test_failed_resume_of_a_first_deploy_unloads_and_removes_the_folder(
     tmp_path: Path,
 ) -> None:
-    # review minor 3: a failed resume leaves Triton on v3; the alert must say so
-    world = build(tmp_path, served=("2", "3"))
-    world.registry.aliases[M] = {"production": "2", "candidate": "3"}
-    world.registry.version_tags[(M, "3")]["approval_status"] = "deployable"
-    world.triton.probas = [[0.5, 0.5], [0.5, 0.5]]
+    world = build(tmp_path, served=("3",))
+    world.registry.aliases[M] = {"candidate": "3"}
+    break_health(world)
     with pytest.raises(HealthCheckError):
         world.deployer.deploy(REF, world.target)
-    ((_, text),) = world.alerter.sent
-    assert "resumed: Triton serves v3, not rolled back" in text
-    assert "nothing served was changed" not in text
+    assert ("unload", M) in world.triton.calls
+    assert not world.model_dir().exists()
+
+
+def test_failed_retry_of_a_first_deploy_killed_in_staging_removes_the_folder(
+    tmp_path: Path,
+) -> None:
+    # review: a folder holding only .staging-* is not a model a rollback keeps
+    world = build(tmp_path, served=())
+    (world.model_dir() / ".staging-ab12cd34").mkdir(parents=True)
+    break_health(world)
+    with pytest.raises(HealthCheckError):
+        world.deployer.deploy(REF, world.target)
+    assert ("unload", M) in world.triton.calls
+    assert not world.model_dir().exists()
 
 
 def test_alert_subject_format(world: World) -> None:

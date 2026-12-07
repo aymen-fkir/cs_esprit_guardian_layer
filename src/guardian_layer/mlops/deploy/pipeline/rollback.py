@@ -42,8 +42,10 @@ class Rollback:
         name = ref.model_name
         failed: list[str] = []
         served = snapshot.served_version
+        if progress.resumed:  # Triton serves the new version: reload the one kept
+            served = progress.kept_version
         if progress.volume_touched:
-            first_deploy = not progress.model_existed
+            first_deploy = progress.kept_version is None
             self._attempt(
                 ref,
                 failed,

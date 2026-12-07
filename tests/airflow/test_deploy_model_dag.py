@@ -22,6 +22,10 @@ def test_deploy_model_dag(monkeypatch: pytest.MonkeyPatch) -> None:
     assert mod.dag.kwargs["schedule"] is None
     assert mod.dag.kwargs["max_active_runs"] == 1
     assert mod.dag.kwargs["default_args"]["retries"] == 0
+    # review: a failure email no matter which task fails (#146's callback)
+    assert (
+        mod.dag.kwargs["default_args"]["on_failure_callback"] is mod.send_failure_alert
+    )
     params = mod.dag.kwargs["params"]
     assert params["version"].pattern == "^[1-9][0-9]*$"
     assert params["environment"].enum == ["production", "staging"]

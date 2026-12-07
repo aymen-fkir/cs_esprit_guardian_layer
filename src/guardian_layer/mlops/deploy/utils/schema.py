@@ -76,7 +76,8 @@ class Progress:
     step: str = "check"
     snapshot: AliasSnapshot | None = None
     volume_touched: bool = False
-    model_existed: bool = False  # the model folder was on the volume before staging
+    # the highest other version on the volume; None: a rollback removes the folder
+    kept_version: str | None = None
     resumed: bool = False  # Triton already served the version: this run loads nothing
     aliases_started: bool = False
 

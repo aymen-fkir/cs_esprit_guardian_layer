@@ -17,6 +17,7 @@ from airflow import DAG
 from airflow.decorators import task
 from airflow.models.param import Param
 from docker.types import Mount
+from training_alerts import send_failure_alert
 
 # same image, network and secrets volume as triton_export.py; config/ is not
 # mounted into the Airflow container, so these stay module constants like there
@@ -82,7 +83,12 @@ with DAG(
     # one deploy at a time: two would race on the volumes and the aliases
     max_active_runs=1,
     # a retry could repeat a half-done deploy; the rollback is the recovery
-    default_args={"owner": "guardian-layer", "retries": 0},
+    default_args={
+        "owner": "guardian-layer",
+        "retries": 0,
+        # emails when any task fails, also the ones the deploy's own alert misses
+        "on_failure_callback": send_failure_alert,
+    },
     params={
         "model_name": Param(type="string", enum=PRODUCTION_MODELS + STAGING_MODELS),
         "version": Param(type="string", pattern="^[1-9][0-9]*$"),

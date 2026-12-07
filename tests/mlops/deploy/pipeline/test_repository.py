@@ -150,3 +150,21 @@ def test_clean_drops_previous_left_by_a_finished_deploy(
     volume.clean(MODEL, served="3", version="4")
     assert sorted(p.name for p in model.iterdir()) == ["3", "config.pbtxt"]
     assert (model / "config.pbtxt").read_text(encoding="utf-8") == "v3"
+
+
+def test_kept_version_is_the_highest_other_version(volume: RepositoryVolume) -> None:
+    model = serve(volume, "2")
+    for name in ("10", "11", ".staging-ab12cd34"):
+        (model / name).mkdir()
+    assert volume.kept_version(MODEL, "11") == "10"  # numbers, not text order
+
+
+def test_kept_version_none_when_only_the_new_version_is_there(
+    volume: RepositoryVolume,
+) -> None:
+    # review: what a killed first deploy leaves is not a model a rollback keeps
+    assert volume.kept_version(MODEL, "3") is None  # no folder yet
+    staged(volume)  # killed while staging
+    assert volume.kept_version(MODEL, "3") is None
+    serve(volume, "3")  # killed after the swap
+    assert volume.kept_version(MODEL, "3") is None

@@ -14,6 +14,7 @@ import pendulum
 from airflow import DAG
 from airflow.decorators import task
 from docker.types import Mount
+from training_alerts import send_failure_alert
 
 TRAINING_IMAGE = "guardian-training:local"
 NETWORK_NAME = "shared-backend"
@@ -58,7 +59,12 @@ with DAG(
     start_date=pendulum.datetime(2026, 1, 1, tz="UTC"),
     catchup=False,
     max_active_runs=1,
-    default_args={"owner": "guardian-layer", "retries": 0},
+    default_args={
+        "owner": "guardian-layer",
+        "retries": 0,
+        # emails when any task fails, also the ones the deploy's own alert misses
+        "on_failure_callback": send_failure_alert,
+    },
     tags=["triton", "deploy"],
 ) as dag:
     reconciled = reconcile()

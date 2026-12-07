@@ -23,12 +23,11 @@ REF = CandidateRef("short_window", "3")
             ["unload", "verify Triton"],
             "rollback failed at: unload, verify Triton",
         ),
-        (True, [], "resumed: Triton serves v3, not rolled back"),
+        (True, [], "resumed: an earlier run loaded v3; rollback: ok"),
         (
             True,
-            ["restore aliases"],
-            "resumed: Triton serves v3, not rolled back; "
-            "rollback failed at: restore aliases",
+            ["reload v2"],
+            "resumed: an earlier run loaded v3; rollback failed at: reload v2",
         ),
     ],
 )

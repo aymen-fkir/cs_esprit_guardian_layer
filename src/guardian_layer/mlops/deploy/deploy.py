@@ -2,7 +2,9 @@
 
 Steps 1-5 change nothing served. From the staging on (6-9), a failure runs the
 rollback, which undoes only what this run changed, then the original error is
-raised again so the Airflow task fails. Every failure emails an alert.
+raised again so the Airflow task fails. Every failure emails an alert. A run that
+finds Triton already serving the version (an earlier run was killed after the
+load) skips to the health check, and rolls that load back too if it fails.
 """
 
 from __future__ import annotations
@@ -111,17 +113,22 @@ class ModelDeployer:
             )
         snapshot = deps.aliases.snapshot(name, served[0] if served else None)
         progress.snapshot = snapshot
+        if snapshot.served_version == version:
+            # a run killed after the load: Triton already serves the new version
+            logger.info("Triton already serves %s v%s: resuming", name, version)
+            progress.resumed = True
+            if snapshot.production != version:
+                # not health-checked yet (production moves after the check), so a
+                # failure from here rolls Triton back as after a fresh load
+                progress.kept_version = deps.volume.kept_version(name, version)
+                progress.volume_touched = True
 
         with tempfile.TemporaryDirectory(
             prefix="deploy-", ignore_cleanup_errors=True
         ) as tmp:
             self._step(ref, target, progress, "fetch")
             export = deps.fetcher.fetch(ref, Path(tmp) / "export")
-            if snapshot.served_version == version:
-                # a run killed after the load: Triton already has the new version
-                logger.info("Triton already serves %s v%s: resuming", name, version)
-                progress.resumed = True
-            else:
+            if not progress.resumed:
                 self._upload(ref, target, progress, export, snapshot)
                 self._stage_and_load(ref, target, progress, snapshot)
 
@@ -179,7 +186,7 @@ class ModelDeployer:
     ) -> None:
         deps, name, version = self.deps, ref.model_name, ref.version
         self._step(ref, target, progress, "stage")
-        progress.model_existed = deps.volume.has_model(name)
+        progress.kept_version = deps.volume.kept_version(name, version)
         progress.volume_touched = True
         deps.volume.clean(name, snapshot.served_version, version)
         staged = deps.volume.staging_dir(name)

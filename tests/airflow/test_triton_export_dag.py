@@ -133,6 +133,10 @@ def test_triton_export_dag_parses_with_expected_wiring(
     assert mod.dag.kwargs["dag_id"] == "triton_export"
     assert mod.dag.kwargs["max_active_runs"] == 1
     assert mod.dag.kwargs["schedule"] is None
+    # review: a failure email no matter which task fails (#146's callback)
+    assert (
+        mod.dag.kwargs["default_args"]["on_failure_callback"] is mod.send_failure_alert
+    )
     params = mod.dag.kwargs["params"]
     assert params["model_name"].enum == [
         "short_window",

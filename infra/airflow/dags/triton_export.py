@@ -24,6 +24,7 @@ from airflow.models.param import Param
 from airflow.operators.python import PythonOperator
 from airflow.operators.trigger_dagrun import TriggerDagRunOperator
 from docker.types import Mount
+from training_alerts import send_failure_alert
 from triton_validation import ValidationContainer
 
 # same image, network and secrets volume as training_notebooks.py; config/ is not
@@ -139,7 +140,12 @@ with DAG(
     start_date=pendulum.datetime(2026, 1, 1, tz="UTC"),
     catchup=False,
     max_active_runs=1,
-    default_args={"owner": "guardian-layer", "retries": 0},
+    default_args={
+        "owner": "guardian-layer",
+        "retries": 0,
+        # emails when any task fails, also the ones the deploy's own alert misses
+        "on_failure_callback": send_failure_alert,
+    },
     # checked by Airflow before any task runs
     params={
         "model_name": Param(type="string", enum=PRODUCTION_MODELS + STAGING_MODELS),

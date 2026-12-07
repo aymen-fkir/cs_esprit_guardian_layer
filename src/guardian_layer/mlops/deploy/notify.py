@@ -14,16 +14,15 @@ NOTHING_CHANGED = "rollback: not needed, nothing served was changed"
 
 def rollback_summary(version: str, resumed: bool, failed: list[str] | None) -> str:
     """The alert's rollback line; `failed` is None when nothing served had changed."""
-    if resumed:  # an earlier run loaded it; this one leaves Triton alone
-        summary = f"resumed: Triton serves v{version}, not rolled back"
-        if failed:
-            summary += f"; rollback failed at: {', '.join(failed)}"
-        return summary
     if failed is None:
-        return NOTHING_CHANGED
-    if failed:
-        return f"rollback failed at: {', '.join(failed)}"
-    return "rollback: ok"
+        summary = NOTHING_CHANGED
+    elif failed:
+        summary = f"rollback failed at: {', '.join(failed)}"
+    else:
+        summary = "rollback: ok"
+    if resumed:  # this run rolled back what an earlier, killed run loaded
+        return f"resumed: an earlier run loaded v{version}; {summary}"
+    return summary
 
 
 def send_deploy_alert(
