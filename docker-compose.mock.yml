@@ -1,13 +1,18 @@
 name: guardian-mock
 
 x-mock-twin-env: &mock-twin-env
+  ENVIRONMENT: ${ENVIRONMENT:-dev}
+  VAULT_SECRETS_DIR: /vault/secrets
+  JWE_ENCRYPT_OUTPUT: ${TWIN_JWE_ENCRYPT:-true}
+  JWE_OUTPUT_PEER: ${TWIN_JWE_PEER:-guardian}
+  VAULT_ROTATION_GRACE_SECONDS: ${VAULT_ROTATION_GRACE_SECONDS:-3600}
   KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP:-kafka-1:19094,kafka-2:19094,kafka-3:19094}
   KAFKA_TOPIC: ${KAFKA_TOPIC:-telemetry-ingest}
   KAFKA_SECURITY_PROTOCOL: ${KAFKA_SECURITY_PROTOCOL:-SASL_SSL}
   KAFKA_SASL_MECHANISM: ${KAFKA_SASL_MECHANISM:-PLAIN}
   KAFKA_USERNAME: ${KAFKA_USERNAME:-twin}
-  KAFKA_PASSWORD_FILE: ${KAFKA_PASSWORD_FILE:-/run/secrets/kafka_twin_password}
-  KAFKA_SSL_CA_LOCATION: ${KAFKA_SSL_CA_LOCATION:-/etc/kafka/secrets/ca.crt}
+  KAFKA_PASSWORD_FILE: ${KAFKA_TWIN_PASSWORD_FILE:-}
+  KAFKA_SSL_CA_LOCATION: ${KAFKA_SSL_CA_LOCATION:-}
   KAFKA_CLIENT_ID: ${KAFKA_CLIENT_ID:-mock-twin-producer}
   KAFKA_ACKS: ${KAFKA_ACKS:-all}
   KAFKA_COMPRESSION_TYPE: ${KAFKA_COMPRESSION_TYPE:-lz4}
@@ -38,25 +43,65 @@ x-mock-twin-common: &mock-twin-common
     - kafka_twin_password
   volumes:
     - ${KAFKA_SSL_CA_HOST_PATH:-./secrets/kafka/ca.crt}:/etc/kafka/secrets/ca.crt:ro
+    - twin_vault_keys:/vault/secrets:ro
   networks:
     - shared-backend
 
 services:
+  twin-vault-agent:
+    image: hashicorp/vault:1.17
+    container_name: twin-vault-agent
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/vault/config/twin-entrypoint.sh"]
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-dev}
+      VAULT_ADDR: ${VAULT_ADDR:-}
+      VAULT_NAMESPACE: ${VAULT_NAMESPACE:-}
+      TWIN_VAULT_ROLE_ID: ${TWIN_VAULT_ROLE_ID:-}
+      TWIN_VAULT_SECRET_ID: ${TWIN_VAULT_SECRET_ID:-}
+      VAULT_CACERT: ${VAULT_CACERT:-}
+      VAULT_SKIP_VERIFY: ${VAULT_SKIP_VERIFY:-false}
+    volumes:
+      - ./infra/vault/agent:/vault/config:ro
+      - ./vault/secrets:/vault/auth:ro
+      - ./vault/tls:/vault/tls:ro
+      - twin_vault_keys:/vault/secrets
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "test -f /tmp/vault-agent.ready || (test -s /tmp/vault-agent.pid && kill -0 $$(cat /tmp/vault-agent.pid) 2>/dev/null && test -s /tmp/vault-auth/token && test -s /vault/secrets/comm/guardian/twin/public.json && test -s /vault/secrets/broker/kafka/ca.crt && test -s /vault/secrets/broker/kafka/twin.password)",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    networks:
+      - shared-backend
+
   kafka-healthcheck:
     <<: *mock-twin-common
     container_name: guardian-mock-kafka-check
     command: ["--check-only"]
+    depends_on:
+      twin-vault-agent:
+        condition: service_healthy
 
   mock-twin:
     <<: *mock-twin-common
     container_name: guardian-mock-twin
     depends_on:
+      twin-vault-agent:
+        condition: service_healthy
       kafka-healthcheck:
         condition: service_completed_successfully
 
 networks:
   shared-backend:
     external: true
+
+volumes:
+  twin_vault_keys:
 
 secrets:
   kafka_twin_password:

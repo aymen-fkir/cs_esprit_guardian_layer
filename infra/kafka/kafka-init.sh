@@ -239,7 +239,7 @@ echo "Granting twin permissions..."
   --group twin-processor
 
 echo "Granting brain permissions..."
-for topic in telemetry-validated telemetry-confirmation; do
+for topic in telemetry-confirmation; do
   /opt/kafka/bin/kafka-acls.sh \
     --bootstrap-server "$BOOTSTRAP" \
     --command-config "$ADMIN_CONFIG" \

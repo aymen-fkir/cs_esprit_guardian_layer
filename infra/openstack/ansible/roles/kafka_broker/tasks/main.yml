@@ -150,7 +150,147 @@
     - { path: "{{ kafka_base_dir }}/scripts", owner: "root", group: "root", mode: "0755" }
     - { path: "{{ kafka_base_dir }}/secrets", owner: "1000", group: "1000", mode: "0750" }
 
-- name: Upload CA certificate and broker PKCS12 keystore
+- name: Provision Kafka TLS and SASL secrets from Vault (prod)
+  when: kafka_use_vault | bool
+  block:
+    - name: Verify Vault AppRole connection parameters are provided
+      ansible.builtin.assert:
+        that:
+          - vault_addr | length > 0
+          - vault_kafka_broker_role_id | length > 0
+          - vault_kafka_broker_secret_id | length > 0
+        fail_msg: >-
+          vault_addr, vault_kafka_broker_role_id, and vault_kafka_broker_secret_id
+          must be set when kafka_use_vault is enabled (ENVIRONMENT=prod).
+
+    - name: Authenticate kafka-broker AppRole to Vault
+      ansible.builtin.uri:
+        url: "{{ vault_addr }}/v1/auth/approle/login"
+        method: POST
+        headers: "{{ {'X-Vault-Namespace': vault_namespace} if vault_namespace | length > 0 else {} }}"
+        body_format: json
+        body:
+          role_id: "{{ vault_kafka_broker_role_id }}"
+          secret_id: "{{ vault_kafka_broker_secret_id }}"
+        validate_certs: "{{ vault_validate_certs }}"
+        status_code: 200
+      delegate_to: localhost
+      become: false
+      run_once: true
+      register: kafka_vault_login
+      no_log: true
+
+    - name: Fetch Kafka TLS bundle from Vault
+      ansible.builtin.uri:
+        url: "{{ vault_addr }}/v1/{{ vault_kv_mount }}/data/broker/kafka/tls"
+        method: GET
+        headers: >-
+          {{
+            {'X-Vault-Token': kafka_vault_login.json.auth.client_token}
+            | combine({'X-Vault-Namespace': vault_namespace} if vault_namespace | length > 0 else {})
+          }}
+        validate_certs: "{{ vault_validate_certs }}"
+        status_code: 200
+      delegate_to: localhost
+      become: false
+      run_once: true
+      register: kafka_vault_tls
+      no_log: true
+
+    - name: Write CA certificate and keystore password from Vault
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: "{{ item.dest }}"
+        owner: "1000"
+        group: "1000"
+        mode: "{{ item.mode }}"
+      loop:
+        - content: "{{ kafka_vault_tls.json.data.data.ca_crt }}"
+          dest: "{{ kafka_base_dir }}/secrets/ca.crt"
+          mode: "0644"
+        - content: "{{ kafka_vault_tls.json.data.data.keystore_password }}\n"
+          dest: "{{ kafka_base_dir }}/secrets/keystore_password.txt"
+          mode: "0440"
+      no_log: true
+      notify: Restart kafka-broker service
+
+    - name: Decode and write broker PKCS12 keystore from Vault
+      ansible.builtin.shell: |
+        set -euo pipefail
+        umask 027
+        printf '%s' "$KEYSTORE_B64" | base64 -d > "{{ kafka_base_dir }}/secrets/kafka.keystore.p12.tmp"
+        chown 1000:1000 "{{ kafka_base_dir }}/secrets/kafka.keystore.p12.tmp"
+        chmod 0440 "{{ kafka_base_dir }}/secrets/kafka.keystore.p12.tmp"
+        if [ ! -f "{{ kafka_base_dir }}/secrets/kafka.keystore.p12" ] || ! cmp -s "{{ kafka_base_dir }}/secrets/kafka.keystore.p12.tmp" "{{ kafka_base_dir }}/secrets/kafka.keystore.p12"; then
+          mv -f "{{ kafka_base_dir }}/secrets/kafka.keystore.p12.tmp" "{{ kafka_base_dir }}/secrets/kafka.keystore.p12"
+          echo "CHANGED"
+        else
+          rm -f "{{ kafka_base_dir }}/secrets/kafka.keystore.p12.tmp"
+        fi
+      args:
+        executable: /bin/bash
+      environment:
+        KEYSTORE_B64: "{{ kafka_vault_tls.json.data.data['kafka_' ~ kafka_node_id ~ '_keystore_p12_b64'] }}"
+      register: keystore_write
+      changed_when: "'CHANGED' in keystore_write.stdout"
+      no_log: true
+      notify: Restart kafka-broker service
+
+    - name: Fetch SASL user passwords from Vault
+      ansible.builtin.uri:
+        url: "{{ vault_addr }}/v1/{{ vault_kv_mount }}/data/broker/kafka/{{ item.user }}"
+        method: GET
+        headers: >-
+          {{
+            {'X-Vault-Token': kafka_vault_login.json.auth.client_token}
+            | combine({'X-Vault-Namespace': vault_namespace} if vault_namespace | length > 0 else {})
+          }}
+        validate_certs: "{{ vault_validate_certs }}"
+        status_code: 200
+      delegate_to: localhost
+      become: false
+      run_once: true
+      loop:
+        - { user: "broker", file: "kafka_broker_password.txt" }
+        - { user: "admin", file: "kafka_admin_password.txt" }
+        - { user: "guardian", file: "kafka_client_password.txt" }
+        - { user: "twin", file: "kafka_twin_password.txt" }
+        - { user: "brain", file: "kafka_brain_password.txt" }
+        - { user: "broadcast", file: "kafka_broadcast_password.txt" }
+        - { user: "action_taker", file: "kafka_action_taker_password.txt" }
+      register: kafka_vault_sasl
+      no_log: true
+
+    - name: Write SASL user secret files from Vault
+      ansible.builtin.copy:
+        content: "{{ item.json.data.data.password }}\n"
+        dest: "{{ kafka_base_dir }}/secrets/{{ item.item.file }}"
+        owner: "1000"
+        group: "1000"
+        mode: "0440"
+      loop: "{{ kafka_vault_sasl.results }}"
+      no_log: true
+      notify: Restart kafka-broker service
+  always:
+    - name: Revoke temporary Vault AppRole token
+      ansible.builtin.uri:
+        url: "{{ vault_addr }}/v1/auth/token/revoke-self"
+        method: POST
+        headers: >-
+          {{
+            {'X-Vault-Token': kafka_vault_login.json.auth.client_token}
+            | combine({'X-Vault-Namespace': vault_namespace} if vault_namespace | length > 0 else {})
+          }}
+        validate_certs: "{{ vault_validate_certs }}"
+        status_code: [200, 204]
+      delegate_to: localhost
+      become: false
+      run_once: true
+      when: kafka_vault_login is defined and kafka_vault_login.json is defined
+      failed_when: false
+      no_log: true
+
+- name: Upload CA certificate and broker PKCS12 keystore from local secrets (non-prod fallback)
   ansible.builtin.copy:
     src: "{{ item.src }}"
     dest: "{{ item.dest }}"
@@ -167,9 +307,10 @@
     - src: "{{ repo_root }}/secrets/kafka/openstack/keystore_password.txt"
       dest: "{{ kafka_base_dir }}/secrets/keystore_password.txt"
       mode: "0440"
+  when: not (kafka_use_vault | bool)
   notify: Restart kafka-broker service
 
-- name: Upload SASL user secret files
+- name: Upload SASL user secret files from local secrets (non-prod fallback)
   ansible.builtin.copy:
     src: "{{ repo_root }}/secrets/{{ item }}"
     dest: "{{ kafka_base_dir }}/secrets/{{ item }}"
@@ -184,6 +325,7 @@
     - kafka_brain_password.txt
     - kafka_broadcast_password.txt
     - kafka_action_taker_password.txt
+  when: not (kafka_use_vault | bool)
   notify: Restart kafka-broker service
 
 - name: Upload Kafka entrypoint and init scripts

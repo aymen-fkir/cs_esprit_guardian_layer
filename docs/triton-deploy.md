@@ -48,6 +48,8 @@ Secret files in `secrets/` (git-ignored, one value per file):
 | `secrets/mlflow_webhook_secret.txt` | `mlflow-webhook-init`, `mlflow-webhook-receiver` | long random value |
 | `secrets/airflow_webhook_password.txt` | `airflow-users-init`, `mlflow-webhook-receiver` | long random value |
 
+The alerts use the gate's mail files, `secrets/smtp_password.txt` and `secrets/gate_reviewers.txt` (see `docs/mlflow-setup.md`). The stack starts without them, but `deploy_model` and `reconcile_triton` then fail at their first step, before they change anything.
+
 A random value, written without a BOM:
 
 ```powershell

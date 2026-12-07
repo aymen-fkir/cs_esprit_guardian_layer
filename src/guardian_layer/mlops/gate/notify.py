@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import smtplib
 import ssl
 import time
@@ -92,13 +93,13 @@ class EmailNotifier:
                     f"sending: {error}"
                 ) from error
 
+    def send_plain(self, subject: str, body: str) -> None:
+        """Email `subject`/`body` to the configured reviewers (#145, #146 alerts)."""
+        self._deliver(self._build(subject, body))
+
     def send_candidate_ready(self, ref: CandidateRef, table: str, link: str) -> None:
         """Email `table` (the logged comparison.md) and the review link."""
         self._deliver(self._message(ref, table, link))
-
-    def send_alert(self, subject: str, text: str) -> None:
-        """Email a deploy or reconciliation alert (#145) to the same reviewers."""
-        self._deliver(self._build(subject, text))
 
     def _deliver(self, message: EmailMessage) -> None:
         attempts = Retrying(
@@ -120,11 +121,18 @@ class EmailNotifier:
 def load_email_notifier(root: Path, settings: ComparisonGateSettings) -> EmailNotifier:
     reviewers = read_secret_file(root, REVIEWERS_FILE)
     recipients = tuple(line.strip() for line in reviewers.splitlines() if line.strip())
+    host = os.environ.get("GUARDIAN_SMTP_HOST", "").strip() or settings.smtp_host
+    port_raw = os.environ.get("GUARDIAN_SMTP_PORT", "").strip()
+    port = int(port_raw) if port_raw else settings.smtp_port
+    sender = os.environ.get("GUARDIAN_SMTP_SENDER", "").strip() or settings.smtp_sender
+    username = (
+        os.environ.get("GUARDIAN_SMTP_USERNAME", "").strip() or settings.smtp_username
+    )
     return EmailNotifier(
-        settings.smtp_host,
-        settings.smtp_port,
-        settings.smtp_sender,
-        settings.smtp_username,
+        host,
+        port,
+        sender,
+        username,
         read_secret_file(root, PASSWORD_FILE),
         recipients,
         settings.smtp_timeout_seconds,

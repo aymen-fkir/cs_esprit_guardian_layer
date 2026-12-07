@@ -177,6 +177,24 @@ def test_load_notifier_reads_secret_files(tmp_path: Path) -> None:
     assert notifier.recipients == ("a@example.com", "b@example.com")
 
 
+def test_load_notifier_respects_smtp_env_overrides(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    secrets = tmp_path / "secrets"
+    secrets.mkdir()
+    (secrets / "smtp_password.txt").write_text("s3cret\n", encoding="utf-8")
+    (secrets / "gate_reviewers.txt").write_text("a@example.com\n", encoding="utf-8")
+    monkeypatch.setenv("GUARDIAN_SMTP_HOST", "smtp.override.internal")
+    monkeypatch.setenv("GUARDIAN_SMTP_PORT", "2525")
+    monkeypatch.setenv("GUARDIAN_SMTP_SENDER", "ops@override.internal")
+    monkeypatch.setenv("GUARDIAN_SMTP_USERNAME", "ops-user")
+    notifier = load_email_notifier(tmp_path, ComparisonGateSettings())
+    assert notifier._host == "smtp.override.internal"
+    assert notifier._port == 2525
+    assert notifier._sender == "ops@override.internal"
+    assert notifier._username == "ops-user"
+
+
 def test_load_notifier_blank_reviewers_rejected(tmp_path: Path) -> None:
     secrets = tmp_path / "secrets"
     secrets.mkdir()
@@ -251,10 +269,10 @@ def test_disconnect_while_sending_is_not_retried() -> None:
 ALERT_SUBJECT = "[guardian-layer] deploy failed: short_window v3 (production)"
 
 
-def test_send_alert_sends_subject_and_text_to_reviewers() -> None:
+def test_send_plain_sends_subject_and_text_to_reviewers() -> None:
     factory = SmtpFactory()
     notifier = _notifier(factory, ("a@example.com", "b@example.com"))
-    notifier.send_alert(ALERT_SUBJECT, "step: load\nrollback: ok")
+    notifier.send_plain(ALERT_SUBJECT, "step: load\nrollback: ok")
     (connection,) = factory.connections
     assert connection.events[:3] == [
         "connect smtp.example.com:587",
@@ -268,16 +286,16 @@ def test_send_alert_sends_subject_and_text_to_reviewers() -> None:
     assert message.get_content() == "step: load\nrollback: ok\n"
 
 
-def test_send_alert_retries_a_dropped_connection() -> None:
+def test_send_plain_retries_a_dropped_connection() -> None:
     factory = FailOnce()
-    _notifier(factory, sleep=_no_sleep).send_alert(ALERT_SUBJECT, "text")
+    _notifier(factory, sleep=_no_sleep).send_plain(ALERT_SUBJECT, "text")
     assert len(factory.connections) == 2
     assert len(factory.connections[1].messages) == 1
 
 
-def test_send_alert_disconnect_while_sending_is_not_retried() -> None:
+def test_send_plain_disconnect_while_sending_is_not_retried() -> None:
     error = smtplib.SMTPServerDisconnected("server closed the connection")
     factory = SmtpFactory(step_errors={"send": error})
     with pytest.raises(NotificationError):
-        _notifier(factory, sleep=_no_sleep).send_alert(ALERT_SUBJECT, "text")
+        _notifier(factory, sleep=_no_sleep).send_plain(ALERT_SUBJECT, "text")
     assert len(factory.connections) == 1

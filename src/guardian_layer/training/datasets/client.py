@@ -19,6 +19,12 @@ class S3Client(Protocol):
 
     def download_file(self, Bucket: str, Key: str, Filename: str) -> None: ...
 
+    def put_object(
+        self, *, Bucket: str, Key: str, Body: bytes, ContentType: str
+    ) -> object: ...
+
+    def head_object(self, *, Bucket: str, Key: str) -> Mapping[str, object]: ...
+
 
 def create_s3_client(settings: S3Settings) -> S3Client:
     return cast(

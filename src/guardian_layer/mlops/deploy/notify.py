@@ -48,6 +48,6 @@ def send_deploy_alert(
         ]
     )
     try:
-        alerter.send_alert(subject, text)
+        alerter.send_plain(subject, text)
     except Exception:  # never hides the deploy error
         logger.exception("Could not send the deploy alert for %s", ref.model_name)

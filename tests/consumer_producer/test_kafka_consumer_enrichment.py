@@ -3,7 +3,6 @@ from datetime import UTC, datetime
 
 from guardian_layer.consumer_producer.kafka_consumer.jobs.functions import (
     EnrichAndTransform,
-    TransformTwin,
 )
 from guardian_layer.data_transformer.transformer.twin_v1 import (
     TwinToGuardian,
@@ -130,14 +129,6 @@ def test_enrich_and_transform_process_function():
     assert sensor.metadata.lower_range == 0.0
     assert sensor.metadata.upper_range == 12.0
 
-    # Step 5: pass through TransformTwin
-    step5 = TransformTwin()
-    step5.open(None)
-    out5 = list(step5.process_element(sensor_json, MockContext()))
-    assert len(out5) == 1
-    sensor5 = Sensor.model_validate_json(out5[0])
-    assert sensor5 == sensor
-
 
 def test_quarantined_reading_is_accepted_with_status():
     payload = {
@@ -158,3 +149,15 @@ def test_quarantined_reading_is_accepted_with_status():
     assert len(out) == 1
     sensor = json.loads(out[0])
     assert sensor["status"] == "quarantined"
+
+
+def test_enrich_and_transform_honors_transformer_name():
+    import pytest
+
+    fn = EnrichAndTransform("twin_v1")
+    fn.open(None)
+    assert fn._name == "twin_v1"
+
+    bad = EnrichAndTransform("nonexistent_transformer")
+    with pytest.raises(ValueError):
+        bad.open(None)

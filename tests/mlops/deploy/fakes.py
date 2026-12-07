@@ -191,10 +191,10 @@ class FakeAlerter:
     sent: list[tuple[str, str]] = field(default_factory=list)
     error: Exception | None = None  # raised by every send when set
 
-    def send_alert(self, subject: str, text: str) -> None:
+    def send_plain(self, subject: str, body: str) -> None:
         if self.error is not None:
             raise self.error
-        self.sent.append((subject, text))
+        self.sent.append((subject, body))
 
 
 @dataclass

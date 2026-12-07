@@ -268,3 +268,11 @@ dataset_builder:
   min_coverage_long_hours: 72.0
   short_model_dir: models/short_window
   long_model_dir: models/long_window/24h
+training_orchestration:
+  # #146: Airflow train_short_models / train_long_models
+  retries: 3
+  retry_delay_seconds: 60.0
+  retry_exponential_backoff: true
+  short_schedule: "0 2 * * *"  # 02:00 UTC; past midnight so late readings land
+  long_schedule: "0 3 * * *"
+  opensearch_log_hint: "logs-airflow-*"

@@ -20,15 +20,15 @@ x-flink-common: &flink-common
     - "host.docker.internal:host-gateway"
   logging: *default-logging
   environment: &flink-env
-    KAFKA_BOOTSTRAP: kafka-1:19094,kafka-2:19094,kafka-3:19094
+    KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP:-kafka-1:19094,kafka-2:19094,kafka-3:19094}
     KAFKA_INPUT_TOPIC: telemetry-ingest
     KAFKA_METADATA_TOPIC: devices-metadata
     KAFKA_VALIDATED_TOPIC: telemetry-validated
     KAFKA_DLQ_TOPIC: telemetry-dlq
     KAFKA_GROUP_ID: guardian-processor-raw
     KAFKA_SECURITY_PROTOCOL: SASL_SSL
-    KAFKA_SSL_CA_LOCATION: /etc/kafka/secrets/ca.crt
-    MCP_URL: http://twin_layer:8000/sse
+    KAFKA_SSL_CA_LOCATION: ${KAFKA_SSL_CA_LOCATION:-}
+    MCP_URL: ${MCP_URL:-http://twin_layer:8000/sse}
     ENVIRONMENT: ${ENVIRONMENT:-dev}
     GUARDIAN_LAYER_LOG_FORMAT: json
     PARALLELISM: "6"
@@ -37,9 +37,9 @@ x-flink-common: &flink-common
     VAULT_ROTATION_GRACE_SECONDS: ${VAULT_ROTATION_GRACE_SECONDS:-3600}
     JWE_DECRYPT: ${JWE_DECRYPT:-true}
     JWE_PEER: ${JWE_PEER:-twin}
-    JWE_ENCRYPT_OUTPUT: ${JWE_ENCRYPT_OUTPUT:-false}
-    JWE_OUTPUT_PEER: ${JWE_OUTPUT_PEER:-brain}
-    SIGNATURE_VERIFY: ${SIGNATURE_VERIFY:-}
+    JWE_ENCRYPT_OUTPUT: ${JWE_ENCRYPT_OUTPUT:-true}
+    JWE_OUTPUT_PEER: ${JWE_OUTPUT_PEER:-guardian}
+    SIGNATURE_VERIFY: ${SIGNATURE_VERIFY:-false}
     FLINK_PROPERTIES: |
       jobmanager.rpc.address: jobmanager
       jobmanager.memory.process.size: 1024m
@@ -88,7 +88,7 @@ services:
       test:
         [
           "CMD-SHELL",
-          "test -f /tmp/vault-agent.ready || (test -s /tmp/vault-agent.pid && kill -0 $$(cat /tmp/vault-agent.pid) 2>/dev/null && test -s /tmp/vault-auth/token)",
+          "test -f /tmp/vault-agent.ready || (test -s /tmp/vault-agent.pid && kill -0 $$(cat /tmp/vault-agent.pid) 2>/dev/null && test -s /tmp/vault-auth/token && test -s /vault/secrets/comm/guardian/twin/private.json && test -s /vault/secrets/comm/guardian/guardian/private.json && test -s /vault/secrets/comm/guardian/guardian/public.json && test -s /vault/secrets/comm/brain/guardian/public.json && test -s /vault/secrets/broker/kafka/ca.crt && test -s /vault/secrets/broker/kafka/guardian.password && test -s /vault/secrets/broker/kafka/broadcast.password && test -s /vault/secrets/broker/kafka/action_taker.password)",
         ]
       interval: 5s
       timeout: 3s
@@ -142,10 +142,12 @@ services:
     environment:
       <<: *flink-env
       KAFKA_USERNAME: guardian
-      KAFKA_PASSWORD_FILE: /run/secrets/kafka_client_password
+      KAFKA_PASSWORD_FILE: ${KAFKA_PASSWORD_FILE:-}
     secrets:
       - kafka_client_password
     depends_on:
+      vault-agent:
+        condition: service_healthy
       jobmanager:
         condition: service_healthy
       taskmanager:
@@ -160,10 +162,10 @@ services:
     environment:
       <<: *flink-env
       KAFKA_USERNAME: guardian
-      KAFKA_PASSWORD_FILE: /run/secrets/kafka_client_password
+      KAFKA_PASSWORD_FILE: ${KAFKA_PASSWORD_FILE:-}
       KAFKA_GROUP_ID: raw-ingestor
       RAW_INGESTOR_INPUT_TOPIC: telemetry-validated
-      JWE_DECRYPT: "false"
+      JWE_PEER: ${RAW_INGESTOR_JWE_PEER:-guardian}
       INFLUXDB_URL: http://influxdb:8086
       INFLUXDB_ORG: ${INFLUXDB_ORG:-guardian}
       INFLUXDB_BUCKET: ${INFLUXDB_BUCKET:-telemetry}
@@ -172,6 +174,8 @@ services:
       - kafka_client_password
       - influxdb_token
     depends_on:
+      vault-agent:
+        condition: service_healthy
       jobmanager:
         condition: service_healthy
       taskmanager:
@@ -183,23 +187,32 @@ services:
       dockerfile: guardian_layer/consumer_producer/Dockerfile.producer
     container_name: device-metadata-producer
     restart: unless-stopped
+    group_add:
+      - "9999"
     environment:
+      ENVIRONMENT: ${ENVIRONMENT:-dev}
+      VAULT_SECRETS_DIR: /vault/secrets
       SYNC_CONFIG: /app/src/guardian_layer/consumer_producer/kafka_producer/utils/settings.yaml
       GUARDIAN_LAYER_LOG: INFO
       GUARDIAN_LAYER_LOG_FORMAT: json
-      KAFKA_PASSWORD: /run/secrets/kafka_broadcast_password
-      KAFKA_BOOTSTRAP: kafka-1:19094,kafka-2:19094,kafka-3:19094
+      KAFKA_PASSWORD: ${KAFKA_BROADCAST_PASSWORD_FILE:-}
+      KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP:-kafka-1:19094,kafka-2:19094,kafka-3:19094}
       KAFKA_SECURITY_PROTOCOL: SASL_SSL
-      KAFKA_SSL_CA_LOCATION: /etc/kafka/secrets/ca.crt
-      MCP_URL: http://twin_layer:8000/sse
+      KAFKA_SSL_CA_LOCATION: ${KAFKA_SSL_CA_LOCATION:-}
+      MCP_URL: ${MCP_URL:-http://twin_layer:8000/sse}
     logging: *default-logging
     secrets:
       - kafka_broadcast_password
     volumes:
       - ./src/guardian_layer/consumer_producer/kafka_producer:/app/src/guardian_layer/consumer_producer/kafka_producer
       - ./secrets/kafka/ca.crt:/etc/kafka/secrets/ca.crt:ro
+      - vault_keys:/vault/secrets:ro
+    depends_on:
+      vault-agent:
+        condition: service_healthy
     networks:
       - shared-backend
+
   static-check-submitter:
     <<: *flink-common
     restart: "no"
@@ -209,10 +222,13 @@ services:
     environment:
       <<: *flink-env
       KAFKA_USERNAME: guardian
-      KAFKA_PASSWORD_FILE: /run/secrets/kafka_client_password
+      KAFKA_PASSWORD_FILE: ${KAFKA_PASSWORD_FILE:-}
+      JWE_PEER: ${STATIC_CHECK_JWE_PEER:-guardian}
     secrets:
       - kafka_client_password
     depends_on:
+      vault-agent:
+        condition: service_healthy
       jobmanager:
         condition: service_healthy
       taskmanager:
@@ -225,9 +241,16 @@ services:
     container_name: action-taker
     restart: unless-stopped
     stop_grace_period: 15s
+    group_add:
+      - "9999"
     environment:
+      ENVIRONMENT: ${ENVIRONMENT:-dev}
+      VAULT_SECRETS_DIR: /vault/secrets
       ACTION_TAKER_CONFIG: /app/src/guardian_layer/consumer_producer/action_taker/utils/settings.yaml
       ACTION_TAKER_DRY_RUN: "false"
+      KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP:-}
+      KAFKA_SSL_CA_LOCATION: ${KAFKA_SSL_CA_LOCATION:-}
+      KAFKA_PASSWORD_FILE: ${KAFKA_ACTION_TAKER_PASSWORD_FILE:-}
       GUARDIAN_LAYER_LOG: INFO
       GUARDIAN_LAYER_LOG_FORMAT: json
     secrets:
@@ -237,6 +260,10 @@ services:
     volumes:
       - ./src/guardian_layer:/app/src/guardian_layer:ro
       - ./secrets/kafka/ca.crt:/etc/kafka/secrets/ca.crt:ro
+      - vault_keys:/vault/secrets:ro
+    depends_on:
+      vault-agent:
+        condition: service_healthy
     networks:
       - shared-backend
     logging: *default-logging

@@ -34,7 +34,9 @@ if dataset_override:
     DATASET_PATH = Path(dataset_override).expanduser().resolve()
     if not DATASET_PATH.is_file():
         raise FileNotFoundError(f"Training dataset does not exist: {DATASET_PATH}")
-    DATASET_URI = str(DATASET_PATH)
+    DATASET_URI = os.environ.get("GUARDIAN_TRAINING_DATASET_URI", "").strip() or str(
+        DATASET_PATH
+    )
     DATASET_LAST_MODIFIED = None
 else:
     selected_dataset = download_latest_dataset(ROOT, HORIZON)

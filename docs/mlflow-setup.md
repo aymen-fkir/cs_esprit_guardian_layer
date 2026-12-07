@@ -115,7 +115,7 @@ Rules (limits inclusive), with a production model / without one (first model):
 | `fpr` | ≤ production + `max_fpr_rise` | ≤ `first_model_max_fpr` |
 | `model_size_mb` | ≤ production × `max_size_ratio` | ≤ `first_model_max_size_mb` |
 
-The limits, tag names, aliases, SMTP server and `mlflow_ui_url` (the browser address used in the email link, not the Docker-internal `MLFLOW_TRACKING_URI`) are the `comparison_gate` block of `config/settings.yaml`; changing a limit needs no code change. Two secret files in `secrets/` hold the rest: `smtp_password.txt` and `gate_reviewers.txt` (one reviewer address per line). `docker-compose.airflow.yml` mounts both for the training tasks, so create them before starting Airflow: without them `docker compose` refuses to start the stack.
+The limits, tag names, aliases, SMTP server and `mlflow_ui_url` (the browser address used in the email link, not the Docker-internal `MLFLOW_TRACKING_URI`) are the `comparison_gate` block of `config/settings.yaml` (the SMTP host, port, sender and username can also be overridden with `GUARDIAN_SMTP_*` environment variables); changing a limit needs no code change. Two secret files in `secrets/` hold the rest: `smtp_password.txt` and `gate_reviewers.txt` (one reviewer address per line). `training-secrets-init` copies them from `./secrets` when present; without them the stack still starts, failure/insufficient-data alerts are skipped cleanly, and passing-candidate gate notifications fail until the files exist.
 
 **Expiry.** The Airflow DAG `expire_candidates` calls `expire_stale_candidates()` from `guardian_layer.mlops.gate.expiry` hourly, in the training image: every `pending` version older than `candidate_max_age_hours` (default 48) becomes `expired` with `rejection_reason=expired` and loses the alias if it holds it. It searches for pending versions rather than reading the `candidate` alias, so a pending version that lost the alias (a race or a manual edit) still expires. A pending version whose `pending_since` is missing, unreadable or has no timezone can never be approved, so it expires at once with `rejection_reason=invalid pending_since`. `approved` versions do not expire; a version approved or deleted while the job runs is skipped, and any other MLflow error fails the run.
 
@@ -143,7 +143,7 @@ uv run pytest tests/mlops/test_mlflow_live.py -v         # 4 passed
 
 Without `MLFLOW_TRACKING_URI`, `tests/mlops/test_mlflow_live.py` is skipped. That's why CI, which has no MLflow service, stays green.
 
-## 7. Training notebooks (#141)
+## 7. Training notebooks (#141) and orchestration DAGs (#146)
 
 The short- and long-window Python training modules are in
 `infra/airflow/training/`. Install their runtime
@@ -175,39 +175,51 @@ checks it. The MLflow experiments are named
 For multiclass evaluation, the ROC and precision-recall plots are one-vs-rest:
 each class is plotted against all remaining classes.
 
-The local Airflow Compose file exposes two daily DAGs,
-`train_short_models` and `train_long_models`. Each launches its notebook in a
-short-lived training container, sharing the MLflow and training-secret volumes.
-The scheduler is local-development infrastructure; its Docker socket access
-grants control over the local Docker daemon.
+### Orchestration DAGs (#146)
 
-Make sure valid Parquets are already available under both horizon prefixes
-before unpausing the DAGs; otherwise the notebook task fails with a clear
-missing-dataset error.
+`train_short_models` (02:00 UTC) and `train_long_models` (03:00 UTC) each expand
+a mapped TaskGroup per configured model (`short_window` / `long_window_24h`
+today). Per model:
+
+1. **`build_dataset`** — `guardian_layer.mlops.orchestration.build.run_dataset_build`
+   with `start_time=data_interval_start` and `end_time=data_interval_end`
+   (reuses an already-committed artifact for that interval on reruns so the
+   same logical day never duplicates Parquets or trips on an advanced checkpoint).
+2. **`require_dataset`** — on `InsufficientDataError`, the build step emails
+   reviewers (best-effort) and returns `ok=False`; this task raises
+   `AirflowSkipException` (no retries). Sibling models keep running.
+3. **`train_and_publish`** — downloads the built S3 URI, passes both the local
+   file (`GUARDIAN_TRAINING_DATASET`) and canonical S3 URI
+   (`GUARDIAN_TRAINING_DATASET_URI`) to the horizon training module, and
+   publishes with the `airflow` MLflow account. Skips fit/register when this
+   Airflow run (or the same DAG + dataset URI + Git commit) already has a version.
+4. **`compare_gate`** — `run_gate(model_name, version)`; `rejected` is a result,
+   not a task failure.
+
+Retries and schedules are loaded from `training_orchestration` in the mounted
+`config/settings.yaml` (with `GUARDIAN_TRAINING_*` environment overrides):
+`retries=3`, exponential backoff, `retry_delay_seconds=60`. Final failures use
+`on_failure_callback` email with the Airflow task log URL and OpenSearch
+`logs-airflow-*` pointers. Task logs land on the shared `root_airflow_logs`
+volume tailed by Fluent Bit (#139).
 
 ```powershell
 docker network create shared-backend
-docker compose -f docker-compose.mlops.yml up -d --build mlflow mlflow-users-init
-docker compose -f docker-compose.airflow.yml --profile training-build build airflow training-runner
-docker compose -f docker-compose.airflow.yml up -d airflow
+docker compose up -d --build mlflow mlflow-users-init
+docker compose --profile training-build build airflow training-runner
+docker compose up -d airflow
 ```
 
-Open <http://127.0.0.1:8080> and unpause both DAGs after the datasets are ready.
+Open <http://127.0.0.1:8080> and unpause both DAGs. Set `GUARDIAN_DATABASE_URL`
+(prefer `training_writer`) and the SMTP secrets used by #142
+(`secrets/smtp_password.txt`, `secrets/gate_reviewers.txt`) before running.
 Airflow's standalone command creates its local admin account; retrieve its generated
 password from the Airflow container logs and keep it private. The
-`training-secrets-init` service copies the MLflow `airflow` API password and
-Supabase S3 keys into a local named volume for task containers; it never logs
-their values.
+`training-secrets-init` service copies the MLflow `airflow` API password,
+Supabase S3 keys, and SMTP secrets into a local named volume for task containers;
+it never logs their values.
 
-Both DAGs pass their actual DAG/run IDs and the source commit to the isolated
-training container. If the task fails, inspect the Airflow task log and the
-training container output. When running a notebook manually, set
-`GUARDIAN_TRAINING_DATASET` to a local Parquet path to bypass S3 discovery.
-
-The daily DAGs provide notebook execution for #141. Dataset building,
-incremental checkpoints, per-model dynamic mapping, comparison gates, and
-failure notifications remain in the broader orchestration scope of #146. A
-manually run notebook records `manual` for the Airflow DAG/run tags.
+A manually run notebook still records `manual` for the Airflow DAG/run tags.
 
 ## 8. Acceptance checks
 

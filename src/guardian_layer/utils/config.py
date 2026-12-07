@@ -539,6 +539,29 @@ class DatasetBuilderSettings(BaseModel):
         return self
 
 
+class TrainingOrchestrationSettings(BaseModel):
+    """Airflow training DAG retries and schedules (#146)."""
+
+    model_config = ConfigDict(extra="forbid")
+    retries: int = Field(default=3, ge=0, description="Task retries after failure")
+    retry_delay_seconds: float = Field(
+        default=60.0, gt=0, description="Base retry wait; doubles when backoff is on"
+    )
+    retry_exponential_backoff: bool = Field(
+        default=True, description="Double retry_delay on each attempt"
+    )
+    short_schedule: str = Field(
+        default="0 2 * * *", description="Cron for train_short_models (UTC)"
+    )
+    long_schedule: str = Field(
+        default="0 3 * * *", description="Cron for train_long_models (UTC)"
+    )
+    opensearch_log_hint: str = Field(
+        default="logs-airflow-*",
+        description="OpenSearch index pattern mentioned in failure emails",
+    )
+
+
 class KafkaSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     bootstrap_servers: str = Field(
@@ -574,6 +597,9 @@ class Settings(BaseSettings):
     mlflow_webhook: MlflowWebhookSettings = Field(default_factory=MlflowWebhookSettings)
     dataset_builder: DatasetBuilderSettings = Field(
         default_factory=DatasetBuilderSettings
+    )
+    training_orchestration: TrainingOrchestrationSettings = Field(
+        default_factory=TrainingOrchestrationSettings
     )
 
     @model_validator(mode="after")

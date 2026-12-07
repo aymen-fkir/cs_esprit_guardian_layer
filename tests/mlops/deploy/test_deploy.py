@@ -359,7 +359,7 @@ def test_alert_subject_format(world: World) -> None:
 
 def test_alert_failure_never_replaces_original_error(world: World) -> None:
     class BrokenAlerter:
-        def send_alert(self, subject: str, text: str) -> None:
+        def send_plain(self, subject: str, body: str) -> None:
             raise NotificationError("smtp down")
 
     world.deployer.deps = replace(world.deployer.deps, alerter=BrokenAlerter())
