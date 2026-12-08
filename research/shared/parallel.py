@@ -82,11 +82,16 @@ def usable_memory_gb(
     return available_gb * memory_share - in_flight
 
 
-def machine_workers(sizes: WindowSizes, runner: TableRunnerName) -> int:
+def machine_workers(
+    sizes: WindowSizes,
+    runner: TableRunnerName,
+    settings: ParallelSettings | None = None,
+) -> int:
     """Workers for one build of these windows by this table runner on this machine's
     cores and free RAM now; a warning when even one worker may not fit (a window is
     never split: its features read it whole)."""
-    settings = get_research_settings().parallel
+    if settings is None:
+        settings = get_research_settings().parallel
     available_gb = psutil.virtual_memory().available / 1024**3
     needed = worker_memory_gb(
         sizes.largest, settings.worker_base_gb, settings.window_reading_gb[runner]
@@ -134,7 +139,7 @@ def run_chunk_calls(calls: Iterable[Any], workers: int) -> list[Any]:
         parallel_config(backend="loky", inner_max_num_threads=threads, max_nbytes=None),
         threadpool_limits(limits=threads, user_api="blas"),
     ):
-        return Parallel(n_jobs=workers, return_as="list")(calls)
+        return cast(list[Any], Parallel(n_jobs=workers, return_as="list")(calls))
 
 
 class ChunkPool:
@@ -173,13 +178,15 @@ def pool_workers(
         # shortcut: the free RAM is not read again, so another program's growth since
         # the last build goes unseen; reset_chunk_pool forces a fresh count
         return last.workers
-    workers = machine_workers(sizes, runner)
-    if workers < (cpu_count()):
+    workers = machine_workers(sizes, runner, settings)
+    cores = cpu_count()
+    cap = cores if settings.workers is None else min(cores, settings.workers)
+    if workers < cap:
         # idle loky workers of an earlier, larger build keep their peak RAM for up to
         # 300 s (and a 1-worker build runs in this process, beside them): stop them,
         # then read the free RAM again
         reset_chunk_pool()
-        workers = machine_workers(sizes, runner)
+        workers = machine_workers(sizes, runner, settings)
     with _pool_lock:
         _last_pool = PoolSize(sizes, runner, settings, workers)
     return workers
@@ -190,9 +197,9 @@ def sized_pool(
     data: SourceReadings,
     runner: TableRunnerName = "objects",
 ) -> ChunkPool:
-    """A pool for one build of ``data`` by this table runner (the short and datasets
-    builds run the objects one): workers sized from its windows and the free RAM,
-    a few chunks a worker."""
+    """A pool for one build of ``data`` by this table runner (generator and datasets
+    builds default to the objects one): workers sized from its windows and the free
+    RAM, a few chunks a worker."""
     sizes = window_sizes(builder, data)
     settings = get_research_settings().parallel
     workers = pool_workers(sizes, runner, settings)

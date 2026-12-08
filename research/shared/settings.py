@@ -10,7 +10,7 @@ another file (it must exist).
 import os
 from pathlib import Path
 from threading import Lock
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 from pydantic import (
     BaseModel,
@@ -18,6 +18,7 @@ from pydantic import (
     Field,
     FiniteFloat,
     PositiveInt,
+    field_validator,
 )
 from pydantic_settings import (
     BaseSettings,
@@ -151,6 +152,16 @@ class ParallelSettings(BaseModel):
     chunks_per_worker: PositiveInt
     polars_threads: PositiveInt
     blas_threads: PositiveInt
+
+    @field_validator("window_reading_gb")
+    @classmethod
+    def require_all_runners(
+        cls, value: dict[TableRunnerName, float]
+    ) -> dict[TableRunnerName, float]:
+        missing = sorted(set(get_args(TableRunnerName)) - value.keys())
+        if missing:
+            raise ValueError(f"missing window_reading_gb entries: {missing}")
+        return value
 
 
 class ResearchSettings(BaseSettings):

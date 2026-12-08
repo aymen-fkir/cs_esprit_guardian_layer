@@ -1,4 +1,4 @@
-"""Part 1b (#169): each source's fault-free long windows built once, then every seed
+"""Part 1b (#169): each source's fault-free windows built once, then every seed
 rebuilds only the sensor-windows its injection changed.
 
 Injection changes values only: the slots, packet orders and sensors stay, so every
@@ -16,7 +16,6 @@ from guardian_layer.ai.datasets.windows import LabelledWindows, process_window
 from guardian_layer.utils.schema import (
     ChunkRows,
     FloatArray,
-    IntArray,
     SourceReadings,
     WindowChunk,
 )
@@ -68,11 +67,15 @@ def cached_clean_columns(inputs: RunnerInputs) -> dict[int, SensorColumns]:
     return clean
 
 
-def window_starts(builder: LabelledWindows, data: SourceReadings) -> IntArray:
-    """Each window's first reading in ``data`` (readings sorted by slot)."""
+def window_starts(builder: LabelledWindows, data: SourceReadings) -> dict[int, int]:
+    """Each existing window's first reading index in ``data`` (readings sorted by
+    slot); keyed by window number, so sparse gaps allocate no empty entries."""
     window_slots = builder.slots_per_window(float(data.info.sample_seconds))
     window = data.readings.slot // window_slots
-    return np.searchsorted(window, np.arange(int(window[-1]) + 1)).astype(np.int64)
+    if not len(window):
+        return {}
+    starts = np.concatenate(([0], np.flatnonzero(np.diff(window)) + 1))
+    return dict(zip(window[starts].tolist(), starts.tolist(), strict=True))
 
 
 def changed_columns(
@@ -126,7 +129,7 @@ class ReuseRunner(TableRunner):
         workers: int,
         clean: dict[int, SensorColumns],
         clean_values: FloatArray,
-        window_start: IntArray,
+        window_start: dict[int, int],
     ) -> None:
         self.table = table
         self.workers = workers
@@ -136,7 +139,7 @@ class ReuseRunner(TableRunner):
 
     def changed(self, chunk: WindowChunk) -> frozenset[int]:
         """The chunk's groups with any value not bit-identical to the clean one."""
-        start = int(self.window_start[int(chunk.window[0])])
+        start = self.window_start[int(chunk.window[0])]
         clean = self.clean_values[start : start + len(chunk.values)]
         differs = chunk.values.view(np.int64) != clean.view(np.int64)
         return frozenset(np.unique(chunk.group[differs]).tolist())
