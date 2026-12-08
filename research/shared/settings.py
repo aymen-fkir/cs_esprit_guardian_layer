@@ -10,6 +10,7 @@ another file (it must exist).
 import os
 from pathlib import Path
 from threading import Lock
+from typing import Annotated, Literal, get_args
 
 from pydantic import (
     BaseModel,
@@ -17,6 +18,7 @@ from pydantic import (
     Field,
     FiniteFloat,
     PositiveInt,
+    field_validator,
 )
 from pydantic_settings import (
     BaseSettings,
@@ -26,6 +28,9 @@ from pydantic_settings import (
 )
 
 from guardian_layer.utils.helpers import find_project_root
+
+# how the window chunks become rows: Sensor objects or the chunk arrays (#169)
+TableRunnerName = Literal["objects", "arrays"]
 
 
 class CommonSettings(BaseModel):
@@ -90,6 +95,7 @@ class ShortWindowSettings(BaseModel):
     source_rate: dict[str, FiniteFloat]
     twin_sensors: int
     false_alarm_budget: FiniteFloat
+    table_runner: TableRunnerName
 
 
 class LongWindowSettings(BaseModel):
@@ -103,6 +109,7 @@ class LongWindowSettings(BaseModel):
     long_cache_version: int
     live_hours: int
     long_only: tuple[str, ...]
+    table_runner: TableRunnerName
 
 
 class CleaningSettings(BaseModel):
@@ -138,10 +145,23 @@ class ParallelSettings(BaseModel):
 
     workers: PositiveInt | None
     worker_base_gb: FiniteFloat = Field(gt=0)
-    window_reading_gb: FiniteFloat = Field(gt=0)
+    # per table runner: a window's readings as Sensor objects or as arrays
+    window_reading_gb: dict[TableRunnerName, Annotated[FiniteFloat, Field(gt=0)]]
     chunk_reading_gb: FiniteFloat = Field(gt=0)
     memory_share: FiniteFloat = Field(gt=0, le=1)
     chunks_per_worker: PositiveInt
+    polars_threads: PositiveInt
+    blas_threads: PositiveInt
+
+    @field_validator("window_reading_gb")
+    @classmethod
+    def require_all_runners(
+        cls, value: dict[TableRunnerName, float]
+    ) -> dict[TableRunnerName, float]:
+        missing = sorted(set(get_args(TableRunnerName)) - value.keys())
+        if missing:
+            raise ValueError(f"missing window_reading_gb entries: {missing}")
+        return value
 
 
 class ResearchSettings(BaseSettings):

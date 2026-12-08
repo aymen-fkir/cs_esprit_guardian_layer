@@ -34,10 +34,12 @@ from guardian_layer.utils.schema import (
     ReadingColumns,
     WindowDataset,
 )
+from research.shared.arrays.schema import LongTableSpec
 from research.shared.data import source_readings
 from research.shared.evaluation import Metrics, base, default_model_dir, ms, share
 from research.shared.exceptions import NoSeedsError
 from research.shared.long_window import (
+    ensure_long_tables,
     long_columns,
     long_keys,
     long_kinds,
@@ -599,6 +601,12 @@ def long_window_train(
     merge_runs(tables, live)
     seeds_info = []
     saved = None
+    # every seed's table built first: each source read once (#169)
+    ensure_long_tables(
+        window_seconds,
+        tuple(LongTableSpec(seed, None, False) for seed in seeds),
+        sources,
+    )
     for injection_seed in seeds:
         model, runs, info = long_seed(window_seconds, injection_seed, sources)
         merge_runs(tables, runs)

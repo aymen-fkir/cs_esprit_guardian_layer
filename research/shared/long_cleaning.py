@@ -15,6 +15,7 @@ from sklearn.metrics import average_precision_score
 
 from guardian_layer.utils.config import KalmanSettings, LongWindowSettings, get_settings
 from guardian_layer.utils.schema import BoolArray, IntArray, WindowDataset
+from research.shared.arrays.schema import LongTableSpec
 from research.shared.cleaning import (
     ScoredSetups,
     extend_grid,
@@ -30,7 +31,12 @@ from research.shared.long_scoring import (
     long_scores,
     long_splits,
 )
-from research.shared.long_window import long_columns, long_keys, long_table
+from research.shared.long_window import (
+    ensure_long_tables,
+    long_columns,
+    long_keys,
+    long_table,
+)
 from research.shared.optimization import class_index, default_classes
 from research.shared.report import frame_rows, markdown_table, mean_sd, rows_frame
 from research.shared.settings import get_research_settings
@@ -147,7 +153,7 @@ def long_kalman_main(pick: KalmanSettings | None = None) -> None:
     setting); prints the table (no cleaning first), the pick and its settings."""
     started = perf_counter()
     pick = get_settings().preprocess.kalman if pick is None else pick
-    baseline = long_kalman_load()
+    baseline = long_kalman_load(pick)
     scored, frame = long_kalman_score(pick, baseline)
     picked = pick_setup(scored)
     print("\n## Long-window Kalman tuning, seed 0, validation rows\n")
@@ -157,8 +163,20 @@ def long_kalman_main(pick: KalmanSettings | None = None) -> None:
     print(f"settings: {json.dumps(scored[picked][0].model_dump())}")
 
 
-def long_kalman_load() -> Metrics:
-    """No cleaning, scored as every setup is."""
+def long_kalman_load(pick: KalmanSettings) -> Metrics:
+    """The tables of no cleaning and of the pick's setups built first, each source
+    read once (#169); no cleaning, scored as every setup is. The edge step, known
+    only once the setups are scored, builds its own table later."""
+    settings = get_research_settings()
+    seed = settings.cleaning.long_tune_seed
+    ensure_long_tables(
+        settings.cleaning.long_tune_window,
+        tuple(
+            LongTableSpec(seed, long_settings(setup), False)
+            for setup in (None, *long_setups(pick))
+        ),
+        settings.long_window.long_sources,
+    )
     baseline = long_tune_score(None)
     print("long: no cleaning done", flush=True)
     return baseline

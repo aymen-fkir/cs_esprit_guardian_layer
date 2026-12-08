@@ -1,0 +1,80 @@
+"""The object runner (today's chunk pool) and the array runner (#169)."""
+
+import logging
+from typing import cast
+
+import numpy as np
+from joblib import delayed
+
+from guardian_layer.ai.datasets.windows import trusted_error
+from guardian_layer.utils.schema import ChunkRows, WindowChunk
+from research.shared.arrays.exceptions import UntrustedChunk
+from research.shared.arrays.interface import TableColumns, TableRunner
+from research.shared.arrays.schema import ArrayRows, SensorColumns
+from research.shared.parallel import ChunkPool, run_chunk_calls
+
+logger = logging.getLogger(__name__)
+
+
+def window_bounds(window: np.ndarray) -> list[tuple[int, int]]:
+    """Each window's (start, stop) rows: the readings are sorted by slot, so a
+    window is one run."""
+    starts = np.concatenate(([0], np.flatnonzero(np.diff(window)) + 1))
+    stops = np.append(starts[1:], len(window))
+    return list(zip(starts.tolist(), stops.tolist(), strict=True))
+
+
+def require_buildable(chunk: WindowChunk) -> None:
+    """Refuse a chunk the arrays may not build: untrusted, or failing the trusted
+    path's checks."""
+    if not chunk.trusted:
+        # the arrays skip the per-reading validator: only the read cache's are safe
+        raise UntrustedChunk("the array runner builds trusted chunks only")
+    error = trusted_error(chunk)
+    if error is not None:
+        raise ValueError(error)
+
+
+def array_chunk_rows(chunk: WindowChunk, table: TableColumns) -> ArrayRows:
+    """chunk_rows of a trusted chunk, from its arrays; module-level for loky."""
+    require_buildable(chunk)
+    times = table.times(chunk)
+    rows: list[list[float]] = []
+    kept: list[int] = []
+    columns: list[SensorColumns] = []
+    bounds = window_bounds(chunk.window)
+    for start, stop in bounds:
+        series = table.series(chunk, slice(start, stop), times)
+        window_columns = table.sensor_columns(series, chunk)
+        for group, row in table.window_rows(window_columns, series, chunk):
+            kept.append(group)
+            rows.append(row)
+        columns.extend(window_columns)
+    logger.info("Built %d array windows, %d rows", len(bounds), len(rows))
+    return ArrayRows(ChunkRows(rows, np.array(kept, dtype=np.int64)), columns)
+
+
+class ObjectRunner(TableRunner):
+    """Today's path: the chunk pool turns Sensor windows into rows."""
+
+    def __init__(self, pool: ChunkPool) -> None:
+        self.pool = pool
+
+    def run(self, chunks: list[WindowChunk]) -> list[ChunkRows]:
+        return self.pool.run(chunks)
+
+
+class ArrayRunner(TableRunner):
+    """The chunks' rows from their arrays in loky workers; keeps the per-sensor
+    columns of its last run (the fault-free pass of the seed reuse)."""
+
+    def __init__(self, table: TableColumns, workers: int) -> None:
+        self.table = table
+        self.workers = workers
+        self.columns: list[SensorColumns] = []
+
+    def run(self, chunks: list[WindowChunk]) -> list[ChunkRows]:
+        calls = (delayed(array_chunk_rows)(c, self.table) for c in chunks)
+        done = cast(list[ArrayRows], run_chunk_calls(calls, self.workers))
+        self.columns = [column for part in done for column in part.columns]
+        return [part.rows for part in done]
