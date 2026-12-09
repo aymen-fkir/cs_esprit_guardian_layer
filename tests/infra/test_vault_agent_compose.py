@@ -61,6 +61,7 @@ def test_flink_services_mount_vault_keys_read_only(
         "job-submitter",
         "raw-ingestor-submitter",
         "static-check-submitter",
+        "model-inference-submitter",
     ):
         svc = services[name]
         assert "vault_keys:/vault/secrets:ro" in svc["volumes"]

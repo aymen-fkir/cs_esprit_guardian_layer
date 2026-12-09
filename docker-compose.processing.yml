@@ -123,6 +123,12 @@ services:
       INFLUXDB_ORG: ${INFLUXDB_ORG:-guardian}
       INFLUXDB_BUCKET: ${INFLUXDB_BUCKET:-telemetry}
       INFLUXDB_TOKEN_FILE: /run/secrets/influxdb_token
+      INFLUXDB_BATCH_SIZE: ${INFLUXDB_BATCH_SIZE:-1000}
+      INFLUXDB_FLUSH_INTERVAL_MS: ${INFLUXDB_FLUSH_INTERVAL_MS:-1000}
+      GUARDIAN_DATABASE_URL: ${GUARDIAN_DATABASE_URL:-}
+      TRANSFORM_DATABASE_URL: ${TRANSFORM_DATABASE_URL:-}
+      INFERENCE_DATABASE_URL: ${INFERENCE_DATABASE_URL:-}
+      MODEL_MLFLOW_RUN_ID: ${MODEL_MLFLOW_RUN_ID:-}
     secrets:
       - influxdb_token
     depends_on:
@@ -131,7 +137,7 @@ services:
       vault-agent:
         condition: service_healthy
     deploy:
-      replicas: 3 # 18 slots (3 x 6): 6 sensor validation + 6 influxdb ingestor + 3 static check
+      replicas: 3 # 18 slots (3 x 6): 6 sensor validation + 6 influxdb ingestor + 3 static check + 3 model inference
 
   job-submitter:
     <<: *flink-common
@@ -170,6 +176,8 @@ services:
       INFLUXDB_ORG: ${INFLUXDB_ORG:-guardian}
       INFLUXDB_BUCKET: ${INFLUXDB_BUCKET:-telemetry}
       INFLUXDB_TOKEN_FILE: /run/secrets/influxdb_token
+      INFLUXDB_BATCH_SIZE: ${INFLUXDB_BATCH_SIZE:-1000}
+      INFLUXDB_FLUSH_INTERVAL_MS: ${INFLUXDB_FLUSH_INTERVAL_MS:-1000}
     secrets:
       - kafka_client_password
       - influxdb_token
@@ -224,6 +232,31 @@ services:
       KAFKA_USERNAME: guardian
       KAFKA_PASSWORD_FILE: ${KAFKA_PASSWORD_FILE:-}
       JWE_PEER: ${STATIC_CHECK_JWE_PEER:-guardian}
+    secrets:
+      - kafka_client_password
+    depends_on:
+      vault-agent:
+        condition: service_healthy
+      jobmanager:
+        condition: service_healthy
+      taskmanager:
+        condition: service_started
+
+  model-inference-submitter:
+    <<: *flink-common
+    restart: "no"
+    command: >
+      flink run -d -m jobmanager:8081
+      -py /opt/flink/usrlib/guardian_layer/consumer_producer/kafka_consumer/model_inference_job.py
+    environment:
+      <<: *flink-env
+      KAFKA_USERNAME: guardian
+      KAFKA_PASSWORD_FILE: ${KAFKA_PASSWORD_FILE:-}
+      TRITON_GRPC_URL: ${TRITON_GRPC_URL:-triton:8001}
+      GUARDIAN_DATABASE_URL: ${GUARDIAN_DATABASE_URL:-}
+      TRANSFORM_DATABASE_URL: ${TRANSFORM_DATABASE_URL:-}
+      INFERENCE_DATABASE_URL: ${INFERENCE_DATABASE_URL:-}
+      MODEL_MLFLOW_RUN_ID: ${MODEL_MLFLOW_RUN_ID:-}
     secrets:
       - kafka_client_password
     depends_on:

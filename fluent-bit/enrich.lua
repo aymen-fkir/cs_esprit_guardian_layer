@@ -11,6 +11,7 @@ local ROUTES = {
   { "^job%-submitter$", "flink" },
   { "^raw%-ingestor%-submitter$", "flink" },
   { "^static%-check%-submitter$", "flink" },
+  { "^model%-inference%-submitter$", "flink" },
   { "^airflow", "airflow" },
   { "^mlflow", "mlflow" },
   { "^triton", "triton" },

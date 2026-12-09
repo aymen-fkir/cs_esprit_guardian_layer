@@ -149,7 +149,7 @@ if [ "${PRUNE_DEAD_TOPICS:-false}" = "true" ]; then
 fi
 
 echo "Granting Guardian input-topic permissions..."
-for topic in telemetry-ingest devices-metadata telemetry-validated; do
+for topic in telemetry-ingest devices-metadata telemetry-validated model-verification; do
   /opt/kafka/bin/kafka-acls.sh \
     --bootstrap-server "$BOOTSTRAP" \
     --command-config "$ADMIN_CONFIG" \

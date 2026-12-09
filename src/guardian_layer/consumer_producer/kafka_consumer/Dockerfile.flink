@@ -73,6 +73,10 @@ COPY src/guardian_layer/pipelines/ \
 COPY src/guardian_layer/models/ \
     guardian_layer/models/
 
+# Storage ORM models (TransformedWindow, ModelOutput) for Supabase sinking
+COPY src/guardian_layer/storage/ \
+    guardian_layer/storage/
+
 # Data transformers
 COPY src/guardian_layer/data_transformer/ \
     guardian_layer/data_transformer/
@@ -80,9 +84,13 @@ COPY src/guardian_layer/data_transformer/ \
 # Pipeline configuration (can still be overridden at runtime via GUARDIAN_CONFIG)
 COPY config/settings.yaml config/settings.yaml
 
-# Minimal utilities required by models, transformers and logging
+# Short-window model metadata (keys, classes, rate thresholds) for model-inference-pipeline
+COPY models/short_window/meta.json models/short_window/meta.json
+
+# Minimal utilities required by models, storage, transformers and logging
 COPY src/guardian_layer/utils/__init__.py \
     src/guardian_layer/utils/config.py \
+    src/guardian_layer/utils/connection.py \
     src/guardian_layer/utils/elastic.py \
     src/guardian_layer/utils/helpers.py \
     src/guardian_layer/utils/log_format.py \
@@ -98,18 +106,25 @@ ENV PYTHON=/opt/venv/bin/python
 ENV PYFLINK_CLIENT_EXECUTABLE=/opt/venv/bin/python
 ENV PYTHONPATH=/opt/flink/usrlib
 ENV GUARDIAN_CONFIG=/opt/flink/usrlib/config/settings.yaml
+ENV MODEL_META_PATH=/opt/flink/usrlib/models/short_window/meta.json
 ENV KAFKA_CONNECTOR_JAR=file:///opt/flink/lib/flink-sql-connector-kafka-3.3.0-1.20.jar
 
 # CI builds every Dockerfile: fail here, not at job submission, on a broken import
 RUN python -B -c "import guardian_layer.consumer_producer.kafka_consumer.job, \
+    guardian_layer.consumer_producer.kafka_consumer.shared.async_compat, \
     guardian_layer.consumer_producer.kafka_consumer.shared.dlq, \
     guardian_layer.consumer_producer.kafka_consumer.shared.kafka, \
     guardian_layer.pipelines.preprocess, \
     guardian_layer.pipelines.static_check, \
     guardian_layer.consumer_producer.kafka_consumer.jobs.raw_ingestor, \
     guardian_layer.consumer_producer.kafka_consumer.raw_ingestor_job, \
-    guardian_layer.consumer_producer.kafka_consumer.static_check_job; \
-    from guardian_layer.utils.config import get_settings; get_settings()"
+    guardian_layer.consumer_producer.kafka_consumer.static_check_job, \
+    guardian_layer.consumer_producer.kafka_consumer.shared.supabase_sink, \
+    guardian_layer.consumer_producer.kafka_consumer.jobs.model_inference, \
+    guardian_layer.consumer_producer.kafka_consumer.model_inference_job, \
+    guardian_layer.storage.models; \
+    from guardian_layer.utils.config import get_settings; get_settings(); \
+    from guardian_layer.consumer_producer.kafka_consumer.jobs.model_inference import load_model_meta; load_model_meta()"
 
 RUN chown -R flink:flink /opt/flink/usrlib /opt/venv /opt/flink/lib/flink-sql-connector-kafka-3.3.0-1.20.jar && \
     mkdir -p /opt/flink/checkpoints /opt/flink/savepoints && \

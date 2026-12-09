@@ -13,7 +13,7 @@ telemetry-ingest ──► sensor-validation-pipeline ──► telemetry-valida
                                                             │
           invalid message ──────────────► telemetry-dlq
           anomaly ──────────────────────► telemetry-anomaly ──► action_taker
-          readings of the other sensors ► model-verification ──► model step (not built yet)
+          readings of the other sensors ► model-verification ──► model-inference-pipeline
 ```
 
 ## The checks
@@ -207,7 +207,7 @@ in the code the jobs load. CI tests use PyFlink 2.3.0, while the image runs 1.20
   twice. (Its `spoofed_data` never fires, because each of its batches holds one sensor.)
 - Windows are in processing time: after downtime, the backlog falls into the first
   windows.
-- Nothing reads `model-verification` yet.
+- `model-verification` is consumed by `model-inference-pipeline` ([model-inference-job.md](model-inference-job.md)).
 
 ## Troubleshooting
 
