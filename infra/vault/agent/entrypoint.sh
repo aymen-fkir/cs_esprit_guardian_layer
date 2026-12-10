@@ -18,6 +18,7 @@ mkdir -p \
   "${SECRETS_DIR}/comm/guardian/twin" \
   "${SECRETS_DIR}/comm/guardian/brain" \
   "${SECRETS_DIR}/comm/guardian/guardian" \
+  "${SECRETS_DIR}/signing/guardian" \
   "${SECRETS_DIR}/broker/kafka"
 chown -R "${VAULT_UID}:${FLINK_GID}" "${SECRETS_DIR}"
 find "${SECRETS_DIR}" -type d -exec chmod 2750 {} +

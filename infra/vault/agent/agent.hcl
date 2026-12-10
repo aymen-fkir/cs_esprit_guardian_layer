@@ -347,6 +347,32 @@ EOH
 }
 
 # ---------------------------------------------------------------------------
+# Verdict Ed25519 signing key (used to sign telemetry-confirmation verdicts)
+# ---------------------------------------------------------------------------
+
+template {
+  destination      = "/vault/secrets/signing/guardian/private.pem"
+  perms            = "0640"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/data/signing/guardian/private" -}}
+{{- if .Data.data.private_key }}{{ .Data.data.private_key }}{{ else if .Data.data.key }}{{ .Data.data.key }}{{ end -}}
+{{- end -}}
+EOH
+}
+
+template {
+  destination      = "/vault/secrets/signing/guardian/private.json"
+  perms            = "0640"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/data/signing/guardian/private" -}}
+{{ .Data | toJSON }}
+{{- end -}}
+EOH
+}
+
+# ---------------------------------------------------------------------------
 # Kafka broker CA certificate & Guardian-stack SASL credentials
 # ---------------------------------------------------------------------------
 
@@ -367,17 +393,6 @@ template {
   create_dest_dirs = true
   contents         = <<EOH
 {{- with secret "secret/data/broker/kafka/guardian" -}}
-{{ .Data.data.password }}
-{{- end -}}
-EOH
-}
-
-template {
-  destination      = "/vault/secrets/broker/kafka/broadcast.password"
-  perms            = "0640"
-  create_dest_dirs = true
-  contents         = <<EOH
-{{- with secret "secret/data/broker/kafka/broadcast" -}}
 {{ .Data.data.password }}
 {{- end -}}
 EOH

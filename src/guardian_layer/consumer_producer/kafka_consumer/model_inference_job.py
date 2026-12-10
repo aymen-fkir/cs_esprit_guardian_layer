@@ -34,10 +34,16 @@ from guardian_layer.consumer_producer.kafka_consumer.jobs.model_inference import
 )
 from guardian_layer.consumer_producer.kafka_consumer.jobs.static_check import (
     PARSED_SENSOR_TYPE,
+    env_flag,
 )
 from guardian_layer.consumer_producer.kafka_consumer.shared.async_compat import (
     HAS_ASYNC_DATA_STREAM,
     AsyncDataStream,
+)
+from guardian_layer.consumer_producer.kafka_consumer.shared.confirmation import (
+    CONFIRMATION,
+    CONFIRMATION_TOPIC,
+    EncryptKeyedJwe,
 )
 from guardian_layer.consumer_producer.kafka_consumer.shared.dlq import REJECTED
 from guardian_layer.consumer_producer.kafka_consumer.shared.kafka import (
@@ -64,6 +70,12 @@ def _optional_str(name: str) -> str | None:
     return raw or None
 
 
+ENVIRONMENT = os.getenv("ENVIRONMENT", "prod").strip().lower()
+JWE_ENCRYPT_CONFIRMATION = env_flag(
+    "JWE_ENCRYPT_CONFIRMATION",
+    default=env_flag("JWE_ENCRYPT_OUTPUT", default=True),
+)
+CONFIRMATION_JWE_PEER = os.getenv("CONFIRMATION_JWE_PEER", "twin").strip().lower()
 VERIFICATION_TOPIC = os.getenv("KAFKA_VERIFICATION_TOPIC", "model-verification")
 ANOMALY_TOPIC = os.getenv("KAFKA_ANOMALY_TOPIC", "telemetry-anomaly")
 # Under the `guardian-processor` prefix so the existing PREFIXED Kafka ACL applies
@@ -210,6 +222,23 @@ def main():
     )
     rejected = parse_rejected.union(anomalies.get_side_output(REJECTED))
 
+    confirmations = (
+        anomalies.get_side_output(CONFIRMATION)
+        .union(direct_batches.get_side_output(CONFIRMATION))
+        .union(windowed_batches.get_side_output(CONFIRMATION))
+    )
+    if ENVIRONMENT == "prod" and JWE_ENCRYPT_CONFIRMATION:
+        outbound_confirmations = confirmations.process(
+            EncryptKeyedJwe(
+                peer=CONFIRMATION_JWE_PEER,
+                environment=ENVIRONMENT,
+                encrypt_enabled=JWE_ENCRYPT_CONFIRMATION,
+            ),
+            output_type=KEYED_RECORD_TYPE,
+        )
+    else:
+        outbound_confirmations = confirmations
+
     dlq = rejected.map(
         lambda body: Row(None, body),
         output_type=KEYED_RECORD_TYPE,
@@ -217,6 +246,9 @@ def main():
 
     statement_set = table_env.create_statement_set()
     add_keyed_kafka_sink(table_env, statement_set, anomalies, ANOMALY_TOPIC)
+    add_keyed_kafka_sink(
+        table_env, statement_set, outbound_confirmations, CONFIRMATION_TOPIC
+    )
     add_keyed_kafka_sink(table_env, statement_set, dlq, DLQ_TOPIC)
     statement_set.execute()
 

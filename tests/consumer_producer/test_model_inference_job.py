@@ -284,11 +284,52 @@ def test_build_short_window_batch_filters_slow_sensors():
     assert batch.matrix.shape == (1, len(meta.keys))
 
 
-def test_load_model_meta_and_threshold_match_baseline_model():
+def _write_short_window_meta(tmp_path) -> Any:
+    from guardian_layer.pipelines.denoise import cleaning_setup
+    from guardian_layer.utils.config import get_settings
+
+    settings = get_settings()
+    prep = settings.preprocess
+    keys = [*prep.counter_keys, *PreProcess().short_keys()]
+    meta = {
+        "method": prep.default_method,
+        "threshold": 0.8853591307997704,
+        "keys": keys,
+        "classes": [c.value for c in settings.inference.classes],
+        "rate_thresholds": {
+            "1.0": 0.9419571571052074,
+            "10.0": 0.8853591307997704,
+        },
+        "window_seconds": 20.0,
+        "cleaning": cleaning_setup(prep.clean_method, prep.kalman),
+    }
+    path = tmp_path / "meta.json"
+    path.write_text(json.dumps(meta), encoding="utf-8")
+    return path
+
+
+def test_load_model_meta_and_threshold_match_baseline_model(tmp_path):
     root = find_project_root()
     assert root is not None
-    meta = load_model_meta(root / "models" / "short_window" / "meta.json")
-    baseline = BaselineModel.load(root / "models" / "short_window")
+    shipped_dir = root / "models" / "short_window"
+    if (shipped_dir / "meta.json").is_file():
+        meta_path = shipped_dir / "meta.json"
+        baseline = BaselineModel.load(shipped_dir)
+    else:
+        meta_path = _write_short_window_meta(tmp_path)
+        meta_doc = json.loads(meta_path.read_text(encoding="utf-8"))
+        # Build a lightweight BaselineModel matching meta.json without shipped models/
+        from xgboost import XGBClassifier
+
+        rng = np.random.default_rng(0)
+        x_train = rng.normal(size=(12, len(meta_doc["keys"]))).astype(np.float32)
+        y_train = np.array([0, 1, 2] * 4, dtype=np.int64)
+        clf = XGBClassifier(n_estimators=2, max_depth=2, eval_metric="mlogloss")
+        clf.fit(x_train, y_train)
+        clf.save_model(tmp_path / "model.json")
+        baseline = BaselineModel.load(tmp_path)
+
+    meta = load_model_meta(meta_path)
 
     assert meta.keys == baseline.keys
     assert meta.classes == baseline.classes
@@ -299,10 +340,7 @@ def test_load_model_meta_and_threshold_match_baseline_model():
             baseline.threshold_for(sample_count)
         )
 
-    overridden = load_model_meta(
-        root / "models" / "short_window" / "meta.json",
-        threshold_override=0.75,
-    )
+    overridden = load_model_meta(meta_path, threshold_override=0.75)
     assert overridden.rate_thresholds == {}
     assert threshold_for(overridden, 20.0) == pytest.approx(0.75)
 
@@ -444,7 +482,9 @@ async def test_two_stage_window_and_async_grpc_inference_end_to_end():
 
     assert context.timers == [20_000]
     context.now = 20_000
-    batch_rows = list(window_op.on_timer(20_000, timer_ctx(context)))
+    batch_rows = [
+        r for r in window_op.on_timer(20_000, timer_ctx(context)) if isinstance(r, Row)
+    ]
     assert len(batch_rows) == 1
     assert list(window_op._readings.get()) == []
     assert window_op._timer.value() is None
@@ -462,7 +502,8 @@ async def test_two_stage_window_and_async_grpc_inference_end_to_end():
 
     assert len(calls) == 1
     assert calls[0].shape == (3, 20)
-    assert len(emitted) == 2
+    anomaly_outcomes = [r for r in emitted if r[0] == OUTCOME_ANOMALY]
+    assert len(anomaly_outcomes) == 2
 
     router = RouteInferenceOutcome()
     routed = [
@@ -470,13 +511,13 @@ async def test_two_stage_window_and_async_grpc_inference_end_to_end():
         for row in emitted
         for item in router.process_element(row, cast(ProcessFunction.Context, None))
     ]
-    assert all(isinstance(item, Row) for item in routed)
+    routed_anomalies = [item for item in routed if isinstance(item, Row)]
     records = [
         (
             cast(str, cast(Row, row)[0]),
             ActionTakerRecord.model_validate_json(cast(str, cast(Row, row)[1])),
         )
-        for row in routed
+        for row in routed_anomalies
     ]
     assert [
         (key, rec.device_id, rec.label, rec.reading_id) for key, rec in records
@@ -487,10 +528,11 @@ async def test_two_stage_window_and_async_grpc_inference_end_to_end():
 
 
 @pytest.mark.asyncio
-async def test_rate_threshold_applied_per_sensor():
-    # In models/short_window/meta.json:
+async def test_rate_threshold_applied_per_sensor(tmp_path):
     # 1.0/s threshold = 0.941957..., 10.0/s threshold = 0.885359...
     # Score 0.90 (P(normal)=0.10) stays normal at 1/s, flagged at 10/s.
+    meta_path = str(_write_short_window_meta(tmp_path))
+
     async def handle(request: Any, context: grpc.aio.ServicerContext) -> Any:
         matrix = extract_request_matrix(request)
         probs = np.tile(
@@ -498,7 +540,7 @@ async def test_rate_threshold_applied_per_sensor():
         )
         return build_grpc_response("short_window", probs)
 
-    window_op = FeatureBatchWindow(window_seconds=20)
+    window_op = FeatureBatchWindow(window_seconds=20, meta_path=meta_path)
     window_op.open(cast(RuntimeContext, FakeRuntime()))
     context = FakeContext()
 
@@ -515,7 +557,9 @@ async def test_rate_threshold_applied_per_sensor():
     assert len(batch_rows) == 1
 
     async with fake_triton_grpc_server(handle) as target:
-        async_op = TritonAsyncInference(triton_grpc_url=target, window_seconds=20)
+        async_op = TritonAsyncInference(
+            triton_grpc_url=target, window_seconds=20, meta_path=meta_path
+        )
         async_op.open(cast(RuntimeContext, FakeRuntime()))
         try:
             emitted = await async_op.async_invoke(batch_rows[0])
@@ -523,10 +567,11 @@ async def test_rate_threshold_applied_per_sensor():
             assert async_op._triton is not None
             await async_op._triton.aclose()
 
-    assert len(emitted) == 1
-    assert emitted[0][0] == OUTCOME_ANOMALY
-    assert emitted[0][1] == "rate-10hz"
-    parsed = ActionTakerRecord.model_validate_json(cast(str, emitted[0][2]))
+    anomaly_outcomes = [r for r in emitted if r[0] == OUTCOME_ANOMALY]
+    assert len(anomaly_outcomes) == 1
+    assert anomaly_outcomes[0][0] == OUTCOME_ANOMALY
+    assert anomaly_outcomes[0][1] == "rate-10hz"
+    parsed = ActionTakerRecord.model_validate_json(cast(str, anomaly_outcomes[0][2]))
     assert parsed.label is Anomalies.SENSOR_MALFUNCTION
 
 
@@ -611,7 +656,8 @@ def test_window_emits_nothing_when_only_slow_sensors():
     for i in range(3):
         send_sensor(window_op, context, make_reading("slow-only", 3.0, i))
 
-    assert list(window_op.on_timer(20_000, timer_ctx(context))) == []
+    out = list(window_op.on_timer(20_000, timer_ctx(context)))
+    assert [r for r in out if isinstance(r, Row)] == []
     assert list(window_op._readings.get()) == []
     assert window_op._timer.value() is None
 
@@ -648,10 +694,11 @@ def test_process_adapter_runs_async_grpc_on_flink_120_path():
                 await asyncio.to_thread(adapter.close)
 
     emitted = asyncio.run(run_server_and_adapter())
-    assert len(emitted) == 1
-    assert emitted[0][0] == OUTCOME_ANOMALY
-    assert emitted[0][1] == "s1"
-    parsed = ActionTakerRecord.model_validate_json(cast(str, emitted[0][2]))
+    anomaly_outcomes = [r for r in emitted if r[0] == OUTCOME_ANOMALY]
+    assert len(anomaly_outcomes) == 1
+    assert anomaly_outcomes[0][0] == OUTCOME_ANOMALY
+    assert anomaly_outcomes[0][1] == "s1"
+    parsed = ActionTakerRecord.model_validate_json(cast(str, anomaly_outcomes[0][2]))
     assert parsed.label is Anomalies.SENSOR_MALFUNCTION
 
 
@@ -711,10 +758,12 @@ async def test_supabase_sink_persists_transformed_windows_metadata_and_model_out
             assert async_op._triton is not None
             await async_op._triton.aclose()
 
-    assert len(first_out) == 1
-    assert len(replay_out) == 1
-    assert first_out[0][0] == OUTCOME_ANOMALY
-    assert first_out[0][1] == "bad-1"
+    first_anomalies = [r for r in first_out if r[0] == OUTCOME_ANOMALY]
+    replay_anomalies = [r for r in replay_out if r[0] == OUTCOME_ANOMALY]
+    assert len(first_anomalies) == 1
+    assert len(replay_anomalies) == 1
+    assert first_anomalies[0][0] == OUTCOME_ANOMALY
+    assert first_anomalies[0][1] == "bad-1"
 
     with Session(engine) as session:
         windows = session.scalars(
@@ -873,8 +922,7 @@ def test_infra_wiring_for_model_inference_job():
         encoding="utf-8"
     )
     expected_acl_loop = (
-        "for topic in telemetry-ingest devices-metadata "
-        "telemetry-validated model-verification;"
+        "for topic in telemetry-ingest telemetry-validated model-verification;"
     )
     assert expected_acl_loop in kafka_init
 

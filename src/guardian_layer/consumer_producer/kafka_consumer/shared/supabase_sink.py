@@ -23,7 +23,11 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import SQLAlchemyError
 
-from guardian_layer.storage.models import ModelOutput, TransformedWindow
+from guardian_layer.storage.models import (
+    ModelOutput,
+    ProcessedReading,
+    TransformedWindow,
+)
 from guardian_layer.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -98,7 +102,8 @@ def build_supabase_engine(database_url: str) -> Engine:
 
 
 def _conflict_insert(
-    engine: Engine, model: type[TransformedWindow] | type[ModelOutput]
+    engine: Engine,
+    model: type[ProcessedReading] | type[TransformedWindow] | type[ModelOutput],
 ):
     dialect = engine.dialect.name
     if dialect == "postgresql":
@@ -304,6 +309,134 @@ class SupabaseInferenceSink:
         logger.info(
             "Persisted model outputs to Supabase",
             table=ModelOutput.__tablename__,
+            rows=count,
+        )
+        return count
+
+
+@dataclass(frozen=True, slots=True)
+class ProcessedReadingRecord:
+    """One validated, transformed ``Sensor`` ready for ``processed_readings``."""
+
+    reading_id: str | None
+    sensor_id: str
+    cluster_id: str | None
+    timestamp: datetime
+    value: float
+    unit: str
+    sensor_metadata: dict[str, Any] | None = None
+    quality_flags: list[str] | None = None
+
+
+class SupabaseProcessedSink:
+    """Batched, idempotent sink for ``ProcessedReading`` rows (Postgres or Supabase).
+
+    URL resolution priority:
+    1. Explicit ``database_url`` argument
+    2. ``PROCESSED_DATABASE_URL`` environment variable
+    3. ``GUARDIAN_DATABASE_URL`` environment variable
+    4. Local PostgreSQL fallback from ``POSTGRES_HOST`` + ``POSTGRES_PASSWORD_FILE``
+    """
+
+    def __init__(
+        self,
+        *,
+        database_url: str | None = None,
+        engine: Engine | None = None,
+        retries: int = 3,
+        backoff_s: float = 0.5,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._retries = retries
+        self._backoff_s = backoff_s
+        self._sleep = sleep
+        self._owned_engines: list[Engine] = []
+
+        if engine is not None:
+            self._engine: Engine | None = engine
+            return
+
+        resolved = (
+            database_url.strip()
+            if database_url and database_url.strip()
+            else os.getenv("PROCESSED_DATABASE_URL", "").strip()
+            or os.getenv("GUARDIAN_DATABASE_URL", "").strip()
+            or _local_postgres_url_from_env()
+        )
+        self._engine = None
+        if resolved:
+            self._engine = build_supabase_engine(resolved)
+            self._owned_engines.append(self._engine)
+
+    @property
+    def enabled(self) -> bool:
+        return self._engine is not None
+
+    def close(self) -> None:
+        for engine in self._owned_engines:
+            engine.dispose()
+        self._owned_engines.clear()
+
+    def _run_with_retries(self, table: str, operation: Callable[[], Any]) -> Any:
+        attempts = self._retries + 1
+        last_error: Exception | None = None
+        for attempt in range(attempts):
+            try:
+                return operation()
+            except SQLAlchemyError as exc:
+                last_error = exc
+                if attempt + 1 >= attempts:
+                    break
+                delay = self._backoff_s * (2**attempt)
+                logger.warning(
+                    "Database write failed; retrying",
+                    table=table,
+                    attempt=attempt + 1,
+                    max_attempts=attempts,
+                    delay_s=delay,
+                    error=str(exc),
+                )
+                self._sleep(delay)
+        raise SupabaseSinkError(
+            f"Database write to {table} failed after {attempts} attempts: "
+            f"{type(last_error).__name__}: {last_error}"
+        ) from last_error
+
+    def persist_processed_readings(
+        self,
+        records: Sequence[ProcessedReadingRecord],
+    ) -> int:
+        """Batch-insert ``ProcessedReading`` rows preserving ``reading_id`` verbatim."""
+        if not records or self._engine is None:
+            return 0
+
+        engine = self._engine
+        payloads: list[Mapping[str, Any]] = [
+            {
+                "reading_id": rec.reading_id,
+                "sensor_id": rec.sensor_id,
+                "cluster_id": rec.cluster_id,
+                "timestamp": rec.timestamp,
+                "value": rec.value,
+                "unit": rec.unit,
+                "metadata": rec.sensor_metadata,
+                "quality_flags": rec.quality_flags,
+            }
+            for rec in records
+        ]
+
+        def _execute() -> int:
+            stmt = _conflict_insert(engine, ProcessedReading).on_conflict_do_nothing(
+                index_elements=["reading_id"]
+            )
+            with engine.begin() as conn:
+                conn.execute(stmt, payloads)
+            return len(payloads)
+
+        count = self._run_with_retries(ProcessedReading.__tablename__, _execute)
+        logger.info(
+            "Persisted processed readings to database",
+            table=ProcessedReading.__tablename__,
             rows=count,
         )
         return count

@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from guardian_layer.ai.dataset_builder.pipeline.labeling import Labeler
 from guardian_layer.ai.dataset_builder.schema import LabeledRow, WindowRow
 from guardian_layer.ai.dataset_builder.storage import ObjectVerifier, Uploader
-from guardian_layer.storage import ProcessedReading, RawReading
+from guardian_layer.storage import ProcessedReading
 
 START = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -29,7 +29,7 @@ def seed_readings(
     step_seconds: float = 60.0,
 ) -> datetime:
     """One reading per sensor every ``step_seconds`` for ``hours``; returns the end."""
-    rows: list[tuple[RawReading, ProcessedReading]] = []
+    rows: list[ProcessedReading] = []
     for i in range(int(hours * 3600 / step_seconds)):
         at = start + timedelta(seconds=i * step_seconds)
         for s in range(sensors):
@@ -42,26 +42,19 @@ def seed_readings(
                 "lower_range": 0.0,
                 "upper_range": 5.0,
             }
-            raw = RawReading(data={"sensor_id": f"s{s}", "value": value})
             rows.append(
-                (
-                    raw,
-                    ProcessedReading(
-                        sensor_id=f"s{s}",
-                        cluster_id="water_level",
-                        timestamp=at,
-                        value=value,
-                        unit="m",
-                        sensor_metadata=metadata,
-                    ),
+                ProcessedReading(
+                    reading_id=f"r-s{s}-{int(at.timestamp())}-{i}",
+                    sensor_id=f"s{s}",
+                    cluster_id="water_level",
+                    timestamp=at,
+                    value=value,
+                    unit="m",
+                    sensor_metadata=metadata,
                 )
             )
     with Session(engine) as session:
-        for raw, processed in rows:
-            session.add(raw)
-            session.flush()  # the processed row needs the raw id
-            processed.raw_reading_id = raw.id
-            session.add(processed)
+        session.add_all(rows)
         session.commit()
     return start + timedelta(hours=hours)
 

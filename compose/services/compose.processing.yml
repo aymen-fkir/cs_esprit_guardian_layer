@@ -22,7 +22,6 @@ x-flink-common: &flink-common
   environment: &flink-env
     KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP:-kafka-1:19094,kafka-2:19094,kafka-3:19094}
     KAFKA_INPUT_TOPIC: telemetry-ingest
-    KAFKA_METADATA_TOPIC: devices-metadata
     KAFKA_VALIDATED_TOPIC: telemetry-validated
     KAFKA_DLQ_TOPIC: telemetry-dlq
     KAFKA_GROUP_ID: guardian-processor-raw
@@ -44,7 +43,7 @@ x-flink-common: &flink-common
       jobmanager.rpc.address: jobmanager
       jobmanager.memory.process.size: 1024m
       taskmanager.memory.process.size: 2048m
-      taskmanager.numberOfTaskSlots: 6
+      taskmanager.numberOfTaskSlots: 8
       parallelism.default: 6
       python.executable: /opt/venv/bin/python
       python.client.executable: /opt/venv/bin/python
@@ -88,7 +87,7 @@ services:
       test:
         [
           "CMD-SHELL",
-          "test -f /tmp/vault-agent.ready || (test -s /tmp/vault-agent.pid && kill -0 $$(cat /tmp/vault-agent.pid) 2>/dev/null && test -s /tmp/vault-auth/token && test -s /vault/secrets/comm/guardian/twin/private.json && test -s /vault/secrets/comm/guardian/guardian/private.json && test -s /vault/secrets/comm/guardian/guardian/public.json && test -s /vault/secrets/comm/brain/guardian/public.json && test -s /vault/secrets/broker/kafka/ca.crt && test -s /vault/secrets/broker/kafka/guardian.password && test -s /vault/secrets/broker/kafka/broadcast.password && test -s /vault/secrets/broker/kafka/action_taker.password)",
+          "test -f /tmp/vault-agent.ready || (test -s /tmp/vault-agent.pid && kill -0 $$(cat /tmp/vault-agent.pid) 2>/dev/null && test -s /tmp/vault-auth/token && test -s /vault/secrets/comm/guardian/twin/private.json && test -s /vault/secrets/comm/guardian/guardian/private.json && test -s /vault/secrets/comm/guardian/guardian/public.json && test -s /vault/secrets/comm/brain/guardian/public.json && test -s /vault/secrets/broker/kafka/ca.crt && test -s /vault/secrets/broker/kafka/guardian.password && test -s /vault/secrets/broker/kafka/action_taker.password)",
         ]
       interval: 5s
       timeout: 3s
@@ -126,6 +125,7 @@ services:
       INFLUXDB_BATCH_SIZE: ${INFLUXDB_BATCH_SIZE:-1000}
       INFLUXDB_FLUSH_INTERVAL_MS: ${INFLUXDB_FLUSH_INTERVAL_MS:-1000}
       GUARDIAN_DATABASE_URL: ${GUARDIAN_DATABASE_URL:-}
+      PROCESSED_DATABASE_URL: ${PROCESSED_DATABASE_URL:-}
       TRANSFORM_DATABASE_URL: ${TRANSFORM_DATABASE_URL:-}
       INFERENCE_DATABASE_URL: ${INFERENCE_DATABASE_URL:-}
       MODEL_MLFLOW_RUN_ID: ${MODEL_MLFLOW_RUN_ID:-}
@@ -137,7 +137,7 @@ services:
       vault-agent:
         condition: service_healthy
     deploy:
-      replicas: 3 # 18 slots (3 x 6): 6 sensor validation + 6 influxdb ingestor + 3 static check + 3 model inference
+      replicas: 3 # 24 slots (3 x 8): 6 sensor validation + 6 influxdb ingestor + 6 static check + 3 model inference
 
   job-submitter:
     <<: *flink-common
@@ -149,6 +149,10 @@ services:
       <<: *flink-env
       KAFKA_USERNAME: guardian
       KAFKA_PASSWORD_FILE: ${KAFKA_PASSWORD_FILE:-}
+      GUARDIAN_DATABASE_URL: ${GUARDIAN_DATABASE_URL:-}
+      PROCESSED_DATABASE_URL: ${PROCESSED_DATABASE_URL:-}
+      PROCESSED_SINK_BATCH_SIZE: ${PROCESSED_SINK_BATCH_SIZE:-500}
+      PROCESSED_SINK_FLUSH_INTERVAL_MS: ${PROCESSED_SINK_FLUSH_INTERVAL_MS:-1000}
     secrets:
       - kafka_client_password
     depends_on:
@@ -189,37 +193,6 @@ services:
       taskmanager:
         condition: service_started
 
-  device-metadata-producer:
-    build:
-      context: ../..
-      dockerfile: container/Dockerfile.producer
-    container_name: device-metadata-producer
-    restart: unless-stopped
-    group_add:
-      - "9999"
-    environment:
-      ENVIRONMENT: ${ENVIRONMENT:-dev}
-      VAULT_SECRETS_DIR: /vault/secrets
-      SYNC_CONFIG: /app/src/guardian_layer/consumer_producer/kafka_producer/utils/settings.yaml
-      GUARDIAN_LAYER_LOG: INFO
-      GUARDIAN_LAYER_LOG_FORMAT: json
-      KAFKA_PASSWORD: ${KAFKA_BROADCAST_PASSWORD_FILE:-}
-      KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP:-kafka-1:19094,kafka-2:19094,kafka-3:19094}
-      KAFKA_SECURITY_PROTOCOL: SASL_SSL
-      KAFKA_SSL_CA_LOCATION: ${KAFKA_SSL_CA_LOCATION:-}
-      MCP_URL: ${MCP_URL:-http://twin_layer:8000/sse}
-    logging: *default-logging
-    secrets:
-      - kafka_broadcast_password
-    volumes:
-      - ../../secrets/kafka/ca.crt:/etc/kafka/secrets/ca.crt:ro
-      - vault_keys:/vault/secrets:ro
-    depends_on:
-      vault-agent:
-        condition: service_healthy
-    networks:
-      - shared-backend
-
   static-check-submitter:
     <<: *flink-common
     restart: "no"
@@ -231,6 +204,8 @@ services:
       KAFKA_USERNAME: guardian
       KAFKA_PASSWORD_FILE: ${KAFKA_PASSWORD_FILE:-}
       JWE_PEER: ${STATIC_CHECK_JWE_PEER:-guardian}
+      CONFIRMATION_JWE_PEER: ${CONFIRMATION_JWE_PEER:-twin}
+      STATIC_CHECK_PARALLELISM: ${STATIC_CHECK_PARALLELISM:-6}
     secrets:
       - kafka_client_password
     depends_on:
@@ -252,6 +227,7 @@ services:
       KAFKA_USERNAME: guardian
       KAFKA_PASSWORD_FILE: ${KAFKA_PASSWORD_FILE:-}
       TRITON_GRPC_URL: ${TRITON_GRPC_URL:-triton:8001}
+      CONFIRMATION_JWE_PEER: ${CONFIRMATION_JWE_PEER:-twin}
       GUARDIAN_DATABASE_URL: ${GUARDIAN_DATABASE_URL:-}
       TRANSFORM_DATABASE_URL: ${TRANSFORM_DATABASE_URL:-}
       INFERENCE_DATABASE_URL: ${INFERENCE_DATABASE_URL:-}
@@ -313,7 +289,5 @@ secrets:
     file: ../../secrets/kafka_client_password.txt
   influxdb_token:
     file: ../../secrets/influxdb_token.txt
-  kafka_broadcast_password:
-    file: ../../secrets/kafka_broadcast_password.txt
   kafka_action_taker_password:
     file: ../../secrets/kafka_action_taker_password.txt

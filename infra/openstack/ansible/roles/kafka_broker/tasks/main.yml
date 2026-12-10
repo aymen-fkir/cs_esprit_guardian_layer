@@ -256,7 +256,6 @@
         - { user: "guardian", file: "kafka_client_password.txt" }
         - { user: "twin", file: "kafka_twin_password.txt" }
         - { user: "brain", file: "kafka_brain_password.txt" }
-        - { user: "broadcast", file: "kafka_broadcast_password.txt" }
         - { user: "action_taker", file: "kafka_action_taker_password.txt" }
       register: kafka_vault_sasl
       no_log: true
@@ -323,7 +322,6 @@
     - kafka_client_password.txt
     - kafka_twin_password.txt
     - kafka_brain_password.txt
-    - kafka_broadcast_password.txt
     - kafka_action_taker_password.txt
   when: not (kafka_use_vault | bool)
   notify: Restart kafka-broker service

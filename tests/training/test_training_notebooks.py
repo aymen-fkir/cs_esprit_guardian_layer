@@ -114,6 +114,8 @@ def test_training_module_smoke(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    if not (ROOT / model_dir / "meta.json").is_file():
+        pytest.skip(f"baseline model directory not present: {model_dir}")
     dataset_path = tmp_path / f"{horizon}.parquet"
     output_root = tmp_path / "artifacts"
     make_dataset(dataset_path, ROOT / model_dir, model_name)

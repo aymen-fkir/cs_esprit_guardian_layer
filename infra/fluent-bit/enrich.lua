@@ -16,7 +16,6 @@ local ROUTES = {
   { "^mlflow", "mlflow" },
   { "^triton", "triton" },
   { "^action%-taker$", "guardian" },
-  { "^device%-metadata%-producer$", "guardian" },
   { "^twin", "guardian" },
   { "^guardian", "guardian" },
 }

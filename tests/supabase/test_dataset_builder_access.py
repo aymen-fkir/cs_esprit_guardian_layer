@@ -17,18 +17,13 @@ def test_training_writer_can_read_processed_readings() -> None:
     with psycopg.connect(DATABASE_URL) as conn:  # pyright: ignore[reportArgumentType]
         # rolled back at the end: nothing is left in the shared database
         with conn.transaction(force_rollback=True):
-            raw = conn.execute(
-                "INSERT INTO public.raw_readings (data) VALUES ('{}') RETURNING id"
-            ).fetchone()
-            assert raw is not None
             reading = conn.execute(
                 """
                 INSERT INTO public.processed_readings
-                    (raw_reading_id, sensor_id, timestamp, value, unit)
-                VALUES (%s, 'rls-check-sensor', now(), 1.0, 'm')
+                    (reading_id, sensor_id, timestamp, value, unit)
+                VALUES ('rls-check-reading-1', 'rls-check-sensor', now(), 1.0, 'm')
                 RETURNING id
-                """,
-                (raw[0],),
+                """
             ).fetchone()
             assert reading is not None
 

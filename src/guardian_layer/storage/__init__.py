@@ -15,7 +15,6 @@ from guardian_layer.storage.models import (
     ModelFeatureSource,
     ModelOutput,
     ProcessedReading,
-    RawReading,
     TransformedWindow,
 )
 
@@ -27,7 +26,6 @@ __all__ = [
     "ModelOutput",
     "Postgress",
     "ProcessedReading",
-    "RawReading",
     "TransformedWindow",
     "create_schema",
     "insert_batch",

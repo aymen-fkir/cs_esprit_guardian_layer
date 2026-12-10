@@ -1,0 +1,6 @@
+# Production overlay for the Triton inference stack.
+# Applied by docker-compose.prod.yml alongside compose/services/compose.triton.yml.
+
+services:
+  triton:
+    restart: always

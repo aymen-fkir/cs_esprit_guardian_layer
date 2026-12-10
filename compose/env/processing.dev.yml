@@ -1,4 +1,4 @@
-# Development overlay for the processing stack (Flink, Vault Agent, Producer, Action Taker).
+# Development overlay for the processing stack (Flink, Vault Agent, Action Taker).
 # Applied by docker-compose.dev.yml alongside compose/services/compose.processing.yml.
 
 x-dev-processing-env: &dev-processing-env
@@ -21,10 +21,11 @@ services:
   taskmanager:
     environment:
       <<: *dev-processing-env
-      # In dev, write transformed_windows & model_outputs to local Compose Postgres
-      GUARDIAN_DATABASE_URL: ""
-      TRANSFORM_DATABASE_URL: ""
-      INFERENCE_DATABASE_URL: ""
+      # Pass a Postgres or Supabase URL via *_DATABASE_URL; empty falls back to local Compose Postgres
+      GUARDIAN_DATABASE_URL: ${GUARDIAN_DATABASE_URL:-}
+      PROCESSED_DATABASE_URL: ${PROCESSED_DATABASE_URL:-}
+      TRANSFORM_DATABASE_URL: ${TRANSFORM_DATABASE_URL:-}
+      INFERENCE_DATABASE_URL: ${INFERENCE_DATABASE_URL:-}
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
       POSTGRES_USER: ${POSTGRES_USER:-guardian}
@@ -32,10 +33,21 @@ services:
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
     secrets:
       - postgres_password
+      - verdict_signing_key
 
   job-submitter:
     environment:
       <<: *dev-processing-env
+      GUARDIAN_DATABASE_URL: ${GUARDIAN_DATABASE_URL:-}
+      PROCESSED_DATABASE_URL: ${PROCESSED_DATABASE_URL:-}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-guardian}
+      POSTGRES_DB: ${POSTGRES_DB:-guardian}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+      - verdict_signing_key
 
   raw-ingestor-submitter:
     environment:
@@ -44,13 +56,15 @@ services:
   static-check-submitter:
     environment:
       <<: *dev-processing-env
+    secrets:
+      - verdict_signing_key
 
   model-inference-submitter:
     environment:
       <<: *dev-processing-env
-      GUARDIAN_DATABASE_URL: ""
-      TRANSFORM_DATABASE_URL: ""
-      INFERENCE_DATABASE_URL: ""
+      GUARDIAN_DATABASE_URL: ${GUARDIAN_DATABASE_URL:-}
+      TRANSFORM_DATABASE_URL: ${TRANSFORM_DATABASE_URL:-}
+      INFERENCE_DATABASE_URL: ${INFERENCE_DATABASE_URL:-}
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
       POSTGRES_USER: ${POSTGRES_USER:-guardian}
@@ -58,13 +72,7 @@ services:
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
     secrets:
       - postgres_password
-
-  device-metadata-producer:
-    environment:
-      ENVIRONMENT: dev
-      GUARDIAN_LAYER_LOG: ${GUARDIAN_LAYER_LOG:-DEBUG}
-    volumes:
-      - ../../src/guardian_layer/consumer_producer/kafka_producer:/app/src/guardian_layer/consumer_producer/kafka_producer
+      - verdict_signing_key
 
   action-taker:
     environment:
@@ -77,3 +85,5 @@ services:
 secrets:
   postgres_password:
     file: ../../secrets/postgres_password.txt
+  verdict_signing_key:
+    file: ../../secrets/verdict_signing_key.pem

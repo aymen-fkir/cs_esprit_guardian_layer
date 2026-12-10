@@ -19,6 +19,10 @@ from pyflink.datastream.state import (
     ValueStateDescriptor,
 )
 
+from guardian_layer.consumer_producer.kafka_consumer.shared.confirmation import (
+    CONFIRMATION,
+    build_confirmation_verdict,
+)
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.pipelines.static_check import StaticCheck
 from guardian_layer.utils.logger import get_logger
@@ -43,6 +47,11 @@ def _unpack_entry(entry: str) -> tuple[int, str]:
     return int(ts_str), raw
 
 
+def _bucket_end(arr_ms: int, slide_ms: int) -> int:
+    """Return the first slide boundary ``T`` with ``T - slide_ms < arr_ms <= T``."""
+    return ((arr_ms - 1) // slide_ms + 1) * slide_ms
+
+
 def _encode_window_batch(
     cluster_id: str,
     window_start: datetime,
@@ -50,6 +59,7 @@ def _encode_window_batch(
     window_seconds: int,
     clean_raws: list[str],
     *,
+    new_reading_ids: list[str] | None = None,
     compress_threshold: int = _BATCH_COMPRESS_THRESHOLD_BYTES,
 ) -> str:
     payload: dict[str, object] = {
@@ -59,6 +69,8 @@ def _encode_window_batch(
         "window_end": window_end.isoformat(),
         "window_seconds": window_seconds,
     }
+    if new_reading_ids is not None:
+        payload["new_reading_ids"] = new_reading_ids
     raw_bytes = json.dumps(clean_raws, separators=(",", ":")).encode("utf-8")
     if len(raw_bytes) > compress_threshold:
         gz = gzip.compress(raw_bytes, compresslevel=1)
@@ -104,6 +116,9 @@ class StaticCheckWindow(KeyedProcessFunction):
         self._slide_seconds = resolved_slide
         self._slide_ms = resolved_slide * 1000
         self._is_sliding = resolved_slide < window_seconds
+        self._bucketed_sliding = self._is_sliding and (
+            self._window_ms % self._slide_ms == 0
+        )
         self._emit_window_batches = emit_window_batches
 
     def open(self, runtime_context: RuntimeContext):
@@ -117,6 +132,14 @@ class StaticCheckWindow(KeyedProcessFunction):
         self._readings = runtime_context.get_list_state(
             ListStateDescriptor("window_readings", Types.STRING())
         )
+        # Slide-bucketed storage (bucket_end_ms -> JSON array of raw Sensor strings)
+        # avoids O(N) ListState rewrites across the Java<->Python bridge on each slide.
+        self._buckets = runtime_context.get_map_state(
+            MapStateDescriptor("window_buckets", Types.LONG(), Types.STRING())
+        )
+        # In-memory cache of parsed (raw, Sensor) per (cluster_key, bucket_end_ms) so
+        # overlapping slides parse each reading once; repopulated on restart.
+        self._parsed_cache: dict[tuple[str, int], list[tuple[str, Sensor]]] = {}
         self._silent = runtime_context.get_map_state(  # sensor_id -> slides counted
             MapStateDescriptor("silent_windows", Types.STRING(), Types.INT())
         )
@@ -149,49 +172,186 @@ class StaticCheckWindow(KeyedProcessFunction):
     def on_timer(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, timestamp: int, ctx: KeyedProcessFunction.OnTimerContext
     ) -> Iterator[tuple[OutputTag, Row] | Row]:
-        if self._is_sliding:
+        has_future = False
+        parsed_readings: list[Sensor] | None = None
+        if self._bucketed_sliding:
+            window, parsed_readings, new_indices, has_future = (
+                self._collect_bucketed_slide(timestamp, ctx)
+            )
+        elif self._is_sliding:
             entries = [_unpack_entry(e) for e in self._readings.get()]
             cutoff = timestamp - self._window_ms
-            retained = [
-                (arr_ms, raw) for arr_ms, raw in entries if cutoff < arr_ms <= timestamp
-            ]
+            # Retain entries with arr_ms > timestamp so readings queued ahead of this
+            # timer (e.g. within a PyFlink bundle) are kept for the next slide.
+            kept = [(arr_ms, raw) for arr_ms, raw in entries if arr_ms > cutoff]
             self._readings.clear()
-            for arr_ms, raw in retained:
+            for arr_ms, raw in kept:
                 self._readings.add(_pack_entry(arr_ms, raw))
 
+            in_window = [(arr_ms, raw) for arr_ms, raw in kept if arr_ms <= timestamp]
+            has_future = len(in_window) < len(kept)
             slide_cutoff = timestamp - self._slide_ms
-            has_new = any(arr_ms > slide_cutoff for arr_ms, _ in retained)
-            window = [raw for _, raw in retained] if has_new else []
+            new_indices = {
+                idx
+                for idx, (arr_ms, _) in enumerate(in_window)
+                if arr_ms > slide_cutoff
+            }
+            window = [raw for _, raw in in_window] if new_indices else []
         else:
             window = list(self._readings.get())
             self._readings.clear()
+            new_indices = set(range(len(window)))
 
         if window:
-            yield from self._check(window, timestamp)
+            yield from self._check(
+                window, timestamp, new_indices, readings=parsed_readings
+            )
         yield from self._count_silence()
-        # keep advancing timers while a sensor of this cluster can still go down
-        if any(count <= self._max_silent for count in self._silent.values()):
-            self._set_timer(ctx)
+        # keep advancing timers while a sensor can still go down or future entries wait
+        if has_future or any(
+            count <= self._max_silent for count in self._silent.values()
+        ):
+            self._set_timer(ctx, after=timestamp)
         else:
             self._timer.clear()
 
+    def _collect_bucketed_slide(
+        self, timestamp: int, ctx: KeyedProcessFunction.OnTimerContext
+    ) -> tuple[list[str], list[Sensor], set[int], bool]:
+        cache_key = (
+            str(ctx.get_current_key())
+            if hasattr(ctx, "get_current_key")
+            else "__default__"
+        )
+        cutoff = timestamp - self._window_ms
+
+        pending_entries = [_unpack_entry(e) for e in self._readings.get()]
+        if pending_entries:
+            self._readings.clear()
+            grouped: dict[int, list[str]] = {}
+            for arr_ms, raw in pending_entries:
+                bucket_id = _bucket_end(arr_ms, self._slide_ms)
+                if bucket_id > cutoff:
+                    grouped.setdefault(bucket_id, []).append(raw)
+
+            for bucket_id, new_raws in grouped.items():
+                prev_blob = self._buckets.get(bucket_id)
+                prev_raws: list[str] = json.loads(prev_blob) if prev_blob else []
+                combined_raws = [*prev_raws, *new_raws] if prev_raws else new_raws
+                self._buckets.put(
+                    bucket_id, json.dumps(combined_raws, separators=(",", ":"))
+                )
+
+                parsed_new = [
+                    (raw, Sensor.model_validate_json(raw, context=TRUSTED))
+                    for raw in new_raws
+                ]
+                ck = (cache_key, bucket_id)
+                existing_cached = self._parsed_cache.get(ck)
+                if existing_cached is not None:
+                    existing_cached.extend(parsed_new)
+                elif prev_raws:
+                    self._parsed_cache[ck] = [
+                        *(
+                            (raw, Sensor.model_validate_json(raw, context=TRUSTED))
+                            for raw in prev_raws
+                        ),
+                        *parsed_new,
+                    ]
+                else:
+                    self._parsed_cache[ck] = parsed_new
+
+        all_bucket_ids = sorted(int(b) for b in self._buckets.keys())
+        active_ids: list[int] = []
+        for bucket_id in all_bucket_ids:
+            if bucket_id <= cutoff:
+                self._buckets.remove(bucket_id)
+                self._parsed_cache.pop((cache_key, bucket_id), None)
+            else:
+                active_ids.append(bucket_id)
+
+        in_window_ids = [b for b in active_ids if b <= timestamp]
+        has_future = len(in_window_ids) < len(active_ids)
+
+        if timestamp not in in_window_ids:
+            return [], [], set(), has_future
+
+        window: list[str] = []
+        readings: list[Sensor] = []
+        new_indices: set[int] = set()
+        for bucket_id in in_window_ids:
+            ck = (cache_key, bucket_id)
+            cached = self._parsed_cache.get(ck)
+            if cached is None:
+                blob = self._buckets.get(bucket_id)
+                raws: list[str] = json.loads(blob) if blob else []
+                cached = [
+                    (raw, Sensor.model_validate_json(raw, context=TRUSTED))
+                    for raw in raws
+                ]
+                self._parsed_cache[ck] = cached
+            start_idx = len(window)
+            for raw, sensor in cached:
+                window.append(raw)
+                readings.append(sensor)
+            if bucket_id == timestamp:
+                new_indices.update(range(start_idx, len(window)))
+
+        return window, readings, new_indices, has_future
+
     def _check(
-        self, window: list[str], timestamp: int
+        self,
+        window: list[str],
+        timestamp: int,
+        new_indices: set[int],
+        *,
+        readings: list[Sensor] | None = None,
     ) -> Iterator[tuple[OutputTag, Row] | Row]:
-        readings = [
-            Sensor.model_validate_json(value, context=TRUSTED) for value in window
-        ]
+        if readings is None:
+            readings = [
+                Sensor.model_validate_json(value, context=TRUSTED) for value in window
+            ]
         records = check_window(self._checker, self._preprocessor, readings)
+        reasons_by_sensor: dict[str, list[str]] = {}
         for record in records:
             yield ANOMALY, Row(record.device_id, record.model_dump_json())
+            if record.label is not None:
+                reasons = reasons_by_sensor.setdefault(record.device_id, [])
+                if record.label.value not in reasons:
+                    reasons.append(record.label.value)
         flagged = {record.device_id for record in records}
 
+        # Emit one UNTRUSTED verdict per newly arrived reading of a flagged sensor.
+        # Clean readings are NOT published to telemetry-confirmation here; they pass
+        # to model-verification so model-inference emits their final verdict.
+        seen_flagged_rids: set[str] = set()
+        for idx, reading in enumerate(readings):
+            if idx not in new_indices or reading.sensor_id not in flagged:
+                continue
+            rid = reading.reading_id
+            if not rid or rid in seen_flagged_rids:
+                continue
+            seen_flagged_rids.add(rid)
+            verdict = build_confirmation_verdict(
+                reading_id=rid,
+                device_id=reading.sensor_id,
+                trusted=False,
+                reasons=reasons_by_sensor.get(reading.sensor_id, []),
+            )
+            yield CONFIRMATION, Row(reading.sensor_id, verdict)
+
         if self._emit_window_batches:
-            clean_raws = [
-                value
-                for value, reading in zip(window, readings, strict=True)
-                if reading.sensor_id not in flagged
-            ]
+            clean_raws: list[str] = []
+            new_reading_ids: list[str] = []
+            seen_clean_rids: set[str] = set()
+            for idx, (value, reading) in enumerate(zip(window, readings, strict=True)):
+                if reading.sensor_id in flagged:
+                    continue
+                clean_raws.append(value)
+                rid = reading.reading_id
+                if idx in new_indices and rid and rid not in seen_clean_rids:
+                    seen_clean_rids.add(rid)
+                    new_reading_ids.append(rid)
             if clean_raws:
                 cluster_id = readings[0].cluster_id
                 window_end = datetime.fromtimestamp(timestamp / 1000.0, UTC)
@@ -202,6 +362,7 @@ class StaticCheckWindow(KeyedProcessFunction):
                     window_end,
                     self._window_seconds,
                     clean_raws,
+                    new_reading_ids=new_reading_ids,
                 )
                 yield Row(cluster_id, envelope)
             return
@@ -226,10 +387,15 @@ class StaticCheckWindow(KeyedProcessFunction):
                 record = anomaly_record(sensor_id, Anomalies.SENSOR_IS_DOWN)
                 yield ANOMALY, Row(sensor_id, record.model_dump_json())
 
-    def _set_timer(self, ctx: KeyedProcessFunction.Context) -> None:
-        """A processing-time timer at the next slide boundary."""
-        now = ctx.timer_service().current_processing_time()
-        # PyFlink declares no return type, so the type checker sees None, not int
-        boundary = (now // self._slide_ms + 1) * self._slide_ms  # pyright: ignore
+    def _set_timer(
+        self, ctx: KeyedProcessFunction.Context, *, after: int | None = None
+    ) -> None:
+        """Register the next slide boundary without skipping intermediate slides."""
+        if after is not None:
+            boundary = after + self._slide_ms
+        else:
+            now = ctx.timer_service().current_processing_time()
+            # PyFlink declares no return type, so the type checker sees None, not int
+            boundary = (now // self._slide_ms + 1) * self._slide_ms  # pyright: ignore
         ctx.timer_service().register_processing_time_timer(boundary)
         self._timer.update(boundary)

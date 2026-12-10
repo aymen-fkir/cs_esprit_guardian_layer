@@ -26,6 +26,10 @@ from guardian_layer.consumer_producer.kafka_consumer.jobs.static_check import (
 from guardian_layer.consumer_producer.kafka_consumer.jobs.static_check.constants import (  # noqa: E501
     WINDOW_BATCH_SCHEMA,
 )
+from guardian_layer.consumer_producer.kafka_consumer.shared.confirmation import (
+    CONFIRMATION,
+    build_confirmation_verdict,
+)
 from guardian_layer.consumer_producer.kafka_consumer.shared.dlq import (
     REJECTED,
     reject,
@@ -43,6 +47,31 @@ from ..helpers.metadata import load_model_meta
 logger = get_logger(__name__)
 
 PREWINDOWED_BATCH = OutputTag("prewindowed_batch", Types.STRING())
+
+
+def _slow_sensor_confirmations(
+    readings: list[Sensor],
+    scored_sensors: set[str],
+    confirmation_reading_ids: set[str] | None,
+) -> Iterator[tuple[OutputTag, Row]]:
+    """Emit TRUSTED confirmations for clean slow readings skipped by short_window."""
+    seen: set[str] = set()
+    for reading in readings:
+        if reading.sensor_id in scored_sensors:
+            continue
+        rid = reading.reading_id
+        if not rid or rid in seen:
+            continue
+        if confirmation_reading_ids is not None and rid not in confirmation_reading_ids:
+            continue
+        seen.add(rid)
+        verdict = build_confirmation_verdict(
+            reading_id=rid,
+            device_id=reading.sensor_id,
+            trusted=True,
+            reasons=(),
+        )
+        yield CONFIRMATION, Row(reading.sensor_id, verdict)
 
 
 def _pack_entry(arrival_ms: int, raw: str) -> str:
@@ -136,12 +165,18 @@ class DirectFeatureBatch(ProcessFunction):
 
     def process_element(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, value: str, ctx: ProcessFunction.Context
-    ) -> Iterator[Row]:
+    ) -> Iterator[tuple[OutputTag, Row] | Row]:
         envelope = json.loads(value)
         cluster_id = str(envelope["cluster_id"])
         window_start = datetime.fromisoformat(envelope["window_start"]).astimezone(UTC)
         window_end = datetime.fromisoformat(envelope["window_end"]).astimezone(UTC)
         window_seconds = float(envelope.get("window_seconds", self._window_seconds))
+        raw_new_ids = envelope.get("new_reading_ids")
+        confirmation_ids: set[str] | None = (
+            {str(rid) for rid in raw_new_ids if rid}
+            if isinstance(raw_new_ids, list)
+            else None
+        )
         if "readings_gz_b64" in envelope:
             raw_readings = json.loads(
                 gzip.decompress(base64.b64decode(envelope["readings_gz_b64"]))
@@ -165,12 +200,16 @@ class DirectFeatureBatch(ProcessFunction):
             readings,
             window_seconds=window_seconds,
             min_rate=self._resolved_min_rate,
+            confirmation_reading_ids=confirmation_ids,
         )
         if batch.skipped_slow:
             logger.info(
                 "Left slow sensors to the long-window model",
                 skipped_slow=batch.skipped_slow,
             )
+        yield from _slow_sensor_confirmations(
+            readings, set(batch.sensor_ids), confirmation_ids
+        )
         if not batch.sensor_ids:
             return
 
@@ -247,22 +286,28 @@ class FeatureBatchWindow(KeyedProcessFunction):
 
     def on_timer(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, timestamp: int, ctx: KeyedProcessFunction.OnTimerContext
-    ) -> Iterator[Row]:
+    ) -> Iterator[tuple[OutputTag, Row] | Row]:
+        new_indices: set[int] | None = None
         if self._is_sliding:
             entries = [_unpack_entry(e) for e in self._readings.get()]
             cutoff = timestamp - self._window_ms
-            retained = [
-                (arr_ms, raw) for arr_ms, raw in entries if cutoff < arr_ms <= timestamp
-            ]
+            # Retain entries with arr_ms > timestamp so readings queued ahead of this
+            # timer (e.g. within a PyFlink bundle) are kept for the next slide.
+            kept = [(arr_ms, raw) for arr_ms, raw in entries if arr_ms > cutoff]
             self._readings.clear()
-            for arr_ms, raw in retained:
+            for arr_ms, raw in kept:
                 self._readings.add(_pack_entry(arr_ms, raw))
 
+            in_window = [(arr_ms, raw) for arr_ms, raw in kept if arr_ms <= timestamp]
             slide_cutoff = timestamp - self._slide_ms
-            has_new = any(arr_ms > slide_cutoff for arr_ms, _ in retained)
-            window = [raw for _, raw in retained] if has_new else []
-            if retained:
-                self._set_timer(ctx)
+            new_indices = {
+                idx
+                for idx, (arr_ms, _) in enumerate(in_window)
+                if arr_ms > slide_cutoff
+            }
+            window = [raw for _, raw in in_window] if new_indices else []
+            if kept:
+                self._set_timer(ctx, after=timestamp)
             else:
                 self._timer.clear()
         else:
@@ -274,6 +319,11 @@ class FeatureBatchWindow(KeyedProcessFunction):
             return
 
         readings = [Sensor.model_validate_json(raw, context=TRUSTED) for raw in window]
+        confirmation_ids: set[str] | None = (
+            {rid for idx in new_indices if (rid := readings[idx].reading_id)}
+            if new_indices is not None
+            else None
+        )
         batch = build_short_window_batch(
             self._preprocessor,
             self._decompose,
@@ -281,12 +331,16 @@ class FeatureBatchWindow(KeyedProcessFunction):
             readings,
             window_seconds=float(self._window_seconds),
             min_rate=self._resolved_min_rate,
+            confirmation_reading_ids=confirmation_ids,
         )
         if batch.skipped_slow:
             logger.info(
                 "Left slow sensors to the long-window model",
                 skipped_slow=batch.skipped_slow,
             )
+        yield from _slow_sensor_confirmations(
+            readings, set(batch.sensor_ids), confirmation_ids
+        )
         if not batch.sensor_ids:
             return
 
@@ -299,9 +353,14 @@ class FeatureBatchWindow(KeyedProcessFunction):
             window_end=window_end,
         )
 
-    def _set_timer(self, ctx: KeyedProcessFunction.Context) -> None:
-        now = ctx.timer_service().current_processing_time()
-        boundary = (now // self._slide_ms + 1) * self._slide_ms  # pyright: ignore
+    def _set_timer(
+        self, ctx: KeyedProcessFunction.Context, *, after: int | None = None
+    ) -> None:
+        if after is not None:
+            boundary = after + self._slide_ms
+        else:
+            now = ctx.timer_service().current_processing_time()
+            boundary = (now // self._slide_ms + 1) * self._slide_ms  # pyright: ignore
         ctx.timer_service().register_processing_time_timer(boundary)
         self._timer.update(boundary)
 

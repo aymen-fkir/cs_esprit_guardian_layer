@@ -6,7 +6,7 @@
 #   - Policies & AppRoles:
 #       guardian-app, brain-app, twin-app, rotator, kafka-broker, supabase-rotator
 #   - Secrets:
-#       secret/broker/kafka/{guardian,brain,twin,broker,admin,broadcast,action_taker}
+#       secret/broker/kafka/{guardian,brain,twin,broker,admin,action_taker}
 #       secret/broker/kafka/ca   (public OpenStack CA cert, readable by app roles)
 #       secret/broker/kafka/tls  (full OpenStack CA key, keystore password, .p12 keystores; kafka-broker only)
 #       secret/supabase_db_roles/{reader,raw_data_writer,processed_writer,transform_writer,
@@ -169,12 +169,11 @@ upload_kafka_secrets() {
         [twin]="kafka_twin_password.txt"
         [broker]="kafka_broker_password.txt"
         [admin]="kafka_admin_password.txt"
-        [broadcast]="kafka_broadcast_password.txt"
         [action_taker]="kafka_action_taker_password.txt"
     )
 
     local user file_name password
-    for user in guardian brain twin broker admin broadcast action_taker; do
+    for user in guardian brain twin broker admin action_taker; do
         file_name="${kafka_users[$user]}"
         password="$(read_trimmed_file "$SECRETS_DIR/$file_name")"
         jq -n \
@@ -351,7 +350,6 @@ verify_rbac() {
     # guardian-app
     tok="$(_approle_temp_token guardian-app)"
     _assert_can_read guardian-app "$tok" "broker/kafka/guardian"
-    _assert_can_read guardian-app "$tok" "broker/kafka/broadcast"
     _assert_can_read guardian-app "$tok" "broker/kafka/action_taker"
     _assert_can_read guardian-app "$tok" "broker/kafka/ca"
     _assert_can_read guardian-app "$tok" "supabase_db_roles/reader"

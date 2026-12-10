@@ -11,6 +11,7 @@ COMPOSE_FILES = (
     "compose/services/compose.broker.yml",
     "compose/services/compose.processing.yml",
     "compose/services/compose.monitoring.yml",
+    "compose/services/compose.triton.yml",
     "compose/services/compose.mlops.yml",
 )
 
@@ -36,18 +37,6 @@ def test_every_service_except_fluent_bit_uses_the_anchor(
             logging = service.get("logging", {})
             assert logging.get("driver") == "json-file", name
             assert {"tag", "labels"} <= logging["options"].keys(), name
-
-
-def test_device_metadata_producer_no_longer_logs_to_elasticsearch_directly(
-    compose: dict[str, Any],
-) -> None:
-    env = compose["services"]["device-metadata-producer"]["environment"]
-    gone = {
-        "GUARDIAN_ELASTICSEARCH_URL",
-        "ELASTICSEARCH_USERNAME",
-        "ELASTICSEARCH_PASSWORD",
-    }
-    assert not gone & env.keys()
 
 
 def config_value(text: str, key: str) -> list[str]:
@@ -83,11 +72,10 @@ def test_opensearch_secret_files_are_declared(compose: dict[str, Any]) -> None:
 def test_compose_project_name_matches_the_filter(
     root: Path, compose: dict[str, Any]
 ) -> None:
-    name = yaml.safe_load((root / "docker-compose.yml").read_text(encoding="utf-8"))[
-        "name"
-    ]
     fb = compose["services"]["fluent-bit"]
-    assert fb["environment"]["GUARDIAN_COMPOSE_PROJECT"] == name
+    for filename in ("docker-compose.dev.yml", "docker-compose.prod.yml"):
+        name = yaml.safe_load((root / filename).read_text(encoding="utf-8"))["name"]
+        assert fb["environment"]["GUARDIAN_COMPOSE_PROJECT"] == name, filename
 
 
 def test_main_config_enables_health_and_includes_parts(root: Path) -> None:
@@ -128,8 +116,18 @@ def test_local_opensearch_is_a_separate_project(root: Path) -> None:
     local = "compose/services/compose.opensearch-local.yml"
     data = yaml.safe_load((root / local).read_text(encoding="utf-8"))
     assert data["name"] == "opensearch-local"
-    main = yaml.safe_load((root / "docker-compose.yml").read_text(encoding="utf-8"))
-    assert local not in main["include"]
+    for filename in ("docker-compose.dev.yml", "docker-compose.prod.yml"):
+        main = yaml.safe_load((root / filename).read_text(encoding="utf-8"))
+        included: list[str] = []
+        for inc in main.get("include", []):
+            if isinstance(inc, dict):
+                raw_paths = inc.get("path", [])
+                included.extend(
+                    [raw_paths] if isinstance(raw_paths, str) else list(raw_paths)
+                )
+            else:
+                included.append(inc)
+        assert local not in included, filename
 
 
 def input_sections(root: Path) -> list[str]:

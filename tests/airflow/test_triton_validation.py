@@ -126,7 +126,7 @@ def test_start_says_how_to_create_a_missing_container() -> None:
     with pytest.raises(
         validation.TritonContainerMissingError,
         match=(
-            "docker compose -f compose/services/compose.mlops.yml "
+            "docker compose -f compose/services/compose.triton.yml "
             "create triton-validate"
         ),
     ):
