@@ -764,6 +764,83 @@ class LongInjectionSettings(BaseModel):
     sample_every_hours: dict[str, PositiveInt] = {"array_of_things": 1801}
 
 
+# "source/type" pattern -> a test's limits, or null: no test. The first pattern found in
+# a sensor's "source/type" sets its limits; none found, no test.
+TestLimits = dict[str, tuple[float, float] | None]
+
+
+class ScreeningSettings(BaseModel):
+    """The QARTOD tests that keep real faults out of the clean windows (#186)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # the sources that mark their own faults: not screened
+    labelled_sources: tuple[str, ...] = ("intel_lab", "bellinge")
+    # readings further apart than this many sample periods are not neighbours
+    gap_slots: PositiveInt = 3
+    # (lowest, highest) value such a sensor can give, in its unit
+    gross_range: TestLimits = {
+        # a node's own computer, not a sensor
+        "array_of_things/(ep|nc|wagman|alphasense_opc_n2_(fw|sampl))": None,
+        "wind_direction": (-1.0, 361.0),
+        "wind_speed|wind_gust": (-0.5, 75.0),  # m/s, or knots
+        "humidity": (0.5, 110.0),  # cheap sensors read past 100
+        "uk_flood/temperature": (-20.0, 45.0),
+        "lightsense.*temperature": (-60.0, 90.0),  # inside a box in the sun
+        "temperature|dew_point": (-60.0, 60.0),
+        "sensor_community/.*pressure": (50000.0, 110000.0),  # Pa
+        "pressure": (850.0, 1100.0),  # hPa
+        "pm10|pm2_5|pm25|pm1_|pm1$|pm4$": (0.0, 2000.0),  # ug/m3
+        "interval_rain|rain_intensity|rainfall": (0.0, 500.0),
+        "region_speed|average_speed": (0.0, 120.0),  # mph
+        "grid_frequency": (-1000.0, 1000.0),  # mHz
+    }
+    # (suspect, fail) size of a jump there and back, in the sensor's normal spreads
+    spike: TestLimits = {
+        "array_of_things/(ep|nc|wagman|alphasense_opc_n2_(fw|sampl))": None,
+        # bursts, nights, north
+        "rain|call_count|intensity|wind_direction|wind_speed_min": None,
+        "pm10|pm2_5|pm25|pm1|pm4|number|particle": None,  # a smoke plume jumps and goes
+        "groundwater|sump": None,  # pumps
+        "uk_flood/level": (50.0, 100.0),  # gates; a flood does not return at once
+        "beijing/(so2|co)$": (20.0, 40.0),  # fireworks
+        "magnetic_field|acceleration": (50.0, 100.0),  # passing vehicles
+        "uci_load|uci_household": None,  # machines
+        "traffic": (15.0, 30.0),
+        ".*": (10.0, 20.0),
+    }
+    # (suspect, fail) change from one reading to the next, in the same spreads
+    rate_of_change: TestLimits = {
+        "array_of_things/(ep|nc|wagman|alphasense_opc_n2_(fw|sampl))": None,
+        "rain|call_count|intensity|wind_direction": None,  # as for spike
+        "pm10|pm2_5|pm25|pm1|pm4|number|particle": None,
+        "uk_flood/level": None,  # a flood, a gate or a pump
+        "magnetic_field|acceleration": (100.0, 300.0),
+        "uci_load|uci_household": None,
+        "concentration": (50.0, 100.0),
+        ".*": (20.0, 50.0),
+    }
+    # (suspect, fail) hours at one value
+    flat_line: TestLimits = {
+        "array_of_things/(ep|nc|wagman|alphasense_opc_n2_(fw|sampl))": None,
+        "rain|call_count|sub_metering|wind_direction_m|wind_speed_min": None,
+        "groundwater|reservoir|velocity": None,  # still water
+        "uk_flood/level": (24.0, 60.0),  # of its 72 h
+        "beijing/(so2|co|no2|o3)$|concentration": None,  # the lowest value it can give
+        "array_of_things/.*intensity": (18.0, 22.0),  # dark all night, not all day
+        "array_of_things/(alphasense|plantower)": (6.0, 12.0),
+        "array_of_things": (2.0, 6.0),  # of a 24 h block
+        "grid_frequency": (0.0008, 0.0028),  # 3 and 10 seconds
+        "uci_household": (2.0, 6.0),
+        "pm10|pm2_5|pm25|pm1|pm4": (24.0, 48.0),  # clean air reads 0
+        "uci_load": (24.0, 72.0),  # a closed site
+        "^ett/": (24.0, 48.0),
+        "humidity|uk_flood": (24.0, 48.0),  # fog
+        "temperature|dew_point|pressure": (6.0, 12.0),
+        ".*": (12.0, 24.0),
+    }
+
+
 class ParquetSettings(BaseModel):
     """The Parquet copies of the datasets (#158)."""
 
@@ -812,6 +889,7 @@ class DatasetSettings(BaseSettings):
     emergency_calls: EmergencyCallsSettings = EmergencyCallsSettings()
     injection: InjectionSettings = InjectionSettings()
     long_injection: LongInjectionSettings = LongInjectionSettings()
+    screening: ScreeningSettings = ScreeningSettings()
     parquet: ParquetSettings = ParquetSettings()
 
     def long_window(self, window_seconds: float) -> "DatasetSettings":

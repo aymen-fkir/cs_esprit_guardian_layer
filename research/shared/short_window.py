@@ -19,6 +19,7 @@ from typing import cast
 
 import numpy as np
 
+from guardian_layer.ai.datasets.screening import CleanScreen
 from guardian_layer.ai.datasets.windows import (
     LabelledWindows,
     Process,
@@ -352,6 +353,7 @@ def grid_part(
         short_settings(),
         method="none",
         preprocessor=PreProcess("none", settings=preprocess),
+        screen=CleanScreen(),
     )
     pool = sized_pool(builder, data, runner_name)
     columns = ShortColumns(

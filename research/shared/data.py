@@ -16,6 +16,7 @@ from guardian_layer.ai.dataset_factory import DatasetFactory
 from guardian_layer.ai.datasets.parquet.exceptions import ParquetSourceMissing
 from guardian_layer.ai.datasets.parquet.manifest import loader_settings, read_manifest
 from guardian_layer.ai.datasets.parquet.reader import ParquetReadings, parquet_root
+from guardian_layer.ai.datasets.screening import CleanScreen
 from guardian_layer.ai.datasets.windows import LabelledWindows, process_window
 from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.dataset_config import DatasetSettings, get_dataset_settings
@@ -122,7 +123,7 @@ def build_dataset(
         kinds = get_dataset_settings().injection.fault_kinds
     if datasets is None:
         datasets = get_research_settings().common.datasets
-    builder = LabelledWindows(method=method)
+    builder = LabelledWindows(method=method, screen=CleanScreen())
     parts = [
         builder.build(source_readings(name), injection_seed, kinds, process, columns)
         for name in datasets
@@ -226,7 +227,7 @@ def dataset_row(
     data = source_readings(name)
     read_seconds = perf_counter() - started
     started = perf_counter()
-    builder = LabelledWindows(method=method)
+    builder = LabelledWindows(method=method, screen=CleanScreen())
     pool = sized_pool(builder, data)
     built = builder.build(
         data,

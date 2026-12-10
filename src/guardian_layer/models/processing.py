@@ -48,6 +48,16 @@ class VisibilityContext:
 
 
 @dataclass(frozen=True, slots=True)
+class ScreenContext:
+    """One sensor's readings in time order, for a screening test (#186)."""
+
+    values: FloatArray
+    starts: BoolArray  # the readings that follow missing ones, or no reading
+    spread: float  # the sensor's normal spread, 0 when unknown
+    period: float  # seconds between its readings
+
+
+@dataclass(frozen=True, slots=True)
 class CleanContext:
     """What a noise-cleaning function needs for one sensor's series (#66)."""
 

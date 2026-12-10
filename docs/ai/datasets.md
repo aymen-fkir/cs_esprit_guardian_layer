@@ -75,7 +75,7 @@ There are 20 loader modules and 21 registered names: `grid_frequency.py` registe
 | `jena` | `Jena` | `jena.py` | air and weather | Jena weather station (Max Planck Institute roof), every 10 minutes, 2023-2024. | none |
 | `melbourne` | `Melbourne` | `melbourne.py` | air and weather | City of Melbourne microclimate sensors. Sorted in memory. A second packet in the same second is dropped. | none |
 | `nab` | `Nab` | `nab.py` | traffic | NAB: Minneapolis traffic detectors and an office thermometer. | `event=True` inside NAB's windows |
-| `noaa_tides` | `NoaaTides` | `noaa.py` | flooding | NOAA CO-OPS tide stations: water level and weather products, 6-minute data. | `flag_labels`: `X` / `N` / `L` → `out_of_range`, `R` / `F` → `sensor_malfunction` |
+| `noaa_tides` | `NoaaTides` | `noaa.py` | flooding | NOAA CO-OPS tide stations: water level and weather products, 6-minute data. | `flag_labels`: `X` / `N` / `L` → `out_of_range`, `R` / `F` → `sensor_malfunction`; no flag is set in our files, so the screening covers it, preliminary readings included |
 | `sensor_community` | `SensorCommunity` | `sensor_community.py` | air and weather | Sensor.Community citizen sensors. The sensor model is part of the kind (`bme280_temperature`). | none |
 | `traffic_speeds` | `TrafficSpeeds` | `traffic_speeds.py` | traffic | Chicago bus-GPS region speeds and NYC DOT link speeds. Sorted in memory. | none |
 | `uci_air_quality` | `UciAirQuality` | `uci_air_quality.py` | air and weather | UCI Air Quality roadside multisensor, hourly, 2004-2005. `-200` is a missing value. | none |
@@ -165,6 +165,19 @@ faulty = FaultInjector().apply_fault(
 print(faulty - values)  # zeros except the spiked readings
 ```
 
+## CleanScreen
+
+`CleanScreen` (`ai/datasets/screening.py`) finds the real faults in windows that the source doesn't mark, so that they aren't labelled clean. It runs four QARTOD tests from `ioos_qc`, with the limits in [`screening`](#screening-screeningsettings):
+
+| Test | A reading fails when |
+|---|---|
+| `gross_range` | the sensor can't give that value |
+| `spike` | it jumps and comes straight back |
+| `rate_of_change` | it jumps from the reading before it |
+| `flat_line` | the value hasn't changed for too long |
+
+`CleanScreen(settings)(data, groups, spreads)` returns which clean windows hold a failed reading. `window_flags` gives each test's worst flag per window, for the audit. The sources in `labelled_sources` mark their own faults and aren't screened. `ioos_qc` is in the `research` dependency group, so only the research tables use it.
+
 ## LabelledWindows
 
 `LabelledWindows` (`ai/datasets/windows.py`) turns any loader's readings into a `WindowDataset`: one feature row per sensor-window, with injected faults and their labels. It's the bridge between the loaders above and the model in [inference.md](inference.md#baselinemodel).
@@ -177,6 +190,7 @@ LabelledWindows(
     preprocessor: PreProcess | None = None,
     decompose: Decompose | None = None,
     min_samples: int | None = None,      # default: Decompose settings' min_samples
+    screen: Screen | None = None,        # e.g. CleanScreen(); None screens nothing
 )
 ```
 
@@ -190,6 +204,7 @@ It has two public steps:
 2. **`build(data: SourceReadings, seed: int, kinds: tuple[str, ...] | None = None, process: Process = process_window, feature_keys: tuple[str, ...] | None = None) -> WindowDataset`**: fast, run once per seed.
    - `window_groups` cuts the readings into sensor-windows and marks each one as a real fault, an event, clean, or clean with enough readings.
    - `time_cuts` sends the earliest `train_share` of windows to training, with one time cut for the whole source. The last `validation_share` of those validates.
+   - `screened` runs the `screen`. The windows it finds are neither clean nor faulty, and the table leaves them out.
    - `training_stats` computes the spreads, steps and fallback ranges from clean training windows only.
    - `inject_groups` injects the faults. It's the only step that draws random numbers. No fault crosses a time cut.
    - `window_features` runs `process` on each window and keeps `feature_keys`.
@@ -222,7 +237,7 @@ Module helpers:
 
 ## Configuration
 
-`DatasetSettings` (`utils/dataset_config.py`) is a pydantic `BaseSettings` with one field per loader, plus `root`, `injection` and `long_injection`. It reads `config/datasets.yaml`, or the file named by the `GUARDIAN_DATASETS_CONFIG` environment variable. It ignores other environment variables, so settings built in a test keep the defaults. `get_dataset_settings()` caches the result. Unknown keys are rejected (`extra="forbid"`).
+`DatasetSettings` (`utils/dataset_config.py`) is a pydantic `BaseSettings` with one field per loader, plus `root`, `injection`, `long_injection` and `screening`. It reads `config/datasets.yaml`, or the file named by the `GUARDIAN_DATASETS_CONFIG` environment variable. It ignores other environment variables, so settings built in a test keep the defaults. `get_dataset_settings()` caches the result. Unknown keys are rejected (`extra="forbid"`).
 
 | Key | Default | Effect |
 |---|---|---|
@@ -296,6 +311,19 @@ This block holds only what the long-window model changes. Everything else comes 
 | `block_hours` | `24` | a block must hold a whole 6 h or 24 h window |
 | `sample_every_hours` | `array_of_things: 1801` | merged into `injection.sample_every_hours` |
 | `durations` | `stuck: [21600.0, 259200.0]`, `drift: [43200.0, 259200.0]` | replaces `injection.durations` |
+
+### `screening` (`ScreeningSettings`)
+
+| Key | Default | Effect |
+|---|---|---|
+| `labelled_sources` | `[intel_lab, bellinge]` | sources that mark their own faults: not screened |
+| `gap_slots` | `3` | readings further apart than this many sample periods aren't neighbours |
+| `gross_range` | per pattern | `(lowest, highest)` value such a sensor can give, in its unit |
+| `spike` | per pattern | `(suspect, fail)` size of a jump there and back, in spreads |
+| `rate_of_change` | per pattern | `(suspect, fail)` change between two readings, in spreads |
+| `flat_line` | per pattern | `(suspect, fail)` hours at one value |
+
+Each test maps regex patterns to its limits. The first pattern found in a sensor's `source/type` sets its limits. `null`, or no pattern found, means no test.
 
 ### `parquet` (`ParquetSettings`)
 

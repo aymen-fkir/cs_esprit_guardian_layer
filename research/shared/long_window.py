@@ -15,6 +15,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
+from guardian_layer.ai.datasets.screening import CleanScreen
 from guardian_layer.ai.datasets.windows import LabelledWindows, process_window
 from guardian_layer.models.dataset import Process
 from guardian_layer.pipelines.decompose import Decompose
@@ -190,7 +191,9 @@ def long_part(
         long_window = get_settings().long_window
     long_preprocess = LongPreProcess(PreProcess(), Decompose(), long_window)
     builder = LabelledWindows(
-        get_dataset_settings().long_window(window_seconds), method="none"
+        get_dataset_settings().long_window(window_seconds),
+        method="none",
+        screen=CleanScreen(),
     )
     # wide (section 13): also every long decoupling candidate
     process = partial(wide_long_window if wide else long_and_base, long_preprocess)

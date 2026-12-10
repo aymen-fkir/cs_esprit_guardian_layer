@@ -172,6 +172,8 @@ class TrainingStats:
     sensor_spread: FloatArray
     sensor_step: FloatArray
     own_spread: BoolArray  # the sensor's spread is its own
+    # the spread its jumps are screened with: 0, no test, when the type has none
+    screen_spread: FloatArray
 
 
 @dataclass(frozen=True, slots=True)
@@ -293,6 +295,11 @@ class WindowDataset:
     window: IntArray  # window number: consecutive windows differ by 1
     dataset: StrArray  # the source name
     spreads: dict[str, float]  # per type, the spread faults were sized with
+
+
+# which clean sensor-windows hold a fault of their own, from the source's readings, its
+# sensor-windows and each sensor's normal spread (#186)
+Screen = Callable[[SourceReadings, WindowGroups, FloatArray], BoolArray]
 
 
 # the columns of one source's Parquet file (#158), in file order: collect's columns,

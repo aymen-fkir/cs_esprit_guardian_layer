@@ -3,9 +3,11 @@
 ``read`` turns a loader's stream into numpy columns once (slow); ``build`` cuts them
 into sensor-windows, injects faults with one seed and builds the features (fast).
 The targets come in the research notebook's order, and a seed always gives the same
-dataset. A window with an injected fault that does not show has no row (#186).
+dataset. A window with a fault of its own (``screen``) or an injected one that does not
+show has no row (#186).
 """
 
+import dataclasses
 import math
 import re
 from array import array
@@ -16,7 +18,7 @@ import numpy as np
 
 from guardian_layer.ai.datasets.common import in_sampled_block
 from guardian_layer.ai.datasets.injection import FaultInjector, window_spread
-from guardian_layer.models.dataset import Process
+from guardian_layer.models.dataset import Process, Screen
 from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.dataset_config import DatasetSettings, get_dataset_settings
@@ -267,12 +269,14 @@ class LabelledWindows:
         preprocessor: PreProcess | None = None,
         decompose: Decompose | None = None,
         min_samples: int | None = None,
+        screen: Screen | None = None,
     ):
         self.settings = settings or get_dataset_settings()
         self.preprocessor = preprocessor or PreProcess(method)
         self.method = self.preprocessor.method
         self.decompose = decompose or Decompose()
         self.injector = injector or FaultInjector(self.settings.injection)
+        self.screen = screen
         self.min_samples = (
             self.decompose.settings.min_samples if min_samples is None else min_samples
         )
@@ -552,9 +556,7 @@ class LabelledWindows:
         if feature_keys is None:
             feature_keys = self.preprocessor.feature_keys()
 
-        groups = self.window_groups(data, self.min_samples)
-        cuts = self.time_cuts(data, groups)
-        stats = self.training_stats(data, groups, cuts.train, self.min_samples)
+        groups, cuts, stats, dirty = self.screened(data)
         values, kind, out_of_range, hidden = self.inject_groups(
             data, groups, cuts, stats, seed, kinds
         )
@@ -562,7 +564,7 @@ class LabelledWindows:
             data, groups, values, process, feature_keys, chunks, run, trusted
         )
         # dropped last: the neighbours' features read these windows, as they do live
-        kept = ~hidden[out]
+        kept = ~(dirty | hidden)[out]
         out = out[kept]
         features = np.array(rows, dtype=np.float64).reshape(-1, len(feature_keys))
 
@@ -594,6 +596,7 @@ class LabelledWindows:
             injected=int(dataset.label.sum()),
             real_faults=int(dataset.real_fault.sum()),
             events=int(dataset.event.sum()),
+            screened=int(dirty.sum()),
             hidden_faults=int(hidden.sum()),
         )
         return dataset
@@ -661,6 +664,28 @@ class LabelledWindows:
         )
         return groups.group_window * groups.window_slots < split
 
+    def screened(
+        self, data: SourceReadings
+    ) -> tuple[WindowGroups, TimeCuts, TrainingStats, BoolArray]:
+        """The sensor-windows once the ``screen`` has run, their time cuts and normal
+        values, and which of them it took out of the clean ones."""
+        groups = self.window_groups(data, self.min_samples)
+        # before the screening, which then cannot move them
+        cuts = self.time_cuts(data, groups)
+        stats = self.training_stats(data, groups, cuts.train, self.min_samples)
+        dirty = np.zeros(len(groups.groups), dtype=np.bool_)
+        if self.screen is not None:
+            dirty = groups.clean & self.screen(data, groups, stats.screen_spread)
+            groups = self.without_dirty(groups, dirty)
+            stats = self.training_stats(data, groups, cuts.train, self.min_samples)
+        return groups, cuts, stats, dirty
+
+    def without_dirty(self, groups: WindowGroups, dirty: BoolArray) -> WindowGroups:
+        """The same sensor-windows, the ``dirty`` ones no longer clean."""
+        return dataclasses.replace(
+            groups, clean=groups.clean & ~dirty, eligible=groups.eligible & ~dirty
+        )
+
     def training_stats(
         self,
         data: SourceReadings,
@@ -698,7 +723,8 @@ class LabelledWindows:
             if len(known):
                 step[(types == name) & (step == 0)] = known.min()
         sized = np.maximum(spread, step)
-        return TrainingStats(spreads, ranges, sized, step, own)
+        screened = np.where(spread > 0, sized, 0.0)
+        return TrainingStats(spreads, ranges, sized, step, own, screened)
 
     def fault_targets(
         self,

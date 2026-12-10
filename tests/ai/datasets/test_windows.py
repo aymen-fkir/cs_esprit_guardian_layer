@@ -1206,3 +1206,98 @@ def test_both_models_settings_build_multi_window_faults():
     data = run(readings, config=config, kinds=("stuck", "drift"), process=process)
     own = data.kind[data.sensor_id == "src:1:temperature"]
     assert any(a == b != "" for a, b in zip(own[:-1], own[1:], strict=True))
+
+
+def screened(sensor_id, numbers):
+    """A screen that fails these windows of one sensor."""
+
+    def screen(data, groups, spreads):
+        wanted = data.sensors.sensor_id[groups.group_sensor] == sensor_id
+        return wanted & np.isin(groups.group_window, numbers)
+
+    return screen
+
+
+def test_screened_windows_have_no_row_and_take_no_fault():
+    readings = stream(slots=400)
+    screen = screened("src:1:temperature", [3, 4, 15])
+    builder = LabelledWindows(settings(inject_share=1.0), screen=screen)
+    data = builder.build(builder.read("src", readings), 0)
+    own = data.window[data.sensor_id == "src:1:temperature"]
+    assert not {3, 4, 15} & set(own)
+    other = data.window[data.sensor_id == "src:2:temperature"]
+    assert {3, 4, 15} <= set(other) or (data.kind != "").any()
+
+
+def frozen(readings, sensor_ids, value=0.1):
+    """The readings with these sensors frozen at one value."""
+    return [
+        dataclasses.replace(r, sensor=r.sensor.model_copy(update={"value": value}))
+        if r.sensor.sensor_id in sensor_ids
+        else r
+        for r in readings
+    ]
+
+
+def screening_spreads(readings):
+    """Sensor id -> the spread its jumps are screened with."""
+    seen = {}
+
+    def screen(data, groups, spreads):
+        seen.update(zip(data.sensors.sensor_id.tolist(), spreads, strict=True))
+        return np.zeros(len(groups.groups), dtype=bool)
+
+    builder = LabelledWindows(settings(), screen=screen)
+    builder.screened(builder.read("src", readings))
+    return seen
+
+
+def test_a_frozen_sensor_is_screened_with_its_types_spread():
+    assert np.full(20, 0.1).std() > 0  # only rounding: no spread of its own
+    spreads = screening_spreads(frozen(stream(), {"src:1:temperature"}))
+    assert spreads["src:1:temperature"] == pytest.approx(1.0, abs=0.2)
+
+
+def test_a_frozen_types_jumps_are_not_screened():
+    ids = {f"src:{station}:temperature" for station in STATIONS}
+    readings = stream()
+    later = 6 * 40  # two windows in, they freeze at another value: a step, no spread
+    spreads = screening_spreads(
+        frozen(readings[:later], ids) + frozen(readings[later:], ids, 0.2)
+    )
+    assert spreads["src:2:temperature"] == 0
+    assert spreads["src:2:humidity"] > 0
+
+
+def test_screening_moves_neither_cut():
+    readings = stream(slots=400)
+    plain = run(readings, config=settings(inject_share=0.0))
+    screen = screened("src:1:temperature", list(range(10, 20)))
+    builder = LabelledWindows(settings(inject_share=0.0), screen=screen)
+    data = builder.build(builder.read("src", readings), 0)
+    for field in ("train", "late"):
+        assert (
+            data.window[getattr(data, field)].max()
+            == plain.window[getattr(plain, field)].max()
+        )
+
+
+def test_a_screened_windows_readings_stay_in_its_neighbours_features():
+    readings = stream(slots=400)
+    config = settings(inject_share=0.0)
+    plain = run(readings, config=config)
+    builder = LabelledWindows(config, screen=screened("src:1:temperature", [3]))
+    data = builder.build(builder.read("src", readings), 0)
+    kept = ~((plain.sensor_id == "src:1:temperature") & (plain.window == 3))
+    np.testing.assert_array_equal(data.features, plain.features[kept])
+
+
+def test_screening_never_drops_a_real_fault_or_an_event():
+    labels = {("1", "temperature", 25): Anomalies.SENSOR_MALFUNCTION}
+    events = {("1", "temperature", 45)}
+    builder = LabelledWindows(
+        settings(), screen=screened("src:1:temperature", list(range(20)))
+    )
+    data = builder.build(builder.read("src", stream(labels=labels, events=events)), 0)
+    own = data.kind[data.sensor_id == "src:1:temperature"]
+    assert own.tolist() == ["real_fault", "event"]
