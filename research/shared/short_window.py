@@ -418,6 +418,17 @@ def generator_part(
     )
 
 
+def held_out_runs(runs: list[WindowDataset]) -> list[WindowDataset]:
+    """The generator's training runs, the last of them validating. Every window of a
+    run trains (short_train), so whole runs validate: no run has both."""
+    share = get_dataset_settings().injection.validation_share
+    first = len(runs) - max(1, round(share * len(runs)))
+    return [
+        dataclasses.replace(run, late=np.full(len(run.label), number >= first))
+        for number, run in enumerate(runs)
+    ]
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class ShortTables:
     train: WindowDataset  # the grid sources and the generator training runs
@@ -460,7 +471,7 @@ def short_tables(
     trained = len(generator_train_seeds)
     return ShortTables(
         train=join_parts(
-            [*(parts[0] for parts in grids), *generated[:trained]],
+            [*(parts[0] for parts in grids), *held_out_runs(generated[:trained])],
             [*short_sources, *(f"generator_{s}" for s in generator_train_seeds)],
         ),
         generator=join_parts(
@@ -517,6 +528,7 @@ def short_key(clean: str | None, preprocess: PreprocessSettings | None) -> str:
         [
             research.short_window.cache_version,
             short_settings().injection.model_dump(mode="json"),
+            short_settings().screening.model_dump(mode="json"),
             # the grid sources' copy entries and loader settings: a new export or a
             # changed loader changes the tables (#158)
             data_key(research.short_window.short_sources, short_settings()),

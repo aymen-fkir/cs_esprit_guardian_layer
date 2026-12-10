@@ -424,7 +424,8 @@ def best_threshold(scores: FloatArray, truth: IntArray) -> float:
 
 def late_windows(data: WindowDataset, train: BoolArray) -> BoolArray:
     """The ``train`` windows that validate: each source's last training windows, past
-    the cut its build keeps the injected faults from crossing (#186)."""
+    the cut its build keeps the injected faults from crossing (#186), or the
+    generator's last runs."""
     return train & data.late
 
 
