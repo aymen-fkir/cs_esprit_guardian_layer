@@ -304,6 +304,8 @@ class ChicagoBeachSettings(BaseModel):
         "Wind Speed": ("999.9",),
         "Maximum Wind Speed": ("999.9",),
     }
+    battery_column: str = "Battery Life"
+    battery_min: float = 10.5  # volts; below this, a 12 V battery is flat
     # file -> (station column, column -> (type, unit)); units from the Chicago Data
     # Portal column descriptions
     files: dict[str, tuple[str, dict[str, tuple[str, str]]]] = {
@@ -325,7 +327,7 @@ class ChicagoBeachSettings(BaseModel):
     skipped: dict[str, str] = {
         "water_sensors.csv": "lake conditions (waves, turbidity, depth), not a flood",
         "Solar Radiation": "not related to flooding",
-        "Battery Life": "housekeeping",
+        "Battery Life": "housekeeping; used only for the fault label",
         "Heading": "housekeeping: the wind unit's heading",
         "Precipitation Type": "categorical",
         "Total Rain": "cumulative of Interval Rain since midnight",

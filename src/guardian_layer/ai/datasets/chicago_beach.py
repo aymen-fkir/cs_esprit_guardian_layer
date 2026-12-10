@@ -16,7 +16,7 @@ from guardian_layer.ai.datasets.common import (
 )
 from guardian_layer.ai.interface.dataset_interface import DatasetInterface
 from guardian_layer.utils.logger import get_logger
-from guardian_layer.utils.schema import DatasetRow, LabeledReading
+from guardian_layer.utils.schema import Anomalies, DatasetRow, LabeledReading
 
 logger = get_logger(__name__)
 
@@ -37,6 +37,12 @@ class ChicagoBeach(DatasetInterface):
                         )
                     except ValueError:
                         timestamp = None
+                    # a flat battery spoils the whole row, as in intel_lab
+                    battery = parse_float(
+                        row.get(config.battery_column) or "", config.missing
+                    )
+                    faulty = battery is not None and battery < config.battery_min
+                    label = Anomalies.SENSOR_MALFUNCTION if faulty else None
                     for column, (kind, unit) in columns.items():
                         sentinels = (
                             *config.missing,
@@ -46,7 +52,9 @@ class ChicagoBeach(DatasetInterface):
                         if not station or timestamp is None or value is None:
                             skipped += 1
                             continue
-                        yield DatasetRow(timestamp, station, kind, unit, value)
+                        yield DatasetRow(
+                            timestamp, station, kind, unit, value, label=label
+                        )
             if skipped:
                 logger.warning(
                     "Skipped Chicago beach values", path=str(path), skipped=skipped

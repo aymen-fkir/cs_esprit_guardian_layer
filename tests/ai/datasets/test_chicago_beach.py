@@ -5,6 +5,7 @@ import pytest
 
 from guardian_layer.ai.datasets.chicago_beach import ChicagoBeach
 from guardian_layer.utils.dataset_config import DatasetSettings
+from guardian_layer.utils.schema import Anomalies
 
 WATER = (
     "Beach Name,Measurement Timestamp,Water Temperature,Turbidity,Transducer Depth,"
@@ -35,11 +36,11 @@ def beach_log(caplog):
     module_logger.removeHandler(caplog.handler)
 
 
-def load(tmp_path):
+def load(tmp_path, weather=WEATHER):
     folder = tmp_path / "chicago_beach"
     folder.mkdir()
     (folder / "water_sensors.csv").write_bytes(WATER.encode())
-    (folder / "weather_stations.csv").write_bytes(WEATHER.encode())
+    (folder / "weather_stations.csv").write_bytes(weather.encode())
     return list(ChicagoBeach(DatasetSettings(root=str(tmp_path))).load())
 
 
@@ -82,3 +83,24 @@ def test_sentinels_are_skipped(tmp_path):
     # 999.9 hPa is a real pressure: only the wind columns use it as a sentinel
     pressures = [r.sensor.value for r in by_type(readings, "barometric_pressure")]
     assert pressures == [999.9, 996.3]
+
+
+@pytest.mark.parametrize(
+    ("battery", "label"),
+    [
+        ("0.0", Anomalies.SENSOR_MALFUNCTION),
+        ("10.4", Anomalies.SENSOR_MALFUNCTION),
+        ("10.5", None),
+        ("", None),
+        ("-100000", None),  # no data, not a flat battery
+    ],
+)
+def test_a_flat_battery_marks_the_whole_row(tmp_path, battery, label):
+    row = (
+        "Foster Weather Station,03/17/2025 07:30:00 PM,0.0,0,0,0.0,0.00,0,0,0,0,0,0,"
+        f"0,0,{battery},x,f\n"
+    )
+    readings = load(tmp_path, WEATHER + row)
+    flat = [r for r in readings if ":Foster" in r.sensor.sensor_id]
+    assert [r.label for r in flat] == [label] * 9
+    assert {r.label for r in readings if r not in flat} == {None}

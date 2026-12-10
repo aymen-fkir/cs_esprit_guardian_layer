@@ -66,7 +66,7 @@ There are 20 loader modules and 21 registered names: `grid_frequency.py` registe
 | `array_of_things` | `ArrayOfThings` | `array_of_things.py` | air and weather | Array of Things, Chicago 2018-2019: street-pole nodes with many small sensors. 33 GB of gzip, streamed in time order. | none |
 | `beijing` | `Beijing` | `beijing.py` | air and weather | Beijing multi-site air quality (UCI): 12 stations, hourly, 2013-2017. Pollutants and weather. | none |
 | `bellinge` | `Bellinge` | `bellinge.py` | flooding | Bellinge (Odense) urban drainage: cleaned water depth, pump flow and rain gauges. | `flag_labels`: `outbound` → `out_of_range`, `frozen` / `frozen_high` / `outlier` → `sensor_malfunction` |
-| `chicago_beach` | `ChicagoBeach` | `chicago_beach.py` | air and weather | Chicago Park District beach weather stations. Sorted in memory. | none |
+| `chicago_beach` | `ChicagoBeach` | `chicago_beach.py` | air and weather | Chicago Park District beach weather stations. Sorted in memory. | `sensor_malfunction` when the station's battery is below `battery_min` |
 | `emergency_calls` | `EmergencyCalls` | `emergency_calls.py` | flooding | Emergency calls during two real floods (NYC EMS and New Orleans, Hurricane Ida 2021), counted per zone per minute. | `event=True` on the flood days |
 | `ett` | `Ett` | `ett.py` | power | ETT electricity transformer loads, every 15 minutes. | none |
 | `grid_frequency` | `GridFrequency` | `grid_frequency.py` | power | Power grid frequency deviation from 50/60 Hz, one file per campaign, 1 s. Streamed. | none |

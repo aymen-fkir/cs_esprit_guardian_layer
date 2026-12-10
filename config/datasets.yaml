@@ -211,6 +211,8 @@ chicago_beach:
   column_missing:
     Wind Speed: ["999.9"]
     Maximum Wind Speed: ["999.9"]
+  battery_column: Battery Life
+  battery_min: 10.5  # volts; below this, a 12 V battery is flat
   # file -> [station column, column -> [type, unit]]; units from the Chicago Data
   # Portal column descriptions
   files:
@@ -228,7 +230,7 @@ chicago_beach:
   skipped:
     water_sensors.csv: lake conditions (waves, turbidity, depth), not a flood
     Solar Radiation: not related to flooding
-    Battery Life: housekeeping
+    Battery Life: housekeeping; used only for the fault label
     Heading: "housekeeping: the wind unit's heading"
     Precipitation Type: categorical
     Total Rain: cumulative of Interval Rain since midnight
