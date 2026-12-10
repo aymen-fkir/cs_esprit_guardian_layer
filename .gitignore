@@ -22,3 +22,4 @@ infra/openstack/ansible/inventory/hosts.yml
 infra/openstack/ansible/inventory/group_vars/
 infra/openstack/ansible/.ansible/
 env.yaml
+triton_repository/

@@ -66,12 +66,17 @@ def build_short_window_batch(
     *,
     window_seconds: float,
     min_rate: float,
+    confirmation_reading_ids: set[str] | None = None,
 ) -> FeatureBatch:
     """Transform one 20 s window of readings into a batched FP32 feature matrix.
 
     Matches ``process_window`` + ``AnomalyDetector.is_short`` column-for-column:
     sensors with ``sample_count / window_seconds < min_rate`` are skipped.
     """
+    raw_by_sensor: dict[str, list[Sensor]] = {}
+    for reading in readings:
+        raw_by_sensor.setdefault(reading.sensor_id, []).append(reading)
+
     unique, counters = preprocessor.deduplicate(preprocessor.finite(readings))
     by_sensor: dict[str, list[Sensor]] = {}
     for reading in unique:
@@ -121,11 +126,21 @@ def build_short_window_batch(
         if count / window_seconds >= min_rate:
             sensor_ids.append(sensor_id)
             sample_counts.append(count)
-            sensor_metadata.append(
-                extract_sensor_metadata(
-                    preprocessor, own, window_seconds=window_seconds
+            meta_entry = extract_sensor_metadata(
+                preprocessor, own, window_seconds=window_seconds
+            )
+            meta_entry["confirmation_reading_ids"] = list(
+                dict.fromkeys(
+                    r.reading_id
+                    for r in raw_by_sensor.get(sensor_id, own)
+                    if r.reading_id
+                    and (
+                        confirmation_reading_ids is None
+                        or r.reading_id in confirmation_reading_ids
+                    )
                 )
             )
+            sensor_metadata.append(meta_entry)
             rows_by_sensor[sensor_id] = row
 
     if needs_full and summaries:

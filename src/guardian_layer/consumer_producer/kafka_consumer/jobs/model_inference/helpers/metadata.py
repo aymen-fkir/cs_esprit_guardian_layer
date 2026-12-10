@@ -52,15 +52,40 @@ def _trained_cleaning(keys: tuple[str, ...]) -> dict[str, Any] | None:
     return None
 
 
+def _default_model_meta(threshold_override: float | None = None) -> ModelMeta:
+    """Derive short-window ``ModelMeta`` directly from ``config/settings.yaml``."""
+    settings = get_settings()
+    prep = settings.preprocess
+    inf = settings.inference
+    keys = tuple([*prep.counter_keys, *PreProcess().short_keys()])
+    threshold = float(
+        inf.default_threshold if threshold_override is None else threshold_override
+    )
+    if not math.isfinite(threshold):
+        raise ValueError(f"model threshold is not finite: {threshold}")
+    return ModelMeta(
+        method=prep.default_method,
+        threshold=threshold,
+        keys=keys,
+        classes=inf.classes,
+        rate_thresholds={},
+        window_seconds=float(prep.max_span_seconds),
+    )
+
+
 def load_model_meta(
     meta_path: str | Path | None = None,
     *,
     threshold_override: float | None = None,
 ) -> ModelMeta:
-    """Read and validate ``meta.json`` without pulling ``xgboost`` into Flink."""
+    """Read ``meta.json`` when present, or fall back to ``config/settings.yaml``."""
+    explicit_env = os.getenv("MODEL_META_PATH", "").strip()
+    is_explicit = meta_path is not None or bool(explicit_env)
     path = Path(meta_path) if meta_path is not None else default_meta_path()
     if not path.is_file():
-        raise FileNotFoundError(f"Model metadata file not found: {path}")
+        if is_explicit:
+            raise FileNotFoundError(f"Model metadata file not found: {path}")
+        return _default_model_meta(threshold_override=threshold_override)
 
     meta = json.loads(path.read_text(encoding="utf-8"))
     files = get_settings().inference

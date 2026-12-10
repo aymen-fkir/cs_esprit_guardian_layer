@@ -1,11 +1,8 @@
-# Production overlay for the MLOps stack (MLflow, Triton, webhook receiver).
+# Production overlay for the MLOps stack (MLflow, webhook receiver).
 # Applied by docker-compose.prod.yml alongside compose/services/compose.mlops.yml.
 
 services:
   mlflow:
-    restart: always
-
-  triton:
     restart: always
 
   mlflow-webhook-receiver:

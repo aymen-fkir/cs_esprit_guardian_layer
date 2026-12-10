@@ -17,6 +17,9 @@ from guardian_layer.consumer_producer.kafka_consumer.jobs.static_check import (
 from guardian_layer.consumer_producer.kafka_consumer.shared.async_compat import (
     AsyncFunctionBase,
 )
+from guardian_layer.consumer_producer.kafka_consumer.shared.confirmation import (
+    build_confirmation_verdict,
+)
 from guardian_layer.consumer_producer.kafka_consumer.shared.supabase_sink import (
     ModelOutputRecord,
     SupabaseInferenceSink,
@@ -32,6 +35,7 @@ from ..constants import (
     DEFAULT_TRITON_GRPC_TARGET,
     ERROR_CODE_TRITON_TIMEOUT,
     OUTCOME_ANOMALY,
+    OUTCOME_CONFIRMATION,
     OUTCOME_DLQ,
     SIGNAL_TRITON_TIMEOUT,
 )
@@ -206,6 +210,19 @@ class TritonAsyncInference(AsyncFunctionBase):
 
         emitted: list[Row] = []
 
+        # Separate per-reading confirmation IDs from persisted window metadata so
+        # transformed_windows.features["metadata"] stays compact.
+        confirmation_ids_per_sensor: list[list[str]] = []
+        clean_metadata: list[dict[str, object]] = []
+        for meta_dict in sensor_metadata:
+            meta_copy = dict(meta_dict)
+            raw_rids = meta_copy.pop("confirmation_reading_ids", None)
+            if isinstance(raw_rids, list):
+                confirmation_ids_per_sensor.append([str(r) for r in raw_rids if r])
+            else:
+                confirmation_ids_per_sensor.append([])
+            clean_metadata.append(meta_copy)
+
         # 1. Persist transformed window features + metadata to Supabase (non-blocking)
         transformed_window_ids: dict[str, int] = {}
         if self._supabase is not None and self._supabase.enabled:
@@ -224,7 +241,7 @@ class TritonAsyncInference(AsyncFunctionBase):
                     },
                 )
                 for idx, (sensor_id, sample_count, meta_dict) in enumerate(
-                    zip(sensor_ids, sample_counts, sensor_metadata, strict=True)
+                    zip(sensor_ids, sample_counts, clean_metadata, strict=True)
                 )
             ]
             try:
@@ -280,8 +297,13 @@ class TritonAsyncInference(AsyncFunctionBase):
         model_output_records: list[ModelOutputRecord] = []
         flagged = 0
 
-        for sensor_id, sample_count, score, class_index in zip(
-            sensor_ids, sample_counts, scores, class_indices, strict=True
+        for sensor_id, sample_count, score, class_index, rids in zip(
+            sensor_ids,
+            sample_counts,
+            scores,
+            class_indices,
+            confirmation_ids_per_sensor,
+            strict=True,
         ):
             cutoff = threshold_for(
                 self._meta,
@@ -290,13 +312,26 @@ class TritonAsyncInference(AsyncFunctionBase):
             )
             score_val = float(score)
             is_anomaly = score_val > cutoff
+            label: Anomalies | None = None
             if is_anomaly:
-                label: Anomalies = self._meta.classes[int(class_index) - 1]
+                label = self._meta.classes[int(class_index) - 1]
                 record = anomaly_record(sensor_id, label)
                 emitted.append(
                     Row(OUTCOME_ANOMALY, sensor_id, record.model_dump_json())
                 )
                 flagged += 1
+
+            trust = max(0.0, min(1.0, 1.0 - score_val))
+            reasons = [label.value] if label is not None else []
+            for rid in rids:
+                verdict = build_confirmation_verdict(
+                    reading_id=rid,
+                    device_id=sensor_id,
+                    trusted=not is_anomaly,
+                    trust=trust,
+                    reasons=reasons,
+                )
+                emitted.append(Row(OUTCOME_CONFIRMATION, sensor_id, verdict))
 
             window_id = transformed_window_ids.get(sensor_id)
             if window_id is not None:

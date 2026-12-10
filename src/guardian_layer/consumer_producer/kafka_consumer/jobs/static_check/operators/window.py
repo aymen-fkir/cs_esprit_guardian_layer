@@ -19,6 +19,10 @@ from pyflink.datastream.state import (
     ValueStateDescriptor,
 )
 
+from guardian_layer.consumer_producer.kafka_consumer.shared.confirmation import (
+    CONFIRMATION,
+    build_confirmation_verdict,
+)
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.pipelines.static_check import StaticCheck
 from guardian_layer.utils.logger import get_logger
@@ -50,6 +54,7 @@ def _encode_window_batch(
     window_seconds: int,
     clean_raws: list[str],
     *,
+    new_reading_ids: list[str] | None = None,
     compress_threshold: int = _BATCH_COMPRESS_THRESHOLD_BYTES,
 ) -> str:
     payload: dict[str, object] = {
@@ -59,6 +64,8 @@ def _encode_window_batch(
         "window_end": window_end.isoformat(),
         "window_seconds": window_seconds,
     }
+    if new_reading_ids is not None:
+        payload["new_reading_ids"] = new_reading_ids
     raw_bytes = json.dumps(clean_raws, separators=(",", ":")).encode("utf-8")
     if len(raw_bytes) > compress_threshold:
         gz = gzip.compress(raw_bytes, compresslevel=1)
@@ -160,14 +167,17 @@ class StaticCheckWindow(KeyedProcessFunction):
                 self._readings.add(_pack_entry(arr_ms, raw))
 
             slide_cutoff = timestamp - self._slide_ms
-            has_new = any(arr_ms > slide_cutoff for arr_ms, _ in retained)
-            window = [raw for _, raw in retained] if has_new else []
+            new_indices = {
+                idx for idx, (arr_ms, _) in enumerate(retained) if arr_ms > slide_cutoff
+            }
+            window = [raw for _, raw in retained] if new_indices else []
         else:
             window = list(self._readings.get())
             self._readings.clear()
+            new_indices = set(range(len(window)))
 
         if window:
-            yield from self._check(window, timestamp)
+            yield from self._check(window, timestamp, new_indices)
         yield from self._count_silence()
         # keep advancing timers while a sensor of this cluster can still go down
         if any(count <= self._max_silent for count in self._silent.values()):
@@ -176,22 +186,52 @@ class StaticCheckWindow(KeyedProcessFunction):
             self._timer.clear()
 
     def _check(
-        self, window: list[str], timestamp: int
+        self, window: list[str], timestamp: int, new_indices: set[int]
     ) -> Iterator[tuple[OutputTag, Row] | Row]:
         readings = [
             Sensor.model_validate_json(value, context=TRUSTED) for value in window
         ]
         records = check_window(self._checker, self._preprocessor, readings)
+        reasons_by_sensor: dict[str, list[str]] = {}
         for record in records:
             yield ANOMALY, Row(record.device_id, record.model_dump_json())
+            if record.label is not None:
+                reasons = reasons_by_sensor.setdefault(record.device_id, [])
+                if record.label.value not in reasons:
+                    reasons.append(record.label.value)
         flagged = {record.device_id for record in records}
 
+        # Emit one UNTRUSTED verdict per newly arrived reading of a flagged sensor.
+        # Clean readings are NOT published to telemetry-confirmation here; they pass
+        # to model-verification so model-inference emits their final verdict.
+        seen_flagged_rids: set[str] = set()
+        for idx, reading in enumerate(readings):
+            if idx not in new_indices or reading.sensor_id not in flagged:
+                continue
+            rid = reading.reading_id
+            if not rid or rid in seen_flagged_rids:
+                continue
+            seen_flagged_rids.add(rid)
+            verdict = build_confirmation_verdict(
+                reading_id=rid,
+                device_id=reading.sensor_id,
+                trusted=False,
+                reasons=reasons_by_sensor.get(reading.sensor_id, []),
+            )
+            yield CONFIRMATION, Row(reading.sensor_id, verdict)
+
         if self._emit_window_batches:
-            clean_raws = [
-                value
-                for value, reading in zip(window, readings, strict=True)
-                if reading.sensor_id not in flagged
-            ]
+            clean_raws: list[str] = []
+            new_reading_ids: list[str] = []
+            seen_clean_rids: set[str] = set()
+            for idx, (value, reading) in enumerate(zip(window, readings, strict=True)):
+                if reading.sensor_id in flagged:
+                    continue
+                clean_raws.append(value)
+                rid = reading.reading_id
+                if idx in new_indices and rid and rid not in seen_clean_rids:
+                    seen_clean_rids.add(rid)
+                    new_reading_ids.append(rid)
             if clean_raws:
                 cluster_id = readings[0].cluster_id
                 window_end = datetime.fromtimestamp(timestamp / 1000.0, UTC)
@@ -202,6 +242,7 @@ class StaticCheckWindow(KeyedProcessFunction):
                     window_end,
                     self._window_seconds,
                     clean_raws,
+                    new_reading_ids=new_reading_ids,
                 )
                 yield Row(cluster_id, envelope)
             return

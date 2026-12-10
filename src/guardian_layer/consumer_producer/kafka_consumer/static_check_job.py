@@ -24,6 +24,11 @@ from guardian_layer.consumer_producer.kafka_consumer.jobs.static_check import (
     env_flag,
     validated_source,
 )
+from guardian_layer.consumer_producer.kafka_consumer.shared.confirmation import (
+    CONFIRMATION,
+    CONFIRMATION_TOPIC,
+    EncryptKeyedJwe,
+)
 from guardian_layer.consumer_producer.kafka_consumer.shared.dlq import REJECTED
 from guardian_layer.consumer_producer.kafka_consumer.shared.kafka import (
     DLQ_TOPIC,
@@ -35,6 +40,11 @@ from guardian_layer.consumer_producer.kafka_consumer.shared.kafka import (
 ENVIRONMENT = os.getenv("ENVIRONMENT", "prod").strip().lower()
 JWE_DECRYPT = env_flag("JWE_DECRYPT", default=True)
 JWE_PEER = os.getenv("JWE_PEER", "guardian").strip().lower()
+JWE_ENCRYPT_CONFIRMATION = env_flag(
+    "JWE_ENCRYPT_CONFIRMATION",
+    default=env_flag("JWE_ENCRYPT_OUTPUT", default=True),
+)
+CONFIRMATION_JWE_PEER = os.getenv("CONFIRMATION_JWE_PEER", "twin").strip().lower()
 ANOMALY_TOPIC = os.getenv("KAFKA_ANOMALY_TOPIC", "telemetry-anomaly")
 VERIFICATION_TOPIC = os.getenv("KAFKA_VERIFICATION_TOPIC", "model-verification")
 # its own group so offsets are tracked independently of raw-ingestor
@@ -99,10 +109,26 @@ def main() -> None:
         output_type=KEYED_RECORD_TYPE,
     )
 
+    confirmations = checked.get_side_output(CONFIRMATION)
+    if ENVIRONMENT == "prod" and JWE_ENCRYPT_CONFIRMATION:
+        outbound_confirmations = confirmations.process(
+            EncryptKeyedJwe(
+                peer=CONFIRMATION_JWE_PEER,
+                environment=ENVIRONMENT,
+                encrypt_enabled=JWE_ENCRYPT_CONFIRMATION,
+            ),
+            output_type=KEYED_RECORD_TYPE,
+        )
+    else:
+        outbound_confirmations = confirmations
+
     statement_set = table_env.create_statement_set()
     add_keyed_kafka_sink(table_env, statement_set, checked, VERIFICATION_TOPIC)
     add_keyed_kafka_sink(
         table_env, statement_set, checked.get_side_output(ANOMALY), ANOMALY_TOPIC
+    )
+    add_keyed_kafka_sink(
+        table_env, statement_set, outbound_confirmations, CONFIRMATION_TOPIC
     )
     add_keyed_kafka_sink(table_env, statement_set, dlq, DLQ_TOPIC)
     statement_set.execute()

@@ -1,0 +1,124 @@
+# Triton Inference Server services (#144, #145): the validation Triton the
+# Triton export checks models on (started only while an export runs), the
+# production and staging Tritons the deploy loads models into, and the one-shot
+# helper that prepares the model repository volumes. Runs through
+# docker-compose.yml / docker-compose.dev.yml / docker-compose.prod.yml include.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+    tag: "{{.Name}}"
+    labels: "com.docker.compose.service,com.docker.compose.project"
+
+name: triton
+services:
+  # Validation-only Triton (#144): the exporter sends a model in the load request,
+  # checks Triton predicts what MLflow predicts, then unloads it. #145 runs the
+  # production Triton from the triton-models bucket.
+  # Started by whoever runs an export and stopped after it (lead, #144): the profile
+  # keeps a plain `up` from starting it, and it never restarts by itself.
+  triton-validate:
+    image: nvcr.io/nvidia/tritonserver:26.10-py3
+    container_name: triton-validate
+    profiles: ["triton-validate"]
+    restart: "no"
+    command:
+      - tritonserver
+      - --model-repository=/models
+      - --model-control-mode=explicit
+      # the config the exporter sends is used as written, as #145's will be
+      - --disable-auto-complete-config
+    # the image has no /models and Triton exits without one; empty, shared with nobody
+    tmpfs:
+      - /models
+    ports:
+      # host port 8010 avoids colliding with production Triton (#145) on 8000-8002
+      - "127.0.0.1:8010:8000"
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/v2/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+  # Production Triton (#145): serves what the deploy DAG writes to the volume.
+  # --load-model=* makes a restart load whatever is there; explicit mode loads
+  # nothing by default. --exit-on-error=false: a model folder a killed first
+  # deploy left half-written must not stop the others (reconcile_triton reports
+  # it). Read-only: only the deploy task writes the repository.
+  triton:
+    image: nvcr.io/nvidia/tritonserver:26.10-py3
+    restart: unless-stopped
+    command: &triton-command
+      - tritonserver
+      - --model-repository=/models
+      - --model-control-mode=explicit
+      - --disable-auto-complete-config
+      - --load-model=*
+      - --exit-on-error=false
+    volumes:
+      - triton_repository:/models:ro
+    ports:
+      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:8001:8001"
+      - "127.0.0.1:8002:8002"
+    mem_limit: 2g
+    healthcheck: &triton-healthcheck
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/v2/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+  # Staging Triton (#145): the runbook's test target, started only on demand.
+  triton-staging:
+    image: nvcr.io/nvidia/tritonserver:26.10-py3
+    profiles: ["triton-staging"]
+    restart: "no"
+    command: *triton-command
+    volumes:
+      - triton_repository_staging:/models:ro
+    ports:
+      - "127.0.0.1:8020:8000"
+    mem_limit: 2g
+    healthcheck: *triton-healthcheck
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+  # The deploy task runs as the training image's user (10001), which must own the
+  # repositories; Triton runs as root and only reads them.
+  triton-repository-init:
+    image: alpine:3.20.3
+    restart: "no"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        chown -R 10001:0 /repository/production /repository/staging
+        echo "Triton repository volumes prepared."
+    volumes:
+      - triton_repository:/repository/production
+      - triton_repository_staging:/repository/staging
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+networks:
+  shared-backend:
+    external: true
+
+volumes:
+  # fixed names: the deploy DAG's task containers mount them by name
+  triton_repository:
+    name: triton_repository
+  triton_repository_staging:
+    name: triton_repository_staging

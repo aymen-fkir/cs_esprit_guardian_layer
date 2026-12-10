@@ -28,28 +28,18 @@ record_id_type = BigInteger().with_variant(Integer, "sqlite")
 json_type = JSON().with_variant(JSONB, "postgresql")
 
 
-class RawReading(Base):
-    """Original sensor message stored as JSON."""
-
-    __tablename__ = "raw_readings"
-
-    id: Mapped[int] = mapped_column(record_id_type, primary_key=True)
-    data: Mapped[dict[str, Any]] = mapped_column(json_type, nullable=False)
-
-
 class ProcessedReading(Base):
     """Validated and processed sensor reading."""
 
     __tablename__ = "processed_readings"
     __table_args__ = (
+        UniqueConstraint("reading_id", name="uq_processed_readings_reading_id"),
         Index("ix_processed_readings_sensor_timestamp", "sensor_id", "timestamp"),
-        Index("ix_processed_readings_raw_reading_id", "raw_reading_id"),
+        Index("ix_processed_readings_reading_id", "reading_id"),
     )
 
     id: Mapped[int] = mapped_column(record_id_type, primary_key=True)
-    raw_reading_id: Mapped[int] = mapped_column(
-        ForeignKey("raw_readings.id"), nullable=False, unique=True
-    )
+    reading_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     sensor_id: Mapped[str] = mapped_column(String(255), nullable=False)
     cluster_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

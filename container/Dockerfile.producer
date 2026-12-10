@@ -53,10 +53,11 @@ RUN mkdir -p /app/src/guardian_layer/consumer_producer \
 # Copy models needed by config (sensor.py for Anomalies enum)
 COPY src/guardian_layer/models/sensor.py /app/src/guardian_layer/models/
 
-# Copy logger and its Elasticsearch dependencies (elastic, config, helpers)
+# Copy logger and its Elasticsearch dependencies (elastic, log_format, config, helpers)
 COPY src/guardian_layer/utils/__init__.py \
      src/guardian_layer/utils/logger.py \
      src/guardian_layer/utils/elastic.py \
+     src/guardian_layer/utils/log_format.py \
      src/guardian_layer/utils/config.py \
      src/guardian_layer/utils/helpers.py \
      /app/src/guardian_layer/utils/

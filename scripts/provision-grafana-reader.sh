@@ -44,20 +44,11 @@ REVOKE SELECT ON ALL TABLES IN SCHEMA public FROM :"reader_user";
 ALTER DEFAULT PRIVILEGES FOR ROLE :"owner" IN SCHEMA public
   REVOKE SELECT ON TABLES FROM :"reader_user";
 
-CREATE TABLE IF NOT EXISTS public.raw_readings (
-  id BIGSERIAL PRIMARY KEY,
-  sensor_id VARCHAR(255) NOT NULL,
-  cluster_id VARCHAR(255),
-  timestamp TIMESTAMPTZ NOT NULL,
-  value DOUBLE PRECISION NOT NULL,
-  unit VARCHAR(64) NOT NULL,
-  metadata JSONB,
-  ingested_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-CREATE INDEX IF NOT EXISTS ix_raw_readings_sensor_timestamp ON public.raw_readings (sensor_id, timestamp);
+DROP TABLE IF EXISTS public.raw_readings CASCADE;
 
 CREATE TABLE IF NOT EXISTS public.processed_readings (
   id BIGSERIAL PRIMARY KEY,
+  reading_id VARCHAR(255),
   sensor_id VARCHAR(255) NOT NULL,
   cluster_id VARCHAR(255),
   timestamp TIMESTAMPTZ NOT NULL,
@@ -65,9 +56,18 @@ CREATE TABLE IF NOT EXISTS public.processed_readings (
   unit VARCHAR(64) NOT NULL,
   metadata JSONB,
   quality_flags JSONB,
-  processed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  processed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_processed_readings_reading_id UNIQUE (reading_id)
 );
-CREATE INDEX IF NOT EXISTS ix_processed_readings_sensor_timestamp ON public.processed_readings (sensor_id, timestamp);
+ALTER TABLE public.processed_readings
+  DROP COLUMN IF EXISTS raw_reading_id,
+  ADD COLUMN IF NOT EXISTS reading_id VARCHAR(255);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_processed_readings_reading_id_idx
+  ON public.processed_readings (reading_id);
+CREATE INDEX IF NOT EXISTS ix_processed_readings_reading_id
+  ON public.processed_readings (reading_id);
+CREATE INDEX IF NOT EXISTS ix_processed_readings_sensor_timestamp
+  ON public.processed_readings (sensor_id, timestamp);
 
 CREATE TABLE IF NOT EXISTS public.transformed_windows (
   id BIGSERIAL PRIMARY KEY,
@@ -80,7 +80,8 @@ CREATE TABLE IF NOT EXISTS public.transformed_windows (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_transformed_windows_sensor_end_idx
   ON public.transformed_windows (sensor_id, window_end);
-CREATE INDEX IF NOT EXISTS ix_transformed_windows_sensor_end ON public.transformed_windows (sensor_id, window_end);
+CREATE INDEX IF NOT EXISTS ix_transformed_windows_sensor_end
+  ON public.transformed_windows (sensor_id, window_end);
 
 CREATE TABLE IF NOT EXISTS public.model_outputs (
   id BIGSERIAL PRIMARY KEY,
@@ -100,10 +101,53 @@ ALTER TABLE public.model_outputs
   ADD COLUMN IF NOT EXISTS mlflow_run_id VARCHAR(64) NOT NULL DEFAULT 'unknown';
 CREATE UNIQUE INDEX IF NOT EXISTS uq_model_outputs_window_model_version_idx
   ON public.model_outputs (transformed_window_id, model_name, model_version);
-CREATE INDEX IF NOT EXISTS ix_model_outputs_sensor_end ON public.model_outputs (sensor_id, window_end);
-CREATE INDEX IF NOT EXISTS ix_model_outputs_transformed_window_id ON public.model_outputs (transformed_window_id);
+CREATE INDEX IF NOT EXISTS ix_model_outputs_sensor_end
+  ON public.model_outputs (sensor_id, window_end);
+CREATE INDEX IF NOT EXISTS ix_model_outputs_transformed_window_id
+  ON public.model_outputs (transformed_window_id);
 
-GRANT SELECT ON TABLE public.raw_readings, public.processed_readings, public.transformed_windows, public.model_outputs TO :"reader_user";
+CREATE TABLE IF NOT EXISTS public.model_feature_sources (
+  id BIGSERIAL PRIMARY KEY,
+  model_name VARCHAR(255) NOT NULL,
+  model_version VARCHAR(64) NOT NULL,
+  source_table VARCHAR(128) NOT NULL,
+  feature_keys JSONB NOT NULL,
+  registered_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_model_feature_sources_model_version_table
+    UNIQUE (model_name, model_version, source_table)
+);
+
+CREATE TABLE IF NOT EXISTS public.dataset_build_checkpoints (
+  id BIGSERIAL PRIMARY KEY,
+  horizon VARCHAR(32) NOT NULL,
+  last_window_end TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_dataset_build_checkpoints_horizon UNIQUE (horizon)
+);
+
+CREATE TABLE IF NOT EXISTS public.dataset_build_artifacts (
+  id BIGSERIAL PRIMARY KEY,
+  uri VARCHAR(1024) NOT NULL,
+  content_hash VARCHAR(64) NOT NULL,
+  horizon VARCHAR(32) NOT NULL,
+  feature_schema JSONB NOT NULL,
+  label_model VARCHAR(255) NOT NULL,
+  label_model_version VARCHAR(64) NOT NULL,
+  row_counts_split JSONB NOT NULL,
+  row_counts_class JSONB NOT NULL,
+  time_start TIMESTAMPTZ NOT NULL,
+  time_end TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+GRANT SELECT ON TABLE
+  public.processed_readings,
+  public.transformed_windows,
+  public.model_outputs,
+  public.model_feature_sources,
+  public.dataset_build_checkpoints,
+  public.dataset_build_artifacts
+TO :"reader_user";
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO :"reader_user";
 ALTER DEFAULT PRIVILEGES FOR ROLE :"owner" IN SCHEMA public
   GRANT SELECT ON TABLES TO :"reader_user";

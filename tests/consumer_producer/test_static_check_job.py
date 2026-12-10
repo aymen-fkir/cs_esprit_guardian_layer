@@ -144,7 +144,7 @@ def tick(
     anomalies = [
         (cast(str, item[1][0]), json.loads(cast(str, item[1][1])))
         for item in out
-        if isinstance(item, tuple)
+        if isinstance(item, tuple) and item[0] is ANOMALY
     ]
     clean = [
         (cast(str, item[0]), json.loads(cast(str, item[1])))

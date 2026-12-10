@@ -31,9 +31,20 @@ def service(mlops: dict[str, Any], name: str) -> dict[str, Any]:
     return mlops["services"][name]
 
 
+def _include_paths(compose_data: dict[str, Any]) -> list[str]:
+    paths: list[str] = []
+    for inc in compose_data.get("include", []):
+        if isinstance(inc, dict):
+            raw_paths = inc.get("path", [])
+            paths.extend([raw_paths] if isinstance(raw_paths, str) else list(raw_paths))
+        else:
+            paths.append(inc)
+    return paths
+
+
 def test_root_compose_includes_mlops(root: Path) -> None:
-    raw = yaml.safe_load((root / "docker-compose.yml").read_text(encoding="utf-8"))
-    assert MLOPS_FILE in raw["include"]
+    raw = yaml.safe_load((root / "docker-compose.prod.yml").read_text(encoding="utf-8"))
+    assert MLOPS_FILE in _include_paths(raw)
 
 
 def test_mlops_uses_shared_network(mlops: dict[str, Any]) -> None:
@@ -144,20 +155,15 @@ def test_shell_scripts_have_unix_line_endings(root: Path) -> None:
 
 
 def test_only_mlflow_services_remain(mlops: dict[str, Any]) -> None:
-    # Supabase holds the database and the bucket, so no local stand-ins are left
-    # triton-validate (#144) holds no data: models arrive in its load requests
-    # the Triton repository volumes (#145) hold copies of the triton-models bucket
+    # Supabase holds the database and the bucket, so no local stand-ins are left;
+    # Triton services and their repository volumes live in compose.triton.yml
     assert set(mlops["services"]) == {
         "mlflow",
         "mlflow-users-init",
-        "triton-validate",
-        "triton",
-        "triton-staging",
-        "triton-repository-init",
         "mlflow-webhook-receiver",
         "mlflow-webhook-init",
     }
-    assert set(mlops["volumes"]) == {"triton_repository", "triton_repository_staging"}
+    assert "volumes" not in mlops
 
 
 def test_mlflow_has_no_local_dependencies(mlops: dict[str, Any]) -> None:

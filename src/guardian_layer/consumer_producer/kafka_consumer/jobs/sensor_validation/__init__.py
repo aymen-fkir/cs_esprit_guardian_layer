@@ -48,8 +48,10 @@ from .operators import (
     EncryptJwe,
     EnrichAndTransform,
     ParseJson,
+    PersistProcessedReadings,
     TransformTwin,
     VerifySignature,
+    sensor_to_processed_record,
 )
 
 __all__ = [
@@ -67,6 +69,7 @@ __all__ = [
     "JweKeyUnavailableError",
     "KeyProvider",
     "ParseJson",
+    "PersistProcessedReadings",
     "PrivateJweKey",
     "PublicJweKey",
     "REJECTED",
@@ -88,4 +91,5 @@ __all__ = [
     "parse_jwe_parts",
     "raw_source",
     "reject",
+    "sensor_to_processed_record",
 ]

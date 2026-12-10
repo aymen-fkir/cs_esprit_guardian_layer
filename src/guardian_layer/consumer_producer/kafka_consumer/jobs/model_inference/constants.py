@@ -45,6 +45,7 @@ BATCH_RECORD_TYPE = Types.ROW_NAMED(
 )
 
 OUTCOME_ANOMALY = "anomaly"
+OUTCOME_CONFIRMATION = "confirmation"
 OUTCOME_DLQ = "dlq"
 INFERENCE_OUTCOME_TYPE = Types.ROW_NAMED(
     ["route", "kafka_key", "payload"],

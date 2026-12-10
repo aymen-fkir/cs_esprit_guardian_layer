@@ -687,9 +687,18 @@ def build_kafka_producer_config_from_env(
 
 
 def check_kafka_health(
-    conf: dict[str, Any], topic: str, timeout_s: float = 10.0
+    conf: dict[str, Any],
+    topic: str,
+    timeout_s: float = 10.0,
+    *,
+    wait_s: float = 0.0,
+    poll_interval_s: float = 3.0,
 ) -> None:
-    """Verify Kafka brokers are reachable, authenticated, and topic has healthy ISRs."""
+    """Verify Kafka brokers are reachable, authenticated, and topic has healthy ISRs.
+
+    When ``wait_s > 0``, retries until the deadline so cold-start races with
+    ``kafka-init`` (topic creation and ACL provisioning) succeed cleanly.
+    """
     from confluent_kafka.admin import AdminClient
 
     admin_keys = (
@@ -703,32 +712,51 @@ def check_kafka_health(
     )
     admin_conf = {k: conf[k] for k in admin_keys if k in conf}
     admin = AdminClient(admin_conf)
-    metadata = admin.list_topics(topic=topic, timeout=timeout_s)
+    deadline = time.monotonic() + max(0.0, wait_s)
 
-    if not metadata.brokers:
-        raise RuntimeError("No Kafka brokers returned in cluster metadata")
+    while True:
+        try:
+            metadata = admin.list_topics(topic=topic, timeout=timeout_s)
 
-    topic_meta = metadata.topics.get(topic)
-    if topic_meta is None or topic_meta.error is not None:
-        err = topic_meta.error if topic_meta is not None else "topic not found"
-        raise RuntimeError(f"Kafka topic {topic!r} unhealthy or missing: {err}")
+            if not metadata.brokers:
+                raise RuntimeError("No Kafka brokers returned in cluster metadata")
 
-    if not topic_meta.partitions:
-        raise RuntimeError(f"Kafka topic {topic!r} has no partitions")
+            topic_meta = metadata.topics.get(topic)
+            if topic_meta is None or topic_meta.error is not None:
+                err = topic_meta.error if topic_meta is not None else "topic not found"
+                raise RuntimeError(f"Kafka topic {topic!r} unhealthy or missing: {err}")
 
-    unhealthy = [pid for pid, pmeta in topic_meta.partitions.items() if not pmeta.isrs]
-    if unhealthy:
-        raise RuntimeError(
-            f"Kafka topic {topic!r} has partitions with no ISR: {unhealthy}"
-        )
+            if not topic_meta.partitions:
+                raise RuntimeError(f"Kafka topic {topic!r} has no partitions")
 
-    logger.info(
-        "Kafka healthcheck passed: brokers=%d topic=%s partitions=%d bootstrap=%s",
-        len(metadata.brokers),
-        topic,
-        len(topic_meta.partitions),
-        conf["bootstrap.servers"],
-    )
+            unhealthy = [
+                pid for pid, pmeta in topic_meta.partitions.items() if not pmeta.isrs
+            ]
+            if unhealthy:
+                raise RuntimeError(
+                    f"Kafka topic {topic!r} has partitions with no ISR: {unhealthy}"
+                )
+
+            logger.info(
+                "Kafka healthcheck passed: brokers=%d topic=%s "
+                "partitions=%d bootstrap=%s",
+                len(metadata.brokers),
+                topic,
+                len(topic_meta.partitions),
+                conf["bootstrap.servers"],
+            )
+            return
+        except Exception as exc:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            sleep_s = min(poll_interval_s, remaining)
+            logger.warning(
+                "Kafka healthcheck not ready yet (%s); retrying in %.1fs...",
+                exc,
+                sleep_s,
+            )
+            time.sleep(sleep_s)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -833,6 +861,7 @@ def main(argv: list[str] | None = None) -> int:
             producer_conf,
             topic=args.topic,
             timeout_s=float(os.getenv("KAFKA_HEALTHCHECK_TIMEOUT", "10")),
+            wait_s=float(os.getenv("KAFKA_HEALTHCHECK_WAIT_SECONDS", "90")),
         )
         return 0
 

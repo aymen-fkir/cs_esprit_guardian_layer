@@ -85,9 +85,6 @@ COPY src/guardian_layer/data_transformer/ \
 # Pipeline configuration (can still be overridden at runtime via GUARDIAN_CONFIG)
 COPY config/settings.yaml config/settings.yaml
 
-# Short-window model metadata (keys, classes, rate thresholds) for model-inference-pipeline
-COPY models/short_window/meta.json models/short_window/meta.json
-
 # Minimal utilities required by models, storage, transformers and logging
 COPY src/guardian_layer/utils/__init__.py \
     src/guardian_layer/utils/config.py \
@@ -107,13 +104,13 @@ ENV PYTHON=/opt/venv/bin/python
 ENV PYFLINK_CLIENT_EXECUTABLE=/opt/venv/bin/python
 ENV PYTHONPATH=/opt/flink/usrlib
 ENV GUARDIAN_CONFIG=/opt/flink/usrlib/config/settings.yaml
-ENV MODEL_META_PATH=/opt/flink/usrlib/models/short_window/meta.json
 ENV KAFKA_CONNECTOR_JAR=file:///opt/flink/lib/flink-sql-connector-kafka-3.3.0-1.20.jar
 
 # CI builds every Dockerfile: fail here, not at job submission, on a broken import
 RUN python -B -c "import guardian_layer.consumer_producer.kafka_consumer.job, \
     guardian_layer.consumer_producer.kafka_consumer.jobs.sensor_validation, \
     guardian_layer.consumer_producer.kafka_consumer.shared.async_compat, \
+    guardian_layer.consumer_producer.kafka_consumer.shared.confirmation, \
     guardian_layer.consumer_producer.kafka_consumer.shared.dlq, \
     guardian_layer.consumer_producer.kafka_consumer.shared.kafka, \
     guardian_layer.pipelines.preprocess, \

@@ -16,6 +16,7 @@ from guardian_layer.consumer_producer.kafka_consumer.jobs.sensor_validation impo
     EncryptJwe,
     EnrichAndTransform,
     ParseJson,
+    PersistProcessedReadings,
     VerifySignature,
     env_flag,
     metadata_source,
@@ -40,6 +41,17 @@ PARALLELISM = int(os.getenv("PARALLELISM", "6"))  # <= partitions of sensors.raw
 INPUT_TOPIC = os.getenv("KAFKA_INPUT_TOPIC", "telemetry-ingest")
 METADATA_TOPIC = os.getenv("KAFKA_METADATA_TOPIC", "devices-metadata")
 GROUP_ID = os.getenv("KAFKA_GROUP_ID", "guardian-processor")
+PROCESSED_DATABASE_URL = (
+    os.getenv("PROCESSED_DATABASE_URL", "").strip()
+    or os.getenv("GUARDIAN_DATABASE_URL", "").strip()
+    or None
+)
+PROCESSED_SINK_BATCH_SIZE = int(os.getenv("PROCESSED_SINK_BATCH_SIZE", "200"))
+PROCESSED_SINK_FLUSH_INTERVAL_MS = int(
+    os.getenv("PROCESSED_SINK_FLUSH_INTERVAL_MS", "1000")
+)
+DB_RETRIES = int(os.getenv("SUPABASE_SINK_RETRIES", "3"))
+DB_BACKOFF_S = float(os.getenv("SUPABASE_SINK_BACKOFF_S", "0.5"))
 
 
 def main() -> None:
@@ -106,6 +118,22 @@ def main() -> None:
         output_type=Types.STRING(),
     )
     rejected_streams.append(sensors.get_side_output(REJECTED))
+
+    # 5b. Persist transformed Sensor readings directly to processed_readings
+    processed_sink_errors = sensors.key_by(
+        lambda value: json.loads(value)["sensor_id"],
+        key_type=Types.STRING(),
+    ).process(
+        PersistProcessedReadings(
+            database_url=PROCESSED_DATABASE_URL,
+            batch_size=PROCESSED_SINK_BATCH_SIZE,
+            flush_interval_ms=PROCESSED_SINK_FLUSH_INTERVAL_MS,
+            retries=DB_RETRIES,
+            backoff_s=DB_BACKOFF_S,
+        ),
+        output_type=Types.STRING(),
+    )
+    rejected_streams.append(processed_sink_errors)
 
     # 6. Encrypt validated telemetry for internal Guardian consumers in prod
     if ENVIRONMENT == "prod" and JWE_ENCRYPT_OUTPUT:

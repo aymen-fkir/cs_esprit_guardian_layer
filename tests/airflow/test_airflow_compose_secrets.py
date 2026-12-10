@@ -70,8 +70,17 @@ def test_users_init_creates_the_webhook_user_once() -> None:
 
 
 def test_airflow_logs_volume_and_project_match_fluent_bit() -> None:
-    root_compose = _load("docker-compose.yml")
-    assert AIRFLOW_COMPOSE in root_compose["include"]
+    prod_compose = _load("docker-compose.prod.yml")
+    included: list[str] = []
+    for inc in prod_compose.get("include", []):
+        if isinstance(inc, dict):
+            raw_paths = inc.get("path", [])
+            included.extend(
+                [raw_paths] if isinstance(raw_paths, str) else list(raw_paths)
+            )
+        else:
+            included.append(inc)
+    assert AIRFLOW_COMPOSE in included
     airflow = _load(AIRFLOW_COMPOSE)
     monitoring = _load(MONITORING_COMPOSE)
     assert (
