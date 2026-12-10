@@ -317,11 +317,7 @@ class FeatureBatchWindow(KeyedProcessFunction):
 
         readings = [Sensor.model_validate_json(raw, context=TRUSTED) for raw in window]
         confirmation_ids: set[str] | None = (
-            {
-                readings[idx].reading_id
-                for idx in new_indices
-                if readings[idx].reading_id
-            }
+            {rid for idx in new_indices if (rid := readings[idx].reading_id)}
             if new_indices is not None
             else None
         )
