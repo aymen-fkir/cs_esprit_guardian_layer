@@ -21,8 +21,6 @@ path "secret/metadata/signing/guardian/public"  { capabilities = ["read"] }
 # Kafka broker auth (Guardian-stack credentials + shared public CA certificate)
 path "secret/data/broker/kafka/guardian"         { capabilities = ["read"] }
 path "secret/metadata/broker/kafka/guardian"     { capabilities = ["read"] }
-path "secret/data/broker/kafka/broadcast"        { capabilities = ["read"] }
-path "secret/metadata/broker/kafka/broadcast"    { capabilities = ["read"] }
 path "secret/data/broker/kafka/action_taker"     { capabilities = ["read"] }
 path "secret/metadata/broker/kafka/action_taker" { capabilities = ["read"] }
 path "secret/data/broker/kafka/ca"               { capabilities = ["read"] }

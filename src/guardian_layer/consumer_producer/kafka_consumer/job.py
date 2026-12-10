@@ -2,25 +2,22 @@
 
 from __future__ import annotations
 
-import json
 import os
 
 from pyflink.common import Types, WatermarkStrategy
 from pyflink.datastream import StreamExecutionEnvironment
 
 from guardian_layer.consumer_producer.kafka_consumer.jobs.sensor_validation import (
-    DEVICE_METADATA,
     REJECTED,
     DecryptJwe,
-    DeviceEnrichment,
     EncryptJwe,
     EnrichAndTransform,
     ParseJson,
     PersistProcessedReadings,
     VerifySignature,
     env_flag,
-    metadata_source,
     raw_source,
+    shard_for_sensor_json,
 )
 from guardian_layer.consumer_producer.kafka_consumer.shared.kafka import (
     DLQ_TOPIC,
@@ -39,16 +36,18 @@ SIGNATURE_VERIFY = env_flag("SIGNATURE_VERIFY", default=False)
 TRANSFORMER_NAME = os.getenv("TRANSFORMER_NAME", "twin_v1")
 PARALLELISM = int(os.getenv("PARALLELISM", "6"))  # <= partitions of sensors.raw
 INPUT_TOPIC = os.getenv("KAFKA_INPUT_TOPIC", "telemetry-ingest")
-METADATA_TOPIC = os.getenv("KAFKA_METADATA_TOPIC", "devices-metadata")
 GROUP_ID = os.getenv("KAFKA_GROUP_ID", "guardian-processor")
 PROCESSED_DATABASE_URL = (
     os.getenv("PROCESSED_DATABASE_URL", "").strip()
     or os.getenv("GUARDIAN_DATABASE_URL", "").strip()
     or None
 )
-PROCESSED_SINK_BATCH_SIZE = int(os.getenv("PROCESSED_SINK_BATCH_SIZE", "200"))
+PROCESSED_SINK_BATCH_SIZE = int(os.getenv("PROCESSED_SINK_BATCH_SIZE", "500"))
 PROCESSED_SINK_FLUSH_INTERVAL_MS = int(
     os.getenv("PROCESSED_SINK_FLUSH_INTERVAL_MS", "1000")
+)
+PROCESSED_SINK_SHARDS = int(
+    os.getenv("PROCESSED_SINK_SHARDS", str(max(1, PARALLELISM * 2)))
 )
 DB_RETRIES = int(os.getenv("SUPABASE_SINK_RETRIES", "3"))
 DB_BACKOFF_S = float(os.getenv("SUPABASE_SINK_BACKOFF_S", "0.5"))
@@ -63,12 +62,6 @@ def main() -> None:
         source=raw_source(topic=INPUT_TOPIC, group_id=GROUP_ID),
         watermark_strategy=WatermarkStrategy.no_watermarks(),
         source_name="sensors-raw",
-    )
-
-    metadata_raw = env.from_source(
-        source=metadata_source(topic=METADATA_TOPIC, group_id=GROUP_ID),
-        watermark_strategy=WatermarkStrategy.no_watermarks(),
-        source_name="device-metadata",
     )
 
     # Every stream that can emit REJECTED gets collected here
@@ -99,29 +92,18 @@ def main() -> None:
     else:
         verified = parsed
 
-    # 4. Broadcast device metadata and attach it to events
-    metadata_broadcast = metadata_raw.broadcast(DEVICE_METADATA)
-
-    keyed_events = verified.key_by(
-        lambda value: json.loads(value)["device_id"],
-        key_type=Types.STRING(),
-    )
-
-    enriched = keyed_events.connect(metadata_broadcast).process(
-        DeviceEnrichment(),
-        output_type=Types.STRING(),
-    )
-
-    # 5. Transform & validate the Sensor model once using TRANSFORMER_NAME
-    sensors = enriched.process(
+    # 4. Transform & validate the Sensor model once using TRANSFORMER_NAME
+    sensors = verified.process(
         EnrichAndTransform(TRANSFORMER_NAME),
         output_type=Types.STRING(),
     )
     rejected_streams.append(sensors.get_side_output(REJECTED))
 
     # 5b. Persist transformed Sensor readings directly to processed_readings
+    # Keyed by fixed shards (not sensor_id) so sensors coalesce into full DB batches.
+    num_shards = PROCESSED_SINK_SHARDS
     processed_sink_errors = sensors.key_by(
-        lambda value: json.loads(value)["sensor_id"],
+        lambda value: shard_for_sensor_json(value, num_shards),
         key_type=Types.STRING(),
     ).process(
         PersistProcessedReadings(

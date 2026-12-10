@@ -399,17 +399,6 @@ EOH
 }
 
 template {
-  destination      = "/vault/secrets/broker/kafka/broadcast.password"
-  perms            = "0640"
-  create_dest_dirs = true
-  contents         = <<EOH
-{{- with secret "secret/data/broker/kafka/broadcast" -}}
-{{ .Data.data.password }}
-{{- end -}}
-EOH
-}
-
-template {
   destination      = "/vault/secrets/broker/kafka/action_taker.password"
   perms            = "0640"
   create_dest_dirs = true

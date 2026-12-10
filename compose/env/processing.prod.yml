@@ -1,4 +1,4 @@
-# Production overlay for the processing stack (Flink, Vault Agent, Producer, Action Taker).
+# Production overlay for the processing stack (Flink, Vault Agent, Action Taker).
 # Applied by docker-compose.prod.yml alongside compose/services/compose.processing.yml.
 # Note: Production does not start local Kafka brokers; KAFKA_BOOTSTRAP must point to
 # the externally deployed broker cluster.
@@ -43,13 +43,6 @@ services:
   model-inference-submitter:
     environment:
       <<: *prod-processing-env
-
-  device-metadata-producer:
-    restart: always
-    environment:
-      ENVIRONMENT: prod
-      KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP:?set KAFKA_BOOTSTRAP to the deployed Kafka broker}
-      GUARDIAN_LAYER_LOG: INFO
 
   action-taker:
     restart: always

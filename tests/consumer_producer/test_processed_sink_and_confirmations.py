@@ -30,6 +30,7 @@ from guardian_layer.consumer_producer.kafka_consumer.jobs.model_inference import
 from guardian_layer.consumer_producer.kafka_consumer.jobs.sensor_validation import (
     PersistProcessedReadings,
     VaultJweKeyRing,
+    shard_for_sensor_json,
 )
 from guardian_layer.consumer_producer.kafka_consumer.jobs.static_check import (
     StaticCheckWindow,
@@ -65,12 +66,15 @@ class _FakeList:
         self.items.clear()
 
 
-class _FakeMap(dict[str, int]):
-    def contains(self, key: str) -> bool:
+class _FakeMap(dict[Any, Any]):
+    def contains(self, key: Any) -> bool:
         return key in self
 
-    def put(self, key: str, value: int) -> None:
+    def put(self, key: Any, value: Any) -> None:
         self[key] = value
+
+    def remove(self, key: Any) -> None:
+        self.pop(key, None)
 
 
 class _FakeValue:
@@ -102,6 +106,7 @@ class _FakeCtx:
     def __init__(self, now: int = 1_000) -> None:
         self.now = now
         self.timers: list[int] = []
+        self.deleted_timers: list[int] = []
 
     def timer_service(self) -> _FakeCtx:
         return self
@@ -111,6 +116,9 @@ class _FakeCtx:
 
     def register_processing_time_timer(self, ts: int) -> None:
         self.timers.append(ts)
+
+    def delete_processing_time_timer(self, ts: int) -> None:
+        self.deleted_timers.append(ts)
 
 
 def _sensor(
@@ -226,6 +234,20 @@ def test_processed_reading_decoupled_from_raw_and_preserves_reading_id() -> None
         "twin-exact-id-98765",
         "twin-exact-id-98766",
     ]
+    assert ctx.deleted_timers == [1_500]
+
+
+def test_shard_for_sensor_json_is_deterministic_and_bounded() -> None:
+    s1 = _sensor("WX-G.1", 25.0, 1).model_dump_json()
+    s1_other_val = _sensor("WX-G.1", 29.5, 2).model_dump_json()
+    assert shard_for_sensor_json(s1, 12) == shard_for_sensor_json(s1_other_val, 12)
+
+    shards = {
+        shard_for_sensor_json(_sensor(f"sensor-{i}", 1.0, i).model_dump_json(), 12)
+        for i in range(100)
+    }
+    assert shards <= {str(i) for i in range(12)}
+    assert len(shards) > 1
 
 
 def test_processed_sink_switches_between_local_postgres_and_supabase_urls(
@@ -604,3 +626,43 @@ def test_verdict_schema_and_ed25519_signing_in_prod_vault_and_dev_secrets(
     assert untrusted["trust"] == 0.02
     assert untrusted["reasons"] == ["out_of_range"]
     assert verify_confirmation_verdict(untrusted, pub) is True
+
+
+def test_sliding_window_retains_readings_arriving_past_timer_boundary() -> None:
+    """Readings queued ahead of on_timer(T) (arr_ms > T) must not be dropped."""
+    op = StaticCheckWindow(window_seconds=20, slide_seconds=5, emit_window_batches=True)
+    op.open(cast(RuntimeContext, _FakeRuntime()))
+    ctx = _FakeCtx(now=4_995)
+
+    # 3 readings arrive just before the 5_000 ms boundary
+    for i in range(3):
+        s = _sensor("z1-wl1", 3.0 + 0.01 * i, order=i, reading_id=f"r-pre-{i}")
+        list(
+            op.process_element(
+                Row(s.cluster_id, s.sensor_id, s.reading_id, s.model_dump_json()),
+                cast(Any, ctx),
+            )
+        )
+
+    # 2 readings arrive at 5_005 ms (in the same PyFlink bundle) BEFORE on_timer(5_000)
+    ctx.now = 5_005
+    for i in range(2):
+        s = _sensor("z1-wl1", 3.1 + 0.01 * i, order=10 + i, reading_id=f"r-post-{i}")
+        list(
+            op.process_element(
+                Row(s.cluster_id, s.sensor_id, s.reading_id, s.model_dump_json()),
+                cast(Any, ctx),
+            )
+        )
+
+    # Timer for 5_000 fires: emits the 3 pre-boundary readings, retains the 2 post ones
+    out1 = list(op.on_timer(5_000, cast(Any, ctx)))
+    b1 = [json.loads(cast(str, item[1])) for item in out1 if isinstance(item, Row)]
+    assert b1[0]["new_reading_ids"] == ["r-pre-0", "r-pre-1", "r-pre-2"]
+    assert ctx.timers[-1] == 10_000
+
+    # Next slide (10_000) fires: emits the 2 post-boundary readings that were retained
+    ctx.now = 10_000
+    out2 = list(op.on_timer(10_000, cast(Any, ctx)))
+    b2 = [json.loads(cast(str, item[1])) for item in out2 if isinstance(item, Row)]
+    assert b2[0]["new_reading_ids"] == ["r-post-0", "r-post-1"]

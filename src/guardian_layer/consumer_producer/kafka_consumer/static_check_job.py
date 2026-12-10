@@ -49,7 +49,7 @@ ANOMALY_TOPIC = os.getenv("KAFKA_ANOMALY_TOPIC", "telemetry-anomaly")
 VERIFICATION_TOPIC = os.getenv("KAFKA_VERIFICATION_TOPIC", "model-verification")
 # its own group so offsets are tracked independently of raw-ingestor
 GROUP_ID = os.getenv("STATIC_CHECK_GROUP_ID", "guardian-processor-static-check")
-PARALLELISM = int(os.getenv("STATIC_CHECK_PARALLELISM", "3"))
+PARALLELISM = int(os.getenv("STATIC_CHECK_PARALLELISM", "6"))
 WINDOW_SECONDS = int(os.getenv("STATIC_CHECK_WINDOW_SECONDS", "20"))
 SLIDE_SECONDS = int(os.getenv("STATIC_CHECK_SLIDE_SECONDS", "5"))
 EMIT_WINDOW_BATCH = env_flag("STATIC_CHECK_EMIT_BATCH", default=True)

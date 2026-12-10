@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import zlib
 from collections.abc import Iterator
 from datetime import UTC
 
@@ -22,6 +23,22 @@ from guardian_layer.utils.logger import get_logger
 logger = get_logger(__name__)
 
 _TRUSTED = {"trusted": True}
+
+
+def shard_for_sensor_json(value: str, num_shards: int) -> str:
+    """Deterministic shard key derived from ``sensor_id`` without full JSON parsing."""
+    marker = '"sensor_id"'
+    start = value.find(marker)
+    key = value
+    if start != -1:
+        colon = value.find(":", start + len(marker))
+        if colon != -1:
+            q1 = value.find('"', colon + 1)
+            if q1 != -1:
+                q2 = value.find('"', q1 + 1)
+                if q2 != -1:
+                    key = value[q1 + 1 : q2]
+    return str(zlib.crc32(key.encode("utf-8")) % max(1, num_shards))
 
 
 def sensor_to_processed_record(sensor: Sensor) -> ProcessedReadingRecord:
@@ -118,8 +135,13 @@ class PersistProcessedReadings(KeyedProcessFunction):
         self._count.update(count)
 
         if count >= self._batch_size:
+            active_timer = self._timer.value()
+            if active_timer is not None:
+                timer_svc = ctx.timer_service()
+                if hasattr(timer_svc, "delete_processing_time_timer"):
+                    timer_svc.delete_processing_time_timer(active_timer)
+                self._timer.clear()
             yield from self._flush()
-            self._timer.clear()
         elif self._timer.value() is None:
             now: int = ctx.timer_service().current_processing_time()  # pyright: ignore
             fire_at = now + self._flush_interval_ms

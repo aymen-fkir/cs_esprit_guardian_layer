@@ -39,18 +39,6 @@ def test_every_service_except_fluent_bit_uses_the_anchor(
             assert {"tag", "labels"} <= logging["options"].keys(), name
 
 
-def test_device_metadata_producer_no_longer_logs_to_elasticsearch_directly(
-    compose: dict[str, Any],
-) -> None:
-    env = compose["services"]["device-metadata-producer"]["environment"]
-    gone = {
-        "GUARDIAN_ELASTICSEARCH_URL",
-        "ELASTICSEARCH_USERNAME",
-        "ELASTICSEARCH_PASSWORD",
-    }
-    assert not gone & env.keys()
-
-
 def config_value(text: str, key: str) -> list[str]:
     """Values of a config key, matched case-insensitively whatever the spacing."""
     pattern = rf"^\s*{re.escape(key)}\s+(.+?)\s*$"

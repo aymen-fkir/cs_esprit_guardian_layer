@@ -291,20 +291,23 @@ class FeatureBatchWindow(KeyedProcessFunction):
         if self._is_sliding:
             entries = [_unpack_entry(e) for e in self._readings.get()]
             cutoff = timestamp - self._window_ms
-            retained = [
-                (arr_ms, raw) for arr_ms, raw in entries if cutoff < arr_ms <= timestamp
-            ]
+            # Retain entries with arr_ms > timestamp so readings queued ahead of this
+            # timer (e.g. within a PyFlink bundle) are kept for the next slide.
+            kept = [(arr_ms, raw) for arr_ms, raw in entries if arr_ms > cutoff]
             self._readings.clear()
-            for arr_ms, raw in retained:
+            for arr_ms, raw in kept:
                 self._readings.add(_pack_entry(arr_ms, raw))
 
+            in_window = [(arr_ms, raw) for arr_ms, raw in kept if arr_ms <= timestamp]
             slide_cutoff = timestamp - self._slide_ms
             new_indices = {
-                idx for idx, (arr_ms, _) in enumerate(retained) if arr_ms > slide_cutoff
+                idx
+                for idx, (arr_ms, _) in enumerate(in_window)
+                if arr_ms > slide_cutoff
             }
-            window = [raw for _, raw in retained] if new_indices else []
-            if retained:
-                self._set_timer(ctx)
+            window = [raw for _, raw in in_window] if new_indices else []
+            if kept:
+                self._set_timer(ctx, after=timestamp)
             else:
                 self._timer.clear()
         else:
@@ -350,9 +353,14 @@ class FeatureBatchWindow(KeyedProcessFunction):
             window_end=window_end,
         )
 
-    def _set_timer(self, ctx: KeyedProcessFunction.Context) -> None:
-        now = ctx.timer_service().current_processing_time()
-        boundary = (now // self._slide_ms + 1) * self._slide_ms  # pyright: ignore
+    def _set_timer(
+        self, ctx: KeyedProcessFunction.Context, *, after: int | None = None
+    ) -> None:
+        if after is not None:
+            boundary = after + self._slide_ms
+        else:
+            now = ctx.timer_service().current_processing_time()
+            boundary = (now // self._slide_ms + 1) * self._slide_ms  # pyright: ignore
         ctx.timer_service().register_processing_time_timer(boundary)
         self._timer.update(boundary)
 

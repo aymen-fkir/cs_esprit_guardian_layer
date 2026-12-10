@@ -423,7 +423,6 @@ def test_dev_and_prod_compose_entrypoints(root: Path) -> None:
     assert prod_proc["jobmanager"]["environment"]["JWE_ENCRYPT_OUTPUT"] == "true"
     assert prod_proc["action-taker"]["environment"]["ACTION_TAKER_DRY_RUN"] == "false"
     assert "volumes" not in prod_proc["action-taker"]
-    assert "volumes" not in prod_proc["device-metadata-producer"]
     for kafka_svc in (
         "jobmanager",
         "taskmanager",
@@ -431,7 +430,6 @@ def test_dev_and_prod_compose_entrypoints(root: Path) -> None:
         "raw-ingestor-submitter",
         "static-check-submitter",
         "model-inference-submitter",
-        "device-metadata-producer",
         "action-taker",
     ):
         assert prod_proc[kafka_svc]["environment"]["KAFKA_BOOTSTRAP"].startswith(

@@ -922,8 +922,7 @@ def test_infra_wiring_for_model_inference_job():
         encoding="utf-8"
     )
     expected_acl_loop = (
-        "for topic in telemetry-ingest devices-metadata "
-        "telemetry-validated model-verification;"
+        "for topic in telemetry-ingest telemetry-validated model-verification;"
     )
     assert expected_acl_loop in kafka_init
 

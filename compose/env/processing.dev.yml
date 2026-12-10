@@ -1,4 +1,4 @@
-# Development overlay for the processing stack (Flink, Vault Agent, Producer, Action Taker).
+# Development overlay for the processing stack (Flink, Vault Agent, Action Taker).
 # Applied by docker-compose.dev.yml alongside compose/services/compose.processing.yml.
 
 x-dev-processing-env: &dev-processing-env
@@ -73,13 +73,6 @@ services:
     secrets:
       - postgres_password
       - verdict_signing_key
-
-  device-metadata-producer:
-    environment:
-      ENVIRONMENT: dev
-      GUARDIAN_LAYER_LOG: ${GUARDIAN_LAYER_LOG:-DEBUG}
-    volumes:
-      - ../../src/guardian_layer/consumer_producer/kafka_producer:/app/src/guardian_layer/consumer_producer/kafka_producer
 
   action-taker:
     environment:

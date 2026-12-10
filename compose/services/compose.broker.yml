@@ -66,7 +66,6 @@ services:
       - kafka_client_password
       - kafka_twin_password
       - kafka_brain_password
-      - kafka_broadcast_password
       - kafka_action_taker_password
     volumes:
       - ../../infra/kafka/kafka-entrypoint.sh:/scripts/kafka-entrypoint.sh:ro
@@ -92,7 +91,6 @@ services:
       - kafka_client_password
       - kafka_twin_password
       - kafka_brain_password
-      - kafka_broadcast_password
       - kafka_action_taker_password
     volumes:
       - ../../infra/kafka/kafka-entrypoint.sh:/scripts/kafka-entrypoint.sh:ro
@@ -118,7 +116,6 @@ services:
       - kafka_client_password
       - kafka_twin_password
       - kafka_brain_password
-      - kafka_broadcast_password
       - kafka_action_taker_password
     volumes:
       - ../../infra/kafka/kafka-entrypoint.sh:/scripts/kafka-entrypoint.sh:ro
@@ -189,8 +186,6 @@ secrets:
     file: ../../secrets/kafka_twin_password.txt
   kafka_brain_password:
     file: ../../secrets/kafka_brain_password.txt
-  kafka_broadcast_password:
-    file: ../../secrets/kafka_broadcast_password.txt
   kafka_action_taker_password:
     file: ../../secrets/kafka_action_taker_password.txt
   kafka_ui_config.yml:
