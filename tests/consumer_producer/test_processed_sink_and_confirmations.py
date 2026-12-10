@@ -546,7 +546,9 @@ def test_confirmation_jwe_encryption_uses_twin_public_key_in_prod_only(
 
 def test_verdict_schema_and_ed25519_signing_in_prod_vault_and_dev_secrets(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.delenv("VERDICT_SIGNING_KEY_FILE", raising=False)
     key = Ed25519PrivateKey.generate()
     pub = key.public_key()
     priv_pem = key.private_bytes(
@@ -605,6 +607,30 @@ def test_verdict_schema_and_ed25519_signing_in_prod_vault_and_dev_secrets(
     # Tampering with any signed field invalidates verification
     tampered = {**doc, "state": "UNTRUSTED"}
     assert verify_confirmation_verdict(tampered, pub) is False
+
+    # Explicit prod vault_secrets_dir wins even when CI sets VERDICT_SIGNING_KEY_FILE
+    ephemeral_other = tmp_path / "other_ci_key.pem"
+    ephemeral_other.write_bytes(
+        Ed25519PrivateKey.generate().private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    monkeypatch.setenv("VERDICT_SIGNING_KEY_FILE", str(ephemeral_other))
+    prod_signer_under_ci = VerdictSigner(
+        environment="prod", vault_secrets_dir=vault_dir
+    )
+    ci_doc = json.loads(
+        build_confirmation_verdict(
+            device_id="z1-wl-01",
+            trusted=True,
+            issued_at=issued,
+            ttl_seconds=60,
+            signer=prod_signer_under_ci,
+        )
+    )
+    assert verify_confirmation_verdict(ci_doc, pub) is True
 
     # Dev local PEM file path
     dev_key_file = tmp_path / "verdict_signing_key.pem"

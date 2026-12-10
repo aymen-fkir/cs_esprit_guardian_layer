@@ -134,15 +134,21 @@ def resolve_signing_key_path(
     if signing_key_file is not None and str(signing_key_file).strip():
         return Path(signing_key_file)
 
-    env_override = os.getenv("VERDICT_SIGNING_KEY_FILE", "").strip()
-    if env_override:
-        return Path(env_override)
-
     env_mode = (
         (environment if environment is not None else os.getenv("ENVIRONMENT", "dev"))
         .strip()
         .lower()
     )
+
+    if (
+        env_mode != "prod"
+        or vault_secrets_dir is None
+        or not str(vault_secrets_dir).strip()
+    ):
+        env_override = os.getenv("VERDICT_SIGNING_KEY_FILE", "").strip()
+        if env_override:
+            return Path(env_override)
+
     if env_mode == "prod":
         vault_dir = Path(
             str(vault_secrets_dir).strip()
