@@ -143,7 +143,7 @@ A kind listed in `durations` starts at any reading of its first window and runs 
 | Member | Signature | Behaviour |
 |---|---|---|
 | constructor | `__init__(settings: InjectionSettings \| None = None)` | `None` uses `get_dataset_settings().injection`. |
-| `apply_fault` | `apply_fault(values: FloatArray, kind: str, spread: float, rng: np.random.Generator, value_range: tuple[float, float], elapsed: FloatArray, step: float = 0.0) -> FloatArray` | A faulty copy of one fault's readings. Draws the sign, calls the kind's function, then rounds each change to whole `step`s. An unknown kind raises `ValueError("unknown fault kind: <kind>")`. Fabricated kinds are clipped to `value_range`. |
+| `apply_fault` | `apply_fault(values: FloatArray, elapsed: FloatArray, kind: str, scale: SensorScale, rng: np.random.Generator) -> FloatArray` | A faulty copy of one fault's readings, `elapsed` windows into it. `SensorScale` holds the sensor's `spread`, `value_range` and `step`. Draws the sign, calls the kind's function, then rounds each change to whole steps. An unknown kind raises `ValueError("unknown fault kind: <kind>")`. Fabricated kinds are clipped to `value_range`. |
 | `inject` | `inject(values: FloatArray, targets: FaultTargets, rng: np.random.Generator, kinds: tuple[str, ...]) -> InjectedFaults` | Faults `inject_share` of the targets in a copy of `values`, each kind the same number of training windows and of test ones. Returns the copy, one kind per target (`""` for a clean one) and which targets hold a fault that doesn't show. With empty `kinds` it draws nothing. A kind that can't reach its share logs a warning. |
 | `within_window_spreads` | `within_window_spreads(windows: dict[str, list[FloatArray]], min_samples: int) -> dict[str, float]` | Per key (a type or a sensor), the median standard deviation inside one window. Windows with fewer than `min_samples` readings or a std of 0 are skipped. A key with no usable window gets 0.0 and a warning. |
 
@@ -152,15 +152,15 @@ The same seed gives the same faults.
 ```python
 import numpy as np
 from guardian_layer.ai.datasets.injection import FaultInjector
+from guardian_layer.utils.schema import SensorScale
 
 values = np.array([20.0, 20.1, 19.9, 20.2, 20.0, 19.8])
 faulty = FaultInjector().apply_fault(
     values,
-    "spike",
-    spread=0.15,
-    rng=np.random.default_rng(0),
-    value_range=(0.0, 50.0),
     elapsed=np.zeros(6),
+    kind="spike",
+    scale=SensorScale(spread=0.15, value_range=(0.0, 50.0)),
+    rng=np.random.default_rng(0),
 )
 print(faulty - values)  # zeros except the spiked readings
 ```
@@ -176,7 +176,7 @@ print(faulty - values)  # zeros except the spiked readings
 | `rate_of_change` | it jumps from the reading before it |
 | `flat_line` | the value hasn't changed for too long |
 
-`CleanScreen(settings)(data, groups, spreads)` returns which clean windows hold a failed reading. `window_flags` gives each test's worst flag per window, for the audit. The sources in `labelled_sources` mark their own faults and aren't screened. `ioos_qc` is in the `research` dependency group, so only the research tables use it.
+`CleanScreen(settings)(data, groups, spreads)` returns which clean windows hold a failed reading. `window_flags` gives each test's worst flag per window. The sources in `labelled_sources` mark their own faults and aren't screened. `ioos_qc` is in the `research` dependency group, so only the research tables use it.
 
 ## LabelledWindows
 

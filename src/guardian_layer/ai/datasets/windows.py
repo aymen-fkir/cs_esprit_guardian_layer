@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 import numpy as np
 
 from guardian_layer.ai.datasets.common import in_sampled_block
-from guardian_layer.ai.datasets.injection import FaultInjector, window_spread
+from guardian_layer.ai.datasets.injection import FaultInjector, varied_spreads
 from guardian_layer.models.dataset import Process, Screen
 from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.preprocess import PreProcess
@@ -39,6 +39,7 @@ from guardian_layer.utils.schema import (
     SensorSeries,
     SensorTable,
     SourceReadings,
+    StrArray,
     TimeCuts,
     TrainingStats,
     WindowChunk,
@@ -708,23 +709,43 @@ class LabelledWindows:
             for name, arrays in by_type.items()
         }
         types = data.sensors.sensor_type
-        spread = np.array([spreads.get(str(name), 0.0) for name in types])
-        step = np.zeros(len(types))
-        own = np.zeros(len(types), dtype=np.bool_)
-        for sensor, arrays in by_sensor.items():
-            step[sensor] = smallest_step(np.concatenate(arrays))
-            stds = np.array([window_spread(a) for a in arrays if len(a) >= min_samples])
-            varied = stds[stds > 0]
-            if len(varied) >= self.settings.injection.min_spread_windows:
-                spread[sensor] = np.median(varied)
-                own[sensor] = True
-        for name in by_type:  # a sensor with no clean training window, or a flat one
-            known = step[(types == name) & (step > 0)]
-            if len(known):
-                step[(types == name) & (step == 0)] = known.min()
+        type_spread = np.array([spreads.get(str(name), 0.0) for name in types])
+        spread, own = self.sensor_spreads(type_spread, by_sensor, min_samples)
+        step = self.sensor_steps(types, by_sensor)
         sized = np.maximum(spread, step)
         screened = np.where(spread > 0, sized, 0.0)
         return TrainingStats(spreads, ranges, sized, step, own, screened)
+
+    def sensor_spreads(
+        self,
+        type_spread: FloatArray,
+        by_sensor: dict[int, list[FloatArray]],
+        min_samples: int,
+    ) -> tuple[FloatArray, BoolArray]:
+        """Each sensor's spread, its type's when too few of its windows vary, and
+        whether it is its own."""
+        spread = type_spread.copy()
+        own = np.zeros(len(spread), dtype=np.bool_)
+        for sensor, arrays in by_sensor.items():
+            varied = varied_spreads(arrays, min_samples)
+            if len(varied) >= self.settings.injection.min_spread_windows:
+                spread[sensor] = np.median(varied)
+                own[sensor] = True
+        return spread, own
+
+    def sensor_steps(
+        self, types: StrArray, by_sensor: dict[int, list[FloatArray]]
+    ) -> FloatArray:
+        """Each sensor's smallest change of value, or its type's smallest when it has
+        no clean training window, or flat ones only."""
+        step = np.zeros(len(types))
+        for sensor, arrays in by_sensor.items():
+            step[sensor] = smallest_step(np.concatenate(arrays))
+        for name in np.unique(types):
+            known = step[(types == name) & (step > 0)]
+            if len(known):
+                step[(types == name) & (step == 0)] = known.min()
+        return step
 
     def fault_targets(
         self,
@@ -751,7 +772,7 @@ class LabelledWindows:
         seconds = self.slot_seconds(data)
         return FaultTargets(
             source=str(data.info.source),
-            rows=[groups.groups[g] for g in index],
+            rows=[groups.groups[group] for group in index],
             following=following,
             train=cuts.train[index],
             spread=stats.sensor_spread[sensor],

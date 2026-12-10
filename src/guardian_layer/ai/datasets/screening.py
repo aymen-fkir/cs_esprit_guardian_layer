@@ -109,7 +109,9 @@ def with_gaps(ctx: ScreenContext) -> tuple[FloatArray, IntArray]:
 
 def limits_of(limits: TestLimits, name: str) -> tuple[float, float] | None:
     """The limits of the first pattern found in ``name``; None: no test."""
-    return next((v for pattern, v in limits.items() if re.search(pattern, name)), None)
+    return next(
+        (span for pattern, span in limits.items() if re.search(pattern, name)), None
+    )
 
 
 class CleanScreen:
@@ -168,7 +170,7 @@ class CleanScreen:
                 if limits is not None:
                     flags[test][rows] = run(ctx, limits)
         rows = np.concatenate(groups.groups)
-        starts = np.cumsum([0, *(len(g) for g in groups.groups[:-1])])
+        starts = np.cumsum([0, *(len(group) for group in groups.groups[:-1])])
         return {
             test: np.maximum.reduceat(of_reading[rows], starts)
             for test, of_reading in flags.items()

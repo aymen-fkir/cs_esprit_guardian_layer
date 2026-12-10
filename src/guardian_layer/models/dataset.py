@@ -177,6 +177,15 @@ class TrainingStats:
 
 
 @dataclass(frozen=True, slots=True)
+class SensorScale:
+    """What a sensor's faults are sized with (#186)."""
+
+    spread: float  # its normal within-window std
+    value_range: tuple[float, float]  # its type's
+    step: float = 0.0  # its smallest change of value, 0 = none known
+
+
+@dataclass(frozen=True, slots=True)
 class FaultTargets:
     """The sensor-windows faults may be injected into, in target order (#186)."""
 
@@ -191,12 +200,27 @@ class FaultTargets:
     seconds: FloatArray  # the time of each reading of the source, not per target
     window_seconds: float
 
+    def scale(self, target: int) -> SensorScale:
+        return SensorScale(
+            float(self.spread[target]), self.ranges[target], float(self.step[target])
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class InjectedFaults:
     values: FloatArray  # every reading of the source, faulted
     kinds: list[str]  # per target, "" = no visible fault
     excluded: BoolArray  # per target, it holds a fault nobody can see
+
+
+@dataclass(frozen=True, slots=True)
+class InjectionRun:
+    """One source's injection: what is faulted so far, where faults may go and the
+    random draws."""
+
+    faults: InjectedFaults
+    targets: FaultTargets
+    rng: np.random.Generator
 
 
 @dataclass(frozen=True, slots=True)

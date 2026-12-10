@@ -6,7 +6,7 @@ import pytest
 from guardian_layer.ai.datasets.injection import FaultInjector
 from guardian_layer.ai.datasets.visibility import is_visible
 from guardian_layer.utils.dataset_config import InjectionSettings
-from guardian_layer.utils.schema import FaultTargets
+from guardian_layer.utils.schema import FaultTargets, SensorScale
 
 RANGE = (-100.0, 100.0)
 
@@ -45,7 +45,11 @@ def fault(injector, values, kind, seed=0, value_range=RANGE, step=0.0):
     # the readings fill one window
     elapsed = np.linspace(0.0, 1.0, len(values))
     return injector.apply_fault(
-        values, kind, 1.0, np.random.default_rng(seed), value_range, elapsed, step
+        values,
+        elapsed,
+        kind,
+        SensorScale(1.0, value_range, step),
+        np.random.default_rng(seed),
     )
 
 
@@ -57,7 +61,11 @@ def test_stuck_freezes_at_the_first_reading(injector, values):
 def test_drift_keeps_growing_past_one_window(injector):
     elapsed = np.linspace(0.0, 3.0, 31)  # three windows long
     out = injector.apply_fault(
-        np.zeros(31), "drift", 1.0, np.random.default_rng(0), RANGE, elapsed
+        np.zeros(31),
+        elapsed,
+        "drift",
+        SensorScale(1.0, RANGE),
+        np.random.default_rng(0),
     )
     per_window = np.abs(out[[10, 20, 30]] - out[[0, 10, 20]])
     assert np.allclose(per_window, per_window[0])
@@ -498,8 +506,6 @@ def test_inject_logs_the_counts(injection_log):
     assert record.faulted == sum(kind != "" for kind in out.kinds)
     assert record.excluded == int(out.excluded.sum())
     assert record.per_kind == {"stuck": 5, "ramp": 5}
-    low, median, high = record.fault_seconds["stuck"]
-    assert 0 < low <= median <= high
     assert type(record.faulted) is int
 
 

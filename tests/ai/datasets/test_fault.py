@@ -6,7 +6,7 @@ import pytest
 from guardian_layer.ai.datasets.fault import FAULT_REGISTRY
 from guardian_layer.ai.datasets.injection import FaultInjector
 from guardian_layer.utils.dataset_config import FaultSettings, InjectionSettings
-from guardian_layer.utils.schema import FaultContext
+from guardian_layer.utils.schema import FaultContext, SensorScale
 
 
 def test_every_configured_kind_has_a_handler():
@@ -48,9 +48,8 @@ def test_an_unknown_kind_raises():
     with pytest.raises(ValueError, match="unknown fault kind: melt"):
         FaultInjector().apply_fault(
             np.arange(5.0),
-            "melt",
-            1.0,
-            np.random.default_rng(0),
-            (0.0, 1.0),
             np.zeros(5),
+            "melt",
+            SensorScale(1.0, (0.0, 1.0)),
+            np.random.default_rng(0),
         )
