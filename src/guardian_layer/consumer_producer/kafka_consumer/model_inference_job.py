@@ -24,14 +24,16 @@ from guardian_layer.consumer_producer.kafka_consumer.jobs.model_inference import
     BATCH_RECORD_TYPE,
     DEFAULT_TRITON_GRPC_TARGET,
     INFERENCE_OUTCOME_TYPE,
+    PREWINDOWED_BATCH,
+    DirectFeatureBatch,
     FeatureBatchWindow,
+    ParseVerificationInput,
     RouteInferenceOutcome,
     TritonAsyncInference,
     TritonAsyncProcessAdapter,
 )
 from guardian_layer.consumer_producer.kafka_consumer.jobs.static_check import (
     PARSED_SENSOR_TYPE,
-    ParseSensor,
 )
 from guardian_layer.consumer_producer.kafka_consumer.shared.async_compat import (
     HAS_ASYNC_DATA_STREAM,
@@ -68,6 +70,7 @@ ANOMALY_TOPIC = os.getenv("KAFKA_ANOMALY_TOPIC", "telemetry-anomaly")
 GROUP_ID = os.getenv("MODEL_INFERENCE_GROUP_ID", "guardian-processor-model-inference")
 PARALLELISM = int(os.getenv("MODEL_INFERENCE_PARALLELISM", "3"))
 WINDOW_SECONDS = int(os.getenv("MODEL_INFERENCE_WINDOW_SECONDS", "20"))
+SLIDE_SECONDS = int(os.getenv("MODEL_INFERENCE_SLIDE_SECONDS", "5"))
 TRITON_GRPC_URL = _optional_str("TRITON_GRPC_URL") or DEFAULT_TRITON_GRPC_TARGET
 TRITON_MODEL_NAME = os.getenv("TRITON_MODEL_NAME", "short_window")
 TRITON_MODEL_VERSION = _optional_str("TRITON_MODEL_VERSION")
@@ -147,21 +150,36 @@ def main():
         source_name="model-verification",
     )
 
-    # Invalid records leave here so key_by and windowing cannot fail on bad JSON
-    parsed = raw.process(ParseSensor(), output_type=PARSED_SENSOR_TYPE)
+    # Invalid records leave here so key_by and windowing cannot fail on bad JSON.
+    # Pre-windowed batches from static-check-pipeline take PREWINDOWED_BATCH for
+    # immediate feature extraction (no second 20 s wait); individual Sensor JSONs
+    # fall back to the sliding FeatureBatchWindow.
+    parsed = raw.process(ParseVerificationInput(), output_type=PARSED_SENSOR_TYPE)
     parse_rejected = parsed.get_side_output(REJECTED)
 
-    batches = parsed.key_by(
-        lambda row: row[0],
-        key_type=Types.STRING(),
-    ).process(
-        FeatureBatchWindow(
+    direct_batches = parsed.get_side_output(PREWINDOWED_BATCH).process(
+        DirectFeatureBatch(
             WINDOW_SECONDS,
             meta_path=MODEL_META_PATH,
             min_rate=MIN_RATE_OVERRIDE,
         ),
         output_type=BATCH_RECORD_TYPE,
     )
+
+    windowed_batches = parsed.key_by(
+        lambda row: row[0],
+        key_type=Types.STRING(),
+    ).process(
+        FeatureBatchWindow(
+            WINDOW_SECONDS,
+            slide_seconds=SLIDE_SECONDS,
+            meta_path=MODEL_META_PATH,
+            min_rate=MIN_RATE_OVERRIDE,
+        ),
+        output_type=BATCH_RECORD_TYPE,
+    )
+
+    batches = direct_batches.union(windowed_batches)
 
     outcomes = attach_async_inference(
         batches,

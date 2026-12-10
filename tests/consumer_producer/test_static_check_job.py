@@ -338,3 +338,72 @@ def test_keyed_kafka_descriptor_uses_raw_key_and_at_least_once():
     assert options["value.format"] == "raw"
     assert options["value.fields-include"] == "EXCEPT_KEY"
     assert options["sink.delivery-guarantee"] == "at-least-once"
+
+
+def test_sliding_window_retains_trailing_20s_skips_idle_and_emits_batch():
+    window = StaticCheckWindow(
+        window_seconds=20,
+        slide_seconds=5,
+        emit_window_batches=True,
+    )
+    window.open(cast(RuntimeContext, FakeRuntime()))
+    ctx = FakeContext()
+
+    # Slide 1 (0..5s): 5 clean readings at t=1s
+    ctx.now = 1_000
+    for i in range(5):
+        send(window, ctx, reading(f"ok{i}", 3.0, order=0))
+    assert ctx.timers == [5_000]
+
+    ctx.now = 5_000
+    out1 = list(window.on_timer(5_000, timer_ctx(ctx)))
+    batches1 = [json.loads(cast(str, row[1])) for row in out1 if isinstance(row, Row)]
+    assert len(batches1) == 1
+    assert batches1[0]["schema"] == "window_batch_v1"
+    assert batches1[0]["cluster_id"] == "water_level"
+    assert batches1[0]["window_seconds"] == 20
+    assert len(batches1[0]["readings"]) == 5
+
+    # Slide 2 (5..10s): idle -> must not re-emit stale readings
+    ctx.now = 10_000
+    out2 = list(window.on_timer(10_000, timer_ctx(ctx)))
+    batches2 = [row for row in out2 if isinstance(row, Row)]
+    assert batches2 == []
+
+    # Slide 3 (10..15s): 1 new reading -> trailing 20s window has all 6 readings
+    ctx.now = 12_000
+    send(window, ctx, reading("ok0", 3.1, order=1))
+    ctx.now = 15_000
+    out3 = list(window.on_timer(15_000, timer_ctx(ctx)))
+    batches3 = [json.loads(cast(str, row[1])) for row in out3 if isinstance(row, Row)]
+    assert len(batches3) == 1
+    assert len(batches3[0]["readings"]) == 6
+
+    # Slide 5 (20..25s): cutoff=5_000 drops the 5 readings from t=1_000
+    ctx.now = 20_000
+    list(window.on_timer(20_000, timer_ctx(ctx)))
+    ctx.now = 22_000
+    send(window, ctx, reading("ok0", 3.2, order=2))
+    ctx.now = 25_000
+    out5 = list(window.on_timer(25_000, timer_ctx(ctx)))
+    batches5 = [json.loads(cast(str, row[1])) for row in out5 if isinstance(row, Row)]
+    assert len(batches5) == 1
+    assert len(batches5[0]["readings"]) == 2
+
+
+def test_sliding_window_liveness_waits_full_down_after_seconds():
+    window = StaticCheckWindow(window_seconds=20, slide_seconds=5)
+    window.open(cast(RuntimeContext, FakeRuntime()))
+    ctx = FakeContext()
+    ctx.now = 4_999
+    send(window, ctx, reading("s1", 5.0))
+
+    down_at = []
+    for close in range(5_000, 75_000, 5_000):
+        ctx.now = close
+        out = list(window.on_timer(close, timer_ctx(ctx)))
+        if any(isinstance(item, tuple) for item in out):
+            down_at.append(close)
+
+    # 60 s down_after_seconds / 5 s slide -> 13th close at 65_000 ms (60.001 s silence)
+    assert down_at == [65_000]

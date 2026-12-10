@@ -1,0 +1,23 @@
+# Production overlay for the monitoring stack.
+# Applied by docker-compose.prod.yml alongside compose/services/compose.monitoring.yml.
+# In prod, Grafana queries Supabase PostgreSQL and Aiven OpenSearch (logs-*).
+
+services:
+  postgres:
+    restart: always
+
+  elasticsearch:
+    restart: always
+
+  influxdb:
+    restart: always
+
+  fluent-bit:
+    restart: always
+    environment:
+      GUARDIAN_ENVIRONMENT: prod
+
+  grafana:
+    restart: always
+    environment:
+      ENVIRONMENT: prod

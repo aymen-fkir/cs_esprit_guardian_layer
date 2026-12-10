@@ -37,6 +37,6 @@ chmod 644 "$UI_CONFIG_OUT"
 echo "Generated $UI_CONFIG_OUT pointing to $BOOTSTRAP_EXT"
 
 if [[ "${1:-}" != "--no-up" ]]; then
-  docker compose -f "$ROOT_DIR/docker-compose.deployment.yaml" up -d --force-recreate kafka-ui
+  docker compose -f "$ROOT_DIR/compose/services/compose.kafka-ui-openstack.yml" up -d --force-recreate kafka-ui
   echo "Kafka UI running locally at http://127.0.0.1:${KAFKA_UI_PORT:-8080}"
 fi

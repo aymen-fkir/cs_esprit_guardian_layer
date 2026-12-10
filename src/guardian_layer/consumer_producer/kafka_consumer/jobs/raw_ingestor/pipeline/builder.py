@@ -6,7 +6,9 @@ import os
 
 from pyflink.common import Time, Types
 
-from guardian_layer.consumer_producer.kafka_consumer.jobs.functions import DecryptJwe
+from guardian_layer.consumer_producer.kafka_consumer.jobs.sensor_validation import (
+    DecryptJwe,
+)
 from guardian_layer.consumer_producer.kafka_consumer.shared.async_compat import (
     HAS_ASYNC_DATA_STREAM,
     AsyncDataStream,
@@ -14,8 +16,7 @@ from guardian_layer.consumer_producer.kafka_consumer.shared.async_compat import 
 from guardian_layer.consumer_producer.kafka_consumer.shared.dlq import REJECTED
 
 from ..constants import INFLUX_BATCH_TYPE
-from ..helpers.env import env_flag
-from ..helpers.kafka_source import discarding_sink, validated_source
+from ..helpers.kafka_source import discarding_sink
 from ..helpers.line_protocol import shard_for_line
 from ..operators.async_writer import InfluxAsyncWriter
 from ..operators.batcher import InfluxBatcher
@@ -130,38 +131,3 @@ def build_pipeline(
         rejected.sink_to(dlq_sink)
     else:
         rejected.sink_to(discarding_sink())
-
-
-def main():
-    from pyflink.common import WatermarkStrategy
-    from pyflink.datastream import StreamExecutionEnvironment
-
-    from guardian_layer.consumer_producer.kafka_consumer.shared.kafka import (
-        DLQ_TOPIC,
-        kafka_sink,
-    )
-
-    parallelism = int(os.getenv("PARALLELISM", "6"))
-    environment = os.getenv("ENVIRONMENT", "prod").strip().lower()
-    jwe_decrypt = env_flag("JWE_DECRYPT", default=True)
-    jwe_peer = os.getenv("JWE_PEER", "guardian").strip().lower()
-
-    flink = StreamExecutionEnvironment.get_execution_environment()
-    flink.set_parallelism(parallelism)
-    flink.enable_checkpointing(30_000)
-
-    validated = flink.from_source(
-        source=validated_source(),
-        watermark_strategy=WatermarkStrategy.no_watermarks(),
-        source_name="telemetry-validated-ingestor",
-    )
-    build_pipeline(
-        flink,
-        validated,
-        dlq_sink=kafka_sink(DLQ_TOPIC),
-        num_shards=parallelism,
-        environment=environment,
-        jwe_decrypt=jwe_decrypt,
-        jwe_peer=jwe_peer,
-    )
-    flink.execute("guardian-processor-raw-ingestor")

@@ -8,10 +8,10 @@ import pytest
 import yaml
 
 COMPOSE_FILES = (
-    "docker-compose.broker.yml",
-    "docker-compose.processing.yml",
-    "docker-compose.monitoring.yml",
-    "docker-compose.mlops.yml",
+    "compose/services/compose.broker.yml",
+    "compose/services/compose.processing.yml",
+    "compose/services/compose.monitoring.yml",
+    "compose/services/compose.mlops.yml",
 )
 
 
@@ -62,7 +62,7 @@ def test_fluent_bit_service_contract(compose: dict[str, Any]) -> None:
         r"cr\.fluentbit\.io/fluent/fluent-bit:\d+\.\d+\.\d+", fb["image"]
     )
     assert fb["restart"] == "unless-stopped" and "mem_limit" in fb
-    assert "./fluent-bit:/fluent-bit/etc:ro" in fb["volumes"]
+    assert "../../infra/fluent-bit:/fluent-bit/etc:ro" in fb["volumes"]
     assert "/var/lib/docker/containers:/var/lib/docker/containers:ro" in fb["volumes"]
     assert any(str(v).startswith("fluent_bit_state:") for v in fb["volumes"])
     assert "airflow_logs:/airflow-logs:ro" in fb["volumes"]
@@ -91,7 +91,7 @@ def test_compose_project_name_matches_the_filter(
 
 
 def test_main_config_enables_health_and_includes_parts(root: Path) -> None:
-    main = (root / "fluent-bit/fluent-bit.conf").read_text(encoding="utf-8")
+    main = (root / "infra/fluent-bit/fluent-bit.conf").read_text(encoding="utf-8")
     assert config_value(main, "HTTP_Server") == ["On"]
     assert config_value(main, "Health_Check") == ["On"]
     assert config_value(main, "Parsers_File") == ["parsers.conf"]
@@ -102,8 +102,8 @@ def test_main_config_enables_health_and_includes_parts(root: Path) -> None:
 
 
 def test_config_has_buffered_tail_inputs_and_verified_tls(root: Path) -> None:
-    inputs = (root / "fluent-bit/inputs.conf").read_text(encoding="utf-8")
-    outputs = (root / "fluent-bit/outputs.conf").read_text(encoding="utf-8")
+    inputs = (root / "infra/fluent-bit/inputs.conf").read_text(encoding="utf-8")
+    outputs = (root / "infra/fluent-bit/outputs.conf").read_text(encoding="utf-8")
     assert config_value(inputs, "Name") == ["tail", "tail"]  # docker + airflow
     assert len(config_value(inputs, "DB")) == 2
     assert config_value(inputs, "storage.type") == ["filesystem"] * 2
@@ -113,19 +113,19 @@ def test_config_has_buffered_tail_inputs_and_verified_tls(root: Path) -> None:
 
 
 def test_parsers_file_defines_docker_and_json(root: Path) -> None:
-    parsers = (root / "fluent-bit/parsers.conf").read_text(encoding="utf-8")
+    parsers = (root / "infra/fluent-bit/parsers.conf").read_text(encoding="utf-8")
     assert config_value(parsers, "Name") == ["docker", "json"]
 
 
 def test_no_literal_credentials_in_fluent_bit_files(root: Path) -> None:
-    for path in (root / "fluent-bit").rglob("*.conf"):
+    for path in (root / "infra/fluent-bit").rglob("*.conf"):
         for line in path.read_text(encoding="utf-8").splitlines():
             if "Passwd" in line:
                 assert "${" in line, path
 
 
 def test_local_opensearch_is_a_separate_project(root: Path) -> None:
-    local = "docker-compose.opensearch-local.yml"
+    local = "compose/services/compose.opensearch-local.yml"
     data = yaml.safe_load((root / local).read_text(encoding="utf-8"))
     assert data["name"] == "opensearch-local"
     main = yaml.safe_load((root / "docker-compose.yml").read_text(encoding="utf-8"))
@@ -133,7 +133,7 @@ def test_local_opensearch_is_a_separate_project(root: Path) -> None:
 
 
 def input_sections(root: Path) -> list[str]:
-    inputs = (root / "fluent-bit/inputs.conf").read_text(encoding="utf-8")
+    inputs = (root / "infra/fluent-bit/inputs.conf").read_text(encoding="utf-8")
     return inputs.split("[INPUT]")[1:]
 
 
@@ -151,14 +151,14 @@ def test_tail_inputs_scan_often_and_skip_long_lines(root: Path) -> None:
 
 
 def test_test_config_runs_the_production_inputs(root: Path) -> None:
-    test_conf = (root / "fluent-bit/test/test.conf").read_text(encoding="utf-8")
+    test_conf = (root / "infra/fluent-bit/test/test.conf").read_text(encoding="utf-8")
     assert "[INPUT]" not in test_conf
     assert "/fluent-bit/etc/inputs.conf" in config_value(test_conf, "@INCLUDE")
 
 
 def test_opensearch_output_retries_until_the_buffer_limit(root: Path) -> None:
     # an outage is bounded by storage.total_limit_size, not by a retry count
-    outputs = (root / "fluent-bit/outputs.conf").read_text(encoding="utf-8")
+    outputs = (root / "infra/fluent-bit/outputs.conf").read_text(encoding="utf-8")
     opensearch = outputs.split("[OUTPUT]")[1]
     assert config_value(opensearch, "Name") == ["opensearch"]
     assert config_value(opensearch, "Retry_Limit") == ["no_limits"]
@@ -166,5 +166,5 @@ def test_opensearch_output_retries_until_the_buffer_limit(root: Path) -> None:
 
 
 def test_health_endpoint_listens_on_loopback_only(root: Path) -> None:
-    main = (root / "fluent-bit/fluent-bit.conf").read_text(encoding="utf-8")
+    main = (root / "infra/fluent-bit/fluent-bit.conf").read_text(encoding="utf-8")
     assert config_value(main, "HTTP_Listen") == ["127.0.0.1"]

@@ -1,0 +1,6 @@
+# Production overlay for Airflow orchestration.
+# Applied by docker-compose.prod.yml alongside compose/services/compose.airflow.yml.
+
+services:
+  airflow:
+    restart: always

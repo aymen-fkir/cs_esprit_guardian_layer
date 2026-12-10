@@ -1,4 +1,4 @@
-"""Tests for the Vault Agent sidecar setup in docker-compose.processing.yml."""
+"""Tests for the Vault Agent sidecar in compose/services/compose.processing.yml."""
 
 import json
 import os
@@ -25,7 +25,7 @@ def root() -> Path:
 
 @pytest.fixture(scope="module")
 def processing_compose(root: Path) -> dict[str, Any]:
-    raw = (root / "docker-compose.processing.yml").read_text(encoding="utf-8")
+    raw = (root / "compose/services/compose.processing.yml").read_text(encoding="utf-8")
     return yaml.safe_load(raw)
 
 
@@ -38,7 +38,7 @@ def test_vault_agent_service_and_shared_volume(
     vault_agent = services["vault-agent"]
     assert vault_agent["image"].startswith("hashicorp/vault:")
     assert "vault_keys:/vault/secrets" in vault_agent["volumes"]
-    assert "./infra/vault/agent:/vault/config:ro" in vault_agent["volumes"]
+    assert "../../infra/vault/agent:/vault/config:ro" in vault_agent["volumes"]
     assert "healthcheck" in vault_agent
     assert "vault_keys" in processing_compose["volumes"]
     assert "ROTATION_WEBHOOK_URL" in vault_agent["environment"]

@@ -54,7 +54,10 @@ from .helpers import (
     triton_dlq_record,
 )
 from .operators import (
+    PREWINDOWED_BATCH,
+    DirectFeatureBatch,
     FeatureBatchWindow,
+    ParseVerificationInput,
     RouteInferenceOutcome,
     TritonAsyncInference,
     TritonAsyncProcessAdapter,
@@ -65,6 +68,7 @@ __all__ = [
     "AsyncTritonGrpcClient",
     "BATCH_RECORD_TYPE",
     "DEFAULT_TRITON_GRPC_TARGET",
+    "DirectFeatureBatch",
     "ERROR_CODE_TRITON_INFERENCE",
     "ERROR_CODE_TRITON_TIMEOUT",
     "ERROR_CODE_TRITON_UNREACHABLE",
@@ -82,6 +86,8 @@ __all__ = [
     "OUTCOME_ANOMALY",
     "OUTCOME_DLQ",
     "OUTPUT_NAME",
+    "PREWINDOWED_BATCH",
+    "ParseVerificationInput",
     "RETRYABLE_GRPC_CODES",
     "RouteInferenceOutcome",
     "SIGNAL_TRITON_INFERENCE_ERROR",

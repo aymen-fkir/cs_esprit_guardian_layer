@@ -45,7 +45,6 @@ from .operators import (
 from .pipeline import (
     attach_async_influx_writer,
     build_pipeline,
-    main,
 )
 
 __all__ = [
@@ -71,7 +70,6 @@ __all__ = [
     "discarding_sink",
     "env_flag",
     "influx_dlq_record",
-    "main",
     "reading_to_point",
     "shard_for_line",
     "validated_source",

@@ -1,16 +1,14 @@
+"""Sensor-validation PyFlink job (``sensor-validation-pipeline``)."""
+
+from __future__ import annotations
+
 import json
 import os
 
 from pyflink.common import Types, WatermarkStrategy
-from pyflink.common.serialization import SimpleStringSchema
 from pyflink.datastream import StreamExecutionEnvironment
-from pyflink.datastream.connectors.kafka import (
-    KafkaOffsetResetStrategy,
-    KafkaOffsetsInitializer,
-    KafkaSource,
-)
 
-from guardian_layer.consumer_producer.kafka_consumer.jobs.functions import (
+from guardian_layer.consumer_producer.kafka_consumer.jobs.sensor_validation import (
     DEVICE_METADATA,
     REJECTED,
     DecryptJwe,
@@ -19,31 +17,24 @@ from guardian_layer.consumer_producer.kafka_consumer.jobs.functions import (
     EnrichAndTransform,
     ParseJson,
     VerifySignature,
+    env_flag,
+    metadata_source,
+    raw_source,
 )
 from guardian_layer.consumer_producer.kafka_consumer.shared.kafka import (
-    BOOTSTRAP,
     DLQ_TOPIC,
     VALIDATED_TOPIC,
-    get_kafka_properties,
     kafka_sink,
 )
-
-
-def _env_flag(name: str, *, default: bool) -> bool:
-    raw = os.getenv(name, "").strip().lower()
-    if not raw:
-        return default
-    return raw in ("1", "true", "yes")
-
 
 # Fail closed: JWE decryption and output encryption activate only in prod;
 # per-device signature verification is currently disabled unless explicitly enabled.
 ENVIRONMENT = os.getenv("ENVIRONMENT", "prod").strip().lower()
-JWE_DECRYPT = _env_flag("JWE_DECRYPT", default=True)
+JWE_DECRYPT = env_flag("JWE_DECRYPT", default=True)
 JWE_PEER = os.getenv("JWE_PEER", "twin").strip().lower()
-JWE_ENCRYPT_OUTPUT = _env_flag("JWE_ENCRYPT_OUTPUT", default=True)
+JWE_ENCRYPT_OUTPUT = env_flag("JWE_ENCRYPT_OUTPUT", default=True)
 JWE_OUTPUT_PEER = os.getenv("JWE_OUTPUT_PEER", "guardian").strip().lower()
-SIGNATURE_VERIFY = _env_flag("SIGNATURE_VERIFY", default=False)
+SIGNATURE_VERIFY = env_flag("SIGNATURE_VERIFY", default=False)
 TRANSFORMER_NAME = os.getenv("TRANSFORMER_NAME", "twin_v1")
 PARALLELISM = int(os.getenv("PARALLELISM", "6"))  # <= partitions of sensors.raw
 INPUT_TOPIC = os.getenv("KAFKA_INPUT_TOPIC", "telemetry-ingest")
@@ -51,49 +42,19 @@ METADATA_TOPIC = os.getenv("KAFKA_METADATA_TOPIC", "devices-metadata")
 GROUP_ID = os.getenv("KAFKA_GROUP_ID", "guardian-processor")
 
 
-def metadata_source() -> KafkaSource:
-    builder = (
-        KafkaSource.builder()
-        .set_bootstrap_servers(BOOTSTRAP)
-        .set_topics(METADATA_TOPIC)
-        .set_group_id(f"{GROUP_ID}-metadata")
-        .set_starting_offsets(KafkaOffsetsInitializer.earliest())
-        .set_value_only_deserializer(SimpleStringSchema())
-    )
-    for key, value in get_kafka_properties().items():
-        builder.set_property(key, value)
-    return builder.build()
-
-
-def raw_source() -> KafkaSource:
-    builder = (
-        KafkaSource.builder()
-        .set_bootstrap_servers(BOOTSTRAP)
-        .set_topics(INPUT_TOPIC)
-        .set_group_id(f"{GROUP_ID}-raw")
-        .set_starting_offsets(
-            KafkaOffsetsInitializer.committed_offsets(KafkaOffsetResetStrategy.EARLIEST)
-        )
-        .set_value_only_deserializer(SimpleStringSchema())
-    )
-    for key, value in get_kafka_properties().items():
-        builder.set_property(key, value)
-    return builder.build()
-
-
-def main():
+def main() -> None:
     env = StreamExecutionEnvironment.get_execution_environment()
     env.set_parallelism(PARALLELISM)
     env.enable_checkpointing(30_000)
 
     raw = env.from_source(
-        source=raw_source(),
+        source=raw_source(topic=INPUT_TOPIC, group_id=GROUP_ID),
         watermark_strategy=WatermarkStrategy.no_watermarks(),
         source_name="sensors-raw",
     )
 
     metadata_raw = env.from_source(
-        source=metadata_source(),
+        source=metadata_source(topic=METADATA_TOPIC, group_id=GROUP_ID),
         watermark_strategy=WatermarkStrategy.no_watermarks(),
         source_name="device-metadata",
     )

@@ -14,7 +14,9 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any
+from urllib.parse import quote_plus
 
 from sqlalchemy import Engine, create_engine, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -106,6 +108,27 @@ def _conflict_insert(
     raise ValueError(f"Unsupported SQL dialect for idempotent insert: {dialect}")
 
 
+def _local_postgres_url_from_env() -> str | None:
+    """Build a local PostgreSQL URL from POSTGRES_* env vars + Docker secret file."""
+    host = os.getenv("POSTGRES_HOST", "").strip()
+    pw_file = os.getenv("POSTGRES_PASSWORD_FILE", "").strip()
+    if not host or not pw_file:
+        return None
+    path = Path(pw_file)
+    if not path.is_file():
+        return None
+    password = path.read_text(encoding="utf-8").strip()
+    if not password:
+        return None
+    user = os.getenv("POSTGRES_USER", "guardian").strip() or "guardian"
+    port = os.getenv("POSTGRES_PORT", "5432").strip() or "5432"
+    db = os.getenv("POSTGRES_DB", "guardian").strip() or "guardian"
+    return (
+        f"postgresql+psycopg://{quote_plus(user)}:{quote_plus(password)}"
+        f"@{host}:{port}/{quote_plus(db)}"
+    )
+
+
 class SupabaseInferenceSink:
     """Batched, idempotent sink for ``TransformedWindow`` and ``ModelOutput``."""
 
@@ -130,7 +153,10 @@ class SupabaseInferenceSink:
             self._inference_engine = inference_engine or transform_engine
             return
 
-        fallback = os.getenv("GUARDIAN_DATABASE_URL", "").strip() or None
+        fallback = (
+            os.getenv("GUARDIAN_DATABASE_URL", "").strip()
+            or _local_postgres_url_from_env()
+        )
         resolved_transform = (
             transform_database_url.strip()
             if transform_database_url and transform_database_url.strip()

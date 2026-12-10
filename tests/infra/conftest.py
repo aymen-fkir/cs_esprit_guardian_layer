@@ -25,12 +25,18 @@ def compose(root: Path) -> dict[str, Any]:
 
     merged: dict[str, Any] = {}
     for inc in includes:
-        inc_path = root / inc
-        if inc_path.exists():
-            data = yaml.safe_load(inc_path.read_text(encoding="utf-8")) or {}
-            for key, val in data.items():
-                if isinstance(val, dict):
-                    merged.setdefault(key, {}).update(val)
-                elif key not in merged:
-                    merged[key] = val
+        if isinstance(inc, dict):
+            raw_paths = inc.get("path", [])
+            paths = [raw_paths] if isinstance(raw_paths, str) else list(raw_paths)
+        else:
+            paths = [inc]
+        for rel in paths:
+            inc_path = root / rel
+            if inc_path.exists():
+                data = yaml.safe_load(inc_path.read_text(encoding="utf-8")) or {}
+                for key, val in data.items():
+                    if isinstance(val, dict):
+                        merged.setdefault(key, {}).update(val)
+                    elif key not in merged:
+                        merged[key] = val
     return merged

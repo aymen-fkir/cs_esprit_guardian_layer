@@ -3,7 +3,7 @@ group "default" {
 }
 
 target "twin-mcp" {
-  context    = "mocks/twin"
-  dockerfile = "Dockerfile.mcp"
+  context    = "."
+  dockerfile = "container/Dockerfile.twin-mcp"
   tags       = ["guardian-twin-mcp:local"]
 }

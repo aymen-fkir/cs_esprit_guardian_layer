@@ -75,20 +75,33 @@ CREATE TABLE IF NOT EXISTS public.transformed_windows (
   window_start TIMESTAMPTZ NOT NULL,
   window_end TIMESTAMPTZ NOT NULL,
   features JSONB NOT NULL,
-  transformed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  transformed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_transformed_windows_sensor_end UNIQUE (sensor_id, window_end)
 );
+CREATE UNIQUE INDEX IF NOT EXISTS uq_transformed_windows_sensor_end_idx
+  ON public.transformed_windows (sensor_id, window_end);
 CREATE INDEX IF NOT EXISTS ix_transformed_windows_sensor_end ON public.transformed_windows (sensor_id, window_end);
 
 CREATE TABLE IF NOT EXISTS public.model_outputs (
   id BIGSERIAL PRIMARY KEY,
+  transformed_window_id BIGINT REFERENCES public.transformed_windows (id),
   sensor_id VARCHAR(255) NOT NULL,
   window_end TIMESTAMPTZ NOT NULL,
   score DOUBLE PRECISION NOT NULL,
   is_anomaly BOOLEAN NOT NULL,
+  model_name VARCHAR(255) NOT NULL DEFAULT 'short_window',
   model_version VARCHAR(64) NOT NULL,
+  mlflow_run_id VARCHAR(64) NOT NULL DEFAULT 'unknown',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE public.model_outputs
+  ADD COLUMN IF NOT EXISTS transformed_window_id BIGINT REFERENCES public.transformed_windows (id),
+  ADD COLUMN IF NOT EXISTS model_name VARCHAR(255) NOT NULL DEFAULT 'short_window',
+  ADD COLUMN IF NOT EXISTS mlflow_run_id VARCHAR(64) NOT NULL DEFAULT 'unknown';
+CREATE UNIQUE INDEX IF NOT EXISTS uq_model_outputs_window_model_version_idx
+  ON public.model_outputs (transformed_window_id, model_name, model_version);
 CREATE INDEX IF NOT EXISTS ix_model_outputs_sensor_end ON public.model_outputs (sensor_id, window_end);
+CREATE INDEX IF NOT EXISTS ix_model_outputs_transformed_window_id ON public.model_outputs (transformed_window_id);
 
 GRANT SELECT ON TABLE public.raw_readings, public.processed_readings, public.transformed_windows, public.model_outputs TO :"reader_user";
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO :"reader_user";

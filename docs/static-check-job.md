@@ -133,7 +133,7 @@ static_check:
 
 | File | Role |
 | --- | --- |
-| [jobs/static_check.py](../src/guardian_layer/consumer_producer/kafka_consumer/jobs/static_check.py) | operators: input check, windows, checks, "down" and "back" |
+| [jobs/static_check/](../src/guardian_layer/consumer_producer/kafka_consumer/jobs/static_check/) | operators & helpers: input check, windows, checks, "down" and "back" |
 | [shared/kafka.py](../src/guardian_layer/consumer_producer/kafka_consumer/shared/kafka.py), [shared/dlq.py](../src/guardian_layer/consumer_producer/kafka_consumer/shared/dlq.py) | shared Kafka properties, keyed/unkeyed sinks, and DLQ envelope helpers |
 | [static_check_job.py](../src/guardian_layer/consumer_producer/kafka_consumer/static_check_job.py) | Kafka source and keyed sinks, job wiring |
 | [Dockerfile.flink](../src/guardian_layer/consumer_producer/kafka_consumer/Dockerfile.flink) | copies `pipelines/`, `config/settings.yaml`, and `log_format.py`; imports the jobs at build time |
@@ -142,7 +142,7 @@ static_check:
 | `models/sensor.py`, `utils/schema.py` | `AnomalyRecord`, the message on `telemetry-anomaly` |
 | [scripts/kafka-init.sh](../scripts/kafka-init.sh) | `model-verification` topic and permission |
 | [docker-compose.processing.yml](../docker-compose.processing.yml) | `static-check-submitter`, 3 TaskManagers |
-| `fluent-bit/enrich.lua`, `tests/infra/test_fluent_bit_filters.py` | log routing for the new service |
+| `infra/fluent-bit/enrich.lua`, `tests/infra/test_fluent_bit_filters.py` | log routing for the new service |
 | `tests/consumer_producer/test_static_check_job.py` | tests of the operators |
 
 ## Run it locally

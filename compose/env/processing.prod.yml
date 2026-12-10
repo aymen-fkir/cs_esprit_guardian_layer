@@ -1,0 +1,60 @@
+# Production overlay for the processing stack (Flink, Vault Agent, Producer, Action Taker).
+# Applied by docker-compose.prod.yml alongside compose/services/compose.processing.yml.
+# Note: Production does not start local Kafka brokers; KAFKA_BOOTSTRAP must point to
+# the externally deployed broker cluster.
+
+x-prod-processing-env: &prod-processing-env
+  ENVIRONMENT: prod
+  KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP:?set KAFKA_BOOTSTRAP to the deployed Kafka broker}
+  JWE_DECRYPT: "true"
+  JWE_ENCRYPT_OUTPUT: "true"
+  SIGNATURE_VERIFY: ${SIGNATURE_VERIFY:-true}
+  GUARDIAN_LAYER_LOG: INFO
+
+services:
+  vault-agent:
+    restart: always
+    environment:
+      ENVIRONMENT: prod
+      VAULT_SKIP_VERIFY: "false"
+
+  jobmanager:
+    restart: always
+    environment:
+      <<: *prod-processing-env
+
+  taskmanager:
+    restart: always
+    environment:
+      <<: *prod-processing-env
+
+  job-submitter:
+    environment:
+      <<: *prod-processing-env
+
+  raw-ingestor-submitter:
+    environment:
+      <<: *prod-processing-env
+
+  static-check-submitter:
+    environment:
+      <<: *prod-processing-env
+
+  model-inference-submitter:
+    environment:
+      <<: *prod-processing-env
+
+  device-metadata-producer:
+    restart: always
+    environment:
+      ENVIRONMENT: prod
+      KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP:?set KAFKA_BOOTSTRAP to the deployed Kafka broker}
+      GUARDIAN_LAYER_LOG: INFO
+
+  action-taker:
+    restart: always
+    environment:
+      ENVIRONMENT: prod
+      KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP:?set KAFKA_BOOTSTRAP to the deployed Kafka broker}
+      ACTION_TAKER_DRY_RUN: "false"
+      GUARDIAN_LAYER_LOG: INFO

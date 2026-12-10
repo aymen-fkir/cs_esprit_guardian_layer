@@ -879,7 +879,7 @@ def test_infra_wiring_for_model_inference_job():
     assert expected_acl_loop in kafka_init
 
     compose = yaml.safe_load(
-        (root / "docker-compose.processing.yml").read_text(encoding="utf-8")
+        (root / "compose/services/compose.processing.yml").read_text(encoding="utf-8")
     )
     submitter = compose["services"]["model-inference-submitter"]
     assert "model_inference_job.py" in submitter["command"]
@@ -887,5 +887,430 @@ def test_infra_wiring_for_model_inference_job():
         submitter["environment"]["TRITON_GRPC_URL"] == "${TRITON_GRPC_URL:-triton:8001}"
     )
 
-    enrich = (root / "fluent-bit" / "enrich.lua").read_text(encoding="utf-8")
+    enrich = (root / "infra" / "fluent-bit" / "enrich.lua").read_text(encoding="utf-8")
     assert '{ "^model%-inference%-submitter$", "flink" }' in enrich
+
+
+def _build_reference_kserve_pb2():
+    """Build official KServe v2 ModelInferRequest/Response via host google.protobuf."""
+    from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
+
+    fdp = descriptor_pb2.FileDescriptorProto()
+    fdp.name = "golden_kserve_grpc_service.proto"
+    fdp.package = "inference"
+    fdp.syntax = "proto3"
+
+    f_str = descriptor_pb2.FieldDescriptorProto.TYPE_STRING
+    f_int64 = descriptor_pb2.FieldDescriptorProto.TYPE_INT64
+    f_bytes = descriptor_pb2.FieldDescriptorProto.TYPE_BYTES
+    f_float = descriptor_pb2.FieldDescriptorProto.TYPE_FLOAT
+    f_msg = descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE
+
+    def add_field(msg, name, number, ftype, *, repeated=False, type_name=None):
+        f = msg.field.add()
+        f.name = name
+        f.number = number
+        f.type = ftype
+        f.label = (
+            descriptor_pb2.FieldDescriptorProto.LABEL_REPEATED
+            if repeated
+            else descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL
+        )
+        if type_name is not None:
+            f.type_name = type_name
+
+    # InferParameter (simplified with string_param = 3) for unknown-field skip tests
+    param = fdp.message_type.add()
+    param.name = "InferParameter"
+    add_field(param, "string_param", 3, f_str)
+
+    contents = fdp.message_type.add()
+    contents.name = "InferTensorContents"
+    add_field(contents, "fp32_contents", 6, f_float, repeated=True)
+
+    req = fdp.message_type.add()
+    req.name = "ModelInferRequest"
+    in_t = req.nested_type.add()
+    in_t.name = "InferInputTensor"
+    add_field(in_t, "name", 1, f_str)
+    add_field(in_t, "datatype", 2, f_str)
+    add_field(in_t, "shape", 3, f_int64, repeated=True)
+    req_out = req.nested_type.add()
+    req_out.name = "InferRequestedOutputTensor"
+    add_field(req_out, "name", 1, f_str)
+    add_field(req, "model_name", 1, f_str)
+    add_field(req, "model_version", 2, f_str)
+    add_field(req, "id", 3, f_str)
+    add_field(
+        req,
+        "inputs",
+        5,
+        f_msg,
+        repeated=True,
+        type_name=".inference.ModelInferRequest.InferInputTensor",
+    )
+    add_field(
+        req,
+        "outputs",
+        6,
+        f_msg,
+        repeated=True,
+        type_name=".inference.ModelInferRequest.InferRequestedOutputTensor",
+    )
+    add_field(req, "raw_input_contents", 7, f_bytes, repeated=True)
+
+    resp = fdp.message_type.add()
+    resp.name = "ModelInferResponse"
+    param_entry = resp.nested_type.add()
+    param_entry.name = "ParametersEntry"
+    param_entry.options.map_entry = True
+    add_field(param_entry, "key", 1, f_str)
+    add_field(param_entry, "value", 2, f_msg, type_name=".inference.InferParameter")
+    out_t = resp.nested_type.add()
+    out_t.name = "InferOutputTensor"
+    add_field(out_t, "name", 1, f_str)
+    add_field(out_t, "datatype", 2, f_str)
+    add_field(out_t, "shape", 3, f_int64, repeated=True)
+    add_field(out_t, "contents", 5, f_msg, type_name=".inference.InferTensorContents")
+    add_field(resp, "model_name", 1, f_str)
+    add_field(resp, "model_version", 2, f_str)
+    add_field(resp, "id", 3, f_str)
+    add_field(
+        resp,
+        "parameters",
+        4,
+        f_msg,
+        repeated=True,
+        type_name=".inference.ModelInferResponse.ParametersEntry",
+    )
+    add_field(
+        resp,
+        "outputs",
+        5,
+        f_msg,
+        repeated=True,
+        type_name=".inference.ModelInferResponse.InferOutputTensor",
+    )
+    add_field(resp, "raw_output_contents", 6, f_bytes, repeated=True)
+
+    pool = descriptor_pool.DescriptorPool()
+    pool.Add(fdp)
+    classes = message_factory.GetMessageClassesForFiles([fdp.name], pool)
+    return (
+        pool,
+        classes["inference.ModelInferRequest"],
+        classes["inference.ModelInferResponse"],
+    )
+
+
+def test_golden_wire_compatibility_with_google_protobuf():
+    """Prove pure-Python proto codec is wire-compatible with standard protobuf."""
+    _pool, pb_req_cls, pb_resp_cls = _build_reference_kserve_pb2()
+
+    features = np.arange(40, dtype=np.float32).reshape(2, 20)
+    wire_req = encode_infer_request(
+        "short_window", features, model_version="3"
+    ).SerializeToString()
+
+    # Parse our pure-Python wire bytes using official google.protobuf
+    parsed_req = pb_req_cls.FromString(wire_req)
+    assert parsed_req.model_name == "short_window"
+    assert parsed_req.model_version == "3"
+    assert len(parsed_req.inputs) == 1
+    assert parsed_req.inputs[0].name == INPUT_NAME
+    assert parsed_req.inputs[0].datatype == "FP32"
+    assert list(parsed_req.inputs[0].shape) == [2, 20]
+    assert len(parsed_req.outputs) == 1
+    assert parsed_req.outputs[0].name == OUTPUT_NAME
+    assert len(parsed_req.raw_input_contents) == 1
+    decoded_features = np.frombuffer(
+        parsed_req.raw_input_contents[0], dtype="<f4"
+    ).reshape(2, 20)
+    np.testing.assert_array_equal(decoded_features, features)
+
+    # Reverse direction: encode with official google.protobuf (both raw and typed
+    # contents, plus unknown field 4 parameters), decode with our pure-Python codec
+    probs = np.array([[0.85, 0.10, 0.05], [0.05, 0.25, 0.70]], dtype=np.float32)
+    for use_raw in (True, False):
+        pb_resp = pb_resp_cls(model_name="short_window", model_version="3", id="req-1")
+        pb_resp.parameters["sequence_id"].string_param = "seq-42"
+        out = pb_resp.outputs.add()
+        out.name = OUTPUT_NAME
+        out.datatype = "FP32"
+        out.shape.extend([2, 3])
+        if use_raw:
+            pb_resp.raw_output_contents.append(
+                np.ascontiguousarray(probs, dtype="<f4").tobytes()
+            )
+        else:
+            out.contents.fp32_contents.extend(probs.ravel().tolist())
+
+        wire_resp = pb_resp.SerializeToString()
+        parsed_resp = ModelInferResponse.FromString(wire_resp)
+        assert parsed_resp.model_name == "short_window"
+        assert parsed_resp.model_version == "3"
+        assert parsed_resp.id == "req-1"
+        np.testing.assert_allclose(
+            decode_infer_response("short_window", parsed_resp), probs
+        )
+
+
+def test_golden_wire_compatibility_with_tritonclient_if_installed():
+    """Cross-check wire bytes directly against tritonclient.grpc.service_pb2."""
+    service_pb2 = pytest.importorskip("tritonclient.grpc.service_pb2")
+
+    features = np.arange(40, dtype=np.float32).reshape(2, 20)
+    wire_req = encode_infer_request(
+        "short_window", features, model_version="2"
+    ).SerializeToString()
+
+    tc_req = service_pb2.ModelInferRequest.FromString(wire_req)
+    assert tc_req.model_name == "short_window"
+    assert tc_req.model_version == "2"
+    assert tc_req.inputs[0].name == INPUT_NAME
+    assert tc_req.inputs[0].datatype == "FP32"
+    assert list(tc_req.inputs[0].shape) == [2, 20]
+    assert tc_req.outputs[0].name == OUTPUT_NAME
+    np.testing.assert_array_equal(
+        np.frombuffer(tc_req.raw_input_contents[0], dtype="<f4").reshape(2, 20),
+        features,
+    )
+
+    probs = np.array([[0.7, 0.2, 0.1], [0.1, 0.3, 0.6]], dtype=np.float32)
+    for use_raw in (True, False):
+        tc_resp = service_pb2.ModelInferResponse(
+            model_name="short_window", model_version="2"
+        )
+        out = tc_resp.outputs.add()
+        out.name = OUTPUT_NAME
+        out.datatype = "FP32"
+        out.shape.extend([2, 3])
+        if use_raw:
+            tc_resp.raw_output_contents.append(
+                np.ascontiguousarray(probs, dtype="<f4").tobytes()
+            )
+        else:
+            out.contents.fp32_contents.extend(probs.ravel().tolist())
+        parsed = ModelInferResponse.FromString(tc_resp.SerializeToString())
+        assert parsed.model_version == "2"
+        np.testing.assert_allclose(decode_infer_response("short_window", parsed), probs)
+
+
+def test_local_postgres_url_from_env_uses_secret_file(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+):
+    from guardian_layer.consumer_producer.kafka_consumer.shared.supabase_sink import (
+        _local_postgres_url_from_env,
+    )
+
+    pw_file = tmp_path / "postgres_password.txt"
+    pw_file.write_text("p@ss/word\n", encoding="utf-8")
+    monkeypatch.setenv("POSTGRES_HOST", "postgres")
+    monkeypatch.setenv("POSTGRES_PORT", "5432")
+    monkeypatch.setenv("POSTGRES_USER", "guardian")
+    monkeypatch.setenv("POSTGRES_DB", "guardian")
+    monkeypatch.setenv("POSTGRES_PASSWORD_FILE", str(pw_file))
+
+    assert _local_postgres_url_from_env() == (
+        "postgresql+psycopg://guardian:p%40ss%2Fword@postgres:5432/guardian"
+    )
+
+
+def test_prewindowed_batch_bypasses_second_window_via_direct_feature_batch():
+    from guardian_layer.consumer_producer.kafka_consumer.jobs.model_inference import (
+        PREWINDOWED_BATCH,
+        DirectFeatureBatch,
+        ParseVerificationInput,
+        decode_batch_row,
+    )
+    from guardian_layer.consumer_producer.kafka_consumer.jobs.static_check import (
+        StaticCheckWindow,
+    )
+
+    class _FakeList:
+        def __init__(self) -> None:
+            self.items: list[str] = []
+
+        def add(self, value: str) -> None:
+            self.items.append(value)
+
+        def get(self) -> list[str]:
+            return list(self.items)
+
+        def clear(self) -> None:
+            self.items.clear()
+
+    class _FakeMap(dict[str, int]):
+        def contains(self, key: str) -> bool:
+            return key in self
+
+        def put(self, key: str, value: int) -> None:
+            self[key] = value
+
+    class _FakeValue:
+        def __init__(self) -> None:
+            self.current: int | None = None
+
+        def value(self) -> int | None:
+            return self.current
+
+        def update(self, value: int) -> None:
+            self.current = value
+
+        def clear(self) -> None:
+            self.current = None
+
+    class _FakeRuntime:
+        def get_list_state(self, _d: object) -> _FakeList:
+            return _FakeList()
+
+        def get_map_state(self, _d: object) -> _FakeMap:
+            return _FakeMap()
+
+        def get_state(self, _d: object) -> _FakeValue:
+            return _FakeValue()
+
+    class _FakeCtx:
+        def __init__(self) -> None:
+            self.now = 1_000
+
+        def timer_service(self):
+            return self
+
+        def current_processing_time(self) -> int:
+            return self.now
+
+        def register_processing_time_timer(self, _ts: int) -> None:
+            pass
+
+    sc = StaticCheckWindow(window_seconds=20, slide_seconds=5, emit_window_batches=True)
+    sc.open(cast(RuntimeContext, _FakeRuntime()))
+    ctx = _FakeCtx()
+
+    for order in range(25):
+        s = make_reading("s1", 3.0 + 0.01 * order, order=order)
+        list(
+            sc.process_element(
+                Row(s.cluster_id, s.sensor_id, s.reading_id, s.model_dump_json()),
+                cast(Any, ctx),
+            )
+        )
+
+    ctx.now = 5_000
+    emitted = [
+        item for item in sc.on_timer(5_000, cast(Any, ctx)) if isinstance(item, Row)
+    ]
+    assert len(emitted) == 1
+    envelope_json = cast(str, emitted[0][1])
+
+    # ParseVerificationInput routes window_batch_v1 to PREWINDOWED_BATCH
+    parsed = list(
+        ParseVerificationInput().process_element(envelope_json, cast(Any, None))
+    )
+    assert len(parsed) == 1
+    tag, payload = parsed[0]
+    assert tag is PREWINDOWED_BATCH
+
+    # DirectFeatureBatch immediately emits BATCH_RECORD_TYPE with zero timer wait
+    direct = DirectFeatureBatch(window_seconds=20)
+    direct.open(cast(RuntimeContext, _FakeRuntime()))
+    rows = list(direct.process_element(payload, cast(Any, None)))
+    assert len(rows) == 1
+    cluster_id, w_start, w_end, sensor_ids, sample_counts, _meta, matrix = (
+        decode_batch_row(rows[0], len(load_model_meta().keys))
+    )
+    assert cluster_id == "water_level"
+    assert (w_end - w_start).total_seconds() == pytest.approx(20.0)
+    assert sensor_ids == ("s1",)
+    assert sample_counts == (25.0,)
+    assert matrix.shape == (1, len(load_model_meta().keys))
+
+
+def test_sliding_feature_batch_window_retains_trailing_20s_and_skips_idle():
+    from guardian_layer.consumer_producer.kafka_consumer.jobs.model_inference import (
+        decode_batch_row,
+    )
+
+    win = FeatureBatchWindow(window_seconds=20, slide_seconds=5)
+    runtime = FakeRuntime()
+    win.open(cast(RuntimeContext, runtime))
+    ctx = FakeContext()
+
+    ctx.now = 1_000
+    for order in range(25):
+        s = make_reading("s1", 3.0 + 0.01 * order, order=order)
+        win.process_element(
+            Row(s.cluster_id, s.sensor_id, s.reading_id, s.model_dump_json()),
+            cast(Any, ctx),
+        )
+    assert ctx.timers == [5_000]
+
+    # Slide 1 at 5s: emits batch
+    ctx.now = 5_000
+    out1 = list(win.on_timer(5_000, cast(Any, ctx)))
+    assert len(out1) == 1
+
+    # Slide 2 at 10s (idle): emits nothing
+    ctx.now = 10_000
+    out2 = list(win.on_timer(10_000, cast(Any, ctx)))
+    assert out2 == []
+
+    # Slide 3 at 15s (1 new reading): trailing 20s has 26 readings
+    ctx.now = 12_000
+    s_new = make_reading("s1", 3.5, order=25)
+    win.process_element(
+        Row(
+            s_new.cluster_id,
+            s_new.sensor_id,
+            s_new.reading_id,
+            s_new.model_dump_json(),
+        ),
+        cast(Any, ctx),
+    )
+    ctx.now = 15_000
+    out3 = list(win.on_timer(15_000, cast(Any, ctx)))
+    assert len(out3) == 1
+    _, _, _, _, sample_counts, _, _ = decode_batch_row(
+        out3[0], len(load_model_meta().keys)
+    )
+    assert sample_counts == (26.0,)
+
+
+def test_compressed_prewindowed_batch_roundtrips_through_direct_feature_batch():
+    from guardian_layer.consumer_producer.kafka_consumer.jobs.model_inference import (
+        PREWINDOWED_BATCH,
+        DirectFeatureBatch,
+        ParseVerificationInput,
+        decode_batch_row,
+    )
+    from guardian_layer.consumer_producer.kafka_consumer.jobs.static_check.operators.window import (  # noqa: E501
+        _encode_window_batch,
+    )
+
+    raws = [
+        make_reading("s1", 3.0 + 0.01 * i, order=i).model_dump_json() for i in range(25)
+    ]
+    w_end = datetime(2026, 12, 10, 15, 0, 20, tzinfo=UTC)
+    w_start = w_end - timedelta(seconds=20)
+    envelope = _encode_window_batch(
+        "water_level", w_start, w_end, 20, raws, compress_threshold=0
+    )
+    parsed_json = json.loads(envelope)
+    assert "readings_gz_b64" in parsed_json
+    assert "readings" not in parsed_json
+
+    routed = list(ParseVerificationInput().process_element(envelope, cast(Any, None)))
+    assert len(routed) == 1
+    tag, payload = routed[0]
+    assert tag is PREWINDOWED_BATCH
+
+    direct = DirectFeatureBatch(window_seconds=20)
+    direct.open(cast(RuntimeContext, FakeRuntime()))
+    rows = list(direct.process_element(payload, cast(Any, None)))
+    assert len(rows) == 1
+    cluster_id, _, _, sensor_ids, sample_counts, _, _ = decode_batch_row(
+        rows[0], len(load_model_meta().keys)
+    )
+    assert cluster_id == "water_level"
+    assert sensor_ids == ("s1",)
+    assert sample_counts == (25.0,)

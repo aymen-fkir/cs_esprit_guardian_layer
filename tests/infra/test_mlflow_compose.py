@@ -1,6 +1,6 @@
-"""docker-compose.mlops.yml: the MLflow server and its helpers are wired the way #138
-asks (Supabase stores, secrets only, pinned images, local-only ports), checked without
-running Docker."""
+"""compose/services/compose.mlops.yml: the MLflow server and its helpers are wired the
+way #138 asks (Supabase stores, secrets only, pinned images, local-only ports), checked
+without running Docker."""
 
 from pathlib import Path
 from typing import Any
@@ -10,7 +10,7 @@ import yaml
 
 from guardian_layer.utils.helpers import find_project_root
 
-MLOPS_FILE = "docker-compose.mlops.yml"
+MLOPS_FILE = "compose/services/compose.mlops.yml"
 # env names that would hold a credential; *_FILE variants point at a secret instead
 SECRET_WORDS = ("PASSWORD", "SECRET", "KEY")
 
@@ -58,10 +58,9 @@ def test_images_are_pinned(mlops: dict[str, Any]) -> None:
 
 
 def test_mlflow_builds_from_repo_root(mlops: dict[str, Any]) -> None:
-    # must match the "./mlflow/Dockerfile" arm in ci.yml (checked by tests/ci)
     assert service(mlops, "mlflow")["build"] == {
-        "context": ".",
-        "dockerfile": "mlflow/Dockerfile",
+        "context": "../..",
+        "dockerfile": "container/Dockerfile.mlflow",
     }
 
 
@@ -105,7 +104,9 @@ def test_entrypoint_serves_artifacts_with_basic_auth(root: Path) -> None:
 
 
 def test_dockerfile_is_multi_stage(root: Path) -> None:
-    lines = (root / "mlflow/Dockerfile").read_text(encoding="utf-8").splitlines()
+    lines = (
+        (root / "container/Dockerfile.mlflow").read_text(encoding="utf-8").splitlines()
+    )
     froms = [line for line in lines if line.startswith("FROM ")]
     assert len(froms) >= 2
     assert any(line.endswith(" AS builder") for line in froms)
@@ -260,4 +261,4 @@ def test_webhook_secrets_are_declared(mlops: dict[str, Any]) -> None:
         "mlflow_webhook_encryption_key",
         "airflow_webhook_password",
     ):
-        assert mlops["secrets"][name] == {"file": f"./secrets/{name}.txt"}
+        assert mlops["secrets"][name] == {"file": f"../../secrets/{name}.txt"}
