@@ -193,6 +193,7 @@ def assert_bit_identical(left: WindowDataset, right: WindowDataset) -> None:
         "event",
         "source_label",
         "train",
+        "late",
         "out_of_range",
         "sensor_id",
         "window",

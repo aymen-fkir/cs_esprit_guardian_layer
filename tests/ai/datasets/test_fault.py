@@ -18,7 +18,13 @@ def test_every_configured_kind_has_a_handler():
 def test_a_handler_never_changes_the_context_values(kind):
     values = np.arange(12.0)
     ctx = FaultContext(
-        values, np.random.default_rng(0), FaultSettings(), 1.0, 1.0, (-100.0, 100.0)
+        values,
+        np.random.default_rng(0),
+        FaultSettings(),
+        1.0,
+        1.0,
+        (-100.0, 100.0),
+        values / 11,
     )
     FAULT_REGISTRY[kind](ctx)
     np.testing.assert_array_equal(values, np.arange(12.0))
@@ -26,7 +32,13 @@ def test_a_handler_never_changes_the_context_values(kind):
 
 def test_the_context_is_frozen():
     ctx = FaultContext(
-        np.zeros(3), np.random.default_rng(0), FaultSettings(), 1.0, 1.0, (0.0, 1.0)
+        np.zeros(3),
+        np.random.default_rng(0),
+        FaultSettings(),
+        1.0,
+        1.0,
+        (0.0, 1.0),
+        np.zeros(3),
     )
     with pytest.raises(dataclasses.FrozenInstanceError):
         ctx.spread = 2.0  # pyright: ignore[reportAttributeAccessIssue]
@@ -35,5 +47,10 @@ def test_the_context_is_frozen():
 def test_an_unknown_kind_raises():
     with pytest.raises(ValueError, match="unknown fault kind: melt"):
         FaultInjector().apply_fault(
-            np.arange(5.0), "melt", 1.0, np.random.default_rng(0), (0.0, 1.0)
+            np.arange(5.0),
+            "melt",
+            1.0,
+            np.random.default_rng(0),
+            (0.0, 1.0),
+            np.zeros(5),
         )

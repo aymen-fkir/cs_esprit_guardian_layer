@@ -111,7 +111,6 @@ optimization:
       scaling: type noise
       fusion:
       - delta_change
-  validation_share: 0.2
   keep_margin: 0.02
   keep_ignored:
   - val_pr_auc_generator
@@ -168,7 +167,7 @@ short_window:
   - 108
   - 109
   short_model_dir: models/short_window
-  cache_version: 2
+  cache_version: 3
   short_params: {}
   rate_sources:
     '1.0': grid_frequency
@@ -214,7 +213,7 @@ long_window:
   long_model_dir: models/long_window
   false_alarms_per_sensor_day: 0.04
   long_workers: 6
-  long_cache_version: 2
+  long_cache_version: 3
   live_hours: 24
   long_only:
   - lw_flat_run_share

@@ -77,7 +77,6 @@ class OptimizationSettings(BaseModel):
     unseen_variants: tuple[str, ...]
     transfer_variants: tuple[str, ...]
     spoof_variants: dict[str, dict[str, str | tuple[str, ...]]]
-    validation_share: FiniteFloat
     keep_margin: FiniteFloat
     keep_ignored: tuple[str, ...]
     tuning_grid: tuple[dict[str, int | FiniteFloat], ...]

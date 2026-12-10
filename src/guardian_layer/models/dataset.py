@@ -154,6 +154,50 @@ class WindowGroups:
 
 
 @dataclass(frozen=True, slots=True)
+class TimeCuts:
+    """Per sensor-window, the sides of the two time cuts."""
+
+    train: BoolArray
+    late: BoolArray  # the last training windows, which validate
+
+
+@dataclass(frozen=True, slots=True)
+class TrainingStats:
+    """What the clean training windows say about normal values."""
+
+    spreads: dict[str, float]  # per type, the median within-window std
+    ranges: dict[str, tuple[float, float]]  # per type
+    # per sensor, the spread faults are sized with (its own, or its type's when it
+    # has too few windows; at least one step) and its smallest change of value
+    sensor_spread: FloatArray
+    sensor_step: FloatArray
+    own_spread: BoolArray  # the sensor's spread is its own
+
+
+@dataclass(frozen=True, slots=True)
+class FaultTargets:
+    """The sensor-windows faults may be injected into, in target order (#186)."""
+
+    source: str
+    rows: list[IntArray]  # each one's readings, in time order
+    # the target right after it that a fault may go on into, -1 for none
+    following: IntArray
+    train: BoolArray  # training and test targets each get their share of faults
+    spread: FloatArray  # its sensor's normal within-window std, at least one step
+    step: FloatArray  # its sensor's smallest change of value, 0 = none known
+    ranges: list[tuple[float, float]]  # its type's range
+    seconds: FloatArray  # the time of each reading of the source, not per target
+    window_seconds: float
+
+
+@dataclass(frozen=True, slots=True)
+class InjectedFaults:
+    values: FloatArray  # every reading of the source, faulted
+    kinds: list[str]  # per target, "" = no visible fault
+    excluded: BoolArray  # per target, it holds a fault nobody can see
+
+
+@dataclass(frozen=True, slots=True)
 class WindowChunk:
     """Whole consecutive windows of one source, with what a worker needs to turn
     them into feature rows: only this chunk's readings, never the whole source.
@@ -243,6 +287,7 @@ class WindowDataset:
     event: BoolArray  # inside a real-world event window, not a fault (kept apart)
     source_label: StrArray  # the source's Anomalies value, or ""
     train: BoolArray
+    late: BoolArray  # the last training windows, which validate
     out_of_range: BoolArray  # injected, with a value outside its type's range
     sensor_id: StrArray
     window: IntArray  # window number: consecutive windows differ by 1

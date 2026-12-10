@@ -11,7 +11,7 @@ from functools import cache
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt
+from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, PositiveInt
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -609,10 +609,10 @@ class FaultSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     spike_count_max: int = 3  # most spikes in one window
-    # (low, high) ranges drawn per fault; "spreads" are multiples of the type's normal
-    # within-window spread (median std of clean training sensor-windows of that type)
+    # (low, high) ranges drawn per fault; "spreads" are multiples of the sensor's normal
+    # within-window spread (median std of its clean training windows)
     spike_spreads: tuple[float, float] = (5.0, 10.0)  # size of a spike
-    drift_spreads: tuple[float, float] = (3.0, 6.0)  # size of a drift
+    drift_spreads: tuple[float, float] = (3.0, 6.0)  # rise of a drift per window
     noise_spreads: tuple[float, float] = (1.0, 3.0)  # size of the added noise
     oscillation_spreads: tuple[float, float] = (2.0, 4.0)  # size of an oscillation
     period_readings: tuple[float, float] = (4.0, 8.0)  # oscillation and sine period
@@ -621,6 +621,28 @@ class FaultSettings(BaseModel):
     ramp_spreads: tuple[float, float] = (3.0, 6.0)  # size of a ramp
     pattern_values: tuple[int, int] = (2, 4)  # motif length, both ends included
     pattern_spreads: float = 3.0  # motif values lie within this many spreads
+
+
+class VisibilitySettings(BaseModel):
+    """When a fault shows inside one window (#186); a window whose part of a fault
+    does not show is neither clean nor faulty."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # stuck: readings the freeze changed, at least this many and this share of them
+    stuck_readings: PositiveInt = 3
+    stuck_share: float = 0.25
+    # the rest, "spreads" being multiples of the spread the fault was sized with
+    spike_spreads: float = 3.0  # a reading moved by this much
+    drift_spreads: float = 2.0  # the offset rises or falls this much
+    noise_ratio: float = 1.5  # the std grew this many times (Sharma et al. 2010)
+    oscillation_spreads: float = 1.0  # std of the added wave
+    spoof_spreads: float = 2.0  # the mean moved by this much
+    fabricated_spreads: float = 1.0  # root mean square change of the window
+
+
+# a kind's (shortest, longest) fault in seconds
+Durations = dict[str, tuple[PositiveFloat, PositiveFloat]]
 
 
 class InjectionSettings(BaseModel):
@@ -635,8 +657,12 @@ class InjectionSettings(BaseModel):
     # share of the eligible (window, station) pairs, earliest first, that train (one
     # time cut for the whole source, not per sensor)
     train_share: float = 0.7
-    inject_share: float = 0.10  # share of windows that get a fault
-    # the fault kinds drawn from, in this order (the order fixes the random draws)
+    # the last share of the training windows validates; no fault crosses its cut
+    validation_share: float = 0.2
+    # share of windows that get a fault, split equally between the kinds, in the
+    # training windows and in the test ones
+    inject_share: float = 0.10
+    # the fault kinds injected, in this order (the order fixes the random draws)
     fault_kinds: tuple[str, ...] = (
         "stuck",
         "spike",
@@ -660,6 +686,19 @@ class InjectionSettings(BaseModel):
         "uniform": Anomalies.NOT_SENSOR_DATA,
     }
     faults: FaultSettings = FaultSettings()
+    # kinds absent here fault one whole window; the others start at any reading and
+    # run on into the next windows
+    durations: Durations = {
+        "stuck": (20.0, 600.0),
+        "noise": (20.0, 600.0),
+        "oscillation": (20.0, 600.0),
+    }
+    # a sensor with fewer clean, non-flat training windows than this has its faults
+    # sized with its type's spread, not its own
+    min_spread_windows: PositiveInt = 5
+    # places tried per window a kind should fault, where the fault may not show
+    tries_per_window: PositiveInt = 20
+    visibility: VisibilitySettings = VisibilitySettings()
     # source name -> measured seconds between one sensor's readings (median gap over the
     # first 500,000 readings, whole seconds; Intel Lab keeps the notebook's 31.0)
     sample_seconds: dict[str, float] = {
@@ -714,6 +753,10 @@ class LongInjectionSettings(BaseModel):
     # build up over hours
     fault_kinds: tuple[str, ...] = ("stuck", "drift")
     fabricated_kinds: tuple[str, ...] = ("sine", "ramp", "pattern", "uniform")
+    durations: Durations = {
+        "stuck": (21600.0, 259200.0),  # 6 h to 3 days
+        "drift": (43200.0, 259200.0),  # 12 h to 3 days
+    }
     # a block must hold a whole 6 h or 24 h window
     block_hours: int = 24
     # merged into injection's: 1,801 shares no factor with 24 and is no multiple of
@@ -781,6 +824,7 @@ class DatasetSettings(BaseSettings):
                 "window_seconds": window_seconds,
                 "fault_kinds": override.fault_kinds,
                 "fabricated_kinds": override.fabricated_kinds,
+                "durations": override.durations,
                 "block_hours": override.block_hours,
                 "sample_every_hours": {
                     **self.injection.sample_every_hours,

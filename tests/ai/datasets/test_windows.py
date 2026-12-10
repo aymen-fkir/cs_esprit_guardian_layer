@@ -615,14 +615,15 @@ def test_read_logs_what_it_kept(windows_log):
 
 def test_build_logs_the_window_counts(windows_log):
     # 3 stations x 2 types x 10 windows = 60 sensor-windows; 2 hold a source label
-    # and 3 an event, so 55 are eligible and 40% of them (22) are chosen
+    # and 3 an event, so 55 are eligible and 40% of them (22) are to be faulted
     labels = {
         ("1", "temperature", 25): Anomalies.SENSOR_MALFUNCTION,
         ("2", "humidity", 65): Anomalies.SENSOR_IS_DOWN,
     }
     events = {("2", "temperature", slot) for slot in range(40, 46)}
     events |= {("10", "humidity", 100), ("1", "humidity", 140)}
-    builder = LabelledWindows(settings(inject_share=0.4))
+    # whole-window faults: the windows where a long one does not show have no row
+    builder = LabelledWindows(settings(inject_share=0.4, durations={}))
     dataset = builder.build(
         builder.read("src", stream(labels=labels, events=events)), 7
     )
@@ -817,9 +818,10 @@ def test_window_seconds_keeps_the_real_spacing():
 
 
 def test_window_seconds_unset_matches_the_same_slot_count():
-    # 20 slots of 31 s either way: same windows, split, draws and labels
-    a = run(stream())
-    b = run(stream(), config=settings(window_seconds=620.0))
+    # 20 slots of 31 s either way: same windows, split, draws and labels; but a
+    # duration is in real seconds in one and in slots in the other
+    a = run(stream(), config=settings(durations={}))
+    b = run(stream(), config=settings(window_seconds=620.0, durations={}))
     for name in ("window", "train", "kind", "label", "sensor_id"):
         np.testing.assert_array_equal(getattr(a, name), getattr(b, name), err_msg=name)
 
@@ -1021,3 +1023,186 @@ def test_finish_on_collected_readings_equals_read():
     raw = windows.collect("src", readings, every_hours)
     finished = windows.finish("src", raw, period, every_hours)
     assert_same(finished, windows.read("src", readings))
+
+
+# --- trustworthy fault labels (#186)
+
+
+def targets_for(readings, config=None, **changes):
+    """The builder's fault targets, with each target's (sensor id, window)."""
+    builder = LabelledWindows(config or settings(**changes))
+    data = builder.read("src", readings)
+    groups = builder.window_groups(data, builder.min_samples)
+    cuts = builder.time_cuts(data, groups)
+    stats = builder.training_stats(data, groups, cuts.train, builder.min_samples)
+    index = np.flatnonzero(groups.eligible)
+    targets = builder.fault_targets(data, groups, cuts, stats, index)
+    names = [
+        (
+            str(data.sensors.sensor_id[groups.group_sensor[g]]),
+            int(groups.group_window[g]),
+        )
+        for g in index
+    ]
+    return targets, names
+
+
+def links(targets, names):
+    return {
+        (names[i], names[after])
+        for i, after in enumerate(targets.following)
+        if after >= 0
+    }
+
+
+def test_the_last_fifth_of_the_training_windows_validates():
+    data = run(stream(slots=400))  # 20 windows, 14 of them train
+    train, late = set(data.window[data.train]), set(data.window[data.late])
+    assert train == set(range(14))
+    assert late == {11, 12, 13}
+
+
+def test_a_fault_goes_on_into_the_same_sensors_next_window_only():
+    targets, names = targets_for(stream(slots=100))
+    for (sensor, window), (next_sensor, next_window) in links(targets, names):
+        assert next_sensor == sensor
+        assert next_window == window + 1
+    # 6 sensors x 5 windows: cuts before windows 3 (test) and 2 (validation)
+    assert len(links(targets, names)) == 6 * 2
+
+
+def test_a_fault_stops_at_both_time_cuts():
+    data = run(stream(slots=400))
+    first_test = int(data.window[~data.train].min())
+    first_late = int(data.window[data.late].min())
+    targets, names = targets_for(stream(slots=400))
+    reached = {after for _, (_, after) in links(targets, names)}
+    assert reached == set(range(1, 20)) - {first_test, first_late}
+
+
+def test_a_fault_stops_at_a_real_fault_an_event_and_a_missing_window():
+    readings = stream(
+        stations=("1",),
+        types=("temperature",),
+        slots=600,
+        labels={("1", "temperature", 45): Anomalies.SENSOR_MALFUNCTION},  # window 2
+        events={("1", "temperature", 105)},  # window 5
+    )
+    kept = [r for i, r in enumerate(readings) if not 160 <= i < 180]  # window 8
+    targets, names = targets_for(kept)
+    joined = {(w, after) for (_, w), (_, after) in links(targets, names)}
+    assert (0, 1) in joined
+    assert not {w for pair in joined for w in pair} & {2, 5, 8}
+    assert (7, 9) not in joined
+
+
+def noisy_sensor(readings, sensor_id, times):
+    return [
+        dataclasses.replace(
+            r, sensor=r.sensor.model_copy(update={"value": r.sensor.value * times})
+        )
+        if r.sensor.sensor_id == sensor_id
+        else r
+        for r in readings
+    ]
+
+
+def spread_of(targets, names, sensor_id):
+    [spread] = {
+        float(targets.spread[i])
+        for i, (name, _) in enumerate(names)
+        if name == sensor_id
+    }
+    return spread
+
+
+def test_a_fault_is_sized_with_its_own_sensors_spread():
+    readings = noisy_sensor(stream(slots=400), "src:2:temperature", 20.0)
+    targets, names = targets_for(readings)
+    noisy = spread_of(targets, names, "src:2:temperature")
+    quiet = spread_of(targets, names, "src:1:temperature")
+    assert 15 < noisy / quiet < 25
+
+
+def test_a_sensor_with_few_training_windows_takes_its_types_spread(windows_log):
+    readings = noisy_sensor(stream(slots=400), "src:2:temperature", 20.0)
+    targets, names = targets_for(readings, min_spread_windows=50)
+    noisy = spread_of(targets, names, "src:2:temperature")
+    assert noisy == spread_of(targets, names, "src:1:temperature")
+    run(readings, config=settings(min_spread_windows=50))
+    record = next(r for r in windows_log.records if r.getMessage() == "Sized faults")
+    assert (record.source, record.sensors, record.type_spread) == ("src", 6, 6)
+
+
+def whole_numbers(readings):
+    return [
+        dataclasses.replace(
+            r,
+            sensor=r.sensor.model_copy(update={"value": float(round(r.sensor.value))}),
+        )
+        for r in readings
+    ]
+
+
+def test_a_sensors_step_is_the_smallest_gap_between_its_values():
+    targets, _ = targets_for(whole_numbers(stream(slots=400)))
+    assert set(targets.step) == {1.0}
+
+
+def test_a_spread_is_never_below_one_step():
+    readings = whole_numbers(
+        [
+            dataclasses.replace(
+                r,
+                sensor=r.sensor.model_copy(
+                    update={"value": float(r.sensor.metadata.packet_order % 20 == 0)}
+                ),
+            )
+            for r in stream(slots=400)
+            if r.sensor.metadata
+        ]
+    )  # one reading of 1 a window: the std is 0.22
+    targets, _ = targets_for(readings)
+    assert set(targets.spread) == {1.0}
+
+
+def test_injected_values_stay_on_the_sensors_steps():
+    windows, process = recorder()
+    run(
+        whole_numbers(stream(slots=400)),
+        config=settings(inject_share=1.0),
+        kinds=("drift", "noise", "spoof", "sine", "ramp"),
+        process=process,
+    )
+    assert all(s.value == round(s.value) for window in windows for s in window)
+
+
+def test_a_window_with_an_invisible_fault_has_no_row():
+    # flat but for one sensor: its windows' faults show, a long one's flat end not
+    readings = [
+        dataclasses.replace(
+            r,
+            sensor=r.sensor.model_copy(
+                update={"value": r.sensor.value if slot % 80 < 40 else 5.0}
+            ),
+        )
+        for slot, r in enumerate(
+            stream(stations=("1",), types=("temperature",), slots=2000)
+        )
+    ]
+    config = settings(inject_share=1.0, durations={"stuck": (200.0, 200.0)})
+    data = run(readings, config=config, kinds=("stuck",))
+    assert 0 < len(data.kind) < 100
+    assert set(data.kind) == {"", "stuck"}
+    assert len(data.features) == len(data.kind) == len(data.late)
+
+
+def test_both_models_settings_build_multi_window_faults():
+    config = DatasetSettings(
+        injection=InjectionSettings(sample_seconds={"src": 600.0}, inject_share=0.3)
+    ).long_window(7200.0)
+    windows, process = recorder()
+    readings = stream(slots=3000, period=600.0)
+    data = run(readings, config=config, kinds=("stuck", "drift"), process=process)
+    own = data.kind[data.sensor_id == "src:1:temperature"]
+    assert any(a == b != "" for a, b in zip(own[:-1], own[1:], strict=True))

@@ -107,19 +107,19 @@ Each loader's docstring and its block in `config/datasets.yaml` list the columns
 
 ## Fault injection
 
-The real datasets have few labelled faults, so the training data gets faults injected into clean windows. The sizes are multiples of each sensor type's normal spread (the median standard deviation inside one clean training window of that type), so a fault means the same thing for any type.
+The real datasets have few labelled faults, so the training data gets faults injected into clean windows. The sizes are multiples of each sensor's normal spread (the median standard deviation inside one of its clean training windows), so a fault means the same thing for any sensor. A sensor with few clean training windows uses its type's spread. A faulted reading moves in whole steps of its sensor (the smallest change the sensor reports).
 
 ### Fault kinds
 
-`ai/datasets/fault.py` has one function per kind. Each takes a `FaultContext` and returns a faulty copy of the window. `FAULT_REGISTRY: dict[str, FaultHandler]` maps the kind name to its function.
+`ai/datasets/fault.py` has one function per kind. Each takes a `FaultContext` and returns a faulty copy of one fault's readings: one window of them, or several for a kind with a duration. `FAULT_REGISTRY: dict[str, FaultHandler]` maps the kind name to its function.
 
-`FaultContext` (`utils/schema.py`) holds `values` (the window), `rng` (a `numpy.random.Generator`), `settings` (`FaultSettings`), `spread` (the type's normal spread), `sign` (+1 or -1, drawn before the function runs) and `value_range` (`(low, high)`).
+`FaultContext` (`utils/schema.py`) holds `values` (the fault's readings), `rng` (a `numpy.random.Generator`), `settings` (`FaultSettings`), `spread` (the sensor's normal spread), `sign` (+1 or -1, drawn before the function runs), `value_range` (`(low, high)`) and `elapsed` (per reading, the windows since the fault began).
 
 | Kind | Function | What it does | Settings it reads |
 |---|---|---|---|
-| `stuck` | `apply_stuck` | Frozen at one value from a random point to the end | none |
+| `stuck` | `apply_stuck` | Frozen at its first reading | none |
 | `spike` | `apply_spike` | 1 to `spike_count_max` readings jump by `spike_spreads` × spread | `spike_count_max`, `spike_spreads` |
-| `drift` | `apply_drift` | An offset that grows linearly to `drift_spreads` × spread at the window end | `drift_spreads` |
+| `drift` | `apply_drift` | An offset that grows by `drift_spreads` × spread every window | `drift_spreads` |
 | `noise` | `apply_noise` | Extra Gaussian jitter of `noise_spreads` × spread | `noise_spreads` |
 | `oscillation` | `apply_oscillation` | A sine added on top, period `period_readings` readings | `oscillation_spreads`, `period_readings` |
 | `spoof` | `apply_spoof` | The whole window shifted by `spoof_spreads` × spread. Neighbours stay unchanged. | `spoof_spreads` |
@@ -130,6 +130,12 @@ The real datasets have few labelled faults, so the training data gets faults inj
 
 The first six are sensor faults (`fault_kinds`). The last four are fabricated signals that aren't sensor data at all (`fabricated_kinds`).
 
+A kind listed in `durations` starts at any reading of its first window and runs on into the sensor's next windows. The other kinds fault one whole window.
+
+### Visibility checks
+
+`ai/datasets/visibility.py` has one check per kind (`VISIBILITY_REGISTRY`): does the fault show in this window? `is_visible(kind, before, after, spread, settings) -> bool` compares the window with and without its fault, at the limits in `injection.visibility`. A window where its part of a fault shows gets the label. A window where it doesn't show is left out of the table: it's neither clean nor faulty.
+
 ### FaultInjector
 
 `FaultInjector` (`ai/datasets/injection.py`):
@@ -137,11 +143,11 @@ The first six are sensor faults (`fault_kinds`). The last four are fabricated si
 | Member | Signature | Behaviour |
 |---|---|---|
 | constructor | `__init__(settings: InjectionSettings \| None = None)` | `None` uses `get_dataset_settings().injection`. |
-| `apply_fault` | `apply_fault(values: FloatArray, kind: str, spread: float, rng: np.random.Generator, value_range: tuple[float, float]) -> FloatArray` | A faulty copy of one window (needs 2 or more readings). Draws the sign, then calls the kind's function. An unknown kind raises `ValueError("unknown fault kind: <kind>")`. Fabricated kinds are clipped to `value_range`. |
-| `inject` | `inject(values: FloatArray, targets: list[IntArray], types: list[str], spreads: dict[str, float], ranges: dict[str, tuple[float, float]], rng: np.random.Generator, kinds: tuple[str, ...]) -> tuple[FloatArray, list[str]]` | Faults a random `inject_share` of the targets (row indices of each window) in a copy of `values`. Returns the copy and one kind per target, with `""` for a target left clean. A fault that changes nothing (stuck on a flat window) counts as clean. With empty `kinds` it draws nothing. |
-| `within_window_spreads` | `within_window_spreads(windows: dict[str, list[FloatArray]], min_samples: int) -> dict[str, float]` | Per type, the median standard deviation inside one window. Windows with fewer than `min_samples` readings or a std of 0 are skipped. A type with no usable window gets 0.0 and a warning, and its spread-sized faults then change nothing. |
+| `apply_fault` | `apply_fault(values: FloatArray, kind: str, spread: float, rng: np.random.Generator, value_range: tuple[float, float], elapsed: FloatArray, step: float = 0.0) -> FloatArray` | A faulty copy of one fault's readings. Draws the sign, calls the kind's function, then rounds each change to whole `step`s. An unknown kind raises `ValueError("unknown fault kind: <kind>")`. Fabricated kinds are clipped to `value_range`. |
+| `inject` | `inject(values: FloatArray, targets: FaultTargets, rng: np.random.Generator, kinds: tuple[str, ...]) -> InjectedFaults` | Faults `inject_share` of the targets in a copy of `values`, each kind the same number of training windows and of test ones. Returns the copy, one kind per target (`""` for a clean one) and which targets hold a fault that doesn't show. With empty `kinds` it draws nothing. A kind that can't reach its share logs a warning. |
+| `within_window_spreads` | `within_window_spreads(windows: dict[str, list[FloatArray]], min_samples: int) -> dict[str, float]` | Per key (a type or a sensor), the median standard deviation inside one window. Windows with fewer than `min_samples` readings or a std of 0 are skipped. A key with no usable window gets 0.0 and a warning. |
 
-The random draws follow the research notebook's order, so a seeded run gives the notebook's injected values.
+The same seed gives the same faults.
 
 ```python
 import numpy as np
@@ -149,7 +155,12 @@ from guardian_layer.ai.datasets.injection import FaultInjector
 
 values = np.array([20.0, 20.1, 19.9, 20.2, 20.0, 19.8])
 faulty = FaultInjector().apply_fault(
-    values, "spike", spread=0.15, rng=np.random.default_rng(0), value_range=(0.0, 50.0)
+    values,
+    "spike",
+    spread=0.15,
+    rng=np.random.default_rng(0),
+    value_range=(0.0, 50.0),
+    elapsed=np.zeros(6),
 )
 print(faulty - values)  # zeros except the spiked readings
 ```
@@ -178,9 +189,9 @@ It has two public steps:
    - `rank_sensors` and `assemble` order the sensors the way the notebook ordered its targets.
 2. **`build(data: SourceReadings, seed: int, kinds: tuple[str, ...] | None = None, process: Process = process_window, feature_keys: tuple[str, ...] | None = None) -> WindowDataset`**: fast, run once per seed.
    - `window_groups` cuts the readings into sensor-windows and marks each one as a real fault, an event, clean, or clean with enough readings.
-   - `split_by_time` sends the earliest `train_share` of windows to training, with one time cut for the whole source.
-   - `training_stats` computes the spreads and fallback ranges from clean training windows only.
-   - `inject_groups` injects the faults. It's the only step that draws random numbers.
+   - `time_cuts` sends the earliest `train_share` of windows to training, with one time cut for the whole source. The last `validation_share` of those validates.
+   - `training_stats` computes the spreads, steps and fallback ranges from clean training windows only.
+   - `inject_groups` injects the faults. It's the only step that draws random numbers. No fault crosses a time cut.
    - `window_features` runs `process` on each window and keeps `feature_keys`.
 
    `kinds` defaults to `fault_kinds` + `fabricated_kinds`. `feature_keys` defaults to `PreProcess.feature_keys()`.
@@ -197,6 +208,7 @@ It has two public steps:
 | `event` | inside a real-world event window |
 | `source_label` | the source's own label, or `""` |
 | `train` | in the training split |
+| `late` | in the last part of the training split, which validates |
 | `out_of_range` | the window went out of its range |
 | `sensor_id` | the sensor |
 | `window` | the window index |
@@ -226,11 +238,16 @@ Module helpers:
 | `window_slots` | `20` | time slots per window when `window_seconds` is unset |
 | `window_seconds` | `null` | window length in seconds. When set, it replaces `window_slots` with `max(1, round(window_seconds / period))` slots, and readings keep their real spacing. |
 | `train_share` | `0.7` | earliest share of eligible windows that train |
-| `inject_share` | `0.1` | share of windows that get a fault |
+| `validation_share` | `0.2` | last share of the training windows, which validates |
+| `inject_share` | `0.1` | share of windows that get a fault, split equally between the kinds |
 | `fault_kinds` | `[stuck, spike, drift, noise, oscillation, spoof]` | sensor fault kinds, in draw order |
 | `fabricated_kinds` | `[sine, ramp, pattern, uniform]` | fabricated-signal kinds |
 | `labels` | the five sensor kinds → `sensor_malfunction`, the four fabricated kinds → `not_sensor_data` | kind → `Anomalies` label. `spoof` has no label on purpose: the static check owns `spoofed_data`. |
 | `faults` | see below | fault sizes (`FaultSettings`) |
+| `durations` | `stuck`, `noise`, `oscillation`: `[20.0, 600.0]` | kind → its shortest and longest fault, in seconds. A kind not listed faults one whole window. |
+| `min_spread_windows` | `5` | a sensor with fewer clean training windows than this whose values change uses its type's spread |
+| `tries_per_window` | `20` | places tried for each window a kind should fault |
+| `visibility` | see below | when a fault shows (`VisibilitySettings`) |
 | `sample_seconds` | one entry per source, `0.1` to `3600.0` | measured seconds between one sensor's readings. Every source used by `LabelledWindows` must be listed. |
 | `max_readings` | `50000000` | memory cap: only sources above it are sampled in blocks |
 | `block_hours` | `2` | hours kept in each sampling block |
@@ -243,7 +260,7 @@ Module helpers:
 |---|---|---|
 | `spike_count_max` | `3` | most spikes in one window |
 | `spike_spreads` | `[5.0, 10.0]` | spike size, in spreads |
-| `drift_spreads` | `[3.0, 6.0]` | drift size |
+| `drift_spreads` | `[3.0, 6.0]` | rise of a drift per window |
 | `noise_spreads` | `[1.0, 3.0]` | added noise size |
 | `oscillation_spreads` | `[2.0, 4.0]` | oscillation size |
 | `period_readings` | `[4.0, 8.0]` | oscillation and sine period, in readings |
@@ -255,6 +272,19 @@ Module helpers:
 
 Each `(low, high)` pair is a range: one value is drawn from it per fault.
 
+### `injection.visibility` (`VisibilitySettings`)
+
+| Key | Default | A fault shows when |
+|---|---|---|
+| `stuck_readings` | `3` | the freeze changed at least this many readings |
+| `stuck_share` | `0.25` | and at least this share of them |
+| `spike_spreads` | `3.0` | a reading moved by this many spreads |
+| `drift_spreads` | `2.0` | the offset rises or falls by this many spreads |
+| `noise_ratio` | `1.5` | the standard deviation grew this many times |
+| `oscillation_spreads` | `1.0` | the added wave's standard deviation is this many spreads |
+| `spoof_spreads` | `2.0` | the mean moved by this many spreads |
+| `fabricated_spreads` | `1.0` | the window's root mean square change is this many spreads |
+
 ### `long_injection` (`LongInjectionSettings`)
 
 This block holds only what the long-window model changes. Everything else comes from `injection`.
@@ -265,6 +295,7 @@ This block holds only what the long-window model changes. Everything else comes 
 | `fabricated_kinds` | `[sine, ramp, pattern, uniform]` | as in `injection` |
 | `block_hours` | `24` | a block must hold a whole 6 h or 24 h window |
 | `sample_every_hours` | `array_of_things: 1801` | merged into `injection.sample_every_hours` |
+| `durations` | `stuck: [21600.0, 259200.0]`, `drift: [43200.0, 259200.0]` | replaces `injection.durations` |
 
 ### `parquet` (`ParquetSettings`)
 

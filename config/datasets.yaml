@@ -445,8 +445,12 @@ injection:
   # share of the eligible (window, station) pairs, earliest first, that train (one
   # time cut for the whole source, not per sensor)
   train_share: 0.7
-  inject_share: 0.1  # share of windows that get a fault
-  # the fault kinds drawn from, in this order (the order fixes the random draws)
+  # the last share of the training windows validates; no fault crosses its cut
+  validation_share: 0.2
+  # share of windows that get a fault, split equally between the kinds, in the
+  # training windows and in the test ones
+  inject_share: 0.1
+  # the fault kinds injected, in this order (the order fixes the random draws)
   fault_kinds: [stuck, spike, drift, noise, oscillation, spoof]
   # fabricated signals that replace a whole window; they are not sensor data
   fabricated_kinds: [sine, ramp, pattern, uniform]
@@ -463,10 +467,10 @@ injection:
     uniform: not_sensor_data
   faults:
     spike_count_max: 3  # most spikes in one window
-    # (low, high) ranges drawn per fault; "spreads" are multiples of the type's normal
-    # within-window spread (median std of clean training sensor-windows of that type)
+    # (low, high) ranges drawn per fault; "spreads" are multiples of the sensor's normal
+    # within-window spread (median std of its clean training windows)
     spike_spreads: [5.0, 10.0]  # size of a spike
-    drift_spreads: [3.0, 6.0]  # size of a drift
+    drift_spreads: [3.0, 6.0]  # rise of a drift per window
     noise_spreads: [1.0, 3.0]  # size of the added noise
     oscillation_spreads: [2.0, 4.0]  # size of an oscillation
     period_readings: [4.0, 8.0]  # oscillation and sine period
@@ -475,6 +479,30 @@ injection:
     ramp_spreads: [3.0, 6.0]  # size of a ramp
     pattern_values: [2, 4]  # motif length, both ends included
     pattern_spreads: 3.0  # motif values lie within this many spreads
+  # kind -> its shortest and longest fault in seconds (#186); kinds absent here fault
+  # one whole window; the others start at any reading and run on into the next windows
+  durations:
+    stuck: [20.0, 600.0]
+    noise: [20.0, 600.0]
+    oscillation: [20.0, 600.0]
+  # a sensor with fewer clean, non-flat training windows than this has its faults
+  # sized with its type's spread, not its own
+  min_spread_windows: 5
+  # places tried per window a kind should fault, where the fault may not show
+  tries_per_window: 20
+  # when a fault shows inside one window; a window whose part of a fault does not show
+  # is neither clean nor faulty
+  visibility:
+    # stuck: readings the freeze changed, at least this many and this share of them
+    stuck_readings: 3
+    stuck_share: 0.25
+    # the rest, "spreads" being multiples of the spread the fault was sized with
+    spike_spreads: 3.0  # a reading moved by this much
+    drift_spreads: 2.0  # the offset rises or falls this much
+    noise_ratio: 1.5  # the std grew this many times (Sharma et al. 2010)
+    oscillation_spreads: 1.0  # std of the added wave
+    spoof_spreads: 2.0  # the mean moved by this much
+    fabricated_spreads: 1.0  # root mean square change of the window
   # source name -> measured seconds between one sensor's readings (median gap over the
   # first 500,000 readings, whole seconds; Intel Lab keeps the notebook's 31.0)
   sample_seconds:
@@ -523,6 +551,9 @@ long_injection:
   # build up over hours
   fault_kinds: [stuck, drift]
   fabricated_kinds: [sine, ramp, pattern, uniform]
+  durations:
+    stuck: [21600.0, 259200.0]  # 6 h to 3 days
+    drift: [43200.0, 259200.0]  # 12 h to 3 days
   # a block must hold a whole 6 h or 24 h window
   block_hours: 24
   # merged into injection's: 1,801 shares no factor with 24 and is no multiple of

@@ -11,7 +11,7 @@ from guardian_layer.models.sensor import Anomalies
 
 if TYPE_CHECKING:
     from guardian_layer.utils.config import KalmanSettings
-    from guardian_layer.utils.dataset_config import FaultSettings
+    from guardian_layer.utils.dataset_config import FaultSettings, VisibilitySettings
 
 FloatArray = npt.NDArray[np.float64]
 IntArray = npt.NDArray[np.int64]
@@ -26,14 +26,25 @@ class CheckResult(StrEnum):  # a static check that names no anomaly, instead of 
 
 @dataclass(frozen=True, slots=True)
 class FaultContext:
-    """What a fault function needs for one sensor window."""
+    """What a fault function needs for the readings of one fault."""
 
     values: FloatArray
     rng: np.random.Generator
     settings: FaultSettings
-    spread: float  # the type's normal within-window std
+    spread: float  # the sensor's normal within-window std
     sign: float  # drawn before the handler runs: +1 or -1
     value_range: tuple[float, float]
+    elapsed: FloatArray  # per reading, the time since the fault began, in windows
+
+
+@dataclass(frozen=True, slots=True)
+class VisibilityContext:
+    """One sensor-window with and without its fault, for a visibility check (#186)."""
+
+    before: FloatArray
+    after: FloatArray
+    spread: float  # the spread the fault was sized with
+    settings: VisibilitySettings
 
 
 @dataclass(frozen=True, slots=True)

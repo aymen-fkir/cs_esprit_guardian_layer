@@ -1,7 +1,7 @@
 """One function per fault kind: a handler takes a FaultContext, returns a faulty copy.
 
-Each handler keeps the research notebook's random draw order (the sign is drawn
-before the handler runs), so a seeded run gives the notebook's injected values.
+The sign is drawn before the handler runs. A handler gets the readings of one fault,
+from its first reading to its last: several windows of them for a kind with a duration.
 """
 
 from collections.abc import Callable
@@ -14,11 +14,8 @@ FaultHandler = Callable[[FaultContext], FloatArray]
 
 
 def apply_stuck(ctx: FaultContext) -> FloatArray:
-    """Frozen from a random point to the end."""
-    out = ctx.values.copy()
-    start = int(ctx.rng.integers(0, len(out) - 1))
-    out[start:] = out[start]
-    return out
+    """Frozen at the first reading."""
+    return np.full_like(ctx.values, ctx.values[0])
 
 
 def apply_spike(ctx: FaultContext) -> FloatArray:
@@ -31,11 +28,11 @@ def apply_spike(ctx: FaultContext) -> FloatArray:
 
 
 def apply_drift(ctx: FaultContext) -> FloatArray:
-    """Offset growing to its full size at the window end."""
+    """Offset growing by its full size every window."""
     out = ctx.values.copy()
     out += (
         ctx.sign
-        * np.linspace(0.0, 1.0, len(out))
+        * ctx.elapsed
         * ctx.rng.uniform(*ctx.settings.drift_spreads)
         * ctx.spread
     )
