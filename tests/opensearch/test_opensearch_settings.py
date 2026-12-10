@@ -83,6 +83,8 @@ def test_local_file_targets_the_published_port(
     assert (settings.host, settings.port) == ("localhost", 9201)
     # 9201, not 9200: the main stack's elasticsearch already publishes 9200
     compose = yaml.safe_load(
-        (root / "docker-compose.opensearch-local.yml").read_text(encoding="utf-8")
+        (root / "compose/services/compose.opensearch-local.yml").read_text(
+            encoding="utf-8"
+        )
     )
     assert compose["services"]["opensearch"]["ports"] == ["127.0.0.1:9201:9200"]

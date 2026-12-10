@@ -1,0 +1,20 @@
+"""Constants, Flink Row types, and failure signals for the raw-ingestor job."""
+
+from __future__ import annotations
+
+from pyflink.common import Types
+
+INFLUX_BATCH_TYPE = Types.ROW_NAMED(
+    ["shard", "count", "payload"],
+    [Types.STRING(), Types.INT(), Types.STRING()],
+)
+
+RETRYABLE_HTTP_STATUSES = frozenset({408, 425, 429})
+
+SIGNAL_INFLUX_UNREACHABLE = "INFLUXDB_UNREACHABLE"
+SIGNAL_INFLUX_TIMEOUT = "INFLUXDB_TIMEOUT"
+SIGNAL_INFLUX_WRITE_ERROR = "INFLUXDB_WRITE_ERROR"
+
+ERROR_CODE_INFLUX_UNREACHABLE = "E500_INFLUXDB_UNREACHABLE"
+ERROR_CODE_INFLUX_TIMEOUT = "E504_INFLUXDB_TIMEOUT"
+ERROR_CODE_INFLUX_WRITE = "E502_INFLUXDB_WRITE"

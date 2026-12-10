@@ -620,9 +620,11 @@ def _build_jwe_encryptor():
     """Return a Twin -> Guardian JWE encryptor in prod, or None outside prod."""
     if not _is_prod() or not _env_bool("JWE_ENCRYPT_OUTPUT", True):
         return None
-    from guardian_layer.consumer_producer.kafka_consumer.jobs.jwe import (
-        VaultJweKeyRing,
+    from guardian_layer.consumer_producer.kafka_consumer.jobs.sensor_validation import (
+        crypto,
     )
+
+    VaultJweKeyRing = crypto.VaultJweKeyRing
 
     vault_dir = _vault_secrets_dir()
     peer = os.getenv("JWE_OUTPUT_PEER", "guardian").strip().lower()

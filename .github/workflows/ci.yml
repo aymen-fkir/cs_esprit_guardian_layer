@@ -129,8 +129,15 @@ jobs:
           set -euo pipefail
           # If a compose file needs env vars (${VAR:?}), export dummies here:
           # export SOME_VAR=ci
-          docker buildx bake --file "${{ matrix.file }}" --print
-          docker buildx bake --file "${{ matrix.file }}"
+          file="${{ matrix.file }}"
+          repo_root="$(pwd)"
+          dir="$(dirname "$file")"
+          base="$(basename "$file")"
+          # Run bake from the file's directory so relative build contexts (e.g. ../..)
+          # match how `docker compose -f <path>` resolves them, and grant read access
+          # to the repo root so Buildx permits parent-directory contexts.
+          (cd "$dir" && docker buildx bake --allow="fs.read=$repo_root" --file "$base" --print)
+          (cd "$dir" && docker buildx bake --allow="fs.read=$repo_root" --file "$base")
 
       - name: Empty caches if disk is nearly full
         if: always()
@@ -166,13 +173,16 @@ jobs:
         run: |
           set -euo pipefail
 
+          repo_root="$(pwd)"
           covered_file=$(mktemp)
           for f in $(echo '${{ needs.discover.outputs.matrix }}' | jq -r '.file[]'); do
-            docker buildx bake --file "$f" --print \
+            dir="$(dirname "$f")"
+            base="$(basename "$f")"
+            (cd "$dir" && docker buildx bake --allow="fs.read=$repo_root" --file "$base" --print) \
               | jq -r '.target[] | "\(.context)\t\(.dockerfile // "Dockerfile")"' \
               | while IFS=$'\t' read -r ctx df; do
-                  # bake dockerfile paths are relative to the context
-                  realpath -m "$ctx/$df"
+                  # bake dockerfile paths are relative to the context, which is relative to the compose file
+                  realpath -m "$dir/$ctx/$df"
                 done >> "$covered_file"
           done
           sort -u "$covered_file" -o "$covered_file"

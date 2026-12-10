@@ -1,0 +1,79 @@
+# Development overlay for the processing stack (Flink, Vault Agent, Producer, Action Taker).
+# Applied by docker-compose.dev.yml alongside compose/services/compose.processing.yml.
+
+x-dev-processing-env: &dev-processing-env
+  ENVIRONMENT: dev
+  JWE_DECRYPT: ${JWE_DECRYPT:-false}
+  JWE_ENCRYPT_OUTPUT: ${JWE_ENCRYPT_OUTPUT:-false}
+  SIGNATURE_VERIFY: ${SIGNATURE_VERIFY:-false}
+  GUARDIAN_LAYER_LOG: ${GUARDIAN_LAYER_LOG:-DEBUG}
+
+services:
+  vault-agent:
+    environment:
+      ENVIRONMENT: dev
+      VAULT_SKIP_VERIFY: ${VAULT_SKIP_VERIFY:-true}
+
+  jobmanager:
+    environment:
+      <<: *dev-processing-env
+
+  taskmanager:
+    environment:
+      <<: *dev-processing-env
+      # In dev, write transformed_windows & model_outputs to local Compose Postgres
+      GUARDIAN_DATABASE_URL: ""
+      TRANSFORM_DATABASE_URL: ""
+      INFERENCE_DATABASE_URL: ""
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-guardian}
+      POSTGRES_DB: ${POSTGRES_DB:-guardian}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+
+  job-submitter:
+    environment:
+      <<: *dev-processing-env
+
+  raw-ingestor-submitter:
+    environment:
+      <<: *dev-processing-env
+
+  static-check-submitter:
+    environment:
+      <<: *dev-processing-env
+
+  model-inference-submitter:
+    environment:
+      <<: *dev-processing-env
+      GUARDIAN_DATABASE_URL: ""
+      TRANSFORM_DATABASE_URL: ""
+      INFERENCE_DATABASE_URL: ""
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-guardian}
+      POSTGRES_DB: ${POSTGRES_DB:-guardian}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+
+  device-metadata-producer:
+    environment:
+      ENVIRONMENT: dev
+      GUARDIAN_LAYER_LOG: ${GUARDIAN_LAYER_LOG:-DEBUG}
+    volumes:
+      - ../../src/guardian_layer/consumer_producer/kafka_producer:/app/src/guardian_layer/consumer_producer/kafka_producer
+
+  action-taker:
+    environment:
+      ENVIRONMENT: dev
+      ACTION_TAKER_DRY_RUN: ${ACTION_TAKER_DRY_RUN:-true}
+      GUARDIAN_LAYER_LOG: ${GUARDIAN_LAYER_LOG:-DEBUG}
+    volumes:
+      - ../../src/guardian_layer:/app/src/guardian_layer:ro
+
+secrets:
+  postgres_password:
+    file: ../../secrets/postgres_password.txt

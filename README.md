@@ -107,7 +107,7 @@ printf '%s' "<approle-secret-id>" > vault/secrets/secret_id
 chmod 600 vault/secrets/role_id vault/secrets/secret_id
 ```
 
-Then set `VAULT_ADDR` (and `VAULT_NAMESPACE=admin` if using HCP Vault, plus `ENVIRONMENT=prod` to activate optional JWE decryption and signature checks) in `.env`. Optionally set `GUARDIAN_ROTATION_URL` or `ROTATION_WEBHOOK_URL` so `vault-agent` triggers a non-blocking fire-and-forget HTTP `POST` (`{"rotation": true, ...}`) whenever any watched secret rotates. The `vault-agent` sidecar in `docker-compose.processing.yml` authenticates via AppRole, polls KV v2 secrets every `30s` using [`infra/vault/agent/agent.hcl`](infra/vault/agent/agent.hcl), and writes Guardian's four directional key paths into the shared `vault_keys` volume mounted read-only at `/vault/secrets` inside Flink containers:
+Then set `VAULT_ADDR` (and `VAULT_NAMESPACE=admin` if using HCP Vault, plus `ENVIRONMENT=prod` to activate optional JWE decryption and signature checks) in `.env`. Optionally set `GUARDIAN_ROTATION_URL` or `ROTATION_WEBHOOK_URL` so `vault-agent` triggers a non-blocking fire-and-forget HTTP `POST` (`{"rotation": true, ...}`) whenever any watched secret rotates. The `vault-agent` sidecar in `compose/services/compose.processing.yml` authenticates via AppRole, polls KV v2 secrets every `30s` using [`infra/vault/agent/agent.hcl`](infra/vault/agent/agent.hcl), and writes Guardian's four directional key paths into the shared `vault_keys` volume mounted read-only at `/vault/secrets` inside Flink containers:
 - **Decrypt inbound JWE with Guardian's private keys (active only when `ENVIRONMENT=prod` and `JWE_DECRYPT=true`):** `comm/guardian/twin/private` and `comm/guardian/brain/private`
 - **Encrypt outbound JWE with peer public keys (via `EncryptJwe` / `Orchestrator.encrypt_for_peer`):** `comm/twin/guardian/public` and `comm/brain/guardian/public`
 
@@ -115,27 +115,36 @@ Then set `VAULT_ADDR` (and `VAULT_NAMESPACE=admin` if using HCP Vault, plus `ENV
 
 ## 3. Starting Infrastructure Services (Docker Compose)
 
-The backend infrastructure runs as a distributed cluster defined across modular compose specifications (`docker-compose.broker.yml`, `docker-compose.processing.yml`, `docker-compose.monitoring.yml`). The Flink stack submits `sensor-validation-pipeline`, `static-check-pipeline`, and `guardian-processor-raw-ingestor`. The latter consumes `telemetry-validated` with the `raw-ingestor` group and writes schema-valid `Sensor` points to InfluxDB.
+All Dockerfiles live under `container/`, and the backend infrastructure is organized into modular Compose definitions under `compose/services/` (`compose.broker.yml`, `compose.processing.yml`, `compose.monitoring.yml`, `compose.mlops.yml`, `compose.airflow.yml`, `compose.mock-twin.yml`) with environment overlays under `compose/env/`. The Flink stack submits `sensor-validation-pipeline`, `static-check-pipeline`, `model-inference-pipeline`, and `guardian-processor-raw-ingestor`. The latter consumes `telemetry-validated` with the `raw-ingestor` group and writes schema-valid `Sensor` points to InfluxDB.
 
 Create these local Docker secret files before starting the monitoring and processing stacks: `secrets/influxdb_username.txt`, `secrets/influxdb_password.txt`, and `secrets/influxdb_token.txt`. Use the same token for InfluxDB initialization and the Flink sink; the credential files are ignored by Git. Set `INFLUXDB_ORG` and `INFLUXDB_BUCKET` in `.env` only if you want to override the `guardian` and `telemetry` defaults. InfluxDB is available at `http://localhost:8086`.
 
 ### Start the Full Stack:
-```bash
-docker compose up -d
-```
+- **Development** (includes `mock-twin`, relaxed JWE/Vault defaults, debug logs, dry-run action-taker, and source bind mounts):
+  ```bash
+  docker compose -f docker-compose.dev.yml up -d
+  ```
+- **Production** (connects to the externally deployed Kafka broker via `KAFKA_BOOTSTRAP`, enforces `ENVIRONMENT=prod`, JWE encryption/decryption, Vault TLS verification, live action-taker, baked images, and `restart: always`):
+  ```bash
+  KAFKA_BOOTSTRAP=<broker-host:port,...> docker compose -f docker-compose.prod.yml up -d
+  ```
+- **Base stack** (environment-neutral defaults):
+  ```bash
+  docker compose up -d
+  ```
 
 ### Or Start Subsystems Individually:
-- **Relational Storage & Stream Processing (PostgreSQL 16, Apache Flink):**
+- **Stream Processing (Vault Agent, Apache Flink, Producer, Action Taker):**
   ```bash
-  docker compose -f docker-compose.processing.yml up -d
+  docker compose -f compose/services/compose.processing.yml up -d
   ```
 - **3-Broker Kafka Cluster (KRaft Mode):**
   ```bash
-  docker compose -f docker-compose.broker.yml up -d
+  docker compose -f compose/services/compose.broker.yml up -d
   ```
-- **Observability Stack (OpenSearch + Fluent Bit, Grafana, Kafka UI; local Elasticsearch optional for dual-ship):**
+- **Observability Stack (Postgres, InfluxDB, OpenSearch + Fluent Bit, Grafana; local Elasticsearch optional for dual-ship):**
   ```bash
-  docker compose -f docker-compose.monitoring.yml up -d
+  docker compose -f compose/services/compose.monitoring.yml up -d
   ```
 
 ### Verify Service Status:

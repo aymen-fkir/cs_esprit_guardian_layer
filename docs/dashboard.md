@@ -25,8 +25,8 @@ Flink (`jobmanager` / `taskmanager` / `job-submitter`) is **out of scope** here 
 |---|---|
 | `docker-compose.yml` → `grafana` | UI on `127.0.0.1:3000` |
 | `docker-compose.yml` → `fluent-bit` | Ships Compose service stdout into OpenSearch |
-| `grafana/provisioning/datasources/datasources.yml` | OpenSearch + Postgres (Supabase) plugins |
-| `grafana/dashboards/guardian-monitoring.json` | Provisioned dashboard |
+| `infra/grafana/provisioning/datasources/datasources.yml` | OpenSearch + Postgres (Supabase) plugins |
+| `infra/grafana/dashboards/guardian-monitoring.json` | Provisioned dashboard |
 | `.env` | `GF_SECURITY_ADMIN_PASSWORD`, `OPENSEARCH_*`, `POSTGRES_GRAFANA_*` |
 | `secrets/postgres_grafana_password.txt` | Supabase `reader` password for Grafana |
 | `secrets/opensearch_grafana_password.txt` | OpenSearch Grafana reader password |

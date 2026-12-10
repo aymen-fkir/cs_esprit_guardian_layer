@@ -10,12 +10,10 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa, x25519
 
-from guardian_layer.consumer_producer.kafka_consumer.jobs.functions import (
+from guardian_layer.consumer_producer.kafka_consumer.jobs.sensor_validation import (
     REJECTED,
     DecryptJwe,
     EncryptJwe,
-)
-from guardian_layer.consumer_producer.kafka_consumer.jobs.jwe import (
     JweDecryptionError,
     JweFormatError,
     JweKeyUnavailableError,
@@ -677,7 +675,7 @@ def test_decrypt_jwe_explicit_prod_ignores_taskmanager_dev_env(
 def test_mock_twin_to_guardian_to_consumers_full_jwe_roundtrip(tmp_path: Path):
     import importlib.util
 
-    from guardian_layer.consumer_producer.kafka_consumer.jobs.functions import (
+    from guardian_layer.consumer_producer.kafka_consumer.jobs.sensor_validation import (
         EnrichAndTransform,
         ParseJson,
     )

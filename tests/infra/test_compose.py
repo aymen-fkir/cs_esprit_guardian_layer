@@ -219,7 +219,7 @@ def test_grafana_postgres_datasource_points_at_supabase(
     assert grafana["POSTGRES_GRAFANA_DB"].startswith("${POSTGRES_GRAFANA_DB")
 
     datasource = yaml.safe_load(
-        (root / "grafana/provisioning/datasources/datasources.yml").read_text(
+        (root / "infra/grafana/provisioning/datasources/datasources.yml").read_text(
             encoding="utf-8"
         )
     )["datasources"][1]
@@ -250,7 +250,7 @@ def test_grafana_opensearch_datasource_is_provisioned(
     assert "ELASTIC_GRAFANA_USER" not in grafana
 
     datasources = yaml.safe_load(
-        (root / "grafana/provisioning/datasources/datasources.yml").read_text(
+        (root / "infra/grafana/provisioning/datasources/datasources.yml").read_text(
             encoding="utf-8"
         )
     )["datasources"]
@@ -264,10 +264,10 @@ def test_grafana_opensearch_datasource_is_provisioned(
     assert datasources[0]["jsonData"]["database"] == "logs-*"
     assert datasources[0]["jsonData"]["tlsAuthWithCACert"] is True
     assert "__OPENSEARCH_TLS_CA_CERT__" in (
-        root / "grafana/provisioning/datasources/datasources.yml"
+        root / "infra/grafana/provisioning/datasources/datasources.yml"
     ).read_text(encoding="utf-8")
 
-    entrypoint = (root / "grafana/entrypoint.sh").read_text(encoding="utf-8")
+    entrypoint = (root / "infra/grafana/entrypoint.sh").read_text(encoding="utf-8")
     assert "opensearch_grafana_password" in entrypoint
     assert "opensearch_ca" in entrypoint
     assert "__OPENSEARCH_TLS_CA_CERT__" in entrypoint
@@ -275,7 +275,7 @@ def test_grafana_opensearch_datasource_is_provisioned(
 
 def test_dashboard_review_fixes(root: Path):
     dashboard = json.loads(
-        (root / "grafana/dashboards/guardian-monitoring.json").read_text(
+        (root / "infra/grafana/dashboards/guardian-monitoring.json").read_text(
             encoding="utf-8"
         )
     )
@@ -354,3 +354,127 @@ def test_dashboard_review_fixes(root: Path):
             query = target.get("rawSql", "")
             if "cluster_id IN (${cluster_id:sqlstring})" in query:
                 assert "'__all_clusters__' IN (${cluster_id:sqlstring})" in query
+
+
+def test_dockerfiles_are_centralized_in_container_directory(root: Path) -> None:
+    dockerfiles = [
+        p.relative_to(root).as_posix()
+        for p in root.rglob("*")
+        if p.is_file()
+        and p.name.lower().startswith("dockerfile")
+        and ".git" not in p.parts
+        and ".venv" not in p.parts
+    ]
+    assert dockerfiles, "Expected at least one Dockerfile under container/"
+    for rel in dockerfiles:
+        assert rel.startswith("container/"), f"Dockerfile outside container/: {rel}"
+
+
+def _include_paths(compose_data: dict[str, Any]) -> list[str]:
+    paths: list[str] = []
+    for inc in compose_data.get("include", []):
+        if isinstance(inc, dict):
+            raw = inc.get("path", [])
+            paths.extend([raw] if isinstance(raw, str) else list(raw))
+        else:
+            paths.append(inc)
+    return paths
+
+
+def test_dev_and_prod_compose_entrypoints(root: Path) -> None:
+    dev = yaml.safe_load((root / "docker-compose.dev.yml").read_text(encoding="utf-8"))
+    prod = yaml.safe_load(
+        (root / "docker-compose.prod.yml").read_text(encoding="utf-8")
+    )
+
+    assert dev["name"] == "root"
+    assert prod["name"] == "root"
+
+    dev_paths = _include_paths(dev)
+    prod_paths = _include_paths(prod)
+
+    assert "compose/services/compose.mock-twin.yml" in dev_paths
+    assert "compose/env/processing.dev.yml" in dev_paths
+    assert "compose/env/monitoring.dev.yml" in dev_paths
+    assert "compose/services/compose.opensearch-local.yml" not in dev_paths
+
+    assert "compose/services/compose.broker.yml" not in prod_paths
+    assert "compose/services/compose.mock-twin.yml" not in prod_paths
+    assert "compose/services/compose.opensearch-local.yml" not in prod_paths
+    for overlay in (
+        "compose/env/processing.prod.yml",
+        "compose/env/monitoring.prod.yml",
+        "compose/env/mlops.prod.yml",
+        "compose/env/airflow.prod.yml",
+    ):
+        assert overlay in prod_paths
+
+    for rel in (*dev_paths, *prod_paths):
+        assert (root / rel).is_file(), f"Missing included compose file: {rel}"
+
+    prod_proc = yaml.safe_load(
+        (root / "compose/env/processing.prod.yml").read_text(encoding="utf-8")
+    )["services"]
+    assert prod_proc["vault-agent"]["environment"]["ENVIRONMENT"] == "prod"
+    assert prod_proc["vault-agent"]["environment"]["VAULT_SKIP_VERIFY"] == "false"
+    assert prod_proc["jobmanager"]["environment"]["JWE_DECRYPT"] == "true"
+    assert prod_proc["jobmanager"]["environment"]["JWE_ENCRYPT_OUTPUT"] == "true"
+    assert prod_proc["action-taker"]["environment"]["ACTION_TAKER_DRY_RUN"] == "false"
+    assert "volumes" not in prod_proc["action-taker"]
+    assert "volumes" not in prod_proc["device-metadata-producer"]
+    for kafka_svc in (
+        "jobmanager",
+        "taskmanager",
+        "job-submitter",
+        "raw-ingestor-submitter",
+        "static-check-submitter",
+        "model-inference-submitter",
+        "device-metadata-producer",
+        "action-taker",
+    ):
+        assert prod_proc[kafka_svc]["environment"]["KAFKA_BOOTSTRAP"].startswith(
+            "${KAFKA_BOOTSTRAP:?"
+        ), kafka_svc
+
+
+def test_grafana_switches_between_dev_local_and_prod_remote_backends(
+    root: Path,
+) -> None:
+    dev_mon = yaml.safe_load(
+        (root / "compose/env/monitoring.dev.yml").read_text(encoding="utf-8")
+    )["services"]["grafana"]
+    prod_mon = yaml.safe_load(
+        (root / "compose/env/monitoring.prod.yml").read_text(encoding="utf-8")
+    )["services"]["grafana"]
+
+    assert dev_mon["environment"]["ENVIRONMENT"] == "dev"
+    assert dev_mon["environment"]["POSTGRES_GRAFANA_HOST"] == "postgres"
+    assert dev_mon["environment"]["ELASTIC_GRAFANA_URL"] == "http://elasticsearch:9200"
+    assert "elastic_grafana_password" in dev_mon["secrets"]
+    assert (
+        dev_mon["depends_on"]["grafana-postgres-init"]["condition"]
+        == "service_completed_successfully"
+    )
+    assert (
+        dev_mon["depends_on"]["grafana-elasticsearch-init"]["condition"]
+        == "service_completed_successfully"
+    )
+    assert prod_mon["environment"]["ENVIRONMENT"] == "prod"
+
+    dev_ds = yaml.safe_load(
+        (root / "infra/grafana/provisioning/datasources.dev.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert dev_ds["deleteDatasources"] == [{"name": "OpenSearch", "orgId": 1}]
+    by_uid = {ds["uid"]: ds for ds in dev_ds["datasources"]}
+    assert by_uid["guardian-elasticsearch"]["type"] == "elasticsearch"
+    assert by_uid["guardian-elasticsearch"]["jsonData"]["index"] == "guardian-logs"
+    assert by_uid["guardian-postgres"]["jsonData"]["sslmode"] == "disable"
+
+    entrypoint = (root / "infra/grafana/entrypoint.sh").read_text(encoding="utf-8")
+    assert 'if [ "$ENV_MODE" = "dev" ]; then' in entrypoint
+    assert "datasources.dev.yml" in entrypoint
+    assert "elastic_grafana_password" in entrypoint
+    assert "level.keyword" in entrypoint
+    assert "logger.keyword" in entrypoint

@@ -1,0 +1,46 @@
+apiVersion: 1
+
+# Remove the pre-#159 Elasticsearch datasource left in grafana_data.
+deleteDatasources:
+  - name: Elasticsearch
+    orgId: 1
+
+datasources:
+  - name: OpenSearch
+    type: grafana-opensearch-datasource
+    access: proxy
+    uid: guardian-opensearch
+    url: $OPENSEARCH_GRAFANA_URL
+    basicAuth: true
+    basicAuthUser: $OPENSEARCH_GRAFANA_USER
+    isDefault: false
+    editable: false
+    jsonData:
+      flavor: opensearch
+      version: "2.11.0"
+      database: "logs-*"
+      timeField: "@timestamp"
+      logMessageField: message
+      logLevelField: level
+      pplEnabled: true
+      tlsAuthWithCACert: true
+    secureJsonData:
+      basicAuthPassword: $OPENSEARCH_GRAFANA_PASSWORD
+      # Placeholder replaced with a YAML literal block by infra/grafana/entrypoint.sh
+      tlsCACert: __OPENSEARCH_TLS_CA_CERT__
+
+  - name: PostgreSQL
+    type: grafana-postgresql-datasource
+    access: proxy
+    uid: guardian-postgres
+    url: $POSTGRES_GRAFANA_HOST:$POSTGRES_GRAFANA_PORT
+    user: $POSTGRES_GRAFANA_USER
+    isDefault: true
+    editable: false
+    jsonData:
+      database: $POSTGRES_GRAFANA_DB
+      sslmode: require
+      postgresVersion: 1500
+      timescaledb: false
+    secureJsonData:
+      password: $POSTGRES_GRAFANA_PASSWORD

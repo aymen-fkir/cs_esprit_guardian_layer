@@ -30,7 +30,7 @@ sensor-validation-pipeline --> Kafka: telemetry-validated
 The job entrypoint is
 [`raw_ingestor_job.py`](../../src/guardian_layer/consumer_producer/kafka_consumer/raw_ingestor_job.py).
 The stream operators and writer are in
-[`raw_ingestor.py`](../../src/guardian_layer/consumer_producer/kafka_consumer/jobs/raw_ingestor.py).
+[`jobs/raw_ingestor/`](../../src/guardian_layer/consumer_producer/kafka_consumer/jobs/raw_ingestor/).
 The schema is
 [`Sensor`](../../src/guardian_layer/models/sensor.py).
 
@@ -42,15 +42,25 @@ The schema is
    earliest available offset. Because `telemetry-validated` already carries
    plain `Sensor` JSON emitted by `sensor-validation-pipeline`, JWE decryption is
    disabled on this consumer (`JWE_DECRYPT=false`).
-2. **Validate the schema.** The JSON payload must be an object accepted by
-   Pydantic's `Sensor` model. Malformed JSON or non-object payloads are rejected
-   as `E100_DESERIALIZE`; model or validator failures are rejected as
-   `E300_SCHEMA`.
-3. **Write valid readings.** Valid records are synchronously written to the
-   configured InfluxDB bucket inside the `InfluxDBWriter` `ProcessFunction`,
-   followed by Flink's `DiscardingSink`.
-4. **Publish rejects.** Rejected records are sent to `telemetry-dlq` as JSON
-   with `error_code`, `detail`, `raw`, and `failed_at` fields.
+2. **Validate & format once.** `ValidateValidatedReading` validates each JSON
+   object against Pydantic's `Sensor` model and immediately emits its
+   deterministic InfluxDB line-protocol string (avoiding a second JSON/Pydantic
+   round trip). Malformed JSON or non-object payloads are rejected as
+   `E100_DESERIALIZE`; model or validator failures are rejected as `E300_SCHEMA`.
+3. **Checkpointed micro-batching.** `InfluxBatcher` (`KeyedProcessFunction`,
+   keyed by deterministic shard `0..PARALLELISM-1`) buffers line-protocol strings
+   in Flink checkpointed `ListState` and flushes whenever a shard reaches
+   `INFLUXDB_BATCH_SIZE` (default `1000`) or `INFLUXDB_FLUSH_INTERVAL_MS`
+   (default `1000` ms) elapses.
+4. **Async I/O gzipped batch writes.** `InfluxAsyncWriter` (`AsyncFunction` via
+   PyFlink `AsyncDataStream.unordered_wait` on PyFlink 2.2+ / dedicated `asyncio`
+   event-loop adapter on PyFlink 1.20.x) writes gzip-compressed batches over a
+   persistent `httpx.AsyncClient` keep-alive pool to `/api/v2/write`.
+5. **Publish rejects & failed batches.** Rejected inputs and InfluxDB batches
+   that fail after retries (or hit non-retryable 4xx / timeouts) are logged at
+   `ERROR` with explicit `signal` (`INFLUXDB_UNREACHABLE`, `INFLUXDB_TIMEOUT`,
+   `INFLUXDB_WRITE_ERROR`) and `reason`, and routed to `telemetry-dlq` with
+   `E5xx` codes (so `action_taker` does not falsely quarantine sensors).
 
 ## InfluxDB point format and replay behavior
 
@@ -72,11 +82,17 @@ is allowed to fail the Flink task; the record is not silently dropped. Flink
 checkpointing is enabled every 30 seconds, and a restarted job can replay
 records since its last completed checkpoint.
 
-Retry settings can be overridden in the taskmanager environment:
+Batching, gzip, Async I/O, and retry settings can be overridden in the taskmanager environment:
 
 | Environment variable | Default | Meaning |
 | --- | --- | --- |
-| `INFLUXDB_MAX_ATTEMPTS` | `5` | Total write attempts, including the first |
+| `INFLUXDB_BATCH_SIZE` | `1000` | Max line-protocol points per HTTP batch |
+| `INFLUXDB_FLUSH_INTERVAL_MS` | `1000` | Max buffering delay before flushing a partial batch |
+| `INFLUXDB_ENABLE_GZIP` | `true` | Compress batched line-protocol payloads with gzip |
+| `INFLUXDB_ASYNC_CAPACITY` | `16` | Max concurrent in-flight InfluxDB batch requests per subtask |
+| `INFLUXDB_ASYNC_TIMEOUT_SECONDS` | `60` | Async I/O operator timeout per batch |
+| `INFLUXDB_REQUEST_TIMEOUT_SECONDS` | `10` | Per-HTTP-request timeout |
+| `INFLUXDB_MAX_ATTEMPTS` | `5` | Total write attempts per batch, including the first |
 | `INFLUXDB_INITIAL_BACKOFF_SECONDS` | `1` | Delay before the first retry |
 | `INFLUXDB_MAX_BACKOFF_SECONDS` | `30` | Maximum delay between retries |
 

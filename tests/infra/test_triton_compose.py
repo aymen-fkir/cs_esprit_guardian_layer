@@ -1,5 +1,5 @@
-"""docker-compose.mlops.yml: the validation Triton #144 loads exports into and the
-serving Tritons #145 deploys to, checked without running Docker."""
+"""compose/services/compose.mlops.yml: the validation Triton #144 loads exports into and
+the serving Tritons #145 deploys to, checked without running Docker."""
 
 from typing import Any
 
@@ -8,7 +8,7 @@ import yaml
 
 from guardian_layer.utils.helpers import find_project_root
 
-MLOPS_FILE = "docker-compose.mlops.yml"
+MLOPS_FILE = "compose/services/compose.mlops.yml"
 
 
 # serving service -> (its repository volume, its host ports)

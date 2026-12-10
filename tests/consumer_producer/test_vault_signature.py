@@ -12,15 +12,13 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import x25519
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from guardian_layer.consumer_producer.kafka_consumer.jobs.functions import (
+from guardian_layer.consumer_producer.kafka_consumer.jobs.sensor_validation import (
     REJECTED,
-    VerifySignature,
-)
-from guardian_layer.consumer_producer.kafka_consumer.jobs.signature import (
     CompositeKeyProvider,
     DeviceKeyProvider,
     Ed25519SignatureVerifier,
     VaultFileKeyProvider,
+    VerifySignature,
 )
 
 

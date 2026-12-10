@@ -1,0 +1,21 @@
+# Standalone Kafka UI targeting the remote OpenStack Kafka brokers.
+name: guardian-deployment
+
+services:
+  kafka-ui:
+    image: ghcr.io/kafbat/kafka-ui:latest
+    container_name: guardian-kafka-ui
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${KAFKA_UI_PORT:-8080}:8080"
+    environment:
+      SPRING_CONFIG_ADDITIONAL_LOCATION: /run/secrets/kafka_ui_config.yml
+      DYNAMIC_CONFIG_ENABLED: "true"
+    secrets:
+      - kafka_ui_config.yml
+    volumes:
+      - ../../secrets/kafka/openstack/ca.crt:/etc/kafka/secrets/ca.crt:ro
+
+secrets:
+  kafka_ui_config.yml:
+    file: ../../secrets/kafka-ui-openstack.yml

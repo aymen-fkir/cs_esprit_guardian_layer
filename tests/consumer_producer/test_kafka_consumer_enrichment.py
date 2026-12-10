@@ -1,7 +1,7 @@
 import json
 from datetime import UTC, datetime
 
-from guardian_layer.consumer_producer.kafka_consumer.jobs.functions import (
+from guardian_layer.consumer_producer.kafka_consumer.jobs.sensor_validation import (
     EnrichAndTransform,
 )
 from guardian_layer.data_transformer.transformer.twin_v1 import (
