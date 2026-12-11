@@ -1,6 +1,6 @@
 # Guardian Layer — Supabase RBAC, Row-Level Security & Alembic Migration Guide
 
-This document describes the database access control model, external SQL migration layout, credential management strategy, connection strategy, and verification procedures for the **Guardian Layer** (`cs_esprit_guardian_layer`) on Supabase PostgreSQL.
+This document describes the database access control model, external SQL migration layout, credential management strategy, connection strategy, and verification procedures for the **Guardian Layer** (`guardian_layer`) on Supabase PostgreSQL.
 
 ---
 
@@ -53,7 +53,7 @@ This prevents credentials and role provisioning from being coupled to applicatio
 ## 3. Repository & Migration Layout
 
 ```text
-cs_esprit_guardian_layer/
+guardian_layer/
 ├── scripts/
 │   ├── generate_db_secrets.sh
 │   └── 01_create_users_supa_base.sql
@@ -202,7 +202,7 @@ The bootstrap script is separate from Alembic migrations because role creation a
 
 ### Step 3: Generate & Apply Alembic Migrations
 
-Run commands from the repository root (`cs_esprit_guardian_layer`) using the `schema_owner` connection string.
+Run commands from the repository root (`guardian_layer`) using the `schema_owner` connection string.
 
 Create a revision if it has not already been created:
 

@@ -129,7 +129,7 @@ AI code logs through `get_logger(__name__)` from `guardian_layer.utils.logger`, 
 - `GUARDIAN_LAYER_LOG` sets the level (`ERROR`, `WARNING`, `INFO`, `DEBUG`, or `off`). The default is `WARNING`.
 - `GUARDIAN_LAYER_LOG_FORMAT=json` writes one JSON object per line, with `@timestamp`, `level`, `logger`, `message`, the caller's `module`, `function` and `line`, the extra fields in `context`, and any exception in `exception`. Compose sets it for the Guardian and Flink services. Without it, the console format stays plain text for local runs.
 
-In compose, Fluent Bit collects each container's output and sends it to OpenSearch. Logs from the Guardian services go to `logs-guardian-*`, MLflow's to `logs-mlflow-*`. Secrets in log lines are masked before they are stored. See [docs/devops/opensearch-logging.md](../devops/opensearch-logging.md) for the setup, the index groups and how to search the logs.
+In compose, Fluent Bit collects each container's output and sends it to OpenSearch. Logs from the Guardian services go to `logs-guardian-*`, MLflow's to `logs-mlflow-*`. Secrets in log lines are masked before they are stored. See [docs/devops/opensearch-logging-quickref.md](../devops/opensearch-logging-quickref.md) for the setup, the index groups and how to search the logs.
 
 ## Model tracking
 
@@ -158,7 +158,7 @@ The MLflow tracking server and model registry run from `docker-compose.mlops.yml
 | `models/` | [inference.md: Saved models](inference.md#saved-models) |
 | `utils/config.py` (`inference`, `long_window`) | [inference.md: Configuration](inference.md#configuration) |
 | `utils/logger.py`, `utils/log_format.py` | [Logging](#logging) |
-| `opensearch/` | [docs/devops/opensearch-logging.md](../devops/opensearch-logging.md) |
+| `opensearch/` | [docs/devops/opensearch-logging-quickref.md](../devops/opensearch-logging-quickref.md) |
 | `mlops/` | [docs/mlflow-setup.md](../mlflow-setup.md) |
 
 All paths are under `src/guardian_layer/` except `config/` and `models/`, which are at the repository root.

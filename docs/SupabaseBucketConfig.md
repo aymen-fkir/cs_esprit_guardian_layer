@@ -1,8 +1,8 @@
-# Supabase Database & Storage RBAC Architecture (`cs_esprit_guardian_layer`)
+# Supabase Database & Storage RBAC Architecture (`guardian_layer`)
 
 ## Overview
 
-This document details the credential provisioning, PostgreSQL Role-Based Access Control (RBAC), Supabase Storage bucket security policies, and automated verification suite implemented for `cs_esprit_guardian_layer`. The architecture enforces strict least-privilege isolation across pipeline services, isolates MLflow metadata inside its own schema, and protects versioned datasets and artifacts from in-place overwrites.
+This document details the credential provisioning, PostgreSQL Role-Based Access Control (RBAC), Supabase Storage bucket security policies, and automated verification suite implemented for `guardian_layer`. The architecture enforces strict least-privilege isolation across pipeline services, isolates MLflow metadata inside its own schema, and protects versioned datasets and artifacts from in-place overwrites.
 
 ---
 

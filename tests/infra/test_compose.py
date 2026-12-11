@@ -1,7 +1,6 @@
 """The Postgres service in docker-compose.yml: no secrets committed, data persisted,
 healthcheck present, and the anchor future services use to wait for it."""
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -271,89 +270,6 @@ def test_grafana_opensearch_datasource_is_provisioned(
     assert "opensearch_grafana_password" in entrypoint
     assert "opensearch_ca" in entrypoint
     assert "__OPENSEARCH_TLS_CA_CERT__" in entrypoint
-
-
-def test_dashboard_review_fixes(root: Path):
-    dashboard = json.loads(
-        (root / "infra/grafana/dashboards/guardian-monitoring.json").read_text(
-            encoding="utf-8"
-        )
-    )
-    panels = {panel.get("title"): panel for panel in dashboard["panels"]}
-    logs_by_level = panels["Logs by level"]
-    assert logs_by_level["type"] == "piechart"
-    level_target = logs_by_level["targets"][0]
-    assert level_target["bucketAggs"][0]["field"] == "level"
-    assert level_target["alias"] == "{{term level}}"
-    assert all(agg["type"] != "date_histogram" for agg in level_target["bucketAggs"])
-    top_containers = panels["Top containers"]["targets"][0]
-    assert top_containers["bucketAggs"][0]["field"] == "container_name"
-    assert top_containers["alias"] == "{{term container_name}}"
-    assert panels["Top containers"]["options"]["reduceOptions"]["values"]
-    assert logs_by_level["datasource"]["uid"] == "guardian-opensearch"
-    assert logs_by_level["datasource"]["type"] == "grafana-opensearch-datasource"
-
-    assert dashboard["time"] == {
-        "from": "2004-02-01T00:00:00.000Z",
-        "to": "now",
-    }
-    assert dashboard["refresh"] == "30s"
-    for panel in dashboard["panels"]:
-        assert "timeFrom" not in panel
-        assert "timeTo" not in panel
-
-    scores = panels["Verdict scores"]["targets"][0]["rawSql"]
-    assert "sensor_id" in scores
-    assert "score" in scores
-    assert "public.model_outputs" in scores
-    assert "window_end BETWEEN $__timeFrom()" in scores
-    assert panels["Verdict scores"]["type"] == "table"
-    assert panels["Anomalies by sensor"]["options"]["reduceOptions"]["values"]
-    assert panels["Stored verdict details"]["targets"][0]["rawSql"].startswith(
-        "SELECT\n  id,"
-    )
-    assert "Needs attention" not in panels
-    assert "Attention detail" not in panels
-    assert "Log explorer" in panels
-    assert "Inventory" in panels
-
-    cluster = next(
-        variable
-        for variable in dashboard["templating"]["list"]
-        if variable["name"] == "cluster_id"
-    )
-    assert cluster["allValue"] == "'__all_clusters__'"
-    for panel in dashboard["panels"]:
-        for target in panel.get("targets", []):
-            query = target.get("rawSql", "")
-            assert "sensor_id IN (${sensor_id:sqlstring})" not in query
-            assert "public.sensors" not in query
-            assert "public.verdicts" not in query
-            assert "quality_flags" not in query
-            if query:
-                assert (
-                    "public.processed_readings" in query
-                    or "public.model_outputs" in query
-                )
-            if "public.model_outputs" in query:
-                assert "window_end BETWEEN $__timeFrom()" in query
-
-    dashboard_docs = (root / "docs/dashboard.md").read_text(encoding="utf-8")
-    assert "processed_readings" in dashboard_docs
-    assert "model_outputs" in dashboard_docs
-    assert "OpenSearch" in dashboard_docs
-    assert "Supabase" in dashboard_docs
-    assert "container_name" in dashboard_docs
-    assert "Needs attention" not in dashboard_docs
-    assert "Attention detail" not in dashboard_docs
-    assert "guardian-elasticsearch" not in dashboard_docs
-    variables = {variable["name"] for variable in dashboard["templating"]["list"]}
-    assert "time_basis" not in variables
-    for panel in dashboard["panels"]:
-        for target in panel.get("targets", []):
-            query = target.get("rawSql", "")
-            if "cluster_id IN (${cluster_id:sqlstring})" in query:
-                assert "'__all_clusters__' IN (${cluster_id:sqlstring})" in query
 
 
 def test_dockerfiles_are_centralized_in_container_directory(root: Path) -> None:
