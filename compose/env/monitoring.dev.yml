@@ -6,6 +6,9 @@ services:
   fluent-bit:
     environment:
       GUARDIAN_ENVIRONMENT: dev
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
 
   grafana:
     environment:

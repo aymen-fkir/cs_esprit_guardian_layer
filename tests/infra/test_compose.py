@@ -478,3 +478,38 @@ def test_grafana_switches_between_dev_local_and_prod_remote_backends(
     assert "elastic_grafana_password" in entrypoint
     assert "level.keyword" in entrypoint
     assert "logger.keyword" in entrypoint
+
+
+def test_prod_monitoring_decouples_local_elasticsearch(
+    root: Path, compose: dict[str, Any]
+) -> None:
+    base_fb = compose["services"]["fluent-bit"]
+    assert "depends_on" not in base_fb
+
+    dev_mon = yaml.safe_load(
+        (root / "compose/env/monitoring.dev.yml").read_text(encoding="utf-8")
+    )["services"]
+    assert (
+        dev_mon["fluent-bit"]["depends_on"]["elasticsearch"]["condition"]
+        == "service_healthy"
+    )
+
+    prod_mon = yaml.safe_load(
+        (root / "compose/env/monitoring.prod.yml").read_text(encoding="utf-8")
+    )["services"]
+    assert prod_mon["elasticsearch"]["profiles"] == ["local-elasticsearch"]
+    assert prod_mon["grafana-elasticsearch-init"]["profiles"] == ["local-elasticsearch"]
+    assert prod_mon["fluent-bit"]["command"] == [
+        "-c",
+        "/fluent-bit/etc/fluent-bit.prod.conf",
+    ]
+
+    prod_outputs = (root / "infra/fluent-bit/outputs.prod.conf").read_text(
+        encoding="utf-8"
+    )
+    prod_filters = (root / "infra/fluent-bit/filters.prod.conf").read_text(
+        encoding="utf-8"
+    )
+    assert "Name                    opensearch" in prod_outputs
+    assert "elasticsearch" not in prod_outputs.lower()
+    assert "es.copy" not in prod_filters

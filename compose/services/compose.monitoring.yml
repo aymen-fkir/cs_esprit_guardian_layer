@@ -158,7 +158,7 @@ services:
     restart: unless-stopped
     mem_limit: 256m
     environment:
-      ELASTICSEARCH_PASSWORD: ${ELASTICSEARCH_PASSWORD:?required}
+      ELASTICSEARCH_PASSWORD: ${ELASTICSEARCH_PASSWORD:-}
       OPENSEARCH_HOST: ${OPENSEARCH_HOST:?required}
       OPENSEARCH_PORT: ${OPENSEARCH_PORT:?required}
       OPENSEARCH_USER: ${OPENSEARCH_USER:?required}
@@ -172,9 +172,6 @@ services:
       - /var/lib/docker/containers:/var/lib/docker/containers:ro
       - fluent_bit_state:/fluent-bit/state
       - airflow_logs:/airflow-logs:ro
-    depends_on:
-      elasticsearch:
-        condition: service_healthy
     networks:
       - shared-backend
     # Own logs stay plain json-file without tag/labels so the filter drops them.
