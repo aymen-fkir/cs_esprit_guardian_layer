@@ -1,0 +1,74 @@
+# syntax=docker/dockerfile:1
+# Build context: repository root (.)
+
+# ==========================================
+# Stage 1: Builder
+# ==========================================
+FROM python:3.12-slim AS builder
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /build
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY mocks/twin/requirements.producer.txt ./requirements.txt
+
+RUN pip wheel \
+    --no-cache-dir \
+    --wheel-dir /wheels \
+    -r requirements.txt
+
+
+# ==========================================
+# Stage 2: Runtime
+# ==========================================
+FROM python:3.12-slim AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app/src:/app
+
+WORKDIR /app
+
+COPY --from=builder /wheels /wheels
+COPY mocks/twin/requirements.producer.txt ./requirements.txt
+
+RUN pip install \
+    --no-cache-dir \
+    --no-index \
+    --find-links=/wheels \
+    -r requirements.txt \
+    && rm -rf /wheels requirements.txt
+
+RUN mkdir -p /app/src/guardian_layer/utils \
+             /app/src/guardian_layer/consumer_producer/kafka_consumer/jobs \
+             /app/mocks/twin \
+    && touch /app/src/guardian_layer/__init__.py \
+             /app/src/guardian_layer/utils/__init__.py \
+             /app/src/guardian_layer/consumer_producer/__init__.py \
+             /app/src/guardian_layer/consumer_producer/kafka_consumer/__init__.py \
+             /app/src/guardian_layer/consumer_producer/kafka_consumer/jobs/__init__.py \
+             /app/mocks/__init__.py \
+             /app/mocks/twin/__init__.py
+
+COPY src/guardian_layer/models/ /app/src/guardian_layer/models/
+COPY src/guardian_layer/utils/schema.py \
+     src/guardian_layer/utils/sensor_verification.py \
+     /app/src/guardian_layer/utils/
+COPY src/guardian_layer/utils/crypto/ \
+     /app/src/guardian_layer/utils/crypto/
+COPY src/guardian_layer/consumer_producer/kafka_consumer/jobs/sensor_validation/crypto/ \
+     /app/src/guardian_layer/consumer_producer/kafka_consumer/jobs/sensor_validation/crypto/
+RUN touch /app/src/guardian_layer/consumer_producer/kafka_consumer/jobs/sensor_validation/__init__.py
+COPY mocks/twin/ /app/mocks/twin/
+
+RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin appuser \
+    && chown -R appuser:appuser /app
+
+USER appuser
+
+ENTRYPOINT ["python", "/app/mocks/twin/twin_service.py"]

@@ -1,0 +1,50 @@
+# Temporary production-test overlay for running the prod processing stack against
+# the local mock-twin-mcp container (Option B: no prod-CA Twin server key locally).
+#
+# Usage:
+#   docker compose --env-file .env.prod \
+#     -f compose/services/compose.processing.yml \
+#     -f compose/env/processing.prod.yml \
+#     -f compose/env/processing.prod-mock-twin.yml up -d
+#
+# Remove this overlay when switching to the real Twin (:8740/mcp) signed by the
+# prod triplet CA rendered by Vault Agent.
+
+x-mock-twin-mcp-env: &mock-twin-mcp-env
+  MCP_URL: https://mock-twin-mcp:8740/mcp
+  MCP_CA_CERT: /run/secrets/triplet_ca_cert
+  MCP_CLIENT_CERT: /run/secrets/guardian_mcp_cert
+  MCP_CLIENT_KEY: /run/secrets/guardian_mcp_key
+
+services:
+  jobmanager:
+    environment:
+      <<: *mock-twin-mcp-env
+
+  taskmanager:
+    environment:
+      <<: *mock-twin-mcp-env
+    secrets:
+      - triplet_ca_cert
+      - guardian_mcp_cert
+      - guardian_mcp_key
+
+  job-submitter:
+    environment:
+      <<: *mock-twin-mcp-env
+
+  action-taker:
+    environment:
+      <<: *mock-twin-mcp-env
+    secrets:
+      - triplet_ca_cert
+      - guardian_mcp_cert
+      - guardian_mcp_key
+
+secrets:
+  triplet_ca_cert:
+    file: ../../secrets/dev/triplet-ca.cert.pem
+  guardian_mcp_cert:
+    file: ../../secrets/dev/guardian.cert.pem
+  guardian_mcp_key:
+    file: ../../secrets/dev/guardian.key.pem

@@ -1,0 +1,142 @@
+# ==========================================
+# Flink + PyFlink job image (Python 3.11)
+# Build context: repository root (.)
+#
+# PyFlink 1.20.x supports Python 3.8-3.11.
+# Defaults match compose/services/compose.processing.yml:
+#   FLINK_IMAGE: flink:1.20.1-scala_2.12-java17
+#   PYTHON_VERSION: 3.11
+# ==========================================
+ARG FLINK_IMAGE=flink:1.20.1-scala_2.12-java17
+FROM ${FLINK_IMAGE}
+
+ARG PYTHON_VERSION=3.11
+
+USER root
+
+# ------------------------------------------
+# Python from the deadsnakes PPA
+# ------------------------------------------
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+    software-properties-common \
+    gnupg \
+    ca-certificates \
+    && add-apt-repository -y ppa:deadsnakes/ppa \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+    python${PYTHON_VERSION} \
+    python${PYTHON_VERSION}-venv \
+    python${PYTHON_VERSION}-dev \
+    build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+# ------------------------------------------
+# Virtualenv used by the client AND the Python workers
+# ------------------------------------------
+RUN python${PYTHON_VERSION} -m venv /opt/venv
+ENV VIRTUAL_ENV=/opt/venv
+ENV PATH="/opt/venv/bin:${PATH}"
+
+WORKDIR /opt/flink/usrlib
+
+COPY src/guardian_layer/consumer_producer/kafka_consumer/requirements.txt /tmp/requirements.txt
+
+RUN pip install --no-cache-dir --upgrade pip "setuptools<70" wheel && \
+    pip install --no-cache-dir -r /tmp/requirements.txt && \
+    rm /tmp/requirements.txt
+
+# ------------------------------------------
+# Flink Kafka Connector
+# ------------------------------------------
+ADD --chmod=644 https://repo1.maven.org/maven2/org/apache/flink/flink-sql-connector-kafka/3.3.0-1.20/flink-sql-connector-kafka-3.3.0-1.20.jar /opt/flink/lib/
+
+# ------------------------------------------
+# Application code (only dependencies needed to run the Flink consumer jobs)
+# ------------------------------------------
+
+# Root package initialization (empty to avoid importing orchestrator & heavyweight ML packages)
+RUN mkdir -p guardian_layer && touch guardian_layer/__init__.py
+
+# Consumer-producer package
+COPY src/guardian_layer/consumer_producer/__init__.py \
+    guardian_layer/consumer_producer/
+
+# Shared mTLS MCP client (used by VerifySignature to fetch Twin device keys)
+COPY src/guardian_layer/mcp_client/ \
+    guardian_layer/mcp_client/
+
+# Kafka consumer: job, jobs, mcp_client, shared
+COPY src/guardian_layer/consumer_producer/kafka_consumer/ \
+    guardian_layer/consumer_producer/kafka_consumer/
+
+# StaticCheck and the PreProcess spatial features it reads
+COPY src/guardian_layer/pipelines/ \
+    guardian_layer/pipelines/
+
+# Domain models
+COPY src/guardian_layer/models/ \
+    guardian_layer/models/
+
+# Storage ORM models (TransformedWindow, ModelOutput) for Supabase sinking
+COPY src/guardian_layer/storage/ \
+    guardian_layer/storage/
+
+# Data transformers
+COPY src/guardian_layer/data_transformer/ \
+    guardian_layer/data_transformer/
+
+# Pipeline configuration (can still be overridden at runtime via GUARDIAN_CONFIG)
+COPY config/settings.yaml config/settings.yaml
+
+# Minimal utilities required by models, storage, transformers and logging
+COPY src/guardian_layer/utils/__init__.py \
+    src/guardian_layer/utils/config.py \
+    src/guardian_layer/utils/connection.py \
+    src/guardian_layer/utils/elastic.py \
+    src/guardian_layer/utils/helpers.py \
+    src/guardian_layer/utils/log_format.py \
+    src/guardian_layer/utils/logger.py \
+    src/guardian_layer/utils/schema.py \
+    src/guardian_layer/utils/sensor_verification.py \
+    guardian_layer/utils/
+COPY src/guardian_layer/utils/crypto/ \
+    guardian_layer/utils/crypto/
+
+# ------------------------------------------
+# Runtime environment configuration
+# ------------------------------------------
+ENV PYTHON=/opt/venv/bin/python
+ENV PYFLINK_CLIENT_EXECUTABLE=/opt/venv/bin/python
+ENV PYTHONPATH=/opt/flink/usrlib
+ENV GUARDIAN_CONFIG=/opt/flink/usrlib/config/settings.yaml
+ENV KAFKA_CONNECTOR_JAR=file:///opt/flink/lib/flink-sql-connector-kafka-3.3.0-1.20.jar
+
+# CI builds every Dockerfile: fail here, not at job submission, on a broken import
+RUN python -B -c "import guardian_layer.mcp_client.client, \
+    guardian_layer.consumer_producer.kafka_consumer.job, \
+    guardian_layer.consumer_producer.kafka_consumer.jobs.sensor_validation, \
+    guardian_layer.consumer_producer.kafka_consumer.shared.async_compat, \
+    guardian_layer.consumer_producer.kafka_consumer.shared.confirmation, \
+    guardian_layer.consumer_producer.kafka_consumer.shared.dlq, \
+    guardian_layer.consumer_producer.kafka_consumer.shared.kafka, \
+    guardian_layer.pipelines.preprocess, \
+    guardian_layer.pipelines.static_check, \
+    guardian_layer.consumer_producer.kafka_consumer.jobs.raw_ingestor, \
+    guardian_layer.consumer_producer.kafka_consumer.raw_ingestor_job, \
+    guardian_layer.consumer_producer.kafka_consumer.jobs.static_check, \
+    guardian_layer.consumer_producer.kafka_consumer.static_check_job, \
+    guardian_layer.consumer_producer.kafka_consumer.shared.supabase_sink, \
+    guardian_layer.consumer_producer.kafka_consumer.jobs.model_inference, \
+    guardian_layer.consumer_producer.kafka_consumer.model_inference_job, \
+    guardian_layer.storage.models; \
+    from guardian_layer.utils.config import get_settings; get_settings(); \
+    from guardian_layer.consumer_producer.kafka_consumer.jobs.model_inference import load_model_meta; load_model_meta()"
+
+# Only chown application/state paths (not /opt/venv, which is already world-readable
+# and would otherwise copy ~475 MB into a new layer on every code rebuild).
+RUN chown -R flink:flink /opt/flink/usrlib /opt/flink/lib/flink-sql-connector-kafka-3.3.0-1.20.jar && \
+    mkdir -p /opt/flink/checkpoints /opt/flink/savepoints && \
+    chown -R flink:flink /opt/flink/checkpoints /opt/flink/savepoints
+
+USER flink

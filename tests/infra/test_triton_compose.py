@@ -1,5 +1,6 @@
-"""docker-compose.mlops.yml: the validation Triton #144 loads exports into and the
-serving Tritons #145 deploys to, checked without running Docker."""
+"""compose/services/compose.triton.yml:
+    the validation Triton #144 loads exports into and
+the serving Tritons #145 deploys to, checked without running Docker."""
 
 from typing import Any
 
@@ -8,7 +9,7 @@ import yaml
 
 from guardian_layer.utils.helpers import find_project_root
 
-MLOPS_FILE = "docker-compose.mlops.yml"
+TRITON_FILE = "compose/services/compose.triton.yml"
 
 
 # serving service -> (its repository volume, its host ports)
@@ -25,7 +26,7 @@ SERVING = {
 def mlops() -> dict[str, Any]:
     root = find_project_root()
     assert root is not None
-    return yaml.safe_load((root / MLOPS_FILE).read_text(encoding="utf-8"))
+    return yaml.safe_load((root / TRITON_FILE).read_text(encoding="utf-8"))
 
 
 @pytest.fixture(scope="module")
@@ -125,3 +126,26 @@ def test_repository_init_gives_both_volumes_to_the_training_user(
     script = "\n".join(init["command"])
     targets = [mount.split(":")[1] for mount in init["volumes"]]
     assert f"chown -R 10001:0 {' '.join(targets)}" in script
+
+
+def _include_paths(compose_data: dict[str, Any]) -> list[str]:
+    paths: list[str] = []
+    for inc in compose_data.get("include", []):
+        if isinstance(inc, dict):
+            raw_paths = inc.get("path", [])
+            paths.extend([raw_paths] if isinstance(raw_paths, str) else list(raw_paths))
+        else:
+            paths.append(inc)
+    return paths
+
+
+def test_root_compose_includes_triton() -> None:
+    root = find_project_root()
+    assert root is not None
+    for filename in ("docker-compose.dev.yml", "docker-compose.prod.yml"):
+        raw = yaml.safe_load((root / filename).read_text(encoding="utf-8"))
+        assert TRITON_FILE in _include_paths(raw), filename
+
+
+def test_triton_uses_shared_network(mlops: dict[str, Any]) -> None:
+    assert mlops["networks"]["shared-backend"]["external"] is True

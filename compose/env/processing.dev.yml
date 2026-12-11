@@ -1,0 +1,106 @@
+# Development overlay for the processing stack (Flink, Vault Agent, Action Taker).
+# Applied by docker-compose.dev.yml alongside compose/services/compose.processing.yml.
+
+x-dev-processing-env: &dev-processing-env
+  ENVIRONMENT: dev
+  MCP_URL: ${MCP_URL:-https://mock-twin-mcp:8740/mcp}
+  KEY_SOURCE: ${KEY_SOURCE:-mcp}
+  JWE_DECRYPT: ${JWE_DECRYPT:-false}
+  JWE_ENCRYPT_OUTPUT: ${JWE_ENCRYPT_OUTPUT:-false}
+  SIGNATURE_VERIFY: ${SIGNATURE_VERIFY:-true}
+  GUARDIAN_LAYER_LOG: ${GUARDIAN_LAYER_LOG:-DEBUG}
+
+services:
+  vault-agent:
+    environment:
+      ENVIRONMENT: dev
+      VAULT_SKIP_VERIFY: ${VAULT_SKIP_VERIFY:-true}
+
+  jobmanager:
+    environment:
+      <<: *dev-processing-env
+
+  taskmanager:
+    environment:
+      <<: *dev-processing-env
+      # Pass a Postgres or Supabase URL via *_DATABASE_URL; empty falls back to local Compose Postgres
+      GUARDIAN_DATABASE_URL: ${GUARDIAN_DATABASE_URL:-}
+      PROCESSED_DATABASE_URL: ${PROCESSED_DATABASE_URL:-}
+      TRANSFORM_DATABASE_URL: ${TRANSFORM_DATABASE_URL:-}
+      INFERENCE_DATABASE_URL: ${INFERENCE_DATABASE_URL:-}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-guardian}
+      POSTGRES_DB: ${POSTGRES_DB:-guardian}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+      - verdict_signing_key
+      - guardian_mcp_cert
+      - guardian_mcp_key
+      - triplet_ca_cert
+
+  job-submitter:
+    environment:
+      <<: *dev-processing-env
+      GUARDIAN_DATABASE_URL: ${GUARDIAN_DATABASE_URL:-}
+      PROCESSED_DATABASE_URL: ${PROCESSED_DATABASE_URL:-}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-guardian}
+      POSTGRES_DB: ${POSTGRES_DB:-guardian}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+      - verdict_signing_key
+
+  raw-ingestor-submitter:
+    environment:
+      <<: *dev-processing-env
+
+  static-check-submitter:
+    environment:
+      <<: *dev-processing-env
+    secrets:
+      - verdict_signing_key
+
+  model-inference-submitter:
+    environment:
+      <<: *dev-processing-env
+      GUARDIAN_DATABASE_URL: ${GUARDIAN_DATABASE_URL:-}
+      TRANSFORM_DATABASE_URL: ${TRANSFORM_DATABASE_URL:-}
+      INFERENCE_DATABASE_URL: ${INFERENCE_DATABASE_URL:-}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-guardian}
+      POSTGRES_DB: ${POSTGRES_DB:-guardian}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+      - verdict_signing_key
+
+  action-taker:
+    environment:
+      ENVIRONMENT: dev
+      MCP_URL: ${MCP_URL:-https://mock-twin-mcp:8740/mcp}
+      JWE_DECRYPT: ${JWE_DECRYPT:-false}
+      ACTION_TAKER_DRY_RUN: ${ACTION_TAKER_DRY_RUN:-true}
+      GUARDIAN_LAYER_LOG: ${GUARDIAN_LAYER_LOG:-DEBUG}
+    secrets:
+      - guardian_mcp_cert
+      - guardian_mcp_key
+      - triplet_ca_cert
+    volumes:
+      - ../../src/guardian_layer:/app/src/guardian_layer:ro
+
+secrets:
+  postgres_password:
+    file: ../../secrets/postgres_password.txt
+  verdict_signing_key:
+    file: ../../secrets/verdict_signing_key.pem
+  guardian_mcp_cert:
+    file: ../../secrets/dev/guardian.cert.pem
+  guardian_mcp_key:
+    file: ../../secrets/dev/guardian.key.pem
+  triplet_ca_cert:
+    file: ../../secrets/dev/triplet-ca.cert.pem

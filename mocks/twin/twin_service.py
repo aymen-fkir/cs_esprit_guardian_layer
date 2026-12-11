@@ -14,6 +14,7 @@ import logging
 import os
 import sys
 import time
+import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -38,12 +39,17 @@ class MockTwinService:
     telemetry-confirmation subscriber, and MCP tool execution.
     """
 
-    def __init__(self, seed: int = 42):
+    def __init__(self, seed: int = 42, run_id: str | None = None):
         self.simulator = MockCitySimulator(seed=seed)
         mcp_server.set_active_simulator(self.simulator)
+        self.run_id = run_id or uuid.uuid4().hex[:8]
         self.device_trust_status: dict[str, str] = {}
         self.confirmation_history: list[dict[str, Any]] = []
         self.sent_telemetry_history: list[dict[str, Any]] = []
+
+    def _reading_id(self, sensor_id: str, seq: int) -> str:
+        """Build a run-scoped reading_id so consecutive producer runs never collide."""
+        return f"r-{self.run_id}-{sensor_id}-{seq}"
 
     def call_tool(self, name: str, args: dict[str, Any]) -> Any:
         """ToolClient interface used by Guardian's ActionExecutor and Brain."""
@@ -65,6 +71,7 @@ class MockTwinService:
         on_delivery: Any = None,
         encryptor: Any = None,
         payload_format: str | None = None,
+        sign_readings: bool | None = None,
     ) -> int:
         """Send generated telemetry batch to Kafka message broker topic."""
         resolved_format = (
@@ -72,10 +79,16 @@ class MockTwinService:
             if payload_format is not None
             else ("twin" if topic == "telemetry-ingest" else "sensor")
         )
+        should_sign = (
+            sign_readings
+            if sign_readings is not None
+            else _env_bool("TWIN_SIGN_READINGS", True)
+        )
+        signer = self.simulator.sign_payload if should_sign else None
         sent_count = 0
         for idx, r in enumerate(batch.readings, start=1):
             if resolved_format == "twin" and isinstance(r, Sensor):
-                payload = _sensor_to_twin_payload(r, idx)
+                payload = _sensor_to_twin_payload(r, idx, signer=signer)
             else:
                 payload = (
                     r.model_dump_json() if hasattr(r, "model_dump_json") else str(r)
@@ -197,11 +210,13 @@ class MockTwinService:
         batch_id: str = "batch-normal",
         sensor_id: str = "z1-wl1",
         count: int = 100,
+        seq_offset: int = 0,
     ) -> FlushedBatch:
         """Scenario 1: Clean, nominal telemetry operating within normal bounds."""
         now = datetime.now(UTC)
         readings = [
             Sensor(
+                reading_id=self._reading_id(sensor_id, seq_offset + i + 1),
                 sensor_id=sensor_id,
                 cluster_id="water_level",
                 timestamp=now - timedelta(seconds=count - i),
@@ -211,7 +226,7 @@ class MockTwinService:
                 metadata=Metadata(
                     lat=36.8,
                     lon=10.18,
-                    packet_order=i + 1,
+                    packet_order=seq_offset + i + 1,
                     type="water_level",
                     lower_range=0.0,
                     upper_range=12.0,
@@ -232,11 +247,13 @@ class MockTwinService:
         batch_id: str = "batch-oor",
         sensor_id: str = "z1-wl1",
         count: int = 100,
+        seq_offset: int = 0,
     ) -> FlushedBatch:
         """Scenario 2: Value breaches physical limits (e.g. 15.5m > 12.0m)."""
         now = datetime.now(UTC)
         readings = [
             Sensor(
+                reading_id=self._reading_id(sensor_id, seq_offset + i + 1),
                 sensor_id=sensor_id,
                 cluster_id="water_level",
                 timestamp=now - timedelta(seconds=count - i),
@@ -246,7 +263,7 @@ class MockTwinService:
                 metadata=Metadata(
                     lat=36.8,
                     lon=10.18,
-                    packet_order=i + 1,
+                    packet_order=seq_offset + i + 1,
                     type="water_level",
                     lower_range=0.0,
                     upper_range=12.0,
@@ -267,12 +284,14 @@ class MockTwinService:
         batch_id: str = "batch-down",
         sensor_id: str = "z2-wl2",
         count: int = 20,
+        seq_offset: int = 0,
     ) -> FlushedBatch:
         """Scenario 3: Sensor ceased transmitting 120s ago (>60s silence)."""
         now = datetime.now(UTC)
         old_start = now - timedelta(seconds=120)
         readings = [
             Sensor(
+                reading_id=self._reading_id(sensor_id, seq_offset + i + 1),
                 sensor_id=sensor_id,
                 cluster_id="water_level",
                 timestamp=old_start + timedelta(seconds=i),
@@ -282,7 +301,7 @@ class MockTwinService:
                 metadata=Metadata(
                     lat=36.8,
                     lon=10.18,
-                    packet_order=i + 1,
+                    packet_order=seq_offset + i + 1,
                     type="water_level",
                     lower_range=0.0,
                     upper_range=12.0,
@@ -303,17 +322,20 @@ class MockTwinService:
         batch_id: str = "batch-spoof",
         target_sensor_id: str = "z1-wl1",
         count: int = 20,
+        seq_offset: int = 0,
     ) -> FlushedBatch:
         """Scenario 4: 4 sensors in cluster; peers report 2.8m, target reports 8.5m."""
         now = datetime.now(UTC)
         readings: list[Sensor] = []
         peer_ids = ["z1-wl2", "z2-wl1", "z2-wl2"]
         for i in range(count):
+            seq = seq_offset + i + 1
             t = now - timedelta(seconds=count - i)
             # Peers
             for p_id in peer_ids:
                 readings.append(
                     Sensor(
+                        reading_id=self._reading_id(p_id, seq),
                         sensor_id=p_id,
                         cluster_id="water_level",
                         timestamp=t,
@@ -323,7 +345,7 @@ class MockTwinService:
                         metadata=Metadata(
                             lat=36.8,
                             lon=10.18,
-                            packet_order=i + 1,
+                            packet_order=seq,
                             type="water_level",
                             lower_range=0.0,
                             upper_range=12.0,
@@ -334,6 +356,7 @@ class MockTwinService:
             # Spoofed sensor
             readings.append(
                 Sensor(
+                    reading_id=self._reading_id(target_sensor_id, seq),
                     sensor_id=target_sensor_id,
                     cluster_id="water_level",
                     timestamp=t,
@@ -343,7 +366,7 @@ class MockTwinService:
                     metadata=Metadata(
                         lat=36.8,
                         lon=10.18,
-                        packet_order=i + 1,
+                        packet_order=seq,
                         type="water_level",
                         lower_range=0.0,
                         upper_range=12.0,
@@ -363,11 +386,13 @@ class MockTwinService:
         batch_id: str = "batch-malfunction",
         sensor_id: str = "z3-tc1",
         count: int = 100,
+        seq_offset: int = 0,
     ) -> FlushedBatch:
         """Scenario 5: Step pulses classified as sensor_malfunction."""
         now = datetime.now(UTC)
         readings = [
             Sensor(
+                reading_id=self._reading_id(sensor_id, seq_offset + i + 1),
                 sensor_id=sensor_id,
                 cluster_id="traffic_camera",
                 timestamp=now - timedelta(seconds=count - i),
@@ -377,7 +402,7 @@ class MockTwinService:
                 metadata=Metadata(
                     lat=36.8,
                     lon=10.18,
-                    packet_order=i + 1,
+                    packet_order=seq_offset + i + 1,
                     type="traffic_camera",
                     lower_range=0.0,
                     upper_range=200.0,
@@ -398,11 +423,13 @@ class MockTwinService:
         batch_id: str = "batch-notsensor",
         sensor_id: str = "z4-tc1",
         count: int = 100,
+        seq_offset: int = 0,
     ) -> FlushedBatch:
         """Scenario 6: Non-physical synthetic flatline classified as not_sensor_data."""
         now = datetime.now(UTC)
         readings = [
             Sensor(
+                reading_id=self._reading_id(sensor_id, seq_offset + i + 1),
                 sensor_id=sensor_id,
                 cluster_id="traffic_camera",
                 timestamp=now - timedelta(seconds=count - i),
@@ -412,7 +439,7 @@ class MockTwinService:
                 metadata=Metadata(
                     lat=36.8,
                     lon=10.18,
-                    packet_order=i + 1,
+                    packet_order=seq_offset + i + 1,
                     type="traffic_camera",
                     lower_range=0.0,
                     upper_range=200.0,
@@ -445,16 +472,25 @@ class MockTwinService:
         normalized = scenario.strip().lower()
         if normalized == "out_of_range":
             return self.generate_out_of_range_batch(
-                batch_id=batch_id, sensor_id=sensor_id, count=count
+                batch_id=batch_id,
+                sensor_id=sensor_id,
+                count=count,
+                seq_offset=seq_offset,
             )
         if normalized == "stale_down":
             return self.generate_stale_down_batch(
-                batch_id=batch_id, sensor_id=sensor_id, count=count
+                batch_id=batch_id,
+                sensor_id=sensor_id,
+                count=count,
+                seq_offset=seq_offset,
             )
         if normalized == "spoofed":
             iterations = max(1, (count + 3) // 4)
             batch = self.generate_spoofed_spatial_batch(
-                batch_id=batch_id, target_sensor_id=sensor_id, count=iterations
+                batch_id=batch_id,
+                target_sensor_id=sensor_id,
+                count=iterations,
+                seq_offset=seq_offset,
             )
             return FlushedBatch(
                 id=batch.id,
@@ -464,11 +500,17 @@ class MockTwinService:
             )
         if normalized == "malfunction":
             return self.generate_jitter_malfunction_batch(
-                batch_id=batch_id, sensor_id=sensor_id, count=count
+                batch_id=batch_id,
+                sensor_id=sensor_id,
+                count=count,
+                seq_offset=seq_offset,
             )
         if normalized == "not_sensor":
             return self.generate_corrupted_not_sensor_batch(
-                batch_id=batch_id, sensor_id=sensor_id, count=count
+                batch_id=batch_id,
+                sensor_id=sensor_id,
+                count=count,
+                seq_offset=seq_offset,
             )
         if normalized not in ("normal", "mixed"):
             raise ValueError(
@@ -523,7 +565,7 @@ class MockTwinService:
 
             readings.append(
                 Sensor(
-                    reading_id=f"r-{sid}-{seq}",
+                    reading_id=self._reading_id(sid, seq),
                     sensor_id=sid,
                     cluster_id=cluster_id,
                     timestamp=ts,
@@ -550,7 +592,11 @@ class MockTwinService:
         )
 
 
-def _sensor_to_twin_payload(reading: Sensor, fallback_seq: int) -> str:
+def _sensor_to_twin_payload(
+    reading: Sensor,
+    fallback_seq: int,
+    signer: Any = None,
+) -> str:
     """Serialize a Sensor into TwinSensorReading JSON for telemetry-ingest."""
     meta = reading.metadata
     seq = meta.packet_order if meta is not None else fallback_seq
@@ -563,7 +609,8 @@ def _sensor_to_twin_payload(reading: Sensor, fallback_seq: int) -> str:
     payload: dict[str, Any] = {
         "device_id": reading.sensor_id,
         "device_type": reading.cluster_id,
-        "reading_id": reading.reading_id or f"r-{reading.sensor_id}-{seq}",
+        "reading_id": reading.reading_id
+        or f"r-{uuid.uuid4().hex[:8]}-{reading.sensor_id}-{seq}",
         "value": reading.value,
         "unit": reading.unit,
         "ts": reading.timestamp.isoformat(),
@@ -578,6 +625,12 @@ def _sensor_to_twin_payload(reading: Sensor, fallback_seq: int) -> str:
             payload["lower_range"] = meta.lower_range
         if meta.upper_range is not None:
             payload["upper_range"] = meta.upper_range
+    if signer is not None:
+        try:
+            payload["sig"] = signer(reading.sensor_id, payload)
+        except KeyError:
+            # Unknown/rogue devices have no registered Ed25519 key to sign with.
+            pass
     return json.dumps(payload)
 
 
@@ -620,9 +673,11 @@ def _build_jwe_encryptor():
     """Return a Twin -> Guardian JWE encryptor in prod, or None outside prod."""
     if not _is_prod() or not _env_bool("JWE_ENCRYPT_OUTPUT", True):
         return None
-    from guardian_layer.consumer_producer.kafka_consumer.jobs.jwe import (
-        VaultJweKeyRing,
+    from guardian_layer.consumer_producer.kafka_consumer.jobs.sensor_validation import (
+        crypto,
     )
+
+    VaultJweKeyRing = crypto.VaultJweKeyRing
 
     vault_dir = _vault_secrets_dir()
     peer = os.getenv("JWE_OUTPUT_PEER", "guardian").strip().lower()
@@ -685,9 +740,18 @@ def build_kafka_producer_config_from_env(
 
 
 def check_kafka_health(
-    conf: dict[str, Any], topic: str, timeout_s: float = 10.0
+    conf: dict[str, Any],
+    topic: str,
+    timeout_s: float = 10.0,
+    *,
+    wait_s: float = 0.0,
+    poll_interval_s: float = 3.0,
 ) -> None:
-    """Verify Kafka brokers are reachable, authenticated, and topic has healthy ISRs."""
+    """Verify Kafka brokers are reachable, authenticated, and topic has healthy ISRs.
+
+    When ``wait_s > 0``, retries until the deadline so cold-start races with
+    ``kafka-init`` (topic creation and ACL provisioning) succeed cleanly.
+    """
     from confluent_kafka.admin import AdminClient
 
     admin_keys = (
@@ -701,32 +765,51 @@ def check_kafka_health(
     )
     admin_conf = {k: conf[k] for k in admin_keys if k in conf}
     admin = AdminClient(admin_conf)
-    metadata = admin.list_topics(topic=topic, timeout=timeout_s)
+    deadline = time.monotonic() + max(0.0, wait_s)
 
-    if not metadata.brokers:
-        raise RuntimeError("No Kafka brokers returned in cluster metadata")
+    while True:
+        try:
+            metadata = admin.list_topics(topic=topic, timeout=timeout_s)
 
-    topic_meta = metadata.topics.get(topic)
-    if topic_meta is None or topic_meta.error is not None:
-        err = topic_meta.error if topic_meta is not None else "topic not found"
-        raise RuntimeError(f"Kafka topic {topic!r} unhealthy or missing: {err}")
+            if not metadata.brokers:
+                raise RuntimeError("No Kafka brokers returned in cluster metadata")
 
-    if not topic_meta.partitions:
-        raise RuntimeError(f"Kafka topic {topic!r} has no partitions")
+            topic_meta = metadata.topics.get(topic)
+            if topic_meta is None or topic_meta.error is not None:
+                err = topic_meta.error if topic_meta is not None else "topic not found"
+                raise RuntimeError(f"Kafka topic {topic!r} unhealthy or missing: {err}")
 
-    unhealthy = [pid for pid, pmeta in topic_meta.partitions.items() if not pmeta.isrs]
-    if unhealthy:
-        raise RuntimeError(
-            f"Kafka topic {topic!r} has partitions with no ISR: {unhealthy}"
-        )
+            if not topic_meta.partitions:
+                raise RuntimeError(f"Kafka topic {topic!r} has no partitions")
 
-    logger.info(
-        "Kafka healthcheck passed: brokers=%d topic=%s partitions=%d bootstrap=%s",
-        len(metadata.brokers),
-        topic,
-        len(topic_meta.partitions),
-        conf["bootstrap.servers"],
-    )
+            unhealthy = [
+                pid for pid, pmeta in topic_meta.partitions.items() if not pmeta.isrs
+            ]
+            if unhealthy:
+                raise RuntimeError(
+                    f"Kafka topic {topic!r} has partitions with no ISR: {unhealthy}"
+                )
+
+            logger.info(
+                "Kafka healthcheck passed: brokers=%d topic=%s "
+                "partitions=%d bootstrap=%s",
+                len(metadata.brokers),
+                topic,
+                len(topic_meta.partitions),
+                conf["bootstrap.servers"],
+            )
+            return
+        except Exception as exc:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            sleep_s = min(poll_interval_s, remaining)
+            logger.warning(
+                "Kafka healthcheck not ready yet (%s); retrying in %.1fs...",
+                exc,
+                sleep_s,
+            )
+            time.sleep(sleep_s)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -831,6 +914,7 @@ def main(argv: list[str] | None = None) -> int:
             producer_conf,
             topic=args.topic,
             timeout_s=float(os.getenv("KAFKA_HEALTHCHECK_TIMEOUT", "10")),
+            wait_s=float(os.getenv("KAFKA_HEALTHCHECK_WAIT_SECONDS", "90")),
         )
         return 0
 

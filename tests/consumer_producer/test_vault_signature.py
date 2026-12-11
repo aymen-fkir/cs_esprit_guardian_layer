@@ -12,15 +12,13 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import x25519
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from guardian_layer.consumer_producer.kafka_consumer.jobs.functions import (
+from guardian_layer.consumer_producer.kafka_consumer.jobs.sensor_validation import (
     REJECTED,
-    VerifySignature,
-)
-from guardian_layer.consumer_producer.kafka_consumer.jobs.signature import (
     CompositeKeyProvider,
     DeviceKeyProvider,
     Ed25519SignatureVerifier,
     VaultFileKeyProvider,
+    VerifySignature,
 )
 
 
@@ -262,4 +260,96 @@ def test_verify_signature_rejects_x25519_channel_key_at_startup(
         key_source="vault",
     )
     with pytest.raises(ValueError, match="Ed25519"):
-        op.open(None)
+        op.open(None)  # type: ignore[arg-type]
+
+
+def test_mock_twin_deterministic_ed25519_signing_verifies_via_mcp_provider():
+    import sys
+    from datetime import UTC, datetime
+
+    twin_dir = str(Path(__file__).resolve().parents[2] / "mocks" / "twin")
+    if twin_dir not in sys.path:
+        sys.path.insert(0, twin_dir)
+    from city_simulation import MockCitySimulator  # type: ignore[import-not-found]
+    from twin_service import _sensor_to_twin_payload  # type: ignore[import-not-found]
+
+    from guardian_layer.utils.schema import Metadata, Sensor
+
+    # Two independent simulator instances with the same seed (producer vs MCP server)
+    producer_sim = MockCitySimulator(seed=42)
+    mcp_sim = MockCitySimulator(seed=42)
+
+    reading = Sensor(
+        reading_id="r-test-z1-wl1-1",
+        sensor_id="z1-wl1",
+        cluster_id="water_level",
+        timestamp=datetime(2026, 12, 11, 10, 0, tzinfo=UTC),
+        value=3.2,
+        unit="m",
+        status="ok",
+        metadata=Metadata(
+            lat=36.8,
+            lon=10.18,
+            packet_order=1,
+            type="water_level",
+            lower_range=0.0,
+            upper_range=12.0,
+            zone_id="zone-1",
+        ),
+    )
+    signed_json = _sensor_to_twin_payload(reading, 1, signer=producer_sim.sign_payload)
+    signed_payload = json.loads(signed_json)
+    assert "sig" in signed_payload
+
+    mcp_pub = mcp_sim.get_device_public_key("z1-wl1")
+    assert mcp_pub is not None
+    fake_mcp = _FakeMcpClient({"z1-wl1": mcp_pub})
+    verifier = Ed25519SignatureVerifier(DeviceKeyProvider(fake_mcp))  # type: ignore[arg-type]
+
+    assert verifier.has_key(signed_payload)
+    assert verifier.verify(signed_payload)
+    assert not verifier.verify({**signed_payload, "value": 99.9})
+
+
+def test_verify_signature_defaults_to_mcp_key_source(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from guardian_layer.consumer_producer.kafka_consumer.jobs.sensor_validation.operators import (  # noqa: E501
+        signature as sig_mod,
+    )
+
+    priv = Ed25519PrivateKey.generate()
+    fake_mcp = _FakeMcpClient({"z1-wl1": _pub_b64_raw(priv)})
+    captured_urls: list[str | None] = []
+
+    def _fake_factory(url: str | None = None, *, timeout_s: float = 15.0):
+        captured_urls.append(url)
+        return fake_mcp
+
+    monkeypatch.delenv("KEY_SOURCE", raising=False)
+    monkeypatch.setenv("VAULT_SECRETS_DIR", "/vault/secrets")
+    monkeypatch.setattr(sig_mod, "mcp_client_from_env", _fake_factory)
+
+    op = VerifySignature(
+        skip_verification=False, mcp_url="https://mock-twin-mcp:8740/mcp"
+    )
+    op.open(None)  # type: ignore[arg-type]
+    assert captured_urls == ["https://mock-twin-mcp:8740/mcp"]
+    signed = _sign(priv, {"device_id": "z1-wl1", "value": 3.2})
+    out = list(op.process_element(json.dumps(signed), None))  # type: ignore[arg-type]
+    assert len(out) == 1
+    assert isinstance(out[0], str)
+    assert "sig" not in json.loads(out[0])
+
+
+def test_mcp_client_get_device_key_unwraps_fastmcp_result():
+    from types import SimpleNamespace
+
+    from guardian_layer.mcp_client.client import McpToolClient
+
+    client = object.__new__(McpToolClient)
+    client.call_tool = lambda name, args: SimpleNamespace(result="  abc123==  ")  # type: ignore[method-assign]
+    assert client.get_device_key("z1-wl1") == "abc123=="
+
+    client.call_tool = lambda name, args: SimpleNamespace(result=None)  # type: ignore[method-assign]
+    assert client.get_device_key("rogue-1") is None

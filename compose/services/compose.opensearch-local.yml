@@ -1,0 +1,62 @@
+# Dev only: a single-node OpenSearch that stands in for Aiven when checking Fluent Bit.
+# Not in the root include:, so it is its own project and Fluent Bit drops its logs.
+# Local run, from the repo root (Git Bash or Linux):
+#   1. bash scripts/opensearch-local-certs.sh
+#   2. secrets/opensearch_admin_password.txt: a strong password (upper, lower, digit, special)
+#   3. secrets/opensearch_fluentbit_password.txt: the Fluent Bit user's password, and
+#      secrets/opensearch_fluentbit.conf: one line "@SET OPENSEARCH_PASSWORD=<same value>"
+#   4. docker network create shared-backend   (once, if missing)
+#   5. docker compose -f compose/services/compose.opensearch-local.yml up -d
+#   6. GUARDIAN_LAYER_LOG=INFO GUARDIAN_OPENSEARCH_CONFIG=config/opensearch.local.yaml \
+#        uv run python -m guardian_layer.opensearch.local_init
+#   7. GUARDIAN_LAYER_LOG=INFO GUARDIAN_OPENSEARCH_CONFIG=config/opensearch.local.yaml \
+#        uv run python -m guardian_layer.opensearch.main
+#   8. Fluent Bit with OPENSEARCH_HOST=opensearch-local OPENSEARCH_PORT=9200 OPENSEARCH_USER=fluentbit
+#      (9200 inside shared-backend; from the host it is https://localhost:9201)
+name: opensearch-local
+
+services:
+  opensearch:
+    image: opensearchproject/opensearch:3.10.0
+    container_name: opensearch-local
+    hostname: opensearch-local
+    # The image has no *_FILE support: read the initial admin password from the secret.
+    entrypoint:
+      - bash
+      - -c
+      - >-
+        export OPENSEARCH_INITIAL_ADMIN_PASSWORD="$$(cat /run/secrets/opensearch_admin_password)"
+        && exec ./opensearch-docker-entrypoint.sh opensearch
+    environment:
+      discovery.type: single-node
+      OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+      # The demo setup keeps its own transport certificates; HTTP uses ours so
+      # clients verify against secrets/opensearch_ca.pem and the name opensearch-local.
+      plugins.security.ssl.http.enabled: "true"
+      plugins.security.ssl.http.pemcert_filepath: certs/opensearch-local.pem
+      plugins.security.ssl.http.pemkey_filepath: certs/opensearch-local-key.pem
+      plugins.security.ssl.http.pemtrustedcas_filepath: certs/opensearch_ca.pem
+    secrets:
+      - opensearch_admin_password
+    volumes:
+      - opensearch_local_data:/usr/share/opensearch/data
+      - ../../secrets/opensearch-local.pem:/usr/share/opensearch/config/certs/opensearch-local.pem:ro
+      - ../../secrets/opensearch-local-key.pem:/usr/share/opensearch/config/certs/opensearch-local-key.pem:ro
+      - ../../secrets/opensearch_ca.pem:/usr/share/opensearch/config/certs/opensearch_ca.pem:ro
+    ports:
+      # loopback only, for the setup jobs run from the host; 9201 because the
+      # main stack's elasticsearch already publishes 9200
+      - "127.0.0.1:9201:9200"
+    networks:
+      - shared-backend
+
+secrets:
+  opensearch_admin_password:
+    file: ../../secrets/opensearch_admin_password.txt
+
+networks:
+  shared-backend:
+    external: true
+
+volumes:
+  opensearch_local_data:

@@ -5,19 +5,15 @@ anomalies (keyed by device_id) to telemetry-anomaly, clean readings (keyed by
 sensor_id) to model-verification, invalid records to telemetry-dlq.
 """
 
+from __future__ import annotations
+
 import os
 
 from pyflink.common import Row, Types, WatermarkStrategy
-from pyflink.common.serialization import SimpleStringSchema
 from pyflink.datastream import StreamExecutionEnvironment
-from pyflink.datastream.connectors.kafka import (
-    KafkaOffsetResetStrategy,
-    KafkaOffsetsInitializer,
-    KafkaSource,
-)
 from pyflink.table import StreamTableEnvironment
 
-from guardian_layer.consumer_producer.kafka_consumer.jobs.functions import (
+from guardian_layer.consumer_producer.kafka_consumer.jobs.sensor_validation import (
     DecryptJwe,
 )
 from guardian_layer.consumer_producer.kafka_consumer.jobs.static_check import (
@@ -25,55 +21,43 @@ from guardian_layer.consumer_producer.kafka_consumer.jobs.static_check import (
     PARSED_SENSOR_TYPE,
     ParseSensor,
     StaticCheckWindow,
+    env_flag,
+    validated_source,
+)
+from guardian_layer.consumer_producer.kafka_consumer.shared.confirmation import (
+    CONFIRMATION,
+    CONFIRMATION_TOPIC,
+    EncryptKeyedJwe,
 )
 from guardian_layer.consumer_producer.kafka_consumer.shared.dlq import REJECTED
 from guardian_layer.consumer_producer.kafka_consumer.shared.kafka import (
-    BOOTSTRAP,
     DLQ_TOPIC,
     KEYED_RECORD_TYPE,
     VALIDATED_TOPIC,
     add_keyed_kafka_sink,
-    get_kafka_properties,
 )
 
-
-def _env_flag(name: str, *, default: bool) -> bool:
-    raw = os.getenv(name, "").strip().lower()
-    if not raw:
-        return default
-    return raw in ("1", "true", "yes")
-
-
 ENVIRONMENT = os.getenv("ENVIRONMENT", "prod").strip().lower()
-JWE_DECRYPT = _env_flag("JWE_DECRYPT", default=True)
+JWE_DECRYPT = env_flag("JWE_DECRYPT", default=True)
 JWE_PEER = os.getenv("JWE_PEER", "guardian").strip().lower()
+JWE_ENCRYPT_OUTPUT = env_flag("JWE_ENCRYPT_OUTPUT", default=True)
+JWE_OUTPUT_PEER = os.getenv("JWE_OUTPUT_PEER", "guardian").strip().lower()
+JWE_ENCRYPT_CONFIRMATION = env_flag(
+    "JWE_ENCRYPT_CONFIRMATION",
+    default=JWE_ENCRYPT_OUTPUT,
+)
+CONFIRMATION_JWE_PEER = os.getenv("CONFIRMATION_JWE_PEER", "twin").strip().lower()
 ANOMALY_TOPIC = os.getenv("KAFKA_ANOMALY_TOPIC", "telemetry-anomaly")
 VERIFICATION_TOPIC = os.getenv("KAFKA_VERIFICATION_TOPIC", "model-verification")
 # its own group so offsets are tracked independently of raw-ingestor
 GROUP_ID = os.getenv("STATIC_CHECK_GROUP_ID", "guardian-processor-static-check")
-PARALLELISM = int(os.getenv("STATIC_CHECK_PARALLELISM", "3"))
+PARALLELISM = int(os.getenv("STATIC_CHECK_PARALLELISM", "6"))
 WINDOW_SECONDS = int(os.getenv("STATIC_CHECK_WINDOW_SECONDS", "20"))
+SLIDE_SECONDS = int(os.getenv("STATIC_CHECK_SLIDE_SECONDS", "5"))
+EMIT_WINDOW_BATCH = env_flag("STATIC_CHECK_EMIT_BATCH", default=True)
 
 
-def validated_source() -> KafkaSource:
-    builder = (
-        KafkaSource.builder()
-        .set_bootstrap_servers(BOOTSTRAP)
-        .set_topics(VALIDATED_TOPIC)
-        .set_group_id(GROUP_ID)
-        # LATEST on the first start only: windows are in processing time, so a week
-        # of retained history would be checked as if it had all just arrived
-        .set_starting_offsets(
-            KafkaOffsetsInitializer.committed_offsets(KafkaOffsetResetStrategy.LATEST)
-        )
-        .set_value_only_deserializer(SimpleStringSchema())
-    )
-    for key, value in get_kafka_properties().items():
-        builder.set_property(key, value)
-    return builder.build()
-
-
-def main():
+def main() -> None:
     env = StreamExecutionEnvironment.get_execution_environment()
     env.set_parallelism(PARALLELISM)
     env.enable_checkpointing(30_000)
@@ -82,7 +66,7 @@ def main():
     table_env.get_config().set("pipeline.name", "static-check-pipeline")
 
     raw = env.from_source(
-        source=validated_source(),
+        source=validated_source(group_id=GROUP_ID, topic=VALIDATED_TOPIC),
         watermark_strategy=WatermarkStrategy.no_watermarks(),
         source_name="telemetry-validated",
     )
@@ -108,7 +92,14 @@ def main():
     checked = parsed.key_by(
         lambda row: row[0],
         key_type=Types.STRING(),
-    ).process(StaticCheckWindow(WINDOW_SECONDS), output_type=KEYED_RECORD_TYPE)
+    ).process(
+        StaticCheckWindow(
+            WINDOW_SECONDS,
+            slide_seconds=SLIDE_SECONDS,
+            emit_window_batches=EMIT_WINDOW_BATCH,
+        ),
+        output_type=KEYED_RECORD_TYPE,
+    )
 
     rejected = (
         rejected_streams[0].union(*rejected_streams[1:])
@@ -120,12 +111,48 @@ def main():
         output_type=KEYED_RECORD_TYPE,
     )
 
+    confirmations = checked.get_side_output(CONFIRMATION)
+    if ENVIRONMENT == "prod" and JWE_ENCRYPT_CONFIRMATION:
+        outbound_confirmations = confirmations.process(
+            EncryptKeyedJwe(
+                peer=CONFIRMATION_JWE_PEER,
+                environment=ENVIRONMENT,
+                encrypt_enabled=JWE_ENCRYPT_CONFIRMATION,
+            ),
+            output_type=KEYED_RECORD_TYPE,
+        )
+    else:
+        outbound_confirmations = confirmations
+
+    anomalies = checked.get_side_output(ANOMALY)
+    if ENVIRONMENT == "prod" and JWE_ENCRYPT_OUTPUT:
+        outbound_anomalies = anomalies.process(
+            EncryptKeyedJwe(
+                peer=JWE_OUTPUT_PEER,
+                environment=ENVIRONMENT,
+                encrypt_enabled=JWE_ENCRYPT_OUTPUT,
+            ),
+            output_type=KEYED_RECORD_TYPE,
+        )
+        outbound_dlq = dlq.process(
+            EncryptKeyedJwe(
+                peer=JWE_OUTPUT_PEER,
+                environment=ENVIRONMENT,
+                encrypt_enabled=JWE_ENCRYPT_OUTPUT,
+            ),
+            output_type=KEYED_RECORD_TYPE,
+        )
+    else:
+        outbound_anomalies = anomalies
+        outbound_dlq = dlq
+
     statement_set = table_env.create_statement_set()
     add_keyed_kafka_sink(table_env, statement_set, checked, VERIFICATION_TOPIC)
+    add_keyed_kafka_sink(table_env, statement_set, outbound_anomalies, ANOMALY_TOPIC)
     add_keyed_kafka_sink(
-        table_env, statement_set, checked.get_side_output(ANOMALY), ANOMALY_TOPIC
+        table_env, statement_set, outbound_confirmations, CONFIRMATION_TOPIC
     )
-    add_keyed_kafka_sink(table_env, statement_set, dlq, DLQ_TOPIC)
+    add_keyed_kafka_sink(table_env, statement_set, outbound_dlq, DLQ_TOPIC)
     statement_set.execute()
 
 

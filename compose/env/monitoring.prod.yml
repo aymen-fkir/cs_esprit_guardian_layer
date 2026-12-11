@@ -1,0 +1,30 @@
+# Production overlay for the monitoring stack.
+# Applied by docker-compose.prod.yml alongside compose/services/compose.monitoring.yml.
+# In prod, Fluent Bit ships exclusively to Aiven OpenSearch and Grafana queries
+# Supabase PostgreSQL + Aiven OpenSearch (logs-*); local Elasticsearch is disabled.
+
+services:
+  postgres:
+    restart: always
+
+  elasticsearch:
+    profiles:
+      - local-elasticsearch
+
+  grafana-elasticsearch-init:
+    profiles:
+      - local-elasticsearch
+
+  influxdb:
+    restart: always
+
+  fluent-bit:
+    restart: always
+    command: ["-c", "/fluent-bit/etc/fluent-bit.prod.conf"]
+    environment:
+      GUARDIAN_ENVIRONMENT: prod
+
+  grafana:
+    restart: always
+    environment:
+      ENVIRONMENT: prod

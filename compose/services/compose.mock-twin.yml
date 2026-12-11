@@ -1,0 +1,153 @@
+name: guardian-mock
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+    tag: "{{.Name}}"
+    labels: "com.docker.compose.service,com.docker.compose.project"
+
+x-mock-twin-env: &mock-twin-env
+  ENVIRONMENT: ${ENVIRONMENT:-dev}
+  VAULT_SECRETS_DIR: /vault/secrets
+  JWE_ENCRYPT_OUTPUT: ${TWIN_JWE_ENCRYPT:-true}
+  JWE_OUTPUT_PEER: ${TWIN_JWE_PEER:-guardian}
+  VAULT_ROTATION_GRACE_SECONDS: ${VAULT_ROTATION_GRACE_SECONDS:-3600}
+  KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP:-kafka-1:19094,kafka-2:19094,kafka-3:19094}
+  KAFKA_TOPIC: ${KAFKA_TOPIC:-telemetry-ingest}
+  KAFKA_SECURITY_PROTOCOL: ${KAFKA_SECURITY_PROTOCOL:-SASL_SSL}
+  KAFKA_SASL_MECHANISM: ${KAFKA_SASL_MECHANISM:-PLAIN}
+  KAFKA_USERNAME: ${KAFKA_USERNAME:-twin}
+  KAFKA_PASSWORD_FILE: ${KAFKA_TWIN_PASSWORD_FILE:-}
+  KAFKA_SSL_CA_LOCATION: ${KAFKA_SSL_CA_LOCATION:-}
+  KAFKA_CLIENT_ID: ${KAFKA_CLIENT_ID:-mock-twin-producer}
+  KAFKA_ACKS: ${KAFKA_ACKS:-all}
+  KAFKA_COMPRESSION_TYPE: ${KAFKA_COMPRESSION_TYPE:-lz4}
+  KAFKA_HEALTHCHECK_TIMEOUT: ${KAFKA_HEALTHCHECK_TIMEOUT:-10}
+  TWIN_MESSAGE_COUNT: ${TWIN_MESSAGE_COUNT:-5000}
+  TWIN_SCENARIO: ${TWIN_SCENARIO:-normal}
+  TWIN_SENSOR_ID: ${TWIN_SENSOR_ID:-z1-wl1}
+  TWIN_BATCH_SIZE: ${TWIN_BATCH_SIZE:-500}
+  TWIN_DELAY_MS: ${TWIN_DELAY_MS:-0}
+  TWIN_DURATION_SECONDS: ${TWIN_DURATION_SECONDS:-0}
+  TWIN_RATE: ${TWIN_RATE:-0}
+  TWIN_INTERVAL_SECONDS: ${TWIN_INTERVAL_SECONDS:-0.2}
+  TWIN_SEED: ${TWIN_SEED:-42}
+  TWIN_SIGN_READINGS: ${TWIN_SIGN_READINGS:-true}
+  TWIN_DRY_RUN: ${TWIN_DRY_RUN:-false}
+  TWIN_LOG_LEVEL: ${TWIN_LOG_LEVEL:-INFO}
+
+x-mock-twin-common: &mock-twin-common
+  build:
+    context: ../..
+    dockerfile: container/Dockerfile.mock-twin
+  image: guardian-mock-twin:latest
+  restart: "no"
+  env_file:
+    - path: ../../.env
+      required: false
+  environment: *mock-twin-env
+  secrets:
+    - kafka_twin_password
+  volumes:
+    - ${KAFKA_SSL_CA_HOST_PATH:-../../secrets/kafka/ca.crt}:/etc/kafka/secrets/ca.crt:ro
+    - twin_vault_keys:/vault/secrets:ro
+  networks:
+    - shared-backend
+  logging: *default-logging
+
+services:
+  twin-vault-agent:
+    image: hashicorp/vault:1.17
+    container_name: twin-vault-agent
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/vault/config/twin-entrypoint.sh"]
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-dev}
+      VAULT_ADDR: ${VAULT_ADDR:-}
+      VAULT_NAMESPACE: ${VAULT_NAMESPACE:-}
+      TWIN_VAULT_ROLE_ID: ${TWIN_VAULT_ROLE_ID:-}
+      TWIN_VAULT_SECRET_ID: ${TWIN_VAULT_SECRET_ID:-}
+      VAULT_CACERT: ${VAULT_CACERT:-}
+      VAULT_SKIP_VERIFY: ${VAULT_SKIP_VERIFY:-false}
+    volumes:
+      - ../../infra/vault/agent:/vault/config:ro
+      - ../../vault/secrets:/vault/auth:ro
+      - ../../vault/tls:/vault/tls:ro
+      - twin_vault_keys:/vault/secrets
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "test -f /tmp/vault-agent.ready || (test -s /tmp/vault-agent.pid && kill -0 $$(cat /tmp/vault-agent.pid) 2>/dev/null && test -s /tmp/vault-auth/token && test -s /vault/secrets/comm/guardian/twin/public.json && test -s /vault/secrets/broker/kafka/ca.crt && test -s /vault/secrets/broker/kafka/twin.password)",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+  kafka-healthcheck:
+    <<: *mock-twin-common
+    container_name: guardian-mock-kafka-check
+    command: ["--check-only"]
+    depends_on:
+      twin-vault-agent:
+        condition: service_healthy
+
+  mock-twin:
+    <<: *mock-twin-common
+    container_name: guardian-mock-twin
+    depends_on:
+      twin-vault-agent:
+        condition: service_healthy
+      kafka-healthcheck:
+        condition: service_completed_successfully
+
+  mock-twin-mcp:
+    build:
+      context: ../..
+      dockerfile: container/Dockerfile.twin-mcp
+    image: guardian-mock-twin-mcp:latest
+    container_name: mock-twin-mcp
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8740:8740"
+    environment:
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: 8740
+      TWIN_SEED: ${TWIN_SEED:-42}
+      MCP_TRANSPORT: ${MOCK_TWIN_MCP_TRANSPORT:-streamable-http}
+      MCP_TLS_ENABLED: ${MCP_TLS_ENABLED:-true}
+      MCP_REQUIRE_CLIENT_CERT: ${MCP_REQUIRE_CLIENT_CERT:-true}
+      MCP_TLS_MIN_VERSION: ${MCP_TLS_MIN_VERSION:-1.3}
+      MCP_TLS_CERT: ${TWIN_MCP_CERT:-/run/secrets/twin_mcp_cert}
+      MCP_TLS_KEY: ${TWIN_MCP_KEY:-/run/secrets/twin_mcp_key}
+      MCP_TLS_CA: ${TWIN_MCP_CA:-/run/secrets/triplet_ca_cert}
+    secrets:
+      - twin_mcp_cert
+      - twin_mcp_key
+      - triplet_ca_cert
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+networks:
+  shared-backend:
+    external: true
+
+volumes:
+  twin_vault_keys:
+
+secrets:
+  kafka_twin_password:
+    file: ${KAFKA_PASSWORD_HOST_FILE:-../../secrets/kafka_twin_password.txt}
+  twin_mcp_cert:
+    file: ${TWIN_MCP_CERT_HOST_FILE:-../../secrets/dev/city-twin.cert.pem}
+  twin_mcp_key:
+    file: ${TWIN_MCP_KEY_HOST_FILE:-../../secrets/dev/city-twin.key.pem}
+  triplet_ca_cert:
+    file: ${TRIPLET_CA_HOST_FILE:-../../secrets/dev/triplet-ca.cert.pem}

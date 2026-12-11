@@ -1,4 +1,4 @@
-"""Run the real Fluent Bit image on fluent-bit/test/test.conf against fixture logs."""
+"""Run the real Fluent Bit image on infra/fluent-bit/test/test.conf against fixtures."""
 
 import io
 import json
@@ -32,7 +32,7 @@ def repo_root() -> Path:
 
 
 def fluent_bit_image() -> str:
-    compose = repo_root() / "docker-compose.monitoring.yml"
+    compose = repo_root() / "compose/services/compose.monitoring.yml"
     raw = yaml.safe_load(compose.read_text(encoding="utf-8"))
     return raw["services"]["fluent-bit"]["image"]
 
@@ -130,7 +130,7 @@ def run_fluent_bit(
     out = tmp / "out"
     out.mkdir()
     name = f"fluent-bit-test-{uuid.uuid4().hex[:12]}"
-    conf = (repo_root() / "fluent-bit").as_posix()
+    conf = (repo_root() / "infra/fluent-bit").as_posix()
     docker(
         [
             "create",

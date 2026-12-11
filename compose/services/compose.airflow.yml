@@ -1,0 +1,179 @@
+# Local Airflow entry points for training orchestration (#146; notebooks from #141).
+# Training itself runs in short-lived Docker containers, not in this scheduler.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+    tag: "{{.Name}}"
+    labels: "com.docker.compose.service,com.docker.compose.project"
+
+name: airflow
+services:
+  training-runner:
+    image: guardian-training:local
+    build:
+      context: ../..
+      dockerfile: container/Dockerfile.training
+    profiles:
+      - training-build
+    logging: *default-logging
+
+  training-secrets-init:
+    image: alpine:3.20.3
+    restart: "no"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        cp /run/secrets/mlflow_airflow_password /training-secrets/mlflow_airflow_password.txt
+        cp /run/secrets/s3_access_key /training-secrets/s3_access_key.txt
+        cp /run/secrets/s3_secret_key /training-secrets/s3_secret_key.txt
+        cp /run/secrets/supabase_deploy_password /training-secrets/supabase_deploy_password.txt
+        # #146 / #142: SMTP is optional — copy from bind-mounted ./secrets when present
+        if [ -f /host-secrets/smtp_password.txt ]; then
+          cp /host-secrets/smtp_password.txt /training-secrets/smtp_password.txt
+        fi
+        if [ -f /host-secrets/gate_reviewers.txt ]; then
+          cp /host-secrets/gate_reviewers.txt /training-secrets/gate_reviewers.txt
+        fi
+        chmod 0444 /training-secrets/*.txt
+        echo "Training runtime secrets staged."
+    secrets:
+      - mlflow_airflow_password
+      - s3_access_key
+      - s3_secret_key
+      - supabase_deploy_password
+    volumes:
+      - training_secrets:/training-secrets
+      - ../../secrets:/host-secrets:ro
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+  training-artifacts-init:
+    image: guardian-training:local
+    user: "0:0"
+    restart: "no"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        mkdir -p /artifacts
+        chown -R 10001:0 /artifacts
+        echo "Training artifact volume prepared."
+    volumes:
+      - training_artifacts:/artifacts
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+  airflow:
+    image: guardian-airflow:2.10.5
+    build:
+      context: ../..
+      dockerfile: container/Dockerfile.airflow
+    container_name: airflow
+    command: standalone
+    restart: unless-stopped
+    user: "${AIRFLOW_UID:-50000}:0"
+    group_add:
+      - "0"
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      AIRFLOW__CORE__EXECUTOR: SequentialExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+      AIRFLOW__WEBSERVER__WEB_SERVER_HOST: "0.0.0.0"
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MLFLOW_TRACKING_USERNAME: airflow
+      MLFLOW_S3_ENDPOINT_URL: ${MLFLOW_S3_ENDPOINT_URL:-}
+      MLFLOW_S3_REGION: ${MLFLOW_S3_REGION:-}
+      SUPABASE_S3_ENDPOINT: ${SUPABASE_S3_ENDPOINT:-}
+      SUPABASE_S3_REGION: ${SUPABASE_S3_REGION:-}
+      GUARDIAN_DATABASE_URL: ${GUARDIAN_DATABASE_URL:-}
+      # #146 failure-callback mail (stdlib helper in dags/); same SMTP as #142
+      GUARDIAN_SMTP_HOST: ${GUARDIAN_SMTP_HOST:-smtp.example.com}
+      GUARDIAN_SMTP_PORT: ${GUARDIAN_SMTP_PORT:-587}
+      GUARDIAN_SMTP_SENDER: ${GUARDIAN_SMTP_SENDER:-guardian-mlops@example.com}
+      GUARDIAN_SMTP_USERNAME: ${GUARDIAN_SMTP_USERNAME:-guardian-mlops}
+      GUARDIAN_SMTP_PASSWORD_FILE: /opt/airflow/training-secrets/smtp_password.txt
+      GUARDIAN_ALERT_RECIPIENTS_FILE: /opt/airflow/training-secrets/gate_reviewers.txt
+      GUARDIAN_OPENSEARCH_LOG_HINT: logs-airflow-*
+      GUARDIAN_OPENSEARCH_DASHBOARD_URL: ${GUARDIAN_OPENSEARCH_DASHBOARD_URL:-}
+      GUARDIAN_TRAINING_RETRY_DELAY_SECONDS: ${GUARDIAN_TRAINING_RETRY_DELAY_SECONDS:-}
+      # deploy_model hands these to its task (the Storage API login, #145); the
+      # publishable key is public, the deployer's password is a secret file
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:-}
+      # the webhook receiver triggers triton_export through the REST API
+      AIRFLOW__API__AUTH_BACKENDS: airflow.api.auth.backend.basic_auth,airflow.api.auth.backend.session
+    volumes:
+      - airflow_home:/opt/airflow
+      - airflow_logs:/opt/airflow/logs
+      - training_secrets:/opt/airflow/training-secrets:ro
+      - ../../config:/opt/guardian-layer/config:ro
+      - ../../infra/airflow/dags:/opt/airflow/dags:ro
+      - ../../.git:/opt/guardian-layer/.git:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      training-secrets-init:
+        condition: service_completed_successfully
+      training-artifacts-init:
+        condition: service_completed_successfully
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+  # The webhook receiver's Airflow login (#145). Waits for `airflow standalone` to
+  # finish migrating the database; skips the user when it already exists.
+  airflow-users-init:
+    image: guardian-airflow:2.10.5
+    restart: "no"
+    user: "${AIRFLOW_UID:-50000}:0"
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        airflow db check-migrations -t 300
+        airflow users list | grep -q webhook-receiver || airflow users create \
+          --username webhook-receiver --role User \
+          --firstname webhook --lastname receiver \
+          --email webhook-receiver@guardian-layer.local \
+          --password "$$(cat /run/secrets/airflow_webhook_password)"
+        echo "Airflow webhook user ready."
+    secrets:
+      - airflow_webhook_password
+    volumes:
+      - airflow_home:/opt/airflow
+    depends_on:
+      airflow:
+        condition: service_started
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+networks:
+  shared-backend:
+    external: true
+
+volumes:
+  airflow_home:
+    name: airflow_home
+  airflow_logs:
+    name: root_airflow_logs
+  training_secrets:
+    name: airflow_training_secrets
+  training_artifacts:
+    name: airflow_training_artifacts
+
+secrets:
+  mlflow_airflow_password:
+    file: ../../secrets/mlflow_airflow_password.txt
+  s3_access_key:
+    file: ../../secrets/s3_access_key.txt
+  s3_secret_key:
+    file: ../../secrets/s3_secret_key.txt
+  # the deploy task's Supabase Auth password (#145), staged with the others
+  supabase_deploy_password:
+    file: ../../secrets/supabase_deploy_password.txt
+  airflow_webhook_password:
+    file: ../../secrets/airflow_webhook_password.txt

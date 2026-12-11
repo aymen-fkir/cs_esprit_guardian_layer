@@ -6,6 +6,8 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 .env
+.env.dev
+.env.prod
 /env
 /secrets/
 ./secrets/
@@ -22,3 +24,6 @@ infra/openstack/ansible/inventory/hosts.yml
 infra/openstack/ansible/inventory/group_vars/
 infra/openstack/ansible/.ansible/
 env.yaml
+triton_repository/
+.env.dev
+.env.prod

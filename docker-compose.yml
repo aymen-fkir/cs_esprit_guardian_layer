@@ -1,7 +1,0 @@
-name: root
-include:
-  - docker-compose.broker.yml
-  - docker-compose.processing.yml
-  - docker-compose.monitoring.yml
-  - docker-compose.mlops.yml
-  - docker-compose.airflow.yml

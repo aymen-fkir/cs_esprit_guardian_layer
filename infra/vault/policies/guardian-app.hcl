@@ -12,11 +12,21 @@ path "secret/metadata/comm/guardian/guardian/public"   { capabilities = ["read"]
 path "secret/metadata/comm/twin/guardian/public"       { capabilities = ["read"] }
 path "secret/metadata/comm/brain/guardian/public"      { capabilities = ["read"] }
 
+# Verdict Ed25519 signing keypair (telemetry-confirmation signatures)
+path "secret/data/signing/guardian/private"     { capabilities = ["read"] }
+path "secret/data/signing/guardian/public"      { capabilities = ["read"] }
+path "secret/metadata/signing/guardian/private" { capabilities = ["read"] }
+path "secret/metadata/signing/guardian/public"  { capabilities = ["read"] }
+
+# Guardian MCP mutual-TLS client certificate, private key & CA
+path "secret/data/mcp/guardian"     { capabilities = ["read"] }
+path "secret/metadata/mcp/guardian" { capabilities = ["read"] }
+path "secret/data/mcp/ca"           { capabilities = ["read"] }
+path "secret/metadata/mcp/ca"       { capabilities = ["read"] }
+
 # Kafka broker auth (Guardian-stack credentials + shared public CA certificate)
 path "secret/data/broker/kafka/guardian"         { capabilities = ["read"] }
 path "secret/metadata/broker/kafka/guardian"     { capabilities = ["read"] }
-path "secret/data/broker/kafka/broadcast"        { capabilities = ["read"] }
-path "secret/metadata/broker/kafka/broadcast"    { capabilities = ["read"] }
 path "secret/data/broker/kafka/action_taker"     { capabilities = ["read"] }
 path "secret/metadata/broker/kafka/action_taker" { capabilities = ["read"] }
 path "secret/data/broker/kafka/ca"               { capabilities = ["read"] }

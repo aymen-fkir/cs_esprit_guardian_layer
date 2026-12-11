@@ -1,0 +1,9 @@
+# Production overlay for the MLOps stack (MLflow, webhook receiver).
+# Applied by docker-compose.prod.yml alongside compose/services/compose.mlops.yml.
+
+services:
+  mlflow:
+    restart: always
+
+  mlflow-webhook-receiver:
+    restart: always

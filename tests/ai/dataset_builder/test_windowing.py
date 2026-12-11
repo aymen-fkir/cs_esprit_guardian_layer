@@ -16,7 +16,7 @@ from guardian_layer.ai.dataset_builder.pipeline.windowing import WindowFeatures
 from guardian_layer.ai.dataset_builder.schema import WindowRow
 from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.preprocess import PreProcess
-from guardian_layer.storage import ProcessedReading, RawReading, create_schema
+from guardian_layer.storage import ProcessedReading, create_schema
 from guardian_layer.utils.schema import Sensor
 
 HALF_HOUR = 1800.0
@@ -132,12 +132,9 @@ def test_reader_without_start_reads_from_the_beginning(engine: Engine) -> None:
 
 def test_reader_raises_on_invalid_stored_metadata(engine: Engine) -> None:
     with Session(engine) as session:
-        raw = RawReading(data={})
-        session.add(raw)
-        session.flush()
         session.add(
             ProcessedReading(
-                raw_reading_id=raw.id,
+                reading_id="r-s0-invalid",
                 sensor_id="s0",
                 timestamp=START,
                 value=1.0,

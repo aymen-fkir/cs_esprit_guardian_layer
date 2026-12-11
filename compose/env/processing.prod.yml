@@ -1,0 +1,63 @@
+# Production overlay for the processing stack (Flink, Vault Agent, Action Taker).
+# Applied by docker-compose.prod.yml alongside compose/services/compose.processing.yml.
+# Note: Production does not start local Kafka brokers; KAFKA_BOOTSTRAP must point to
+# the externally deployed broker cluster.
+
+x-prod-processing-env: &prod-processing-env
+  ENVIRONMENT: prod
+  KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP:?set KAFKA_BOOTSTRAP to the deployed Kafka broker}
+  MCP_URL: ${MCP_URL:-https://host.docker.internal:8740/mcp}
+  KEY_SOURCE: ${KEY_SOURCE:-mcp}
+  JWE_DECRYPT: "true"
+  JWE_ENCRYPT_OUTPUT: "true"
+  SIGNATURE_VERIFY: ${SIGNATURE_VERIFY:-true}
+  GUARDIAN_LAYER_LOG: INFO
+
+services:
+  vault-agent:
+    restart: always
+    environment:
+      ENVIRONMENT: prod
+      VAULT_SKIP_VERIFY: "false"
+
+  jobmanager:
+    restart: always
+    environment:
+      <<: *prod-processing-env
+
+  taskmanager:
+    restart: always
+    environment:
+      <<: *prod-processing-env
+
+  job-submitter:
+    environment:
+      <<: *prod-processing-env
+
+  raw-ingestor-submitter:
+    environment:
+      <<: *prod-processing-env
+
+  static-check-submitter:
+    environment:
+      <<: *prod-processing-env
+
+  model-inference-submitter:
+    environment:
+      <<: *prod-processing-env
+
+  action-taker:
+    restart: always
+    environment:
+      ENVIRONMENT: prod
+      KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP:?set KAFKA_BOOTSTRAP to the deployed Kafka broker}
+      MCP_URL: ${MCP_URL:-https://host.docker.internal:8740/mcp}
+      MCP_CA_CERT: ${MCP_CA_CERT:-}
+      MCP_CLIENT_CERT: ${MCP_CLIENT_CERT:-}
+      MCP_CLIENT_KEY: ${MCP_CLIENT_KEY:-}
+      MCP_TLS_MIN_VERSION: ${MCP_TLS_MIN_VERSION:-1.3}
+      MCP_CHECK_HOSTNAME: ${MCP_CHECK_HOSTNAME:-true}
+      JWE_DECRYPT: "true"
+      JWE_PEER: ${ACTION_TAKER_JWE_PEER:-guardian}
+      ACTION_TAKER_DRY_RUN: "false"
+      GUARDIAN_LAYER_LOG: INFO

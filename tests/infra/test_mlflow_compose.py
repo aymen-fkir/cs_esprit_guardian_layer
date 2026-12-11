@@ -1,6 +1,6 @@
-"""docker-compose.mlops.yml: the MLflow server and its helpers are wired the way #138
-asks (Supabase stores, secrets only, pinned images, local-only ports), checked without
-running Docker."""
+"""compose/services/compose.mlops.yml: the MLflow server and its helpers are wired the
+way #138 asks (Supabase stores, secrets only, pinned images, local-only ports), checked
+without running Docker."""
 
 from pathlib import Path
 from typing import Any
@@ -10,7 +10,7 @@ import yaml
 
 from guardian_layer.utils.helpers import find_project_root
 
-MLOPS_FILE = "docker-compose.mlops.yml"
+MLOPS_FILE = "compose/services/compose.mlops.yml"
 # env names that would hold a credential; *_FILE variants point at a secret instead
 SECRET_WORDS = ("PASSWORD", "SECRET", "KEY")
 
@@ -31,9 +31,20 @@ def service(mlops: dict[str, Any], name: str) -> dict[str, Any]:
     return mlops["services"][name]
 
 
+def _include_paths(compose_data: dict[str, Any]) -> list[str]:
+    paths: list[str] = []
+    for inc in compose_data.get("include", []):
+        if isinstance(inc, dict):
+            raw_paths = inc.get("path", [])
+            paths.extend([raw_paths] if isinstance(raw_paths, str) else list(raw_paths))
+        else:
+            paths.append(inc)
+    return paths
+
+
 def test_root_compose_includes_mlops(root: Path) -> None:
-    raw = yaml.safe_load((root / "docker-compose.yml").read_text(encoding="utf-8"))
-    assert MLOPS_FILE in raw["include"]
+    raw = yaml.safe_load((root / "docker-compose.prod.yml").read_text(encoding="utf-8"))
+    assert MLOPS_FILE in _include_paths(raw)
 
 
 def test_mlops_uses_shared_network(mlops: dict[str, Any]) -> None:
@@ -58,10 +69,9 @@ def test_images_are_pinned(mlops: dict[str, Any]) -> None:
 
 
 def test_mlflow_builds_from_repo_root(mlops: dict[str, Any]) -> None:
-    # must match the "./mlflow/Dockerfile" arm in ci.yml (checked by tests/ci)
     assert service(mlops, "mlflow")["build"] == {
-        "context": ".",
-        "dockerfile": "mlflow/Dockerfile",
+        "context": "../..",
+        "dockerfile": "container/Dockerfile.mlflow",
     }
 
 
@@ -105,7 +115,9 @@ def test_entrypoint_serves_artifacts_with_basic_auth(root: Path) -> None:
 
 
 def test_dockerfile_is_multi_stage(root: Path) -> None:
-    lines = (root / "mlflow/Dockerfile").read_text(encoding="utf-8").splitlines()
+    lines = (
+        (root / "container/Dockerfile.mlflow").read_text(encoding="utf-8").splitlines()
+    )
     froms = [line for line in lines if line.startswith("FROM ")]
     assert len(froms) >= 2
     assert any(line.endswith(" AS builder") for line in froms)
@@ -143,20 +155,15 @@ def test_shell_scripts_have_unix_line_endings(root: Path) -> None:
 
 
 def test_only_mlflow_services_remain(mlops: dict[str, Any]) -> None:
-    # Supabase holds the database and the bucket, so no local stand-ins are left
-    # triton-validate (#144) holds no data: models arrive in its load requests
-    # the Triton repository volumes (#145) hold copies of the triton-models bucket
+    # Supabase holds the database and the bucket, so no local stand-ins are left;
+    # Triton services and their repository volumes live in compose.triton.yml
     assert set(mlops["services"]) == {
         "mlflow",
         "mlflow-users-init",
-        "triton-validate",
-        "triton",
-        "triton-staging",
-        "triton-repository-init",
         "mlflow-webhook-receiver",
         "mlflow-webhook-init",
     }
-    assert set(mlops["volumes"]) == {"triton_repository", "triton_repository_staging"}
+    assert "volumes" not in mlops
 
 
 def test_mlflow_has_no_local_dependencies(mlops: dict[str, Any]) -> None:
@@ -260,4 +267,4 @@ def test_webhook_secrets_are_declared(mlops: dict[str, Any]) -> None:
         "mlflow_webhook_encryption_key",
         "airflow_webhook_password",
     ):
-        assert mlops["secrets"][name] == {"file": f"./secrets/{name}.txt"}
+        assert mlops["secrets"][name] == {"file": f"../../secrets/{name}.txt"}

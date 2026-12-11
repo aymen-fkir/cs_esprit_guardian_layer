@@ -45,6 +45,7 @@ class ReadingSource:
             value=row.value,
             unit=row.unit,
             timestamp=_utc(row.timestamp),
+            reading_id=row.reading_id,
             metadata=metadata,
         )
 

@@ -1,0 +1,28 @@
+# Development overlay for the monitoring stack.
+# Applied by docker-compose.dev.yml alongside compose/services/compose.monitoring.yml.
+# In dev, Grafana queries local PostgreSQL and local Elasticsearch (guardian-logs).
+
+services:
+  fluent-bit:
+    environment:
+      GUARDIAN_ENVIRONMENT: dev
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
+  grafana:
+    environment:
+      ENVIRONMENT: dev
+      ELASTIC_GRAFANA_URL: http://elasticsearch:9200
+      ELASTIC_GRAFANA_USER: grafana_reader
+      POSTGRES_GRAFANA_HOST: postgres
+      POSTGRES_GRAFANA_PORT: "5432"
+      POSTGRES_GRAFANA_USER: grafana_reader
+      POSTGRES_GRAFANA_DB: ${POSTGRES_DB:-guardian}
+    secrets:
+      - elastic_grafana_password
+    depends_on:
+      grafana-postgres-init:
+        condition: service_completed_successfully
+      grafana-elasticsearch-init:
+        condition: service_completed_successfully

@@ -12,6 +12,7 @@ VAULT_GID="$(id -g vault 2>/dev/null || echo 1000)"
 
 mkdir -p \
   "${SECRETS_DIR}/comm/guardian/twin" \
+  "${SECRETS_DIR}/signing/guardian" \
   "${SECRETS_DIR}/broker/kafka"
 chown -R "${VAULT_UID}:${TWIN_GID}" "${SECRETS_DIR}"
 find "${SECRETS_DIR}" -type d -exec chmod 2750 {} +

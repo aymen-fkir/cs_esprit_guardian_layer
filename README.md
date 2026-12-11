@@ -6,6 +6,22 @@ The **Guardian Layer** is an active, zero-trust edge security and anomaly detect
 - **Layer 3: Guardian Layer** — Untrusted stream ingestion gate, digital signal processing (DSP) wavelet decomposition, dual-horizon XGBoost AI inference, relational persistence, and automated FastMCP containment.
 - **Layer 2: City Brain** — Municipal supervisory control and autonomous actuation. Operates in a zero-trust holding state (`WAITING_FOR_GUARDIAN_TRUST`), executing city actuations only upon receiving an Ed25519-signed trust verdict from the Guardian.
 
+## Quick start — read this first
+
+This README has two running modes and **one environment file per mode**. Create both before starting anything:
+
+```bash
+cp .env.example .env        # fallback used by plain `docker compose`
+cp .env.example .env.dev    # used with --env-file .env.dev (development)
+cp .env.example .env.prod   # used with --env-file .env.prod (production)
+```
+
+Fill `.env.dev` for local work and `.env.prod` for production, then always pass the matching file explicitly with `--env-file` — see [Step 2](#step-2-configure-environment-variables) and [Section 3](#3-starting-infrastructure-services).
+
+- **Development:** `docker compose --env-file .env.dev -f docker-compose.dev.yml up -d`
+- **Production:** [the ordered four-step flow](#2-production) below.
+- **Full documentation:** [`docs/README.md`](docs/README.md) — tech stack, architecture, expected results, MLOps, deployment and runbooks.
+
 ---
 
 ## 1. System Prerequisites
@@ -43,13 +59,44 @@ uv sync
 ```
 
 ### Step 2: Configure Environment Variables
-Create your local `.env` file from the provided template:
+
+Create one environment file per mode from the provided template, then edit them:
 
 ```bash
-cp .env.example .env
+cp .env.example .env        # fallback for plain `docker compose`
+cp .env.example .env.dev    # passed with --env-file .env.dev in development
+cp .env.example .env.prod   # passed with --env-file .env.prod in production
 ```
 
-Key environment variables:
+> [!IMPORTANT]
+> Always invoke Compose with the matching `--env-file`: `.env.dev` in development, `.env.prod` in production. Plain `docker compose` without `--env-file` falls back to `.env`. These files are git-ignored — never commit credentials.
+
+**Minimum values to fill in `.env.dev`:**
+
+| Variable | Value for local development |
+| :--- | :--- |
+| `KAFKA_BOOTSTRAP_SERVERS` | `localhost:29094,localhost:29095,localhost:29096` (local 3-broker KRaft cluster) |
+| `ENVIRONMENT` | `dev` (relaxed JWE/Vault defaults, debug logs, dry-run action-taker) |
+| `GUARDIAN_DATABASE_URL` | local PostgreSQL connection string |
+| `GF_SECURITY_ADMIN_PASSWORD` | a generated local secret |
+| `INFLUXDB_ORG` / `INFLUXDB_BUCKET` | optional — defaults are `guardian` / `telemetry` |
+
+**Minimum values to fill in `.env.prod`:**
+
+| Variable | Value for production |
+| :--- | :--- |
+| `KAFKA_BOOTSTRAP` | broker list of the externally deployed OpenStack cluster — **required**; the prod stack does not start local brokers |
+| `ENVIRONMENT` | `prod` (strict JWE encryption/decryption, Vault TLS verification, live action-taker) |
+| `VAULT_ADDR` / `VAULT_NAMESPACE` | Vault server; `admin` for HCP Vault |
+| `VAULT_SKIP_VERIFY` | `false` |
+| `JWE_DECRYPT` / `JWE_ENCRYPT_OUTPUT` | `true` |
+| `OPENSEARCH_HOST` / `OPENSEARCH_PORT` / `OPENSEARCH_USER` | Aiven OpenSearch endpoint and user |
+| `OPENSEARCH_GRAFANA_USER` | OpenSearch reader for Grafana |
+| `POSTGRES_GRAFANA_HOST` / `PORT` / `USER` / `DB` | Supabase session pooler |
+| `GF_SECURITY_ADMIN_PASSWORD` | generated admin secret |
+| `INFLUXDB_ORG` / `INFLUXDB_BUCKET` | InfluxDB destination (must match the token secret file) |
+
+Key environment variables used in either file:
 
 | Variable | Purpose | Default / Example |
 | :--- | :--- | :--- |
@@ -107,7 +154,7 @@ printf '%s' "<approle-secret-id>" > vault/secrets/secret_id
 chmod 600 vault/secrets/role_id vault/secrets/secret_id
 ```
 
-Then set `VAULT_ADDR` (and `VAULT_NAMESPACE=admin` if using HCP Vault, plus `ENVIRONMENT=prod` to activate optional JWE decryption and signature checks) in `.env`. Optionally set `GUARDIAN_ROTATION_URL` or `ROTATION_WEBHOOK_URL` so `vault-agent` triggers a non-blocking fire-and-forget HTTP `POST` (`{"rotation": true, ...}`) whenever any watched secret rotates. The `vault-agent` sidecar in `docker-compose.processing.yml` authenticates via AppRole, polls KV v2 secrets every `30s` using [`infra/vault/agent/agent.hcl`](infra/vault/agent/agent.hcl), and writes Guardian's four directional key paths into the shared `vault_keys` volume mounted read-only at `/vault/secrets` inside Flink containers:
+Then set `VAULT_ADDR` (and `VAULT_NAMESPACE=admin` if using HCP Vault, plus `ENVIRONMENT=prod` to activate optional JWE decryption and signature checks) in the matching environment file — `.env.prod` for production, `.env.dev` for development. Optionally set `GUARDIAN_ROTATION_URL` or `ROTATION_WEBHOOK_URL` so `vault-agent` triggers a non-blocking fire-and-forget HTTP `POST` (`{"rotation": true, ...}`) whenever any watched secret rotates. The `vault-agent` sidecar in `compose/services/compose.processing.yml` authenticates via AppRole, polls KV v2 secrets every `30s` using [`infra/vault/agent/agent.hcl`](infra/vault/agent/agent.hcl), and writes Guardian's four directional key paths into the shared `vault_keys` volume mounted read-only at `/vault/secrets` inside Flink containers:
 - **Decrypt inbound JWE with Guardian's private keys (active only when `ENVIRONMENT=prod` and `JWE_DECRYPT=true`):** `comm/guardian/twin/private` and `comm/guardian/brain/private`
 - **Encrypt outbound JWE with peer public keys (via `EncryptJwe` / `Orchestrator.encrypt_for_peer`):** `comm/twin/guardian/public` and `comm/brain/guardian/public`
 
@@ -115,38 +162,96 @@ Then set `VAULT_ADDR` (and `VAULT_NAMESPACE=admin` if using HCP Vault, plus `ENV
 
 ## 3. Starting Infrastructure Services (Docker Compose)
 
-The backend infrastructure runs as a distributed cluster defined across modular compose specifications (`docker-compose.broker.yml`, `docker-compose.processing.yml`, `docker-compose.monitoring.yml`). The Flink stack submits `sensor-validation-pipeline`, `static-check-pipeline`, and `guardian-processor-raw-ingestor`. The latter consumes `telemetry-validated` with the `raw-ingestor` group and writes schema-valid `Sensor` points to InfluxDB.
+All Dockerfiles live under `container/`, and the backend infrastructure is organized into modular Compose definitions under `compose/services/` (`compose.broker.yml`, `compose.processing.yml`, `compose.monitoring.yml`, `compose.mlops.yml`, `compose.airflow.yml`, `compose.mock-twin.yml`) with environment overlays under `compose/env/`. The Flink stack submits `sensor-validation-pipeline`, `static-check-pipeline`, `model-inference-pipeline`, and `guardian-processor-raw-ingestor`. The latter consumes `telemetry-validated` with the `raw-ingestor` group and writes schema-valid `Sensor` points to InfluxDB.
 
 Create these local Docker secret files before starting the monitoring and processing stacks: `secrets/influxdb_username.txt`, `secrets/influxdb_password.txt`, and `secrets/influxdb_token.txt`. Use the same token for InfluxDB initialization and the Flink sink; the credential files are ignored by Git. Set `INFLUXDB_ORG` and `INFLUXDB_BUCKET` in `.env` only if you want to override the `guardian` and `telemetry` defaults. InfluxDB is available at `http://localhost:8086`.
 
-### Start the Full Stack:
+### Start the Full Stack
+
+Create the shared network once, before starting any stack:
+
+```bash
+docker network inspect shared-backend >/dev/null 2>&1 || docker network create shared-backend
+```
+
+Every command below passes the matching environment file explicitly with `--env-file`.
+
+#### 1. Development
+
+Includes `mock-twin`, local Kafka brokers, relaxed JWE/Vault defaults, debug logs, dry-run action-taker and source bind mounts:
+
+```bash
+docker compose --env-file .env.dev -f docker-compose.dev.yml up -d
+```
+
+#### 2. Production
+
+Connects to the externally deployed Kafka broker via `KAFKA_BOOTSTRAP` from `.env.prod`, enforces `ENVIRONMENT=prod`, JWE encryption/decryption, Vault TLS verification, live action-taker, baked images and `restart: always`. Start it in four ordered steps so the mock Twin's Vault Agent and mTLS MCP server are ready before the Guardian processing stack:
+
+```bash
+# 0. Ensure external Docker network exists
+docker network inspect shared-backend >/dev/null 2>&1 || docker network create shared-backend
+
+# 1. Start mock-twin Vault Agent + mTLS MCP server first
+docker compose --env-file .env.prod -f compose/services/compose.mock-twin.yml up -d twin-vault-agent mock-twin-mcp
+
+# 2. Start prod monitoring (OpenSearch + Grafana + InfluxDB, no Elasticsearch) and Triton
+docker compose --env-file .env.prod -f compose/services/compose.monitoring.yml -f compose/env/monitoring.prod.yml up -d
+docker compose --env-file .env.prod -f compose/services/compose.triton.yml -f compose/env/triton.prod.yml up -d
+
+# 3. Start prod processing with the temporary mock-twin mTLS overlay
+docker compose --env-file .env.prod \
+  -f compose/services/compose.processing.yml \
+  -f compose/env/processing.prod.yml \
+  -f compose/env/processing.prod-mock-twin.yml up -d
+
+# 4. Run mock-twin telemetry producer (JWE-encrypted + Ed25519-signed -> OpenStack Kafka)
+docker compose --env-file .env.prod -f compose/services/compose.mock-twin.yml up kafka-healthcheck mock-twin
+```
+
+> [!NOTE]
+> Step 4 intentionally uses `up` rather than `up -d` so the healthcheck and producer stay in the foreground and you can watch telemetry being sent. You can omit `kafka-healthcheck` if broker reachability is already confirmed.
+
+#### 3. Base stack (environment-neutral defaults)
+
 ```bash
 docker compose up -d
 ```
 
 ### Or Start Subsystems Individually:
-- **Relational Storage & Stream Processing (PostgreSQL 16, Apache Flink):**
+
+Prefix each command below with the matching `--env-file` (`.env.dev` or `.env.prod`), for example `docker compose --env-file .env.dev -f compose/services/compose.processing.yml up -d`.
+
+- **Stream Processing (Vault Agent, Apache Flink, Producer, Action Taker):**
   ```bash
-  docker compose -f docker-compose.processing.yml up -d
+  docker compose -f compose/services/compose.processing.yml up -d
   ```
 - **3-Broker Kafka Cluster (KRaft Mode):**
   ```bash
-  docker compose -f docker-compose.broker.yml up -d
+  docker compose -f compose/services/compose.broker.yml up -d
   ```
-- **Observability Stack (OpenSearch + Fluent Bit, Grafana, Kafka UI; local Elasticsearch optional for dual-ship):**
+- **Observability Stack (Postgres, InfluxDB, OpenSearch + Fluent Bit, Grafana; local Elasticsearch optional for dual-ship):**
   ```bash
-  docker compose -f docker-compose.monitoring.yml up -d
+  docker compose -f compose/services/compose.monitoring.yml up -d
   ```
 
 ### Verify Service Status:
+
+Use the same `--env-file` you started with:
+
 ```bash
-docker compose ps
+docker compose --env-file .env.dev -f docker-compose.dev.yml ps
+# production example
+docker compose --env-file .env.prod -f compose/services/compose.processing.yml ps
 ```
 
 ### Inspect Kafka Topic Provisioning:
 ```bash
 docker compose logs kafka-init
 ```
+
+> [!NOTE]
+> `kafka-init` only exists in the local development broker stack. In production the OpenStack brokers are provisioned separately — see [`docs/RUN_DEPLOYMENT.md`](docs/RUN_DEPLOYMENT.md).
 
 The `kafka-init` container automatically provisions the broker topics and configures role-based access control (RBAC):
 
@@ -169,6 +274,9 @@ The **Guardian Orchestrator** connects message brokers, sliding ring buffers, DS
 uv run python -m guardian_layer.orchestrator
 ```
 
+> [!NOTE]
+> This single-process entrypoint is no longer present in source. The runtime is four PyFlink jobs plus the Action Taker — see [`docs/architecture/flink-jobs.md`](docs/architecture/flink-jobs.md) and [`docs/overview/data-flow.md`](docs/overview/data-flow.md). The KPIs in Section 6 are historical baselines; current measurements are in [`docs/research/expected-results.md`](docs/research/expected-results.md).
+
 ### Orchestrator Pipeline Flow:
 1. **Stream Ingestion & Buffering:** Consumes validated readings into sliding memory buffers ($2.75\,\mu\text{s}$ ingestion latency).
 2. **Deterministic Static Filtering:** Catches out-of-range readings, dropout silence ($>60\text{ s}$), and spatial $k$-NN cluster spoofing.
@@ -187,6 +295,9 @@ The integration harness (`mocks/run_scenarios.py`) connects **Layer 1 (Digital T
 ```bash
 uv run python mocks/run_scenarios.py
 ```
+
+> [!NOTE]
+> `mocks/run_scenarios.py` is not present in the current source. The executable scenarios are defined in `mocks/scenarios/scenario_definitions.py` (six scenarios); see [`docs/testing/integration-scenarios.md`](docs/testing/integration-scenarios.md). Scenarios 7–8 below are retained from the testbook/scenario-matrix documentation.
 
 ### Verified Scenarios:
 - **Scenario 1 [BASELINE]:** Nominal Stream Operation $\rightarrow$ Guardian signs `TRUSTED` $\rightarrow$ Brain executes municipal optimizations (`set_valve(optimal_flow)`).
@@ -208,8 +319,23 @@ The benchmark suite measures microsecond ingestion speed and complete end-to-end
 uv run python scripts/benchmark_orchestrator.py
 ```
 
+### 5,000-Message Burst Benchmark (Before vs After)
+
+Measured with `TWIN_MESSAGE_COUNT=5000` and `TWIN_RATE=0`. **Before** = two 20 s tumbling
+windows; **After** = Option 1 + Option 2.
+
+| Stage | Before | After | Speedup |
+| :--- | :--- | :--- | :--- |
+| `mock-twin` publish | 0.24 s | 0.27 s | — |
+| Postgres `public.transformed_windows` insert | 28.29 s | 4.02 s | **7.0× faster** |
+| `telemetry-dlq` (`TRITON_UNREACHABLE`, incl. 7 s retry backoff) | 35.89 s | 11.25 s | **3.2× faster** |
+| Estimated end-to-end when Triton is up (~10 ms inference) | ~28.3 s | ~4.3 s | **~6.6× faster** |
+| Window span preserved in DB (`window_end - window_start`) | 00:00:20 | 00:00:20 | Identical |
+
+Full detail: [`docs/testing/benchmarks.md`](docs/testing/benchmarks.md).
+
 ### Measured Key Performance Indicators (KPIs):
-- **Ingestion Throughput:** **40,941 readings/sec** ($24.43\,\mu\text{s}$ per reading).
+- **Ingestion Throughput (legacy orchestrator):** **40,941 readings/sec** ($24.43\,\mu\text{s}$ per reading).
 - **Sliding Ring Buffer Flush Latency:** **$15.55\,\mu\text{s}$**.
 - **100-Reading Batch Latency:**
   - **Mean:** **$52.87\text{ ms}$** ($\pm 4.12\text{ ms}$)

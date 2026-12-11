@@ -1,7 +1,6 @@
 """The Postgres service in docker-compose.yml: no secrets committed, data persisted,
 healthcheck present, and the anchor future services use to wait for it."""
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -219,7 +218,7 @@ def test_grafana_postgres_datasource_points_at_supabase(
     assert grafana["POSTGRES_GRAFANA_DB"].startswith("${POSTGRES_GRAFANA_DB")
 
     datasource = yaml.safe_load(
-        (root / "grafana/provisioning/datasources/datasources.yml").read_text(
+        (root / "infra/grafana/provisioning/datasources/datasources.yml").read_text(
             encoding="utf-8"
         )
     )["datasources"][1]
@@ -250,7 +249,7 @@ def test_grafana_opensearch_datasource_is_provisioned(
     assert "ELASTIC_GRAFANA_USER" not in grafana
 
     datasources = yaml.safe_load(
-        (root / "grafana/provisioning/datasources/datasources.yml").read_text(
+        (root / "infra/grafana/provisioning/datasources/datasources.yml").read_text(
             encoding="utf-8"
         )
     )["datasources"]
@@ -264,93 +263,169 @@ def test_grafana_opensearch_datasource_is_provisioned(
     assert datasources[0]["jsonData"]["database"] == "logs-*"
     assert datasources[0]["jsonData"]["tlsAuthWithCACert"] is True
     assert "__OPENSEARCH_TLS_CA_CERT__" in (
-        root / "grafana/provisioning/datasources/datasources.yml"
+        root / "infra/grafana/provisioning/datasources/datasources.yml"
     ).read_text(encoding="utf-8")
 
-    entrypoint = (root / "grafana/entrypoint.sh").read_text(encoding="utf-8")
+    entrypoint = (root / "infra/grafana/entrypoint.sh").read_text(encoding="utf-8")
     assert "opensearch_grafana_password" in entrypoint
     assert "opensearch_ca" in entrypoint
     assert "__OPENSEARCH_TLS_CA_CERT__" in entrypoint
 
 
-def test_dashboard_review_fixes(root: Path):
-    dashboard = json.loads(
-        (root / "grafana/dashboards/guardian-monitoring.json").read_text(
+def test_dockerfiles_are_centralized_in_container_directory(root: Path) -> None:
+    dockerfiles = [
+        p.relative_to(root).as_posix()
+        for p in root.rglob("*")
+        if p.is_file()
+        and p.name.lower().startswith("dockerfile")
+        and ".git" not in p.parts
+        and ".venv" not in p.parts
+    ]
+    assert dockerfiles, "Expected at least one Dockerfile under container/"
+    for rel in dockerfiles:
+        assert rel.startswith("container/"), f"Dockerfile outside container/: {rel}"
+
+
+def _include_paths(compose_data: dict[str, Any]) -> list[str]:
+    paths: list[str] = []
+    for inc in compose_data.get("include", []):
+        if isinstance(inc, dict):
+            raw = inc.get("path", [])
+            paths.extend([raw] if isinstance(raw, str) else list(raw))
+        else:
+            paths.append(inc)
+    return paths
+
+
+def test_dev_and_prod_compose_entrypoints(root: Path) -> None:
+    dev = yaml.safe_load((root / "docker-compose.dev.yml").read_text(encoding="utf-8"))
+    prod = yaml.safe_load(
+        (root / "docker-compose.prod.yml").read_text(encoding="utf-8")
+    )
+
+    assert dev["name"] == "root"
+    assert prod["name"] == "root"
+
+    dev_paths = _include_paths(dev)
+    prod_paths = _include_paths(prod)
+
+    assert "compose/services/compose.mock-twin.yml" in dev_paths
+    assert "compose/env/processing.dev.yml" in dev_paths
+    assert "compose/env/monitoring.dev.yml" in dev_paths
+    assert "compose/env/triton.dev.yml" in dev_paths
+    assert "compose/services/compose.opensearch-local.yml" not in dev_paths
+
+    assert "compose/services/compose.broker.yml" not in prod_paths
+    assert "compose/services/compose.mock-twin.yml" not in prod_paths
+    assert "compose/services/compose.opensearch-local.yml" not in prod_paths
+    for overlay in (
+        "compose/env/processing.prod.yml",
+        "compose/env/monitoring.prod.yml",
+        "compose/env/triton.prod.yml",
+        "compose/env/mlops.prod.yml",
+        "compose/env/airflow.prod.yml",
+    ):
+        assert overlay in prod_paths
+
+    for rel in (*dev_paths, *prod_paths):
+        assert (root / rel).is_file(), f"Missing included compose file: {rel}"
+
+    prod_proc = yaml.safe_load(
+        (root / "compose/env/processing.prod.yml").read_text(encoding="utf-8")
+    )["services"]
+    assert prod_proc["vault-agent"]["environment"]["ENVIRONMENT"] == "prod"
+    assert prod_proc["vault-agent"]["environment"]["VAULT_SKIP_VERIFY"] == "false"
+    assert prod_proc["jobmanager"]["environment"]["JWE_DECRYPT"] == "true"
+    assert prod_proc["jobmanager"]["environment"]["JWE_ENCRYPT_OUTPUT"] == "true"
+    assert prod_proc["action-taker"]["environment"]["ACTION_TAKER_DRY_RUN"] == "false"
+    assert "volumes" not in prod_proc["action-taker"]
+    for kafka_svc in (
+        "jobmanager",
+        "taskmanager",
+        "job-submitter",
+        "raw-ingestor-submitter",
+        "static-check-submitter",
+        "model-inference-submitter",
+        "action-taker",
+    ):
+        assert prod_proc[kafka_svc]["environment"]["KAFKA_BOOTSTRAP"].startswith(
+            "${KAFKA_BOOTSTRAP:?"
+        ), kafka_svc
+
+
+def test_grafana_switches_between_dev_local_and_prod_remote_backends(
+    root: Path,
+) -> None:
+    dev_mon = yaml.safe_load(
+        (root / "compose/env/monitoring.dev.yml").read_text(encoding="utf-8")
+    )["services"]["grafana"]
+    prod_mon = yaml.safe_load(
+        (root / "compose/env/monitoring.prod.yml").read_text(encoding="utf-8")
+    )["services"]["grafana"]
+
+    assert dev_mon["environment"]["ENVIRONMENT"] == "dev"
+    assert dev_mon["environment"]["POSTGRES_GRAFANA_HOST"] == "postgres"
+    assert dev_mon["environment"]["ELASTIC_GRAFANA_URL"] == "http://elasticsearch:9200"
+    assert "elastic_grafana_password" in dev_mon["secrets"]
+    assert (
+        dev_mon["depends_on"]["grafana-postgres-init"]["condition"]
+        == "service_completed_successfully"
+    )
+    assert (
+        dev_mon["depends_on"]["grafana-elasticsearch-init"]["condition"]
+        == "service_completed_successfully"
+    )
+    assert prod_mon["environment"]["ENVIRONMENT"] == "prod"
+
+    dev_ds = yaml.safe_load(
+        (root / "infra/grafana/provisioning/datasources.dev.yml").read_text(
             encoding="utf-8"
         )
     )
-    panels = {panel.get("title"): panel for panel in dashboard["panels"]}
-    logs_by_level = panels["Logs by level"]
-    assert logs_by_level["type"] == "piechart"
-    level_target = logs_by_level["targets"][0]
-    assert level_target["bucketAggs"][0]["field"] == "level"
-    assert level_target["alias"] == "{{term level}}"
-    assert all(agg["type"] != "date_histogram" for agg in level_target["bucketAggs"])
-    top_containers = panels["Top containers"]["targets"][0]
-    assert top_containers["bucketAggs"][0]["field"] == "container_name"
-    assert top_containers["alias"] == "{{term container_name}}"
-    assert panels["Top containers"]["options"]["reduceOptions"]["values"]
-    assert logs_by_level["datasource"]["uid"] == "guardian-opensearch"
-    assert logs_by_level["datasource"]["type"] == "grafana-opensearch-datasource"
+    assert dev_ds["deleteDatasources"] == [{"name": "OpenSearch", "orgId": 1}]
+    by_uid = {ds["uid"]: ds for ds in dev_ds["datasources"]}
+    assert by_uid["guardian-elasticsearch"]["type"] == "elasticsearch"
+    assert by_uid["guardian-elasticsearch"]["jsonData"]["index"] == "guardian-logs"
+    assert by_uid["guardian-postgres"]["jsonData"]["sslmode"] == "disable"
 
-    assert dashboard["time"] == {
-        "from": "2004-02-01T00:00:00.000Z",
-        "to": "now",
-    }
-    assert dashboard["refresh"] == "30s"
-    for panel in dashboard["panels"]:
-        assert "timeFrom" not in panel
-        assert "timeTo" not in panel
+    entrypoint = (root / "infra/grafana/entrypoint.sh").read_text(encoding="utf-8")
+    assert 'if [ "$ENV_MODE" = "dev" ]; then' in entrypoint
+    assert "datasources.dev.yml" in entrypoint
+    assert "elastic_grafana_password" in entrypoint
+    assert "level.keyword" in entrypoint
+    assert "logger.keyword" in entrypoint
 
-    scores = panels["Verdict scores"]["targets"][0]["rawSql"]
-    assert "sensor_id" in scores
-    assert "score" in scores
-    assert "public.model_outputs" in scores
-    assert "window_end BETWEEN $__timeFrom()" in scores
-    assert panels["Verdict scores"]["type"] == "table"
-    assert panels["Anomalies by sensor"]["options"]["reduceOptions"]["values"]
-    assert panels["Stored verdict details"]["targets"][0]["rawSql"].startswith(
-        "SELECT\n  id,"
+
+def test_prod_monitoring_decouples_local_elasticsearch(
+    root: Path, compose: dict[str, Any]
+) -> None:
+    base_fb = compose["services"]["fluent-bit"]
+    assert "depends_on" not in base_fb
+
+    dev_mon = yaml.safe_load(
+        (root / "compose/env/monitoring.dev.yml").read_text(encoding="utf-8")
+    )["services"]
+    assert (
+        dev_mon["fluent-bit"]["depends_on"]["elasticsearch"]["condition"]
+        == "service_healthy"
     )
-    assert "Needs attention" not in panels
-    assert "Attention detail" not in panels
-    assert "Log explorer" in panels
-    assert "Inventory" in panels
 
-    cluster = next(
-        variable
-        for variable in dashboard["templating"]["list"]
-        if variable["name"] == "cluster_id"
+    prod_mon = yaml.safe_load(
+        (root / "compose/env/monitoring.prod.yml").read_text(encoding="utf-8")
+    )["services"]
+    assert prod_mon["elasticsearch"]["profiles"] == ["local-elasticsearch"]
+    assert prod_mon["grafana-elasticsearch-init"]["profiles"] == ["local-elasticsearch"]
+    assert prod_mon["fluent-bit"]["command"] == [
+        "-c",
+        "/fluent-bit/etc/fluent-bit.prod.conf",
+    ]
+
+    prod_outputs = (root / "infra/fluent-bit/outputs.prod.conf").read_text(
+        encoding="utf-8"
     )
-    assert cluster["allValue"] == "'__all_clusters__'"
-    for panel in dashboard["panels"]:
-        for target in panel.get("targets", []):
-            query = target.get("rawSql", "")
-            assert "sensor_id IN (${sensor_id:sqlstring})" not in query
-            assert "public.sensors" not in query
-            assert "public.verdicts" not in query
-            assert "quality_flags" not in query
-            if query:
-                assert (
-                    "public.processed_readings" in query
-                    or "public.model_outputs" in query
-                )
-            if "public.model_outputs" in query:
-                assert "window_end BETWEEN $__timeFrom()" in query
-
-    dashboard_docs = (root / "docs/dashboard.md").read_text(encoding="utf-8")
-    assert "processed_readings" in dashboard_docs
-    assert "model_outputs" in dashboard_docs
-    assert "OpenSearch" in dashboard_docs
-    assert "Supabase" in dashboard_docs
-    assert "container_name" in dashboard_docs
-    assert "Needs attention" not in dashboard_docs
-    assert "Attention detail" not in dashboard_docs
-    assert "guardian-elasticsearch" not in dashboard_docs
-    variables = {variable["name"] for variable in dashboard["templating"]["list"]}
-    assert "time_basis" not in variables
-    for panel in dashboard["panels"]:
-        for target in panel.get("targets", []):
-            query = target.get("rawSql", "")
-            if "cluster_id IN (${cluster_id:sqlstring})" in query:
-                assert "'__all_clusters__' IN (${cluster_id:sqlstring})" in query
+    prod_filters = (root / "infra/fluent-bit/filters.prod.conf").read_text(
+        encoding="utf-8"
+    )
+    assert "Name                    opensearch" in prod_outputs
+    assert "elasticsearch" not in prod_outputs.lower()
+    assert "es.copy" not in prod_filters

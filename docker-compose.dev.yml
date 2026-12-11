@@ -1,0 +1,24 @@
+# Development stack: base services + dev overlays (source bind mounts, relaxed
+# JWE/Vault defaults, debug logs, action-taker dry-run) + mock-twin simulator.
+#
+# Usage:
+#   docker compose -f docker-compose.dev.yml up -d
+#
+# Note: Local OpenSearch runs as a separate Compose project so Fluent Bit
+# ignores its own container logs:
+#   docker compose -f compose/services/compose.opensearch-local.yml up -d
+name: root
+include:
+  - compose/services/compose.broker.yml
+  - path:
+      - compose/services/compose.processing.yml
+      - compose/env/processing.dev.yml
+  - path:
+      - compose/services/compose.monitoring.yml
+      - compose/env/monitoring.dev.yml
+  - path:
+      - compose/services/compose.triton.yml
+      - compose/env/triton.dev.yml
+#   - compose/services/compose.mlops.yml
+#   - compose/services/compose.airflow.yml
+  - compose/services/compose.mock-twin.yml

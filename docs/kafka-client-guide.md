@@ -88,7 +88,7 @@ producer.flush(timeout=10)
 
 ### Mock Twin Bulk Producer (Docker Compose)
 
-You can also send `5000`–`10000+` mock twin messages (or timed load) using [`docker-compose.mock.yml`](../docker-compose.mock.yml) with environment variables:
+You can also send `5000`–`10000+` mock twin messages (or timed load) using [`docker-compose.mock.yml`](../compose/services/compose.mock-twin.yml) with environment variables:
 
 ```bash
 KAFKA_BOOTSTRAP="<BROKER_1>:<PORT_1>,<BROKER_2>:<PORT_2>,<BROKER_3>:<PORT_3>" \

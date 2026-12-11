@@ -2,7 +2,7 @@
 
 import json
 from datetime import UTC, datetime, timedelta
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from pyflink.common import Row
@@ -47,12 +47,15 @@ class FakeList:
         self.items.clear()
 
 
-class FakeMap(dict[str, int]):
-    def contains(self, key: str) -> bool:
+class FakeMap(dict[Any, Any]):
+    def contains(self, key: Any) -> bool:
         return key in self
 
-    def put(self, key: str, value: int) -> None:
+    def put(self, key: Any, value: Any) -> None:
         self[key] = value
+
+    def remove(self, key: Any) -> None:
+        self.pop(key, None)
 
 
 class FakeValue:
@@ -144,7 +147,7 @@ def tick(
     anomalies = [
         (cast(str, item[1][0]), json.loads(cast(str, item[1][1])))
         for item in out
-        if isinstance(item, tuple)
+        if isinstance(item, tuple) and item[0] is ANOMALY
     ]
     clean = [
         (cast(str, item[0]), json.loads(cast(str, item[1])))
@@ -338,3 +341,119 @@ def test_keyed_kafka_descriptor_uses_raw_key_and_at_least_once():
     assert options["value.format"] == "raw"
     assert options["value.fields-include"] == "EXCEPT_KEY"
     assert options["sink.delivery-guarantee"] == "at-least-once"
+
+
+def test_sliding_window_retains_trailing_20s_skips_idle_and_emits_batch():
+    window = StaticCheckWindow(
+        window_seconds=20,
+        slide_seconds=5,
+        emit_window_batches=True,
+    )
+    window.open(cast(RuntimeContext, FakeRuntime()))
+    ctx = FakeContext()
+
+    # Slide 1 (0..5s): 5 clean readings at t=1s
+    ctx.now = 1_000
+    for i in range(5):
+        send(window, ctx, reading(f"ok{i}", 3.0, order=0))
+    assert ctx.timers == [5_000]
+
+    ctx.now = 5_000
+    out1 = list(window.on_timer(5_000, timer_ctx(ctx)))
+    batches1 = [json.loads(cast(str, row[1])) for row in out1 if isinstance(row, Row)]
+    assert len(batches1) == 1
+    assert batches1[0]["schema"] == "window_batch_v1"
+    assert batches1[0]["cluster_id"] == "water_level"
+    assert batches1[0]["window_seconds"] == 20
+    assert len(batches1[0]["readings"]) == 5
+
+    # Slide 2 (5..10s): idle -> must not re-emit stale readings
+    ctx.now = 10_000
+    out2 = list(window.on_timer(10_000, timer_ctx(ctx)))
+    batches2 = [row for row in out2 if isinstance(row, Row)]
+    assert batches2 == []
+
+    # Slide 3 (10..15s): 1 new reading -> trailing 20s window has all 6 readings
+    ctx.now = 12_000
+    send(window, ctx, reading("ok0", 3.1, order=1))
+    ctx.now = 15_000
+    out3 = list(window.on_timer(15_000, timer_ctx(ctx)))
+    batches3 = [json.loads(cast(str, row[1])) for row in out3 if isinstance(row, Row)]
+    assert len(batches3) == 1
+    assert len(batches3[0]["readings"]) == 6
+
+    # Slide 5 (20..25s): cutoff=5_000 drops the 5 readings from t=1_000
+    ctx.now = 20_000
+    list(window.on_timer(20_000, timer_ctx(ctx)))
+    ctx.now = 22_000
+    send(window, ctx, reading("ok0", 3.2, order=2))
+    ctx.now = 25_000
+    out5 = list(window.on_timer(25_000, timer_ctx(ctx)))
+    batches5 = [json.loads(cast(str, row[1])) for row in out5 if isinstance(row, Row)]
+    assert len(batches5) == 1
+    assert len(batches5[0]["readings"]) == 2
+
+
+def test_sliding_window_liveness_waits_full_down_after_seconds():
+    window = StaticCheckWindow(window_seconds=20, slide_seconds=5)
+    window.open(cast(RuntimeContext, FakeRuntime()))
+    ctx = FakeContext()
+    ctx.now = 4_999
+    send(window, ctx, reading("s1", 5.0))
+
+    down_at = []
+    for close in range(5_000, 75_000, 5_000):
+        ctx.now = close
+        out = list(window.on_timer(close, timer_ctx(ctx)))
+        if any(isinstance(item, tuple) for item in out):
+            down_at.append(close)
+
+    # 60 s down_after_seconds / 5 s slide -> 13th close at 65_000 ms (60.001 s silence)
+    assert down_at == [65_000]
+
+
+def test_bucketed_sliding_window_avoids_list_rewrite_and_recovers_cold_cache():
+    window = StaticCheckWindow(
+        window_seconds=20,
+        slide_seconds=5,
+        emit_window_batches=True,
+    )
+    window.open(cast(RuntimeContext, FakeRuntime()))
+    ctx = FakeContext()
+
+    # Slide 1 (t=1s) + one future reading queued ahead at t=6s
+    ctx.now = 1_000
+    for i in range(4):
+        send(window, ctx, reading(f"ok{i}", 3.0, order=0))
+    ctx.now = 6_000
+    send(window, ctx, reading("ok0", 3.1, order=1))
+
+    ctx.now = 5_000
+    out1 = list(window.on_timer(5_000, timer_ctx(ctx)))
+    batches1 = [json.loads(cast(str, row[1])) for row in out1 if isinstance(row, Row)]
+    assert len(batches1) == 1
+    assert len(batches1[0]["readings"]) == 4
+    # Pending ListState must stay empty (kept readings live in _buckets MapState)
+    assert cast(FakeList, window._readings).items == []
+    assert set(cast(FakeMap, window._buckets).keys()) == {5_000, 10_000}
+
+    # Simulate TaskManager cold restart: drop in-memory parsed cache, keep Flink state
+    window._parsed_cache.clear()
+
+    # Slide 2 (t=8s): add another reading to bucket 10_000 -> merges with t=6s reading
+    ctx.now = 8_000
+    send(window, ctx, reading("ok1", 3.2, order=1))
+    ctx.now = 10_000
+    out2 = list(window.on_timer(10_000, timer_ctx(ctx)))
+    batches2 = [json.loads(cast(str, row[1])) for row in out2 if isinstance(row, Row)]
+    assert len(batches2) == 1
+    assert len(batches2[0]["readings"]) == 6
+    assert set(batches2[0]["new_reading_ids"]) == {"r-ok0-1", "r-ok1-1"}
+
+    # Advance to t=25s -> bucket 5_000 (cutoff=5_000) is evicted from both state & cache
+    for close in (15_000, 20_000, 25_000):
+        ctx.now = close
+        list(window.on_timer(close, timer_ctx(ctx)))
+    assert 5_000 not in cast(FakeMap, window._buckets)
+    assert ("__default__", 5_000) not in window._parsed_cache
+    assert 10_000 in cast(FakeMap, window._buckets)

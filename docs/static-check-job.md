@@ -13,7 +13,7 @@ telemetry-ingest ──► sensor-validation-pipeline ──► telemetry-valida
                                                             │
           invalid message ──────────────► telemetry-dlq
           anomaly ──────────────────────► telemetry-anomaly ──► action_taker
-          readings of the other sensors ► model-verification ──► model step (not built yet)
+          readings of the other sensors ► model-verification ──► model-inference-pipeline
 ```
 
 ## The checks
@@ -84,7 +84,7 @@ Input, on `telemetry-validated`, and output on `model-verification`, is the `Sen
 ## Kafka
 
 All topics have 3 replicas and `min.insync.replicas=2`
-([scripts/kafka-init.sh](../scripts/kafka-init.sh)).
+([scripts/kafka-init.sh](../infra/kafka/kafka-init.sh)).
 
 | Topic | Partitions | Kept | Job's access (`User:guardian`) |
 | --- | --- | --- | --- |
@@ -133,16 +133,16 @@ static_check:
 
 | File | Role |
 | --- | --- |
-| [jobs/static_check.py](../src/guardian_layer/consumer_producer/kafka_consumer/jobs/static_check.py) | operators: input check, windows, checks, "down" and "back" |
+| [jobs/static_check/](../src/guardian_layer/consumer_producer/kafka_consumer/jobs/static_check/) | operators & helpers: input check, windows, checks, "down" and "back" |
 | [shared/kafka.py](../src/guardian_layer/consumer_producer/kafka_consumer/shared/kafka.py), [shared/dlq.py](../src/guardian_layer/consumer_producer/kafka_consumer/shared/dlq.py) | shared Kafka properties, keyed/unkeyed sinks, and DLQ envelope helpers |
 | [static_check_job.py](../src/guardian_layer/consumer_producer/kafka_consumer/static_check_job.py) | Kafka source and keyed sinks, job wiring |
-| [Dockerfile.flink](../src/guardian_layer/consumer_producer/kafka_consumer/Dockerfile.flink) | copies `pipelines/`, `config/settings.yaml`, and `log_format.py`; imports the jobs at build time |
+| [Dockerfile.flink](../container/Dockerfile.flink) | copies `pipelines/`, `config/settings.yaml`, and `log_format.py`; imports the jobs at build time |
 | `kafka_consumer/requirements.txt` | adds `polars` and `pywavelets` |
 | `models/dataset.py` | type alias that Python 3.11 can read |
 | `models/sensor.py`, `utils/schema.py` | `AnomalyRecord`, the message on `telemetry-anomaly` |
-| [scripts/kafka-init.sh](../scripts/kafka-init.sh) | `model-verification` topic and permission |
-| [docker-compose.processing.yml](../docker-compose.processing.yml) | `static-check-submitter`, 3 TaskManagers |
-| `fluent-bit/enrich.lua`, `tests/infra/test_fluent_bit_filters.py` | log routing for the new service |
+| [scripts/kafka-init.sh](../infra/kafka/kafka-init.sh) | `model-verification` topic and permission |
+| [docker-compose.processing.yml](../compose/services/compose.processing.yml) | `static-check-submitter`, 3 TaskManagers |
+| `infra/fluent-bit/enrich.lua`, `tests/infra/test_fluent_bit_filters.py` | log routing for the new service |
 | `tests/consumer_producer/test_static_check_job.py` | tests of the operators |
 
 ## Run it locally
@@ -207,7 +207,7 @@ in the code the jobs load. CI tests use PyFlink 2.3.0, while the image runs 1.20
   twice. (Its `spoofed_data` never fires, because each of its batches holds one sensor.)
 - Windows are in processing time: after downtime, the backlog falls into the first
   windows.
-- Nothing reads `model-verification` yet.
+- `model-verification` is consumed by `model-inference-pipeline` ([model-inference-job.md](model-inference-job.md)).
 
 ## Troubleshooting
 

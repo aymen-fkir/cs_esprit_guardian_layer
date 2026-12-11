@@ -1,0 +1,309 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+    tag: "{{.Name}}"
+    labels: "com.docker.compose.service,com.docker.compose.project"
+
+x-flink-common: &flink-common
+  build:
+    context: ../..
+    dockerfile: container/Dockerfile.flink
+    args:
+      # PyFlink 1.20.x supports Python 3.8-3.11 only
+      FLINK_IMAGE: flink:1.20.1-scala_2.12-java17
+      PYTHON_VERSION: "3.11"
+  image: sensor-flink:1.20
+  restart: unless-stopped
+  group_add:
+    - "9999"
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  logging: *default-logging
+  environment: &flink-env
+    KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP:-kafka-1:19094,kafka-2:19094,kafka-3:19094}
+    KAFKA_INPUT_TOPIC: telemetry-ingest
+    KAFKA_VALIDATED_TOPIC: telemetry-validated
+    KAFKA_DLQ_TOPIC: telemetry-dlq
+    KAFKA_GROUP_ID: guardian-processor-raw
+    KAFKA_SECURITY_PROTOCOL: SASL_SSL
+    KAFKA_SSL_CA_LOCATION: ${KAFKA_SSL_CA_LOCATION:-}
+    MCP_URL: ${MCP_URL:-https://host.docker.internal:8740/mcp}
+    MCP_CA_CERT: ${MCP_CA_CERT:-}
+    MCP_CLIENT_CERT: ${MCP_CLIENT_CERT:-}
+    MCP_CLIENT_KEY: ${MCP_CLIENT_KEY:-}
+    MCP_TLS_MIN_VERSION: ${MCP_TLS_MIN_VERSION:-1.3}
+    MCP_CHECK_HOSTNAME: ${MCP_CHECK_HOSTNAME:-true}
+    ENVIRONMENT: ${ENVIRONMENT:-dev}
+    GUARDIAN_LAYER_LOG_FORMAT: json
+    PARALLELISM: "6"
+    VAULT_SECRETS_DIR: /vault/secrets
+    KEY_SOURCE: ${KEY_SOURCE:-mcp}
+    VAULT_ROTATION_GRACE_SECONDS: ${VAULT_ROTATION_GRACE_SECONDS:-3600}
+    JWE_DECRYPT: ${JWE_DECRYPT:-true}
+    JWE_PEER: ${JWE_PEER:-twin}
+    JWE_ENCRYPT_OUTPUT: ${JWE_ENCRYPT_OUTPUT:-true}
+    JWE_OUTPUT_PEER: ${JWE_OUTPUT_PEER:-guardian}
+    SIGNATURE_VERIFY: ${SIGNATURE_VERIFY:-true}
+    FLINK_PROPERTIES: |
+      jobmanager.rpc.address: jobmanager
+      jobmanager.memory.process.size: 1024m
+      taskmanager.memory.process.size: 2048m
+      taskmanager.numberOfTaskSlots: 8
+      parallelism.default: 6
+      python.executable: /opt/venv/bin/python
+      python.client.executable: /opt/venv/bin/python
+      state.backend.type: hashmap
+      state.checkpoints.dir: file:///opt/flink/checkpoints
+      state.savepoints.dir: file:///opt/flink/savepoints
+      restart-strategy.type: exponential-delay
+      restart-strategy.exponential-delay.initial-backoff: 1s
+      restart-strategy.exponential-delay.max-backoff: 1min
+  volumes:
+    - flink_checkpoints:/opt/flink/checkpoints
+    - flink_savepoints:/opt/flink/savepoints
+    - vault_keys:/vault/secrets:ro
+    - ../../secrets/kafka/ca.crt:/etc/kafka/secrets/ca.crt:ro
+  networks:
+    - shared-backend
+
+name: processing
+services:
+  vault-agent:
+    image: hashicorp/vault:1.17
+    container_name: vault-agent
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/vault/config/entrypoint.sh"]
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-dev}
+      VAULT_ADDR: ${VAULT_ADDR:-}
+      VAULT_NAMESPACE: ${VAULT_NAMESPACE:-}
+      VAULT_ROLE_ID: ${VAULT_ROLE_ID:-}
+      VAULT_SECRET_ID: ${VAULT_SECRET_ID:-}
+      VAULT_CACERT: ${VAULT_CACERT:-}
+      VAULT_SKIP_VERIFY: ${VAULT_SKIP_VERIFY:-false}
+      ROTATION_WEBHOOK_URL: ${ROTATION_WEBHOOK_URL:-${GUARDIAN_ROTATION_URL:-}}
+      ROTATION_WEBHOOK_TIMEOUT: ${ROTATION_WEBHOOK_TIMEOUT:-2}
+    volumes:
+      - ../../infra/vault/agent:/vault/config:ro
+      - ../../vault/secrets:/vault/auth:ro
+      - ../../vault/tls:/vault/tls:ro
+      - vault_keys:/vault/secrets
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "test -f /tmp/vault-agent.ready || (test -s /tmp/vault-agent.pid && kill -0 $$(cat /tmp/vault-agent.pid) 2>/dev/null && test -s /tmp/vault-auth/token && test -s /vault/secrets/comm/guardian/twin/private.json && test -s /vault/secrets/comm/guardian/guardian/private.json && test -s /vault/secrets/comm/guardian/guardian/public.json && test -s /vault/secrets/comm/brain/guardian/public.json && test -s /vault/secrets/signing/guardian/private.json && test -s /vault/secrets/mcp/guardian/guardian.cert.pem && test -s /vault/secrets/mcp/guardian/guardian.key.pem && test -s /vault/secrets/broker/kafka/ca.crt && test -s /vault/secrets/broker/kafka/guardian.password && test -s /vault/secrets/broker/kafka/action_taker.password)",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+  jobmanager:
+    <<: *flink-common
+    container_name: flink-jobmanager
+    command: jobmanager
+    depends_on:
+      vault-agent:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8081:8081"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8081/overview"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  taskmanager:
+    <<: *flink-common
+    command: taskmanager
+    environment:
+      <<: *flink-env
+      INFLUXDB_URL: http://influxdb:8086
+      INFLUXDB_ORG: ${INFLUXDB_ORG:-guardian}
+      INFLUXDB_BUCKET: ${INFLUXDB_BUCKET:-telemetry}
+      INFLUXDB_TOKEN_FILE: /run/secrets/influxdb_token
+      INFLUXDB_BATCH_SIZE: ${INFLUXDB_BATCH_SIZE:-1000}
+      INFLUXDB_FLUSH_INTERVAL_MS: ${INFLUXDB_FLUSH_INTERVAL_MS:-1000}
+      GUARDIAN_DATABASE_URL: ${GUARDIAN_DATABASE_URL:-}
+      PROCESSED_DATABASE_URL: ${PROCESSED_DATABASE_URL:-}
+      TRANSFORM_DATABASE_URL: ${TRANSFORM_DATABASE_URL:-}
+      INFERENCE_DATABASE_URL: ${INFERENCE_DATABASE_URL:-}
+      MODEL_MLFLOW_RUN_ID: ${MODEL_MLFLOW_RUN_ID:-}
+    secrets:
+      - influxdb_token
+    depends_on:
+      jobmanager:
+        condition: service_healthy
+      vault-agent:
+        condition: service_healthy
+    deploy:
+      replicas: 3 # 24 slots (3 x 8): 6 sensor validation + 6 influxdb ingestor + 6 static check + 3 model inference
+
+  job-submitter:
+    <<: *flink-common
+    restart: "no"
+    command: >
+      flink run -d -m jobmanager:8081
+      -py /opt/flink/usrlib/guardian_layer/consumer_producer/kafka_consumer/job.py
+    environment:
+      <<: *flink-env
+      KAFKA_USERNAME: guardian
+      KAFKA_PASSWORD_FILE: ${KAFKA_PASSWORD_FILE:-}
+      GUARDIAN_DATABASE_URL: ${GUARDIAN_DATABASE_URL:-}
+      PROCESSED_DATABASE_URL: ${PROCESSED_DATABASE_URL:-}
+      PROCESSED_SINK_BATCH_SIZE: ${PROCESSED_SINK_BATCH_SIZE:-500}
+      PROCESSED_SINK_FLUSH_INTERVAL_MS: ${PROCESSED_SINK_FLUSH_INTERVAL_MS:-1000}
+    secrets:
+      - kafka_client_password
+    depends_on:
+      vault-agent:
+        condition: service_healthy
+      jobmanager:
+        condition: service_healthy
+      taskmanager:
+        condition: service_started
+
+  raw-ingestor-submitter:
+    <<: *flink-common
+    restart: "no"
+    command: >
+      flink run -d -m jobmanager:8081
+      -py /opt/flink/usrlib/guardian_layer/consumer_producer/kafka_consumer/raw_ingestor_job.py
+    environment:
+      <<: *flink-env
+      KAFKA_USERNAME: guardian
+      KAFKA_PASSWORD_FILE: ${KAFKA_PASSWORD_FILE:-}
+      KAFKA_GROUP_ID: raw-ingestor
+      RAW_INGESTOR_INPUT_TOPIC: telemetry-validated
+      JWE_PEER: ${RAW_INGESTOR_JWE_PEER:-guardian}
+      INFLUXDB_URL: http://influxdb:8086
+      INFLUXDB_ORG: ${INFLUXDB_ORG:-guardian}
+      INFLUXDB_BUCKET: ${INFLUXDB_BUCKET:-telemetry}
+      INFLUXDB_TOKEN_FILE: /run/secrets/influxdb_token
+      INFLUXDB_BATCH_SIZE: ${INFLUXDB_BATCH_SIZE:-1000}
+      INFLUXDB_FLUSH_INTERVAL_MS: ${INFLUXDB_FLUSH_INTERVAL_MS:-1000}
+    secrets:
+      - kafka_client_password
+      - influxdb_token
+    depends_on:
+      vault-agent:
+        condition: service_healthy
+      jobmanager:
+        condition: service_healthy
+      taskmanager:
+        condition: service_started
+
+  static-check-submitter:
+    <<: *flink-common
+    restart: "no"
+    command: >
+      flink run -d -m jobmanager:8081
+      -py /opt/flink/usrlib/guardian_layer/consumer_producer/kafka_consumer/static_check_job.py
+    environment:
+      <<: *flink-env
+      KAFKA_USERNAME: guardian
+      KAFKA_PASSWORD_FILE: ${KAFKA_PASSWORD_FILE:-}
+      JWE_PEER: ${STATIC_CHECK_JWE_PEER:-guardian}
+      CONFIRMATION_JWE_PEER: ${CONFIRMATION_JWE_PEER:-twin}
+      STATIC_CHECK_PARALLELISM: ${STATIC_CHECK_PARALLELISM:-6}
+    secrets:
+      - kafka_client_password
+    depends_on:
+      vault-agent:
+        condition: service_healthy
+      jobmanager:
+        condition: service_healthy
+      taskmanager:
+        condition: service_started
+
+  model-inference-submitter:
+    <<: *flink-common
+    restart: "no"
+    command: >
+      flink run -d -m jobmanager:8081
+      -py /opt/flink/usrlib/guardian_layer/consumer_producer/kafka_consumer/model_inference_job.py
+    environment:
+      <<: *flink-env
+      KAFKA_USERNAME: guardian
+      KAFKA_PASSWORD_FILE: ${KAFKA_PASSWORD_FILE:-}
+      TRITON_GRPC_URL: ${TRITON_GRPC_URL:-triton:8001}
+      CONFIRMATION_JWE_PEER: ${CONFIRMATION_JWE_PEER:-twin}
+      GUARDIAN_DATABASE_URL: ${GUARDIAN_DATABASE_URL:-}
+      TRANSFORM_DATABASE_URL: ${TRANSFORM_DATABASE_URL:-}
+      INFERENCE_DATABASE_URL: ${INFERENCE_DATABASE_URL:-}
+      MODEL_MLFLOW_RUN_ID: ${MODEL_MLFLOW_RUN_ID:-}
+    secrets:
+      - kafka_client_password
+    depends_on:
+      vault-agent:
+        condition: service_healthy
+      jobmanager:
+        condition: service_healthy
+      taskmanager:
+        condition: service_started
+
+  action-taker:
+    build:
+      context: ../..
+      dockerfile: container/Dockerfile.action_taker
+    container_name: action-taker
+    restart: unless-stopped
+    stop_grace_period: 15s
+    group_add:
+      - "9999"
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-dev}
+      VAULT_SECRETS_DIR: /vault/secrets
+      VAULT_ROTATION_GRACE_SECONDS: ${VAULT_ROTATION_GRACE_SECONDS:-3600}
+      JWE_DECRYPT: ${JWE_DECRYPT:-true}
+      JWE_PEER: ${ACTION_TAKER_JWE_PEER:-guardian}
+      MCP_URL: ${MCP_URL:-https://host.docker.internal:8740/mcp}
+      MCP_CA_CERT: ${MCP_CA_CERT:-}
+      MCP_CLIENT_CERT: ${MCP_CLIENT_CERT:-}
+      MCP_CLIENT_KEY: ${MCP_CLIENT_KEY:-}
+      MCP_TLS_MIN_VERSION: ${MCP_TLS_MIN_VERSION:-1.3}
+      MCP_CHECK_HOSTNAME: ${MCP_CHECK_HOSTNAME:-true}
+      ACTION_TAKER_CONFIG: /app/src/guardian_layer/consumer_producer/action_taker/utils/settings.yaml
+      ACTION_TAKER_DRY_RUN: "false"
+      KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP:-}
+      KAFKA_SSL_CA_LOCATION: ${KAFKA_SSL_CA_LOCATION:-}
+      KAFKA_PASSWORD_FILE: ${KAFKA_ACTION_TAKER_PASSWORD_FILE:-}
+      GUARDIAN_LAYER_LOG: INFO
+      GUARDIAN_LAYER_LOG_FORMAT: json
+    secrets:
+      - kafka_action_taker_password
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ../../secrets/kafka/ca.crt:/etc/kafka/secrets/ca.crt:ro
+      - vault_keys:/vault/secrets:ro
+    depends_on:
+      vault-agent:
+        condition: service_healthy
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+networks:
+  shared-backend:
+    external: true
+
+volumes:
+  flink_checkpoints:
+  flink_savepoints:
+  vault_keys:
+
+secrets:
+  kafka_client_password:
+    file: ../../secrets/kafka_client_password.txt
+  influxdb_token:
+    file: ../../secrets/influxdb_token.txt
+  kafka_action_taker_password:
+    file: ../../secrets/kafka_action_taker_password.txt

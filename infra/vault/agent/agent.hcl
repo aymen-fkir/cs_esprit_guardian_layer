@@ -347,6 +347,69 @@ EOH
 }
 
 # ---------------------------------------------------------------------------
+# Verdict Ed25519 signing key (used to sign telemetry-confirmation verdicts)
+# ---------------------------------------------------------------------------
+
+template {
+  destination      = "/vault/secrets/signing/guardian/private.pem"
+  perms            = "0640"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/data/signing/guardian/private" -}}
+{{- if .Data.data.private_key }}{{ .Data.data.private_key }}{{ else if .Data.data.key }}{{ .Data.data.key }}{{ end -}}
+{{- end -}}
+EOH
+}
+
+template {
+  destination      = "/vault/secrets/signing/guardian/private.json"
+  perms            = "0640"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/data/signing/guardian/private" -}}
+{{ .Data | toJSON }}
+{{- end -}}
+EOH
+}
+
+# ---------------------------------------------------------------------------
+# Guardian MCP mutual-TLS client certificate & private key (for action-taker)
+# ---------------------------------------------------------------------------
+
+template {
+  destination      = "/vault/secrets/mcp/guardian/guardian.cert.pem"
+  perms            = "0644"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/data/mcp/guardian" -}}
+{{- if .Data.data.cert_pem }}{{ .Data.data.cert_pem }}{{ else if .Data.data.certificate }}{{ .Data.data.certificate }}{{ end -}}
+{{- end -}}
+EOH
+}
+
+template {
+  destination      = "/vault/secrets/mcp/guardian/guardian.key.pem"
+  perms            = "0640"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/data/mcp/guardian" -}}
+{{- if .Data.data.key_pem }}{{ .Data.data.key_pem }}{{ else if .Data.data.private_key }}{{ .Data.data.private_key }}{{ end -}}
+{{- end -}}
+EOH
+}
+
+template {
+  destination      = "/vault/secrets/mcp/ca.crt"
+  perms            = "0644"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/data/mcp/ca" -}}
+{{- if .Data.data.ca_cert }}{{ .Data.data.ca_cert }}{{ else if .Data.data.ca_crt }}{{ .Data.data.ca_crt }}{{ end -}}
+{{- end -}}
+EOH
+}
+
+# ---------------------------------------------------------------------------
 # Kafka broker CA certificate & Guardian-stack SASL credentials
 # ---------------------------------------------------------------------------
 
@@ -367,17 +430,6 @@ template {
   create_dest_dirs = true
   contents         = <<EOH
 {{- with secret "secret/data/broker/kafka/guardian" -}}
-{{ .Data.data.password }}
-{{- end -}}
-EOH
-}
-
-template {
-  destination      = "/vault/secrets/broker/kafka/broadcast.password"
-  perms            = "0640"
-  create_dest_dirs = true
-  contents         = <<EOH
-{{- with secret "secret/data/broker/kafka/broadcast" -}}
 {{ .Data.data.password }}
 {{- end -}}
 EOH

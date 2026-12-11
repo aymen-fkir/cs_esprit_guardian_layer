@@ -1,0 +1,177 @@
+# MLOps services (#138, #145): the MLflow tracking server and model registry,
+# the one-shot helper that creates its `airflow` user, and the webhook receiver
+# that starts an export when a version is approved. Runs through
+# docker-compose.yml's include. Its stores are on Supabase: schema `mlflow` in the
+# `postgres` database and the `mlflow-artifacts` bucket (docs/mlflow-setup.md).
+# Triton Inference Server services live separately in compose/services/compose.triton.yml.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+    tag: "{{.Name}}"
+    labels: "com.docker.compose.service,com.docker.compose.project"
+
+name: mlops
+services:
+  mlflow:
+    build:
+      context: ../..
+      dockerfile: container/Dockerfile.mlflow
+    image: guardian-mlflow:3.18.0
+    container_name: mlflow
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5000:5000"
+    environment:
+      # Supabase values from .env; no defaults, the entrypoint names any missing one
+      MLFLOW_DB_HOST: ${MLFLOW_DB_HOST:-}
+      MLFLOW_DB_PORT: ${MLFLOW_DB_PORT:-5432}
+      MLFLOW_DB_USER: ${MLFLOW_DB_USER:-}
+      # the project's only database; the role's search_path puts the tables in `mlflow`
+      MLFLOW_DB_NAME: ${MLFLOW_DB_NAME:-postgres}
+      MLFLOW_ARTIFACT_BUCKET: ${MLFLOW_ARTIFACT_BUCKET:-mlflow-artifacts}
+      MLFLOW_S3_ENDPOINT_URL: ${MLFLOW_S3_ENDPOINT_URL:-}
+      # boto3 signs S3 requests with the Supabase project's region
+      AWS_DEFAULT_REGION: ${MLFLOW_S3_REGION:-}
+      # Supabase's session pooler allows 15 clients for mlflow_user. 1 worker x 3 engines
+      # (tracking, registry, auth) x (1 + 2) connections + 2 held by the parent process
+      # = 11 at most. The job runner would open more and the project runs no MLflow jobs.
+      MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"
+      MLFLOW_SQLALCHEMYSTORE_POOL_SIZE: "1"
+      MLFLOW_SQLALCHEMYSTORE_MAX_OVERFLOW: "2"
+      # Host headers MLflow accepts: other containers call mlflow:5000
+      MLFLOW_ALLOWED_HOSTS: ${MLFLOW_ALLOWED_HOSTS:-mlflow:5000,localhost:5000,127.0.0.1:5000}
+      # webhooks default to https and public IPs only; the receiver is
+      # http://mlflow-webhook-receiver:8090 on the private shared-backend network
+      MLFLOW_WEBHOOK_ALLOWED_SCHEMES: "http,https"
+      MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS: "true"
+    secrets:
+      - mlflow_db_password
+      - mlflow_admin_password
+      - mlflow_flask_secret_key
+      - mlflow_webhook_encryption_key
+      - s3_access_key
+      - s3_secret_key
+    healthcheck:
+      # the image has no curl; /health needs no login
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:5000/health', timeout=4)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+  mlflow-users-init:
+    image: curlimages/curl:8.23.0
+    restart: "no"
+    entrypoint: ["/bin/sh", "/scripts/provision-mlflow-users.sh"]
+    environment:
+      # in-network address: also proves MLflow accepts the mlflow:5000 Host header
+      MLFLOW_URL: http://mlflow:5000
+      AIRFLOW_USER: airflow
+    secrets:
+      - mlflow_admin_password
+      - mlflow_airflow_password
+    volumes:
+      - ../../scripts/provision-mlflow-users.sh:/scripts/provision-mlflow-users.sh:ro
+    depends_on:
+      mlflow:
+        condition: service_healthy
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+  # Starts the triton_export DAG when a version gets approval_status=approved
+  # (#145). Checks MLflow's signature; no host port, only MLflow calls it.
+  mlflow-webhook-receiver:
+    image: guardian-training:local
+    restart: unless-stopped
+    command: uvicorn guardian_layer.mlops.webhook.app:app --host 0.0.0.0 --port 8090
+    environment:
+      GUARDIAN_LAYER_LOG: INFO
+      GUARDIAN_LAYER_LOG_FORMAT: json
+    secrets:
+      # where read_secret_file looks: <project root>/secrets/<name>.txt
+      - source: mlflow_webhook_secret
+        target: /app/secrets/mlflow_webhook_secret.txt
+      - source: airflow_webhook_password
+        target: /app/secrets/airflow_webhook_password.txt
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8090/health', timeout=4)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+  # Creates MLflow's deploy-on-approval webhook, or updates it; safe to rerun.
+  # Only an MLflow admin can create webhooks.
+  mlflow-webhook-init:
+    image: guardian-training:local
+    restart: "no"
+    command:
+      - python
+      - -c
+      - from guardian_layer.mlops.webhook.registration import ensure_webhook; ensure_webhook()
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      GUARDIAN_LAYER_LOG: INFO
+      GUARDIAN_LAYER_LOG_FORMAT: json
+    secrets:
+      - source: mlflow_admin_password
+        target: /app/secrets/mlflow_admin_password.txt
+      - source: mlflow_webhook_secret
+        target: /app/secrets/mlflow_webhook_secret.txt
+    depends_on:
+      mlflow:
+        condition: service_healthy
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+networks:
+  shared-backend:
+    external: true
+
+secrets:
+  mlflow_db_password:
+    file: ../../secrets/mlflow_db_password.txt
+  mlflow_admin_password:
+    file: ../../secrets/mlflow_admin_password.txt
+  mlflow_airflow_password:
+    file: ../../secrets/mlflow_airflow_password.txt
+  # CSRF signing key for the basic-auth app; must stay the same across restarts
+  mlflow_flask_secret_key:
+    file: ../../secrets/mlflow_flask_secret_key.txt
+  # Supabase Storage S3 access keys for the mlflow-artifacts bucket
+  s3_access_key:
+    file: ../../secrets/s3_access_key.txt
+  s3_secret_key:
+    file: ../../secrets/s3_secret_key.txt
+  # HMAC key MLflow signs webhook deliveries with; the receiver checks it
+  mlflow_webhook_secret:
+    file: ../../secrets/mlflow_webhook_secret.txt
+  # Fernet key MLflow encrypts webhook secrets in Postgres with; must stay the same across restarts
+  mlflow_webhook_encryption_key:
+    file: ../../secrets/mlflow_webhook_encryption_key.txt
+  # the receiver's Airflow login (user webhook-receiver, made by airflow-users-init)
+  airflow_webhook_password:
+    file: ../../secrets/airflow_webhook_password.txt

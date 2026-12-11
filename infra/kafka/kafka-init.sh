@@ -103,7 +103,6 @@ echo "Creating active topics if needed..."
 create_topic telemetry-ingest 6
 create_topic telemetry-validated 6
 create_topic telemetry-dlq 3
-create_topic devices-metadata 3
 create_topic telemetry-anomaly 3
 create_topic telemetry-confirmation 6
 create_topic model-verification 6
@@ -118,9 +117,6 @@ set_topic_config telemetry-validated \
 set_topic_config telemetry-dlq \
   "retention.ms=2592000000,retention.bytes=268435456,segment.bytes=67108864,compression.type=lz4,min.insync.replicas=${MIN_ISR}"
 
-set_topic_config devices-metadata \
-  "cleanup.policy=compact,segment.bytes=67108864,compression.type=lz4,min.insync.replicas=${MIN_ISR}"
-
 set_topic_config telemetry-anomaly \
   "retention.ms=604800000,retention.bytes=268435456,segment.bytes=67108864,compression.type=lz4,min.insync.replicas=${MIN_ISR}"
 
@@ -132,14 +128,14 @@ set_topic_config model-verification \
 
 if [ "${PRUNE_DEAD_TOPICS:-false}" = "true" ]; then
   echo "Pruning dead topics and stale ACLs if present..."
-  for dead_topic in video-frames-ingest brain.events guardian-events "telemetry-confirmation,guardian-events"; do
+  for dead_topic in video-frames-ingest brain.events guardian-events devices-metadata "telemetry-confirmation,guardian-events"; do
     /opt/kafka/bin/kafka-acls.sh \
       --bootstrap-server "$BOOTSTRAP" \
       --command-config "$ADMIN_CONFIG" \
       --remove --force \
       --topic "$dead_topic" >/dev/null 2>&1 || true
   done
-  for dead_topic in video-frames-ingest brain.events; do
+  for dead_topic in video-frames-ingest brain.events devices-metadata; do
     /opt/kafka/bin/kafka-topics.sh \
       --bootstrap-server "$BOOTSTRAP" \
       --command-config "$ADMIN_CONFIG" \
@@ -149,7 +145,7 @@ if [ "${PRUNE_DEAD_TOPICS:-false}" = "true" ]; then
 fi
 
 echo "Granting Guardian input-topic permissions..."
-for topic in telemetry-ingest devices-metadata telemetry-validated; do
+for topic in telemetry-ingest telemetry-validated model-verification; do
   /opt/kafka/bin/kafka-acls.sh \
     --bootstrap-server "$BOOTSTRAP" \
     --command-config "$ADMIN_CONFIG" \
@@ -257,16 +253,6 @@ done
   --allow-principal User:brain \
   --operation Read \
   --group brain-processor
-
-echo "Granting broadcast permissions..."
-/opt/kafka/bin/kafka-acls.sh \
-  --bootstrap-server "$BOOTSTRAP" \
-  --command-config "$ADMIN_CONFIG" \
-  --add \
-  --allow-principal User:broadcast \
-  --operation Write \
-  --operation Describe \
-  --topic devices-metadata
 
 echo "Verifying topic partition replication..."
 /opt/kafka/bin/kafka-topics.sh \

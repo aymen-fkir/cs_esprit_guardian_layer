@@ -1,0 +1,28 @@
+# Production stack: base services + production overlays (ENVIRONMENT=prod,
+# strict JWE/TLS/Vault verification, live action-taker, baked images with no
+# host source bind mounts, restart: always on stateful/core services).
+#
+# Excludes local-only stacks:
+#   - Kafka brokers (compose.broker.yml): in production the broker is deployed
+#     externally; set KAFKA_BOOTSTRAP in .env to point services to it.
+#   - Mock twin & local OpenSearch (compose.mock-twin.yml, compose.opensearch-local.yml).
+#
+# Usage:
+#   KAFKA_BOOTSTRAP=<broker-host:port,...> docker compose -f docker-compose.prod.yml up -d
+name: root
+include:
+  - path:
+      - compose/services/compose.processing.yml
+      - compose/env/processing.prod.yml
+  - path:
+      - compose/services/compose.monitoring.yml
+      - compose/env/monitoring.prod.yml
+  - path:
+      - compose/services/compose.triton.yml
+      - compose/env/triton.prod.yml
+  - path:
+      - compose/services/compose.mlops.yml
+      - compose/env/mlops.prod.yml
+  - path:
+      - compose/services/compose.airflow.yml
+      - compose/env/airflow.prod.yml
