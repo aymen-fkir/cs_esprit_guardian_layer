@@ -142,11 +142,8 @@ bash infra/openstack/scripts/rebalance-brokers.sh
 > `terraform destroy` deletes all broker VMs, gateway/proxy VMs, private networking, and **persistent NVMe data volumes**. Pre-allocated Floating IPs are disassociated, not deleted.
 
 ```bash
-# 1. Stop local Docker Kafka UI (and any local mock-twin containers)
-docker compose -f docker-compose.deployment.yaml down
-docker compose -f docker-compose.mock.yml down --remove-orphans
 
-# 2. Destroy all Terraform-managed OpenStack resources
+# Destroy all Terraform-managed OpenStack resources
 OS_CLIENT_CONFIG_FILE="$(pwd)/secrets/openstack_provider/cloud.yaml" OS_CLOUD=felcloud \
   terraform -chdir=infra/openstack/terraform destroy
 ```
