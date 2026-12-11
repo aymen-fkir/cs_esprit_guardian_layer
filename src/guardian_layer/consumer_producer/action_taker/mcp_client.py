@@ -68,7 +68,7 @@ class ActionExecutor:
             return ActionOutcome(
                 OutcomeStatus.DRY_RUN, f"would call {action.tool} on {action.target}"
             )
-        if action.tool is ToolName.REINSTATE_DEVICE:
+        if action.tool in (ToolName.REINSTATE_DEVICE, ToolName.RELEASE_DEVICE):
             state = self._call(ToolName.GET_DEVICE_STATE, action.arguments)
             status = state.get("status") if isinstance(state, dict) else None
             if status not in CONTAINED:

@@ -151,6 +151,8 @@ def make_taker(
     rules: FakeRules | None = None,
     executor: FakeExecutor | None = None,
     stop_event: threading.Event | None = None,
+    keyring: Any = None,
+    jwe_peer: str = "guardian",
 ) -> tuple[ActionTaker, FakeConsumer]:
     stop_event = stop_event or threading.Event()
     consumer = FakeConsumer(stop_event, *messages)
@@ -162,6 +164,8 @@ def make_taker(
         group_id=GROUP,
         pause_seconds=0.01,
         stop_event=stop_event,
+        keyring=keyring,
+        jwe_peer=jwe_peer,
     )
     return taker, consumer
 
@@ -312,3 +316,133 @@ def test_assignment_is_logged(consumer_log):
     assert GROUP in consumer_log.text
     assert f"{DLQ}[0]" in consumer_log.text
     assert f"{ANOMALY}[2]" in consumer_log.text
+
+
+# ------------------------------------------------------------------ Vault X25519 JWE
+
+
+def _write_x25519_key(
+    vault_dir,
+    *,
+    peer: str = "guardian",
+    kid: str = "kid-1",
+    filename: str = "private.json",
+):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import x25519
+
+    priv = x25519.X25519PrivateKey.generate()
+    pub = priv.public_key()
+    priv_pem = priv.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode("utf-8")
+    key_dir = vault_dir / "comm" / "guardian" / peer
+    key_dir.mkdir(parents=True, exist_ok=True)
+    (key_dir / filename).write_text(
+        json.dumps({"data": {"kid": kid, "private_key": priv_pem}}),
+        encoding="utf-8",
+    )
+    return pub
+
+
+def test_jwe_x25519_encrypted_dlq_and_anomaly_are_decrypted(tmp_path):
+    from guardian_layer.utils.crypto import VaultJweKeyRing, encrypt_jwe
+
+    pub = _write_x25519_key(tmp_path, peer="guardian", kid="kid-cur")
+    keyring = VaultJweKeyRing(tmp_path, poll_interval_s=0.0, min_refresh_s=0.0)
+
+    encrypted_dlq = encrypt_jwe(dlq_value(), pub, kid="kid-cur").encode("utf-8")
+    anomaly_json = json.dumps(
+        {
+            "device_id": "AIR-F.1",
+            "reading_id": "r-AIR-F.1-10",
+            "label": "out_of_range",
+            "detected_at": "2026-12-01T16:20:01+00:00",
+        }
+    )
+    encrypted_anomaly = encrypt_jwe(anomaly_json, pub, kid="kid-cur").encode("utf-8")
+
+    msg_dlq = FakeMessage(encrypted_dlq, offset=0, topic=DLQ)
+    msg_anomaly = FakeMessage(encrypted_anomaly, offset=1, topic=ANOMALY)
+    rules = FakeRules(ISOLATE)
+    executor = FakeExecutor()
+
+    taker, consumer = make_taker(
+        msg_dlq, msg_anomaly, rules=rules, executor=executor, keyring=keyring
+    )
+    taker.run()
+
+    assert consumer.commits == [msg_dlq, msg_anomaly]
+    assert len(rules.records) == 2
+    assert isinstance(rules.records[0], DlqRecord)
+    assert rules.records[0].device_id == "z1-tc1"
+    assert isinstance(rules.records[1], AnomalyRecord)
+    assert rules.records[1].device_id == "AIR-F.1"
+
+
+def test_jwe_x25519_rotation_uses_previous_key(tmp_path):
+    from guardian_layer.utils.crypto import VaultJweKeyRing, encrypt_jwe
+
+    prev_pub = _write_x25519_key(
+        tmp_path, peer="guardian", kid="kid-prev", filename="private.prev.json"
+    )
+    _write_x25519_key(tmp_path, peer="guardian", kid="kid-new", filename="private.json")
+    keyring = VaultJweKeyRing(tmp_path, poll_interval_s=0.0, min_refresh_s=0.0)
+
+    encrypted = encrypt_jwe(dlq_value(), prev_pub, kid="kid-prev").encode("utf-8")
+    message = FakeMessage(encrypted, offset=0, topic=DLQ)
+    executor = FakeExecutor()
+    taker, consumer = make_taker(message, executor=executor, keyring=keyring)
+    taker.run()
+
+    assert consumer.commits == [message]
+    assert executor.executed == [ISOLATE, ROLLBACK]
+
+
+def test_jwe_plaintext_or_wrong_key_is_skipped_and_committed(tmp_path, consumer_log):
+    from cryptography.hazmat.primitives.asymmetric import x25519
+
+    from guardian_layer.utils.crypto import VaultJweKeyRing, encrypt_jwe
+
+    _write_x25519_key(tmp_path, peer="guardian", kid="kid-cur")
+    keyring = VaultJweKeyRing(tmp_path, poll_interval_s=0.0, min_refresh_s=0.0)
+
+    other_pub = x25519.X25519PrivateKey.generate().public_key()
+    wrong_key_msg = FakeMessage(
+        encrypt_jwe(dlq_value(), other_pub, kid="kid-wrong").encode("utf-8"), offset=1
+    )
+    plaintext_msg = FakeMessage(dlq_value(), offset=2)
+    executor = FakeExecutor()
+
+    taker, consumer = make_taker(
+        wrong_key_msg, plaintext_msg, executor=executor, keyring=keyring
+    )
+    taker.run()
+
+    assert consumer.commits == [wrong_key_msg, plaintext_msg]
+    assert executor.executed == []
+    assert "JWE decryption failed" in consumer_log.text
+
+
+def test_jwe_missing_vault_key_rewinds_and_pauses_without_committing(
+    tmp_path, consumer_log
+):
+    from cryptography.hazmat.primitives.asymmetric import x25519
+
+    from guardian_layer.utils.crypto import VaultJweKeyRing, encrypt_jwe
+
+    # Vault directory has no private key yet
+    keyring = VaultJweKeyRing(tmp_path, poll_interval_s=0.0, min_refresh_s=0.0)
+    pub = x25519.X25519PrivateKey.generate().public_key()
+    message = FakeMessage(encrypt_jwe(dlq_value(), pub).encode("utf-8"), offset=9)
+
+    taker, consumer = make_taker(message, keyring=keyring)
+    taker.handle(message)  # pyright: ignore[reportArgumentType]
+
+    assert consumer.seeks == [(DLQ, 0, 9)]
+    assert consumer.paused == [consumer.partitions]
+    assert consumer.resumed == [consumer.partitions]
+    assert consumer.commits == []
+    assert "Vault JWE key unavailable" in consumer_log.text

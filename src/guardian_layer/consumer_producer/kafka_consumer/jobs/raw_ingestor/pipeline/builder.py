@@ -8,6 +8,7 @@ from pyflink.common import Time, Types
 
 from guardian_layer.consumer_producer.kafka_consumer.jobs.sensor_validation import (
     DecryptJwe,
+    EncryptJwe,
 )
 from guardian_layer.consumer_producer.kafka_consumer.shared.async_compat import (
     HAS_ASYNC_DATA_STREAM,
@@ -60,6 +61,8 @@ def build_pipeline(
     environment: str | None = None,
     jwe_decrypt: bool = False,
     jwe_peer: str = "guardian",
+    jwe_encrypt_dlq: bool = False,
+    jwe_output_peer: str = "guardian",
     vault_secrets_dir: str | None = None,
 ):
     """Attach JWE decrypt, validation, checkpointed micro-batching, async InfluxDB
@@ -127,7 +130,19 @@ def build_pipeline(
         if len(rejected_streams) > 1
         else rejected_streams[0]
     )
-    if dlq_sink is not None:
-        rejected.sink_to(dlq_sink)
+    if resolved_env == "prod" and jwe_encrypt_dlq:
+        outbound_dlq = rejected.process(
+            EncryptJwe(
+                vault_secrets_dir=vault_secrets_dir,
+                peer=jwe_output_peer,
+                environment=resolved_env,
+                encrypt_enabled=True,
+            ),
+            output_type=Types.STRING(),
+        )
     else:
-        rejected.sink_to(discarding_sink())
+        outbound_dlq = rejected
+    if dlq_sink is not None:
+        outbound_dlq.sink_to(dlq_sink)
+    else:
+        outbound_dlq.sink_to(discarding_sink())

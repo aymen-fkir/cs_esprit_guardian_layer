@@ -1,15 +1,13 @@
-"""JWE parsing, decryption, and key-availability exceptions."""
+"""Re-export JWE exceptions from ``guardian_layer.utils.crypto.exceptions``."""
 
-from __future__ import annotations
+from guardian_layer.utils.crypto.exceptions import (
+    JweDecryptionError,
+    JweFormatError,
+    JweKeyUnavailableError,
+)
 
-
-class JweFormatError(ValueError):
-    """Raised when an input payload is not valid JWE."""
-
-
-class JweDecryptionError(ValueError):
-    """Raised when JWE decryption or integrity verification fails."""
-
-
-class JweKeyUnavailableError(RuntimeError):
-    """Raised when no usable Vault key file is present on disk yet."""
+__all__ = [
+    "JweDecryptionError",
+    "JweFormatError",
+    "JweKeyUnavailableError",
+]

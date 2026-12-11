@@ -15,6 +15,7 @@ from guardian_layer.consumer_producer.action_taker.schema import (
 )
 from guardian_layer.consumer_producer.action_taker.utils.settings import get_settings
 from guardian_layer.mcp_client.client import McpToolClient
+from guardian_layer.utils.crypto import VaultJweKeyRing
 from guardian_layer.utils.logger import get_logger
 
 # not __name__: run with "python -m" it is "__main__", outside the guardian_layer
@@ -25,7 +26,15 @@ logger = get_logger("guardian_layer.consumer_producer.action_taker.main")
 def main() -> None:
     settings = get_settings()
     stop_event = threading.Event()
-    client = McpToolClient(url=settings.mcp.url, timeout_s=settings.mcp.timeout)
+    client = McpToolClient(
+        url=settings.mcp.url,
+        timeout_s=settings.mcp.timeout,
+        ca_cert=settings.mcp.ca_cert,
+        client_cert=settings.mcp.client_cert,
+        client_key=settings.mcp.client_key,
+        tls_min_version=settings.mcp.tls_min_version,
+        check_hostname=settings.mcp.check_hostname,
+    )
     rules = Rules(
         RepeatCounter(
             threshold=settings.rules.repeat_threshold,
@@ -39,6 +48,14 @@ def main() -> None:
         dry_run=settings.dry_run,
         stop_event=stop_event,
     )
+    keyring = (
+        VaultJweKeyRing(
+            settings.jwe.vault_secrets_dir,
+            rotation_grace_s=settings.jwe.rotation_grace_seconds,
+        )
+        if settings.jwe.active
+        else None
+    )
     taker = ActionTaker(
         Consumer(settings.kafka.client_config()),
         rules,
@@ -50,11 +67,18 @@ def main() -> None:
         group_id=settings.kafka.group_id,
         pause_seconds=settings.kafka.pause_seconds,
         stop_event=stop_event,
+        keyring=keyring,
+        jwe_peer=settings.jwe.peer,
     )
     signal.signal(signal.SIGTERM, taker.stop)
     signal.signal(signal.SIGINT, taker.stop)
     logger.info(
-        "action_taker starting: mcp=%s dry_run=%s", settings.mcp.url, settings.dry_run
+        "action_taker starting: mcp=%s mtls=%s dry_run=%s jwe_decrypt=%s jwe_peer=%s",
+        settings.mcp.url,
+        bool(settings.mcp.client_cert and settings.mcp.client_key),
+        settings.dry_run,
+        keyring is not None,
+        settings.jwe.peer,
     )
     try:
         taker.run()

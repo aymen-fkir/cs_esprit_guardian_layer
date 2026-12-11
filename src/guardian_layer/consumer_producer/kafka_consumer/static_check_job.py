@@ -40,9 +40,11 @@ from guardian_layer.consumer_producer.kafka_consumer.shared.kafka import (
 ENVIRONMENT = os.getenv("ENVIRONMENT", "prod").strip().lower()
 JWE_DECRYPT = env_flag("JWE_DECRYPT", default=True)
 JWE_PEER = os.getenv("JWE_PEER", "guardian").strip().lower()
+JWE_ENCRYPT_OUTPUT = env_flag("JWE_ENCRYPT_OUTPUT", default=True)
+JWE_OUTPUT_PEER = os.getenv("JWE_OUTPUT_PEER", "guardian").strip().lower()
 JWE_ENCRYPT_CONFIRMATION = env_flag(
     "JWE_ENCRYPT_CONFIRMATION",
-    default=env_flag("JWE_ENCRYPT_OUTPUT", default=True),
+    default=JWE_ENCRYPT_OUTPUT,
 )
 CONFIRMATION_JWE_PEER = os.getenv("CONFIRMATION_JWE_PEER", "twin").strip().lower()
 ANOMALY_TOPIC = os.getenv("KAFKA_ANOMALY_TOPIC", "telemetry-anomaly")
@@ -122,15 +124,35 @@ def main() -> None:
     else:
         outbound_confirmations = confirmations
 
+    anomalies = checked.get_side_output(ANOMALY)
+    if ENVIRONMENT == "prod" and JWE_ENCRYPT_OUTPUT:
+        outbound_anomalies = anomalies.process(
+            EncryptKeyedJwe(
+                peer=JWE_OUTPUT_PEER,
+                environment=ENVIRONMENT,
+                encrypt_enabled=JWE_ENCRYPT_OUTPUT,
+            ),
+            output_type=KEYED_RECORD_TYPE,
+        )
+        outbound_dlq = dlq.process(
+            EncryptKeyedJwe(
+                peer=JWE_OUTPUT_PEER,
+                environment=ENVIRONMENT,
+                encrypt_enabled=JWE_ENCRYPT_OUTPUT,
+            ),
+            output_type=KEYED_RECORD_TYPE,
+        )
+    else:
+        outbound_anomalies = anomalies
+        outbound_dlq = dlq
+
     statement_set = table_env.create_statement_set()
     add_keyed_kafka_sink(table_env, statement_set, checked, VERIFICATION_TOPIC)
-    add_keyed_kafka_sink(
-        table_env, statement_set, checked.get_side_output(ANOMALY), ANOMALY_TOPIC
-    )
+    add_keyed_kafka_sink(table_env, statement_set, outbound_anomalies, ANOMALY_TOPIC)
     add_keyed_kafka_sink(
         table_env, statement_set, outbound_confirmations, CONFIRMATION_TOPIC
     )
-    add_keyed_kafka_sink(table_env, statement_set, dlq, DLQ_TOPIC)
+    add_keyed_kafka_sink(table_env, statement_set, outbound_dlq, DLQ_TOPIC)
     statement_set.execute()
 
 

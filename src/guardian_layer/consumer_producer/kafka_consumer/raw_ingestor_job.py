@@ -23,6 +23,8 @@ def main() -> None:
     environment = os.getenv("ENVIRONMENT", "prod").strip().lower()
     jwe_decrypt = env_flag("JWE_DECRYPT", default=True)
     jwe_peer = os.getenv("JWE_PEER", "guardian").strip().lower()
+    jwe_encrypt_dlq = env_flag("JWE_ENCRYPT_OUTPUT", default=True)
+    jwe_output_peer = os.getenv("JWE_OUTPUT_PEER", "guardian").strip().lower()
 
     flink = StreamExecutionEnvironment.get_execution_environment()
     flink.set_parallelism(parallelism)
@@ -41,6 +43,8 @@ def main() -> None:
         environment=environment,
         jwe_decrypt=jwe_decrypt,
         jwe_peer=jwe_peer,
+        jwe_encrypt_dlq=jwe_encrypt_dlq,
+        jwe_output_peer=jwe_output_peer,
     )
     flink.execute("guardian-processor-raw-ingestor")
 

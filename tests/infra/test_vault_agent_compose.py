@@ -78,6 +78,12 @@ def test_flink_services_mount_vault_keys_read_only(
         assert "vault_keys:/vault/secrets:ro" in svc["volumes"]
         assert svc["environment"]["VAULT_SECRETS_DIR"] == "/vault/secrets"
         assert "ENVIRONMENT" in svc["environment"]
+        assert "JWE_DECRYPT" in svc["environment"]
+        assert "JWE_PEER" in svc["environment"]
+        assert "MCP_URL" in svc["environment"]
+        assert "MCP_CA_CERT" in svc["environment"]
+        assert "MCP_CLIENT_CERT" in svc["environment"]
+        assert "MCP_CLIENT_KEY" in svc["environment"]
         assert "9999" in svc["group_add"]
         assert svc["depends_on"]["vault-agent"]["condition"] == "service_healthy"
 
@@ -89,6 +95,7 @@ def test_flink_services_mount_vault_keys_read_only(
         "/vault/secrets/comm/guardian/guardian/private.json",
         "/vault/secrets/comm/guardian/guardian/public.json",
         "/vault/secrets/comm/brain/guardian/public.json",
+        "/vault/secrets/signing/guardian/private.json",
         "/vault/secrets/broker/kafka/ca.crt",
         "/vault/secrets/broker/kafka/guardian.password",
         "/vault/secrets/broker/kafka/action_taker.password",
@@ -132,6 +139,28 @@ def test_vault_agent_hcl_configures_approle_and_rotation_templates(root: Path):
     twin_hcl = (root / "infra/vault/agent/twin-agent.hcl").read_text(encoding="utf-8")
     assert "?version=%d" in twin_hcl
     assert "with secret $prev" in twin_hcl
+    assert "secret/data/signing/guardian/public" in twin_hcl
+    assert "/vault/secrets/signing/guardian/public.pem" in twin_hcl
+    assert "/vault/secrets/signing/guardian/public.json" in twin_hcl
+    assert "signing/guardian/private" not in twin_hcl
+
+
+def test_vault_verdict_signing_policies_separate_sign_and_verify(root: Path):
+    guardian_pol = (root / "infra/vault/policies/guardian-app.hcl").read_text(
+        encoding="utf-8"
+    )
+    twin_pol = (root / "infra/vault/policies/twin-app.hcl").read_text(encoding="utf-8")
+    brain_pol = (root / "infra/vault/policies/brain-app.hcl").read_text(
+        encoding="utf-8"
+    )
+
+    assert 'path "secret/data/signing/guardian/private"' in guardian_pol
+    assert 'path "secret/data/signing/guardian/public"' in guardian_pol
+
+    for peer_policy in (twin_pol, brain_pol):
+        assert 'path "secret/data/signing/guardian/public"' in peer_policy
+        assert 'path "secret/metadata/signing/guardian/public"' in peer_policy
+        assert "signing/guardian/private" not in peer_policy
 
 
 def test_vault_agent_entrypoint_only_activates_in_prod(root: Path):

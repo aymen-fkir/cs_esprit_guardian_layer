@@ -131,9 +131,20 @@ def main() -> None:
         outbound = sensors
 
     rejected = rejected_streams[0].union(*rejected_streams[1:])
+    if ENVIRONMENT == "prod" and JWE_ENCRYPT_OUTPUT:
+        outbound_dlq = rejected.process(
+            EncryptJwe(
+                peer=JWE_OUTPUT_PEER,
+                environment=ENVIRONMENT,
+                encrypt_enabled=JWE_ENCRYPT_OUTPUT,
+            ),
+            output_type=Types.STRING(),
+        )
+    else:
+        outbound_dlq = rejected
 
     outbound.sink_to(kafka_sink(VALIDATED_TOPIC))
-    rejected.sink_to(kafka_sink(DLQ_TOPIC))
+    outbound_dlq.sink_to(kafka_sink(DLQ_TOPIC))
 
     env.execute("sensor-validation-pipeline")
 
