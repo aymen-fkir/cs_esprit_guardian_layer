@@ -57,9 +57,9 @@ error. Unknown keys are rejected.
 | `kafka.auto_offset_reset` | `earliest` | where a new group starts |
 | `kafka.pause_seconds` | `5.0` | pause while MCP is down |
 | `mcp.url` | `https://host.docker.internal:8740/mcp` | Twin MCP Streamable HTTP endpoint (overridden by `MCP_URL`) |
-| `mcp.ca_cert` | `/etc/mcp/certs/triplet-ca.cert.pem` | CA certificate verifying the Twin (overridden by `MCP_CA_CERT`) |
-| `mcp.client_cert` | `/etc/mcp/certs/guardian.cert.pem` | Guardian mTLS client certificate (overridden by `MCP_CLIENT_CERT`) |
-| `mcp.client_key` | `/etc/mcp/certs/guardian.key.pem` | Guardian mTLS private key (overridden by `MCP_CLIENT_KEY`) |
+| `mcp.ca_cert` | `/vault/secrets/mcp/ca.crt` (prod) / `/run/secrets/triplet_ca_cert` or `secrets/dev/triplet-ca.cert.pem` (dev) | CA certificate verifying the Twin (overridden by `MCP_CA_CERT`) |
+| `mcp.client_cert` | `/vault/secrets/mcp/guardian/guardian.cert.pem` (prod) / `/run/secrets/guardian_mcp_cert` or `secrets/dev/guardian.cert.pem` (dev) | Guardian mTLS client certificate (overridden by `MCP_CLIENT_CERT`) |
+| `mcp.client_key` | `/vault/secrets/mcp/guardian/guardian.key.pem` (prod) / `/run/secrets/guardian_mcp_key` or `secrets/dev/guardian.key.pem` (dev) | Guardian mTLS private key (overridden by `MCP_CLIENT_KEY`) |
 | `mcp.tls_min_version` | `1.3` | Minimum TLS version (`1.2` or `1.3`, overridden by `MCP_TLS_MIN_VERSION`) |
 | `mcp.check_hostname` | `true` | Verify server hostname against SANs (overridden by `MCP_CHECK_HOSTNAME`) |
 | `mcp.timeout` | `3.0` | seconds per MCP call |

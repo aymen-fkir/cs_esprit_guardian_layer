@@ -18,6 +18,12 @@ path "secret/data/signing/guardian/public"      { capabilities = ["read"] }
 path "secret/metadata/signing/guardian/private" { capabilities = ["read"] }
 path "secret/metadata/signing/guardian/public"  { capabilities = ["read"] }
 
+# Guardian MCP mutual-TLS client certificate, private key & CA
+path "secret/data/mcp/guardian"     { capabilities = ["read"] }
+path "secret/metadata/mcp/guardian" { capabilities = ["read"] }
+path "secret/data/mcp/ca"           { capabilities = ["read"] }
+path "secret/metadata/mcp/ca"       { capabilities = ["read"] }
+
 # Kafka broker auth (Guardian-stack credentials + shared public CA certificate)
 path "secret/data/broker/kafka/guardian"         { capabilities = ["read"] }
 path "secret/metadata/broker/kafka/guardian"     { capabilities = ["read"] }

@@ -12,6 +12,8 @@
 #       secret/supabase_db_roles/{reader,raw_data_writer,processed_writer,transform_writer,
 #                                 inference_writer,training_writer,schema_owner,mlflow_user}
 #       secret/signing/guardian/{private,public} (Ed25519 verdict signing/verification keypair)
+#       secret/mcp/guardian      (Guardian MCP mutual-TLS client cert & private key; guardian-app only)
+#       secret/mcp/ca            (optional Twin MCP CA cert, triplet-ca.cert.pem, if present)
 #       secret/comm/{owner}/{peer}/{public,private} (X25519 keypairs via rotate_keys.py)
 #
 # Requirements:
@@ -297,6 +299,38 @@ upload_verdict_signing_keys() {
 }
 
 # -----------------------------------------------------------------------------
+# 5b. Upload mcp/guardian (and optional mcp/ca) Mutual-TLS Client Credentials
+# -----------------------------------------------------------------------------
+
+upload_mcp_secrets() {
+    local cert_file="$SECRETS_DIR/guardian.cert.pem"
+    local key_file="$SECRETS_DIR/guardian.key.pem"
+    local ca_file="$SECRETS_DIR/triplet-ca.cert.pem"
+
+    if [[ ! -f "$cert_file" || ! -f "$key_file" ]]; then
+        echo "[ERROR] Missing Guardian MCP mTLS files: expected $cert_file and $key_file" >&2
+        return 1
+    fi
+
+    echo "[INFO] Uploading Guardian MCP mTLS certificate & key to ${VAULT_KV_MOUNT}/mcp/guardian..."
+    jq -n \
+        --rawfile cert_pem "$cert_file" \
+        --rawfile key_pem "$key_file" \
+        '{cert_pem: $cert_pem, key_pem: $key_pem}' \
+        | vault kv put -mount="$VAULT_KV_MOUNT" "mcp/guardian" - >/dev/null
+    echo "[OK] Uploaded mcp/guardian"
+
+    if [[ -f "$ca_file" ]]; then
+        echo "[INFO] Uploading Twin MCP CA certificate to ${VAULT_KV_MOUNT}/mcp/ca..."
+        jq -n --rawfile ca_cert "$ca_file" '{ca_cert: $ca_cert}' \
+            | vault kv put -mount="$VAULT_KV_MOUNT" "mcp/ca" - >/dev/null
+        echo "[OK] Uploaded mcp/ca"
+    else
+        echo "[INFO] Skipping mcp/ca ($ca_file not found)."
+    fi
+}
+
+# -----------------------------------------------------------------------------
 # 6. Seed comm/* X25519 Communication Keypairs via rotate_keys.py
 # -----------------------------------------------------------------------------
 
@@ -402,6 +436,7 @@ verify_rbac() {
     _assert_can_read guardian-app "$tok" "comm/twin/guardian/public"
     _assert_can_read guardian-app "$tok" "signing/guardian/private"
     _assert_can_read guardian-app "$tok" "signing/guardian/public"
+    _assert_can_read guardian-app "$tok" "mcp/guardian"
     _assert_cannot_read guardian-app "$tok" "broker/kafka/brain"
     _assert_cannot_read guardian-app "$tok" "broker/kafka/twin"
     _assert_cannot_read guardian-app "$tok" "broker/kafka/tls"
@@ -418,6 +453,7 @@ verify_rbac() {
     _assert_can_read brain-app "$tok" "comm/guardian/brain/public"
     _assert_can_read brain-app "$tok" "signing/guardian/public"
     _assert_cannot_read brain-app "$tok" "signing/guardian/private"
+    _assert_cannot_read brain-app "$tok" "mcp/guardian"
     _assert_cannot_read brain-app "$tok" "broker/kafka/guardian"
     _assert_cannot_read brain-app "$tok" "broker/kafka/twin"
     _assert_cannot_read brain-app "$tok" "broker/kafka/tls"
@@ -434,6 +470,7 @@ verify_rbac() {
     _assert_can_read twin-app "$tok" "comm/guardian/twin/public"
     _assert_can_read twin-app "$tok" "signing/guardian/public"
     _assert_cannot_read twin-app "$tok" "signing/guardian/private"
+    _assert_cannot_read twin-app "$tok" "mcp/guardian"
     _assert_cannot_read twin-app "$tok" "broker/kafka/guardian"
     _assert_cannot_read twin-app "$tok" "broker/kafka/brain"
     _assert_cannot_read twin-app "$tok" "broker/kafka/tls"
@@ -503,6 +540,7 @@ if [[ "$SKIP_SECRETS" == "false" ]]; then
     upload_kafka_secrets
     upload_supabase_secrets
     upload_verdict_signing_keys
+    upload_mcp_secrets
     seed_comm_keys
 else
     echo "[INFO] Skipping secret uploads (--skip-secrets)."

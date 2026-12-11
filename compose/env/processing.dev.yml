@@ -3,9 +3,11 @@
 
 x-dev-processing-env: &dev-processing-env
   ENVIRONMENT: dev
+  MCP_URL: ${MCP_URL:-https://mock-twin-mcp:8740/mcp}
+  KEY_SOURCE: ${KEY_SOURCE:-mcp}
   JWE_DECRYPT: ${JWE_DECRYPT:-false}
   JWE_ENCRYPT_OUTPUT: ${JWE_ENCRYPT_OUTPUT:-false}
-  SIGNATURE_VERIFY: ${SIGNATURE_VERIFY:-false}
+  SIGNATURE_VERIFY: ${SIGNATURE_VERIFY:-true}
   GUARDIAN_LAYER_LOG: ${GUARDIAN_LAYER_LOG:-DEBUG}
 
 services:
@@ -34,6 +36,9 @@ services:
     secrets:
       - postgres_password
       - verdict_signing_key
+      - guardian_mcp_cert
+      - guardian_mcp_key
+      - triplet_ca_cert
 
   job-submitter:
     environment:
@@ -77,9 +82,14 @@ services:
   action-taker:
     environment:
       ENVIRONMENT: dev
+      MCP_URL: ${MCP_URL:-https://mock-twin-mcp:8740/mcp}
       JWE_DECRYPT: ${JWE_DECRYPT:-false}
       ACTION_TAKER_DRY_RUN: ${ACTION_TAKER_DRY_RUN:-true}
       GUARDIAN_LAYER_LOG: ${GUARDIAN_LAYER_LOG:-DEBUG}
+    secrets:
+      - guardian_mcp_cert
+      - guardian_mcp_key
+      - triplet_ca_cert
     volumes:
       - ../../src/guardian_layer:/app/src/guardian_layer:ro
 
@@ -88,3 +98,9 @@ secrets:
     file: ../../secrets/postgres_password.txt
   verdict_signing_key:
     file: ../../secrets/verdict_signing_key.pem
+  guardian_mcp_cert:
+    file: ../../secrets/dev/guardian.cert.pem
+  guardian_mcp_key:
+    file: ../../secrets/dev/guardian.key.pem
+  triplet_ca_cert:
+    file: ../../secrets/dev/triplet-ca.cert.pem

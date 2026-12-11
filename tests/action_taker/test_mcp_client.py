@@ -456,3 +456,90 @@ def test_plain_http_url_skips_mtls_cert_loading(tmp_path):
         assert client._ssl_context is None
     finally:
         client.close()
+
+
+def test_mock_twin_mcp_server_enforces_mtls(tmp_path):
+    import importlib
+    import socket
+    import sys
+
+    import uvicorn
+
+    from guardian_layer.mcp_client.client import McpToolClient
+    from guardian_layer.utils.helpers import find_project_root
+
+    root = find_project_root()
+    assert root is not None
+    twin_dir = str(root / "mocks" / "twin")
+    if twin_dir not in sys.path:
+        sys.path.insert(0, twin_dir)
+    mock_mcp = importlib.import_module("mcp_server")
+
+    ca_path, srv_cert, srv_key, cli_cert, cli_key = _issue_mtls_bundle(tmp_path)
+    ssl_kwargs = mock_mcp.build_server_ssl_kwargs(
+        certfile=srv_cert,
+        keyfile=srv_key,
+        ca_certs=ca_path,
+        require_client_cert=True,
+        tls_min_version="1.3",
+    )
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+
+    config = uvicorn.Config(
+        mock_mcp.build_app("127.0.0.1", "streamable-http"),
+        host="127.0.0.1",
+        port=port,
+        log_level="error",
+        **ssl_kwargs,
+    )
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10.0
+    while not server.started and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert server.started, "mock twin MCP server did not start"
+
+    url = f"https://127.0.0.1:{port}/mcp"
+    good_client = McpToolClient(
+        url,
+        timeout_s=5.0,
+        ca_cert=ca_path,
+        client_cert=cli_cert,
+        client_key=cli_key,
+        tls_min_version="1.3",
+    )
+    bad_client = McpToolClient(
+        url,
+        timeout_s=2.0,
+        ca_cert=ca_path,
+        tls_min_version="1.3",
+    )
+    try:
+        good_exec = ActionExecutor(
+            good_client,
+            retry_attempts=1,
+            backoff_seconds=0,
+            dry_run=False,
+            stop_event=threading.Event(),
+        )
+        assert good_exec.execute(ISOLATE).status is OutcomeStatus.DONE
+        assert good_exec.execute(REINSTATE).status is OutcomeStatus.DONE
+
+        bad_exec = ActionExecutor(
+            bad_client,
+            retry_attempts=1,
+            backoff_seconds=0,
+            dry_run=False,
+            stop_event=threading.Event(),
+        )
+        with pytest.raises(McpUnavailable):
+            bad_exec.execute(ISOLATE)
+    finally:
+        good_client.close()
+        bad_client.close()
+        server.should_exit = True
+        thread.join(timeout=5.0)

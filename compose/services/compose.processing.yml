@@ -16,6 +16,8 @@ x-flink-common: &flink-common
       PYTHON_VERSION: "3.11"
   image: sensor-flink:1.20
   restart: unless-stopped
+  group_add:
+    - "9999"
   extra_hosts:
     - "host.docker.internal:host-gateway"
   logging: *default-logging
@@ -27,18 +29,23 @@ x-flink-common: &flink-common
     KAFKA_GROUP_ID: guardian-processor-raw
     KAFKA_SECURITY_PROTOCOL: SASL_SSL
     KAFKA_SSL_CA_LOCATION: ${KAFKA_SSL_CA_LOCATION:-}
-    MCP_URL: ${MCP_URL:-http://twin_layer:8000/sse}
+    MCP_URL: ${MCP_URL:-https://host.docker.internal:8740/mcp}
+    MCP_CA_CERT: ${MCP_CA_CERT:-}
+    MCP_CLIENT_CERT: ${MCP_CLIENT_CERT:-}
+    MCP_CLIENT_KEY: ${MCP_CLIENT_KEY:-}
+    MCP_TLS_MIN_VERSION: ${MCP_TLS_MIN_VERSION:-1.3}
+    MCP_CHECK_HOSTNAME: ${MCP_CHECK_HOSTNAME:-true}
     ENVIRONMENT: ${ENVIRONMENT:-dev}
     GUARDIAN_LAYER_LOG_FORMAT: json
     PARALLELISM: "6"
     VAULT_SECRETS_DIR: /vault/secrets
-    KEY_SOURCE: ${KEY_SOURCE:-vault_then_mcp}
+    KEY_SOURCE: ${KEY_SOURCE:-mcp}
     VAULT_ROTATION_GRACE_SECONDS: ${VAULT_ROTATION_GRACE_SECONDS:-3600}
     JWE_DECRYPT: ${JWE_DECRYPT:-true}
     JWE_PEER: ${JWE_PEER:-twin}
     JWE_ENCRYPT_OUTPUT: ${JWE_ENCRYPT_OUTPUT:-true}
     JWE_OUTPUT_PEER: ${JWE_OUTPUT_PEER:-guardian}
-    SIGNATURE_VERIFY: ${SIGNATURE_VERIFY:-false}
+    SIGNATURE_VERIFY: ${SIGNATURE_VERIFY:-true}
     FLINK_PROPERTIES: |
       jobmanager.rpc.address: jobmanager
       jobmanager.memory.process.size: 1024m
@@ -87,7 +94,7 @@ services:
       test:
         [
           "CMD-SHELL",
-          "test -f /tmp/vault-agent.ready || (test -s /tmp/vault-agent.pid && kill -0 $$(cat /tmp/vault-agent.pid) 2>/dev/null && test -s /tmp/vault-auth/token && test -s /vault/secrets/comm/guardian/twin/private.json && test -s /vault/secrets/comm/guardian/guardian/private.json && test -s /vault/secrets/comm/guardian/guardian/public.json && test -s /vault/secrets/comm/brain/guardian/public.json && test -s /vault/secrets/signing/guardian/private.json && test -s /vault/secrets/broker/kafka/ca.crt && test -s /vault/secrets/broker/kafka/guardian.password && test -s /vault/secrets/broker/kafka/action_taker.password)",
+          "test -f /tmp/vault-agent.ready || (test -s /tmp/vault-agent.pid && kill -0 $$(cat /tmp/vault-agent.pid) 2>/dev/null && test -s /tmp/vault-auth/token && test -s /vault/secrets/comm/guardian/twin/private.json && test -s /vault/secrets/comm/guardian/guardian/private.json && test -s /vault/secrets/comm/guardian/guardian/public.json && test -s /vault/secrets/comm/brain/guardian/public.json && test -s /vault/secrets/signing/guardian/private.json && test -s /vault/secrets/mcp/guardian/guardian.cert.pem && test -s /vault/secrets/mcp/guardian/guardian.key.pem && test -s /vault/secrets/broker/kafka/ca.crt && test -s /vault/secrets/broker/kafka/guardian.password && test -s /vault/secrets/broker/kafka/action_taker.password)",
         ]
       interval: 5s
       timeout: 3s
@@ -258,9 +265,9 @@ services:
       JWE_DECRYPT: ${JWE_DECRYPT:-true}
       JWE_PEER: ${ACTION_TAKER_JWE_PEER:-guardian}
       MCP_URL: ${MCP_URL:-https://host.docker.internal:8740/mcp}
-      MCP_CA_CERT: ${MCP_CA_CERT:-/etc/mcp/certs/triplet-ca.cert.pem}
-      MCP_CLIENT_CERT: ${MCP_CLIENT_CERT:-/etc/mcp/certs/guardian.cert.pem}
-      MCP_CLIENT_KEY: ${MCP_CLIENT_KEY:-/etc/mcp/certs/guardian.key.pem}
+      MCP_CA_CERT: ${MCP_CA_CERT:-}
+      MCP_CLIENT_CERT: ${MCP_CLIENT_CERT:-}
+      MCP_CLIENT_KEY: ${MCP_CLIENT_KEY:-}
       MCP_TLS_MIN_VERSION: ${MCP_TLS_MIN_VERSION:-1.3}
       MCP_CHECK_HOSTNAME: ${MCP_CHECK_HOSTNAME:-true}
       ACTION_TAKER_CONFIG: /app/src/guardian_layer/consumer_producer/action_taker/utils/settings.yaml
@@ -276,7 +283,6 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ../../secrets/kafka/ca.crt:/etc/kafka/secrets/ca.crt:ro
-      - ${MCP_CERTS_DIR:-../../secrets/mcp}:/etc/mcp/certs:ro
       - vault_keys:/vault/secrets:ro
     depends_on:
       vault-agent:

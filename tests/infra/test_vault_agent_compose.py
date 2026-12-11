@@ -96,6 +96,8 @@ def test_flink_services_mount_vault_keys_read_only(
         "/vault/secrets/comm/guardian/guardian/public.json",
         "/vault/secrets/comm/brain/guardian/public.json",
         "/vault/secrets/signing/guardian/private.json",
+        "/vault/secrets/mcp/guardian/guardian.cert.pem",
+        "/vault/secrets/mcp/guardian/guardian.key.pem",
         "/vault/secrets/broker/kafka/ca.crt",
         "/vault/secrets/broker/kafka/guardian.password",
         "/vault/secrets/broker/kafka/action_taker.password",
@@ -128,6 +130,9 @@ def test_vault_agent_hcl_configures_approle_and_rotation_templates(root: Path):
     assert "/vault/secrets/broker/kafka/ca.crt" in hcl
     assert "/vault/secrets/broker/kafka/guardian.password" in hcl
     assert "/vault/secrets/broker/kafka/action_taker.password" in hcl
+    assert 'secret "secret/data/mcp/guardian"' in hcl
+    assert "/vault/secrets/mcp/guardian/guardian.cert.pem" in hcl
+    assert "/vault/secrets/mcp/guardian/guardian.key.pem" in hcl
     assert hcl.count("/vault/config/notify-rotation.sh") == 6
     assert hcl.count("exec {") == 6
     assert 'parseInt (printf "%v" .Data.current_version)' in hcl
@@ -161,6 +166,10 @@ def test_vault_verdict_signing_policies_separate_sign_and_verify(root: Path):
         assert 'path "secret/data/signing/guardian/public"' in peer_policy
         assert 'path "secret/metadata/signing/guardian/public"' in peer_policy
         assert "signing/guardian/private" not in peer_policy
+        assert "mcp/guardian" not in peer_policy
+
+    assert 'path "secret/data/mcp/guardian"' in guardian_pol
+    assert 'path "secret/metadata/mcp/guardian"' in guardian_pol
 
 
 def test_vault_agent_entrypoint_only_activates_in_prod(root: Path):
