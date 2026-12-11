@@ -373,6 +373,43 @@ EOH
 }
 
 # ---------------------------------------------------------------------------
+# Guardian MCP mutual-TLS client certificate & private key (for action-taker)
+# ---------------------------------------------------------------------------
+
+template {
+  destination      = "/vault/secrets/mcp/guardian/guardian.cert.pem"
+  perms            = "0644"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/data/mcp/guardian" -}}
+{{- if .Data.data.cert_pem }}{{ .Data.data.cert_pem }}{{ else if .Data.data.certificate }}{{ .Data.data.certificate }}{{ end -}}
+{{- end -}}
+EOH
+}
+
+template {
+  destination      = "/vault/secrets/mcp/guardian/guardian.key.pem"
+  perms            = "0640"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/data/mcp/guardian" -}}
+{{- if .Data.data.key_pem }}{{ .Data.data.key_pem }}{{ else if .Data.data.private_key }}{{ .Data.data.private_key }}{{ end -}}
+{{- end -}}
+EOH
+}
+
+template {
+  destination      = "/vault/secrets/mcp/ca.crt"
+  perms            = "0644"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/data/mcp/ca" -}}
+{{- if .Data.data.ca_cert }}{{ .Data.data.ca_cert }}{{ else if .Data.data.ca_crt }}{{ .Data.data.ca_crt }}{{ end -}}
+{{- end -}}
+EOH
+}
+
+# ---------------------------------------------------------------------------
 # Kafka broker CA certificate & Guardian-stack SASL credentials
 # ---------------------------------------------------------------------------
 

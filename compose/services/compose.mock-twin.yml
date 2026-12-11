@@ -34,6 +34,7 @@ x-mock-twin-env: &mock-twin-env
   TWIN_RATE: ${TWIN_RATE:-0}
   TWIN_INTERVAL_SECONDS: ${TWIN_INTERVAL_SECONDS:-0.2}
   TWIN_SEED: ${TWIN_SEED:-42}
+  TWIN_SIGN_READINGS: ${TWIN_SIGN_READINGS:-true}
   TWIN_DRY_RUN: ${TWIN_DRY_RUN:-false}
   TWIN_LOG_LEVEL: ${TWIN_LOG_LEVEL:-INFO}
 
@@ -106,6 +107,34 @@ services:
       kafka-healthcheck:
         condition: service_completed_successfully
 
+  mock-twin-mcp:
+    build:
+      context: ../..
+      dockerfile: container/Dockerfile.twin-mcp
+    image: guardian-mock-twin-mcp:latest
+    container_name: mock-twin-mcp
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8740:8740"
+    environment:
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: 8740
+      TWIN_SEED: ${TWIN_SEED:-42}
+      MCP_TRANSPORT: ${MOCK_TWIN_MCP_TRANSPORT:-streamable-http}
+      MCP_TLS_ENABLED: ${MCP_TLS_ENABLED:-true}
+      MCP_REQUIRE_CLIENT_CERT: ${MCP_REQUIRE_CLIENT_CERT:-true}
+      MCP_TLS_MIN_VERSION: ${MCP_TLS_MIN_VERSION:-1.3}
+      MCP_TLS_CERT: ${TWIN_MCP_CERT:-/run/secrets/twin_mcp_cert}
+      MCP_TLS_KEY: ${TWIN_MCP_KEY:-/run/secrets/twin_mcp_key}
+      MCP_TLS_CA: ${TWIN_MCP_CA:-/run/secrets/triplet_ca_cert}
+    secrets:
+      - twin_mcp_cert
+      - twin_mcp_key
+      - triplet_ca_cert
+    networks:
+      - shared-backend
+    logging: *default-logging
+
 networks:
   shared-backend:
     external: true
@@ -116,3 +145,9 @@ volumes:
 secrets:
   kafka_twin_password:
     file: ${KAFKA_PASSWORD_HOST_FILE:-../../secrets/kafka_twin_password.txt}
+  twin_mcp_cert:
+    file: ${TWIN_MCP_CERT_HOST_FILE:-../../secrets/dev/city-twin.cert.pem}
+  twin_mcp_key:
+    file: ${TWIN_MCP_KEY_HOST_FILE:-../../secrets/dev/city-twin.key.pem}
+  triplet_ca_cert:
+    file: ${TRIPLET_CA_HOST_FILE:-../../secrets/dev/triplet-ca.cert.pem}

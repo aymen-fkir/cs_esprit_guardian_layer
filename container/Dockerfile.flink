@@ -62,6 +62,10 @@ RUN mkdir -p guardian_layer && touch guardian_layer/__init__.py
 COPY src/guardian_layer/consumer_producer/__init__.py \
     guardian_layer/consumer_producer/
 
+# Shared mTLS MCP client (used by VerifySignature to fetch Twin device keys)
+COPY src/guardian_layer/mcp_client/ \
+    guardian_layer/mcp_client/
+
 # Kafka consumer: job, jobs, mcp_client, shared
 COPY src/guardian_layer/consumer_producer/kafka_consumer/ \
     guardian_layer/consumer_producer/kafka_consumer/
@@ -109,7 +113,8 @@ ENV GUARDIAN_CONFIG=/opt/flink/usrlib/config/settings.yaml
 ENV KAFKA_CONNECTOR_JAR=file:///opt/flink/lib/flink-sql-connector-kafka-3.3.0-1.20.jar
 
 # CI builds every Dockerfile: fail here, not at job submission, on a broken import
-RUN python -B -c "import guardian_layer.consumer_producer.kafka_consumer.job, \
+RUN python -B -c "import guardian_layer.mcp_client.client, \
+    guardian_layer.consumer_producer.kafka_consumer.job, \
     guardian_layer.consumer_producer.kafka_consumer.jobs.sensor_validation, \
     guardian_layer.consumer_producer.kafka_consumer.shared.async_compat, \
     guardian_layer.consumer_producer.kafka_consumer.shared.confirmation, \

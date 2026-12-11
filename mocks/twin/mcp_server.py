@@ -7,7 +7,11 @@ Does NOT route over Kafka. Strictly isolated from Ground Truth SQLite database.
 
 from __future__ import annotations
 
+import inspect
 import logging
+import os
+import ssl
+from pathlib import Path
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
@@ -27,7 +31,8 @@ def get_active_simulator() -> CitySimulator:
     """Get active simulator instance or initialize default."""
     global _ACTIVE_SIMULATOR
     if _ACTIVE_SIMULATOR is None:
-        _ACTIVE_SIMULATOR = CitySimulator(seed=42)
+        seed = int(os.getenv("TWIN_SEED", "42"))
+        _ACTIVE_SIMULATOR = CitySimulator(seed=seed)
     return _ACTIVE_SIMULATOR
 
 
@@ -232,12 +237,137 @@ def rollback_reading(reading_id: str) -> dict[str, Any]:
     return sim.rollback_reading(reading_id=reading_id)
 
 
-if __name__ == "__main__":
-    import os
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name, "").strip().lower()
+    if not raw:
+        return default
+    return raw in ("1", "true", "yes", "on")
 
+
+def _first_existing(*candidates: Path) -> Path | None:
+    for path in candidates:
+        if path.is_file():
+            return path
+    return None
+
+
+def resolve_tls_paths() -> tuple[Path | None, Path | None, Path | None]:
+    """Resolve (cert, key, ca) from env, Docker secrets, secrets/dev/, or secrets/."""
+    repo_secrets = Path(__file__).resolve().parents[2] / "secrets"
+
+    def _pick(env_name: str, docker_name: str, local_name: str) -> Path | None:
+        override = os.getenv(env_name, "").strip()
+        if override:
+            return Path(override)
+        return _first_existing(
+            Path("/run/secrets") / docker_name,
+            repo_secrets / "dev" / local_name,
+            repo_secrets / local_name,
+        )
+
+    return (
+        _pick("MCP_TLS_CERT", "twin_mcp_cert", "city-twin.cert.pem"),
+        _pick("MCP_TLS_KEY", "twin_mcp_key", "city-twin.key.pem"),
+        _pick("MCP_TLS_CA", "triplet_ca_cert", "triplet-ca.cert.pem"),
+    )
+
+
+def build_server_ssl_kwargs(
+    *,
+    certfile: str | Path | None,
+    keyfile: str | Path | None,
+    ca_certs: str | Path | None,
+    require_client_cert: bool = True,
+    tls_min_version: str = "1.3",
+) -> dict[str, Any]:
+    """Build uvicorn SSL/mTLS keyword arguments matching the real Twin (:8740/mcp)."""
+    import uvicorn
+
+    if not certfile or not keyfile:
+        raise ValueError(
+            "MCP TLS requires both server cert (city-twin.cert.pem) and "
+            "server key (city-twin.key.pem)"
+        )
+    cert_path, key_path = Path(certfile), Path(keyfile)
+    for label, path in (("server cert", cert_path), ("server key", key_path)):
+        if not path.is_file():
+            raise FileNotFoundError(f"Mock Twin MCP {label} not found: {path}")
+
+    if require_client_cert:
+        if not ca_certs:
+            raise ValueError(
+                "MCP mutual TLS requires CA cert (triplet-ca.cert.pem) via MCP_TLS_CA"
+            )
+        ca_path = Path(ca_certs)
+        if not ca_path.is_file():
+            raise FileNotFoundError(f"Mock Twin MCP CA cert not found: {ca_path}")
+    else:
+        ca_path = Path(ca_certs) if ca_certs else None
+
+    min_ver = (
+        ssl.TLSVersion.TLSv1_2
+        if str(tls_min_version).strip() in ("1.2", "TLSv1.2")
+        else ssl.TLSVersion.TLSv1_3
+    )
+
+    kwargs: dict[str, Any] = {
+        "ssl_certfile": str(cert_path),
+        "ssl_keyfile": str(key_path),
+        "ssl_cert_reqs": (
+            int(ssl.CERT_REQUIRED) if require_client_cert else int(ssl.CERT_NONE)
+        ),
+    }
+    if ca_path is not None:
+        kwargs["ssl_ca_certs"] = str(ca_path)
+
+    if "ssl_context_factory" in inspect.signature(uvicorn.Config.__init__).parameters:
+
+        def _make_ctx(_config: Any, default_factory: Any) -> ssl.SSLContext:
+            ctx = default_factory()
+            ctx.minimum_version = min_ver
+            return ctx
+
+        kwargs["ssl_context_factory"] = _make_ctx
+
+    return kwargs
+
+
+def build_app(host: str, transport: str) -> Any:
+    mode = transport.strip().lower()
+    if mode == "sse":
+        return mcp.sse_app(host=host)
+    if mode in ("streamable-http", "http", "mcp"):
+        return mcp.streamable_http_app(host=host)
+    raise ValueError(
+        f"Unsupported MCP_TRANSPORT={transport!r}; expected 'streamable-http' or 'sse'"
+    )
+
+
+if __name__ == "__main__":
     import uvicorn
 
     host = os.getenv("MCP_HOST", "0.0.0.0")
-    port = int(os.getenv("MCP_PORT", "8000"))
-    print(f"Starting Twin MCP Command Server on http://{host}:{port}/sse...")
-    uvicorn.run(mcp.sse_app(host=host), host=host, port=port)
+    port = int(os.getenv("MCP_PORT", "8740"))
+    transport = os.getenv("MCP_TRANSPORT", "streamable-http")
+    tls_enabled = _env_bool("MCP_TLS_ENABLED", default=True)
+    require_client_cert = _env_bool("MCP_REQUIRE_CLIENT_CERT", default=True)
+    tls_min_version = os.getenv("MCP_TLS_MIN_VERSION", "1.3")
+
+    ssl_kwargs: dict[str, Any] = {}
+    if tls_enabled:
+        cert_path, key_path, ca_path = resolve_tls_paths()
+        ssl_kwargs = build_server_ssl_kwargs(
+            certfile=cert_path,
+            keyfile=key_path,
+            ca_certs=ca_path,
+            require_client_cert=require_client_cert,
+            tls_min_version=tls_min_version,
+        )
+
+    scheme = "https" if tls_enabled else "http"
+    endpoint = "/sse" if transport.strip().lower() == "sse" else "/mcp"
+    print(
+        f"Starting Mock Twin MCP Command Server on {scheme}://{host}:{port}{endpoint} "
+        f"(tls={tls_enabled}, mtls={tls_enabled and require_client_cert})..."
+    )
+    uvicorn.run(build_app(host, transport), host=host, port=port, **ssl_kwargs)

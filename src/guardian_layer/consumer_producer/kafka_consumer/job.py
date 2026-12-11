@@ -26,13 +26,13 @@ from guardian_layer.consumer_producer.kafka_consumer.shared.kafka import (
 )
 
 # Fail closed: JWE decryption and output encryption activate only in prod;
-# per-device signature verification is currently disabled unless explicitly enabled.
+# per-device Ed25519 signature verification is enabled by default via Twin MCP.
 ENVIRONMENT = os.getenv("ENVIRONMENT", "prod").strip().lower()
 JWE_DECRYPT = env_flag("JWE_DECRYPT", default=True)
 JWE_PEER = os.getenv("JWE_PEER", "twin").strip().lower()
 JWE_ENCRYPT_OUTPUT = env_flag("JWE_ENCRYPT_OUTPUT", default=True)
 JWE_OUTPUT_PEER = os.getenv("JWE_OUTPUT_PEER", "guardian").strip().lower()
-SIGNATURE_VERIFY = env_flag("SIGNATURE_VERIFY", default=False)
+SIGNATURE_VERIFY = env_flag("SIGNATURE_VERIFY", default=True)
 TRANSFORMER_NAME = os.getenv("TRANSFORMER_NAME", "twin_v1")
 PARALLELISM = int(os.getenv("PARALLELISM", "6"))  # <= partitions of sensors.raw
 INPUT_TOPIC = os.getenv("KAFKA_INPUT_TOPIC", "telemetry-ingest")

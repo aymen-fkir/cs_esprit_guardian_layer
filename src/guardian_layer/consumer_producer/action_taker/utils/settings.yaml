@@ -15,9 +15,8 @@ kafka:
 
 mcp:
   url: "https://host.docker.internal:8740/mcp"
-  ca_cert: "/etc/mcp/certs/triplet-ca.cert.pem"
-  client_cert: "/etc/mcp/certs/guardian.cert.pem"
-  client_key: "/etc/mcp/certs/guardian.key.pem"
+  client_cert: "/run/secrets/guardian_mcp_cert"
+  client_key: "/run/secrets/guardian_mcp_key"
   tls_min_version: "1.3"
   timeout: 3.0
   retry_attempts: 5

@@ -144,3 +144,33 @@ def test_jwe_settings_active_only_in_prod(monkeypatch, tmp_path):
 
     monkeypatch.setenv("JWE_DECRYPT", "false")
     assert JweSettings().active is False
+
+
+def test_mcp_certs_resolve_from_vault_in_prod_and_secrets_in_dev(monkeypatch, tmp_path):
+    for var in (
+        "MCP_CA_CERT",
+        "MCP_CLIENT_CERT",
+        "MCP_CLIENT_KEY",
+        "VAULT_SECRETS_DIR",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    # Prod: resolves from VAULT_SECRETS_DIR/mcp/guardian/* (+ optional mcp/ca.crt)
+    mcp_dir = tmp_path / "mcp"
+    (mcp_dir / "guardian").mkdir(parents=True)
+    (mcp_dir / "ca.crt").write_text("CA-PEM", encoding="utf-8")
+    monkeypatch.setenv("ENVIRONMENT", "prod")
+    monkeypatch.setenv("VAULT_SECRETS_DIR", str(tmp_path))
+
+    prod = McpSettings()
+    assert prod.client_cert == mcp_dir / "guardian" / "guardian.cert.pem"
+    assert prod.client_key == mcp_dir / "guardian" / "guardian.key.pem"
+    assert prod.ca_cert == mcp_dir / "ca.crt"
+
+    # Dev: resolves from secrets/dev/ (or secrets/ fallback) when /run/secrets is absent
+    monkeypatch.setenv("ENVIRONMENT", "dev")
+    dev = McpSettings()
+    assert dev.client_cert is not None and dev.client_cert.name == "guardian.cert.pem"
+    assert dev.client_key is not None and dev.client_key.name == "guardian.key.pem"
+    assert dev.client_cert.parent.name in ("dev", "secrets")
+    assert dev.client_key.parent.name in ("dev", "secrets")

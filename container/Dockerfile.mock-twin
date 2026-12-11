@@ -59,6 +59,8 @@ COPY src/guardian_layer/models/ /app/src/guardian_layer/models/
 COPY src/guardian_layer/utils/schema.py \
      src/guardian_layer/utils/sensor_verification.py \
      /app/src/guardian_layer/utils/
+COPY src/guardian_layer/utils/crypto/ \
+     /app/src/guardian_layer/utils/crypto/
 COPY src/guardian_layer/consumer_producer/kafka_consumer/jobs/sensor_validation/crypto/ \
      /app/src/guardian_layer/consumer_producer/kafka_consumer/jobs/sensor_validation/crypto/
 RUN touch /app/src/guardian_layer/consumer_producer/kafka_consumer/jobs/sensor_validation/__init__.py

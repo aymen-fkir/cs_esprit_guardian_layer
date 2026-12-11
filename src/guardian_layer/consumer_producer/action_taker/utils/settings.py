@@ -16,6 +16,8 @@ from guardian_layer.utils.helpers import find_project_root
 
 CONFIG_ENV = "ACTION_TAKER_CONFIG"
 REPO_CONFIG = "src/guardian_layer/consumer_producer/action_taker/utils/settings.yaml"
+DEFAULT_MCP_CLIENT_CERT = Path("/run/secrets/guardian_mcp_cert")
+DEFAULT_MCP_CLIENT_KEY = Path("/run/secrets/guardian_mcp_key")
 
 
 class KafkaSettings(BaseModel):
@@ -84,8 +86,8 @@ class McpSettings(BaseModel):
 
     url: str = "https://host.docker.internal:8740/mcp"
     ca_cert: Path | None = None
-    client_cert: Path | None = None
-    client_key: Path | None = None
+    client_cert: Path | None = DEFAULT_MCP_CLIENT_CERT
+    client_key: Path | None = DEFAULT_MCP_CLIENT_KEY
     tls_min_version: Literal["1.2", "1.3"] = "1.3"
     check_hostname: bool = True
     timeout: float = Field(default=3.0, gt=0)
@@ -93,21 +95,70 @@ class McpSettings(BaseModel):
     retry_backoff_seconds: float = Field(default=0.5, ge=0)
 
     def model_post_init(self, context: Any, /) -> None:
+        is_prod = os.environ.get("ENVIRONMENT", "dev").strip().lower() == "prod"
+        vault_dir = Path(
+            os.environ.get("VAULT_SECRETS_DIR", "/vault/secrets").strip()
+            or "/vault/secrets"
+        )
+        root = None if is_prod else find_project_root()
+
         url_override = os.environ.get("MCP_URL", "").strip()
         if url_override:
             self.url = url_override
 
-        ca_override = os.environ.get("MCP_CA_CERT", "").strip()
-        if ca_override:
-            self.ca_cert = Path(ca_override)
-
         cert_override = os.environ.get("MCP_CLIENT_CERT", "").strip()
         if cert_override:
             self.client_cert = Path(cert_override)
+        elif is_prod and self.client_cert == DEFAULT_MCP_CLIENT_CERT:
+            self.client_cert = vault_dir / "mcp" / "guardian" / "guardian.cert.pem"
+        elif (
+            not is_prod
+            and self.client_cert == DEFAULT_MCP_CLIENT_CERT
+            and not DEFAULT_MCP_CLIENT_CERT.is_file()
+            and root is not None
+        ):
+            dev_cert = root / "secrets" / "dev" / "guardian.cert.pem"
+            self.client_cert = (
+                dev_cert
+                if dev_cert.is_file()
+                else root / "secrets" / "guardian.cert.pem"
+            )
 
         key_override = os.environ.get("MCP_CLIENT_KEY", "").strip()
         if key_override:
             self.client_key = Path(key_override)
+        elif is_prod and self.client_key == DEFAULT_MCP_CLIENT_KEY:
+            self.client_key = vault_dir / "mcp" / "guardian" / "guardian.key.pem"
+        elif (
+            not is_prod
+            and self.client_key == DEFAULT_MCP_CLIENT_KEY
+            and not DEFAULT_MCP_CLIENT_KEY.is_file()
+            and root is not None
+        ):
+            dev_key = root / "secrets" / "dev" / "guardian.key.pem"
+            self.client_key = (
+                dev_key if dev_key.is_file() else root / "secrets" / "guardian.key.pem"
+            )
+
+        ca_override = os.environ.get("MCP_CA_CERT", "").strip()
+        if ca_override:
+            self.ca_cert = Path(ca_override)
+        elif is_prod and self.ca_cert is None:
+            vault_ca = vault_dir / "mcp" / "ca.crt"
+            if vault_ca.is_file():
+                self.ca_cert = vault_ca
+        elif not is_prod and self.ca_cert is None:
+            docker_ca = Path("/run/secrets/triplet_ca_cert")
+            if docker_ca.is_file():
+                self.ca_cert = docker_ca
+            elif root is not None:
+                for local_ca in (
+                    root / "secrets" / "dev" / "triplet-ca.cert.pem",
+                    root / "secrets" / "triplet-ca.cert.pem",
+                ):
+                    if local_ca.is_file():
+                        self.ca_cert = local_ca
+                        break
 
         tls_override = os.environ.get("MCP_TLS_MIN_VERSION", "").strip()
         if tls_override in ("1.2", "1.3"):

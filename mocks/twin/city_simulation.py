@@ -6,9 +6,15 @@ unit-testing Layers 2/3 without randomness, wall-clock pacing, or a ledger.
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import json
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 ZONES = [f"zone-{i}" for i in range(1, 7)]
 
@@ -49,6 +55,7 @@ class MockCitySimulator:
         self.sim_dt = datetime(2026, 10, 17, 12, 0, 0, tzinfo=UTC)
         self.tick_count = 0
         self.devices: dict[str, dict[str, Any]] = {}
+        self._private_keys: dict[str, Ed25519PrivateKey] = {}
         self.zone_dispatches: dict[str, list[dict[str, Any]]] = {z: [] for z in ZONES}
         self.command_results: dict[str, dict[str, Any]] = {}
         self.recent_readings_buffer: dict[str, dict[str, Any]] = {}
@@ -59,6 +66,17 @@ class MockCitySimulator:
             n = zone_id.split("-")[-1]
             for suffix, dtype, unit, val, lo, hi in TEMPLATES:
                 did = f"z{n}-{suffix}"
+                key_seed = hashlib.sha256(
+                    f"guardian-mock-twin:{seed}:{did}".encode()
+                ).digest()
+                priv = Ed25519PrivateKey.from_private_bytes(key_seed)
+                pub_b64 = base64.b64encode(
+                    priv.public_key().public_bytes(
+                        serialization.Encoding.Raw,
+                        serialization.PublicFormat.Raw,
+                    )
+                ).decode("ascii")
+                self._private_keys[did] = priv
                 self.devices[did] = {
                     "device_id": did,
                     "zone_id": zone_id,
@@ -72,7 +90,7 @@ class MockCitySimulator:
                     "seq": 0,
                     "current_value": val,
                     "actuator_state": dict(INITIAL_ACTUATORS.get(dtype, {})),
-                    "public_key": f"mock-pub-{did}",
+                    "public_key": pub_b64,
                 }
 
     # ---- clock -----------------------------------------------------------
@@ -229,6 +247,17 @@ class MockCitySimulator:
     def get_device_public_key(self, device_id: str) -> str | None:
         d = self.devices.get(device_id)
         return d["public_key"] if d else None
+
+    def sign_payload(self, device_id: str, payload: dict[str, Any]) -> str:
+        """Sign canonical JSON of ``payload`` (excluding ``sig``) with Ed25519."""
+        priv = self._private_keys.get(device_id)
+        if priv is None:
+            raise KeyError(f"Unknown device_id for signing: {device_id!r}")
+        body = {k: v for k, v in payload.items() if k != "sig"}
+        canonical = json.dumps(body, sort_keys=True, separators=(",", ":")).encode(
+            "utf-8"
+        )
+        return base64.b64encode(priv.sign(canonical)).decode("ascii")
 
     def get_device_state(self, device_id: str) -> dict[str, Any] | None:
         d = self.devices.get(device_id)

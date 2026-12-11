@@ -20,6 +20,8 @@ guardian = {
         "comm/brain/guardian/public",
         "signing/guardian/private",
         "signing/guardian/public",
+        "mcp/guardian",
+        "mcp/ca",
         "broker/kafka/guardian",
         "broker/kafka/action_taker",
         "broker/kafka/ca",

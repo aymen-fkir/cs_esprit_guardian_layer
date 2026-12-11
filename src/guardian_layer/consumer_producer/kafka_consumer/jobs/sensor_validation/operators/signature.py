@@ -9,13 +9,11 @@ from collections.abc import Iterator
 from pyflink.datastream.functions import ProcessFunction
 from pyflink.datastream.output_tag import OutputTag
 
-from guardian_layer.consumer_producer.kafka_consumer.mcp_client.client import (
-    McpToolClient,
-)
 from guardian_layer.consumer_producer.kafka_consumer.shared.dlq import (
     REJECTED,
     reject,
 )
+from guardian_layer.mcp_client.client import mcp_client_from_env
 
 from ..auth.key_providers import (
     CompositeKeyProvider,
@@ -65,7 +63,7 @@ class VerifySignature(ProcessFunction):
             .lower()
         )
         if not key_source:
-            key_source = "vault_then_mcp" if vault_dir else "mcp"
+            key_source = "mcp"
         if key_source not in ("vault", "mcp", "vault_then_mcp"):
             raise ValueError(f"Unsupported KEY_SOURCE: {key_source!r}")
 
@@ -99,19 +97,13 @@ class VerifySignature(ProcessFunction):
             if key_source == "vault":
                 provider = vault_provider
             else:
-                mcp_url = self._mcp_url or os.getenv(
-                    "MCP_URL", "http://twin_layer:8000/sse"
-                )
-                self._client = McpToolClient(url=mcp_url, timeout_s=15.0)
+                self._client = mcp_client_from_env(self._mcp_url, timeout_s=15.0)
                 provider = CompositeKeyProvider(
                     primary=vault_provider,
                     fallback=DeviceKeyProvider(self._client),
                 )
         else:
-            mcp_url = self._mcp_url or os.getenv(
-                "MCP_URL", "http://twin_layer:8000/sse"
-            )
-            self._client = McpToolClient(url=mcp_url, timeout_s=15.0)
+            self._client = mcp_client_from_env(self._mcp_url, timeout_s=15.0)
             provider = DeviceKeyProvider(self._client)
 
         self._verifier = Ed25519SignatureVerifier(provider)
