@@ -27,7 +27,7 @@ supersedes one, the new page links back to it rather than replacing it.
 | AI / research | [AI overview](ai/README.md) · [Datasets](ai/datasets.md) · [Pipelines](ai/pipelines.md) · [Inference](ai/inference.md) · [Dataset builder](ai/dataset_builder.md) · [Expected results](research/expected-results.md) · [Research index](../research/README.md) |
 | MLOps | [Lifecycle](mlops/overview.md) · [Training DAGs](mlops/training-dags.md) · [Comparison gate](mlops/comparison-gate.md) · [Webhooks](mlops/webhooks.md) · [Reconciliation](mlops/reconcile.md) |
 | Deployment & data | [Compose topology](deployment/compose-topology.md) · [OpenStack deployment](RUN_DEPLOYMENT.md) · [Vault](deployment/vault.md) · [Dashboards](deployment/dashboards.md) · [Migrations](migration.md) · [Supabase database](SupabaseDatabaseConfig.md) · [Supabase storage](SupabaseBucketConfig.md) |
-| Testing & operations | [Test suite](testing/test-suite.md) · [Integration scenarios](testing/integration-scenarios.md) · [Scenario / Action matrix](GUARDIAN_SCENARIO_MATRIX.md) · [Benchmarks](testing/benchmarks.md) · [Runbooks](operations/runbooks.md) · [OpenSearch logging](devops/opensearch-logging-quickref.md) |
+| Testing & operations | [Test suite](testing/test-suite.md) · [Integration scenarios](testing/integration-scenarios.md) · [Scenario / Action matrix](TESTBOOK.md) · [Benchmarks](testing/benchmarks.md) · [Runbooks](operations/runbooks.md) · [OpenSearch logging](devops/opensearch-logging-quickref.md) |
 | Reference | [Kafka topics](reference/kafka-topics.md) · [Configuration reference](reference/configuration-reference.md) · [MCP tools](reference/mcp-tools.md) · [Schemas](reference/schemas.md) · [Code → docs map](reference/code-to-docs.md) |
 
 ## Conventions
@@ -51,5 +51,5 @@ These files are retained unchanged for traceability. They are not deleted:
 | [`SupabaseDatabaseConfig.md`](SupabaseDatabaseConfig.md), [`SupabaseBucketConfig.md`](SupabaseBucketConfig.md) | Kept. Full RBAC/RLS detail; linked from the new overview pages. |
 | [`mlflow-setup.md`](mlflow-setup.md), [`triton-export.md`](triton-export.md), [`triton-deploy.md`](triton-deploy.md) | Kept. Referenced from [MLOps lifecycle](mlops/overview.md). |
 | [`model-inference-job.md`](model-inference-job.md), [`static-check-job.md`](static-check-job.md) | Kept. Referenced from the job pages under `architecture/jobs/`. |
-| [`TRIPLET_TESTBOOK.md`](TRIPLET_TESTBOOK.md) and [`GUARDIAN_SCENARIO_MATRIX.md`](GUARDIAN_SCENARIO_MATRIX.md) | Kept. The current, code-aligned scenario set is in [Integration scenarios](testing/integration-scenarios.md). |
+| [`TRIPLET_TESTBOOK.md`](TRIPLET_TESTBOOK.md) and [`TESTBOOK.md`](TESTBOOK.md) | Kept. The current, code-aligned scenario set is in [Integration scenarios](testing/integration-scenarios.md). |
 | [`migration.md`](migration.md) | Kept and linked from [Storage](overview/storage.md). |

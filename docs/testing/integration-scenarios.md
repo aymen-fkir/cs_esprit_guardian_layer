@@ -39,7 +39,7 @@ Each `Scenario` dataclass carries:
 ## Relationship to older documents
 
 The root README §5, the kept [`TRIPLET_TESTBOOK.md`](../TRIPLET_TESTBOOK.md) and the
-[Scenario / Action Matrix](../GUARDIAN_SCENARIO_MATRIX.md) describe a wider narrative set
+[Scenario / Action Matrix](../TESTBOOK.md) describe a wider narrative set
 (G1–G12, including 24 h drift, an anti-corruption ACL gate, replay/clock skew, actuator deceit
 and a rogue device) and reference a `mocks/run_scenarios.py` harness. Only G1–G6 are executable in
 the current `scenario_definitions.py`, and that harness is absent. This page describes what the

@@ -5,7 +5,7 @@
 - **Kafka Brokers (`kafka-1`, `kafka-2`, `kafka-3`, ...):** Separate OpenStack VMs (`Ubuntu 24.04 LTS`, default `G0.basic.2c4g`) with persistent NVMe Cinder volumes mounted at `/var/lib/kafka` (Kafka logs in `/var/lib/kafka/data`), running `docker.io/apache/kafka:4.3.1` under **Podman** managed by `systemd` (`kafka-broker.service`).
 - **L4 TLS Gateway & SSH Bastion (`kafka-gw`):** Holds `<GATEWAY_FLOATING_IP>` and runs HAProxy in TCP passthrough mode (`29093 + <node_id>` → broker private IP `:9094`). TLS (`SASL_SSL`) is terminated end-to-end by each Kafka broker.
 - **Dedicated Egress Forward Proxy (`kafka-proxy`):** Holds `<PROXY_FLOATING_IP>` and runs Tinyproxy (`:3128`) on the private subnet for broker `apt` and `podman pull` egress traffic.
-- **Local Kafka UI:** Defined as service `kafka-ui` in [`docker-compose.deployment.yaml`](../docker-compose.deployment.yaml) and served at `http://127.0.0.1:8080`.
+- **Local Kafka UI:** Defined as service `kafka-ui` in [`docker-compose.deployment.yaml`](../compose/services/compose.kafka-ui-openstack.yml) and served at `http://127.0.0.1:8080`.
 
 ---
 
@@ -156,4 +156,4 @@ OS_CLIENT_CONFIG_FILE="$(pwd)/secrets/openstack_provider/cloud.yaml" OS_CLOUD=fe
 ## 7. Client Connections, Mock Producer & ACLs
 
 - **Client code examples & ACL matrix:** See [`docs/kafka-client-guide.md`](kafka-client-guide.md).
-- **Bulk load / mock twin container:** See [`docker-compose.mock.yml`](../docker-compose.mock.yml).
+- **Bulk load / mock twin container:** See [`docker-compose.mock.yml`](../compose/services/compose.mock-twin.yml).

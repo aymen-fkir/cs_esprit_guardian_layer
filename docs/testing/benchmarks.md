@@ -12,6 +12,29 @@ uv run python scripts/benchmark_orchestrator.py
 > processing-path latency see the saved `metrics.json` and
 > [Expected results](../research/expected-results.md).
 
+## 5,000-message burst benchmark (before vs after)
+
+Measured on the current Flink runtime with `TWIN_MESSAGE_COUNT=5000` and `TWIN_RATE=0`.
+**Before** = two 20 s tumbling windows. **After** = Option 1 + Option 2.
+
+| Stage | Before | After | Speedup |
+|---|---|---|---|
+| `mock-twin` publish | 0.24 s | 0.27 s | — |
+| Postgres `public.transformed_windows` insert | 28.29 s | 4.02 s | **7.0× faster** |
+| `telemetry-dlq` (`TRITON_UNREACHABLE`, incl. 7 s retry backoff) | 35.89 s | 11.25 s | **3.2× faster** |
+| Estimated end-to-end when Triton is up (~10 ms inference) | ~28.3 s | ~4.3 s | **~6.6× faster** |
+| Window span preserved in DB (`window_end - window_start`) | 00:00:20 | 00:00:20 | Identical |
+
+The Twin publish stage is essentially unchanged (0.24 s → 0.27 s); the gain comes entirely from
+the processing path. The database insert improves 7.0× and the failure path through the DLQ
+improves 3.2× even with the 7 s Triton retry backoff included. With Triton available (~10 ms
+inference), estimated end-to-end time falls from ~28.3 s to ~4.3 s (~6.6×), while the stored
+window span stays exactly 20 s — the optimisation does not change the semantics of the windows.
+
+> [!NOTE]
+> The end-to-end row is an estimate based on ~10 ms inference, not a separately timed full run.
+> Keep it labelled as an estimate when citing these numbers in a report.
+
 ## Legacy KPIs (README §6)
 
 | KPI | Value |
