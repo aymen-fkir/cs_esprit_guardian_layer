@@ -63,6 +63,7 @@ class FaultInjector:
         kind: str,
         scale: SensorScale,
         rng: np.random.Generator,
+        steps: FloatArray | None = None,
     ) -> FloatArray:
         """A faulty copy of one fault's readings, ``elapsed`` windows into it."""
         sign = rng.choice((-1.0, 1.0))
@@ -77,6 +78,7 @@ class FaultInjector:
             sign,
             scale.value_range,
             elapsed,
+            steps,
         )
         out = in_steps(values, handler(context), scale.step)
         # fabricated streams stay in range by definition
@@ -155,12 +157,19 @@ class FaultInjector:
             time = targets.seconds[rows[onset:stop]]
             before = faults.values[rows]
             after = before.copy()
+            step_seconds = self.settings.step_seconds
+            steps = (
+                (time - time[0]) / step_seconds
+                if step_seconds is not None and targets.slot_seconds < step_seconds
+                else None
+            )
             after[onset:stop] = self.apply_fault(
                 before[onset:stop],
                 (time - time[0]) / targets.window_seconds,
                 kind,
                 targets.scale(first),
                 run.rng,
+                steps,
             )
             shown += self.mark(run, windows, kind, before, after)
         return shown

@@ -199,6 +199,7 @@ class FaultTargets:
     ranges: list[tuple[float, float]]  # its type's range
     seconds: FloatArray  # the time of each reading of the source, not per target
     window_seconds: float
+    slot_seconds: float = 1.0  # seconds between consecutive slots
 
     def scale(self, target: int) -> SensorScale:
         return SensorScale(

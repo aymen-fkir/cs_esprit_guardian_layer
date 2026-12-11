@@ -68,13 +68,20 @@ def apply_spoof(ctx: FaultContext) -> FloatArray:
     return out
 
 
+def positions(ctx: FaultContext) -> FloatArray:
+    """Per-reading step index: grid steps when configured, else 0..N-1."""
+    if ctx.steps is not None:
+        return ctx.steps
+    return np.arange(len(ctx.values), dtype=np.float64)
+
+
 def apply_sine(ctx: FaultContext) -> FloatArray:
     """The real readings replaced by a noise-free sine."""
     s, rng = ctx.settings, ctx.rng
     period = rng.uniform(*s.period_readings)
     phase = rng.uniform(0, 2 * np.pi)
     return ctx.values.mean() + rng.uniform(*s.sine_spreads) * ctx.spread * np.sin(
-        2 * np.pi * np.arange(len(ctx.values)) / period + phase
+        2 * np.pi * positions(ctx) / period + phase
     )
 
 
@@ -97,7 +104,10 @@ def apply_pattern(ctx: FaultContext) -> FloatArray:
         ctx.values.mean()
         + rng.uniform(-s.pattern_spreads, s.pattern_spreads, length) * ctx.spread
     )
-    return np.resize(motif, len(ctx.values))
+    # floor(pos + 0.5) centers step 0 on the window start, matching
+    # LongPreProcess.time_grid so bucket means do not straddle two motif values
+    index = np.floor(positions(ctx) + 0.5).astype(np.int64) % length
+    return motif[index]
 
 
 def apply_uniform(ctx: FaultContext) -> FloatArray:

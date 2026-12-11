@@ -36,6 +36,12 @@ def test_window_seconds_must_be_positive_and_finite(bad):
         InjectionSettings(window_seconds=bad)
 
 
+@pytest.mark.parametrize("bad", [0.0, -1.0, math.inf, math.nan])
+def test_step_seconds_must_be_positive_and_finite(bad):
+    with pytest.raises(ValidationError):
+        InjectionSettings(step_seconds=bad)
+
+
 def test_fault_sizes_live_in_their_own_group():
     faults = InjectionSettings().faults
     assert faults.spike_spreads == (5.0, 10.0)
@@ -103,8 +109,9 @@ def test_long_window_applies_the_override():
     assert long.injection.fault_kinds == ("stuck", "drift")
     assert long.injection.fabricated_kinds == ("sine", "ramp", "pattern", "uniform")
     assert long.injection.block_hours == 24
-    assert long.injection.sample_every_hours["array_of_things"] == 1801
+    assert long.injection.sample_every_hours["array_of_things"] == 1800
     assert long.injection.sample_every_hours["grid_frequency"] == 53  # kept
+    assert long.injection.step_seconds == 300.0
 
 
 def test_long_window_leaves_the_short_settings_alone():
@@ -116,3 +123,9 @@ def test_long_window_leaves_the_short_settings_alone():
 def test_long_window_validates_the_window():
     with pytest.raises(ValidationError):
         DatasetSettings().long_window(0.0)
+
+
+def test_a_long_block_is_a_whole_utc_day_and_every_weekday_comes_up():
+    every = DatasetSettings().long_injection.sample_every_hours["array_of_things"]
+    assert every % 24 == 0  # blocks are counted from 1970-01-01 00:00 UTC
+    assert {block * every // 24 % 7 for block in range(7)} == set(range(7))

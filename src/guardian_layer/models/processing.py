@@ -35,6 +35,8 @@ class FaultContext:
     sign: float  # drawn before the handler runs: +1 or -1
     value_range: tuple[float, float]
     elapsed: FloatArray  # per reading, the time since the fault began, in windows
+    # per reading, grid-step position for fabricated sine/pattern; None = reading index
+    steps: FloatArray | None = None
 
 
 @dataclass(frozen=True, slots=True)

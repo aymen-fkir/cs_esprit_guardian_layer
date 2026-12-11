@@ -3,6 +3,7 @@ import functools
 import gzip
 import logging
 import pickle
+import re
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
@@ -1301,3 +1302,93 @@ def test_screening_never_drops_a_real_fault_or_an_event():
     data = builder.build(builder.read("src", stream(labels=labels, events=events)), 0)
     own = data.kind[data.sensor_id == "src:1:temperature"]
     assert own.tolist() == ["real_fault", "event"]
+
+
+def test_skipped_types_are_dropped(windows_log):
+    readings = stream()
+    builder = LabelledWindows(settings(skipped_types={"src": "^humid"}))
+    kept = [
+        r
+        for r in readings
+        if r.sensor.metadata and r.sensor.metadata.type != "humidity"
+    ]
+    assert_same(builder.read("src", readings), builder.read("src", kept))
+    record = next(
+        r
+        for r in windows_log.records
+        if r.levelno == logging.INFO and r.getMessage() == "Skipped sensor types"
+    )
+    assert record.source == "src"
+    assert type(record.sensors) is int and record.sensors == len(STATIONS)
+    assert type(record.readings) is int and record.readings == len(readings) - len(kept)
+
+
+def test_another_sources_skipped_types_do_not_apply(windows_log):
+    builder = LabelledWindows(settings(skipped_types={"other": "."}))
+    assert_same(
+        builder.read("src", stream()), LabelledWindows(settings()).read("src", stream())
+    )
+    assert not [
+        r for r in windows_log.records if r.getMessage() == "Skipped sensor types"
+    ]
+
+
+def test_unmatched_skipped_types_logs_nothing(windows_log):
+    builder = LabelledWindows(settings(skipped_types={"src": "^nonexistent_"}))
+    builder.read("src", stream())
+    assert not [
+        r for r in windows_log.records if r.getMessage() == "Skipped sensor types"
+    ]
+
+
+def test_skipping_every_type_raises_without_logging(windows_log):
+    builder = LabelledWindows(settings(skipped_types={"src": "."}))
+    with pytest.raises(ValueError, match="no reading left after skipping"):
+        builder.read("src", stream())
+    assert not [
+        r for r in windows_log.records if r.getMessage() == "Skipped sensor types"
+    ]
+
+
+def test_fast_skipped_sensor_is_not_logged_as_fast(windows_log):
+    readings = stream()
+    fast_skipped = [
+        LabeledReading(
+            sensor=Sensor(
+                sensor_id="src:box:ep_uptime",
+                cluster_id="src:ep_uptime",
+                value=1.0,
+                unit="u",
+                timestamp=START + timedelta(seconds=10 + 3 * i),
+                metadata=Metadata(packet_order=i + 1, type="ep_uptime"),
+            )
+        )
+        for i in range(500)
+    ]
+    builder = LabelledWindows(settings(skipped_types={"src": "^ep_"}))
+    assert_same(
+        builder.read("src", [*readings, *fast_skipped]), builder.read("src", readings)
+    )
+    assert not [
+        r
+        for r in windows_log.records
+        if r.getMessage() == "Dropped sensors faster than their source's sample period"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("kind", "skipped"),
+    [
+        ("ep_uptime_uptime", True),
+        ("nc_ping_ep", True),
+        ("wagman_htu21d_temperature", True),  # the box's own climate chip
+        ("alphasense_opc_n2_fw", True),
+        ("alphasense_opc_n2_sampling_period", True),
+        ("alphasense_opc_n2_pm10", False),
+        ("chemsense_co_concentration", False),  # "nc" inside
+        ("metsense_htu21d_temperature", False),
+    ],
+)
+def test_the_array_of_things_device_stats_are_skipped(kind, skipped):
+    pattern = InjectionSettings().skipped_types["array_of_things"]
+    assert bool(re.search(pattern, kind)) == skipped

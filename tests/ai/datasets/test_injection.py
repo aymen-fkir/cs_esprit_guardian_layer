@@ -5,6 +5,10 @@ import pytest
 
 from guardian_layer.ai.datasets.injection import FaultInjector
 from guardian_layer.ai.datasets.visibility import is_visible
+from guardian_layer.pipelines.decompose import Decompose
+from guardian_layer.pipelines.long_preprocess import LongPreProcess
+from guardian_layer.pipelines.preprocess import PreProcess
+from guardian_layer.utils.config import LongWindowSettings
 from guardian_layer.utils.dataset_config import InjectionSettings
 from guardian_layer.utils.schema import FaultTargets, SensorScale
 
@@ -543,3 +547,88 @@ def test_flat_types_warn_about_their_spread(injection_log, injector):
         "Types without a spread: their spread-sized faults change nothing",
     )
     assert warning.types == ["flat"]
+
+
+@pytest.mark.parametrize("kind", ["sine", "pattern"])
+def test_long_sine_and_pattern_survive_five_minute_averaging(kind):
+    # 24 h of a 24 s sensor (AoT): 3,600 readings, 288 five-minute buckets
+    period = 24.0
+    times = np.arange(3600, dtype=np.float64) * period
+    values = walk(len(times), seed=4)
+    targets = FaultTargets(
+        source="array_of_things",
+        rows=[np.arange(len(times))],
+        following=np.array([-1]),
+        train=np.array([True]),
+        spread=np.array([1.0]),
+        step=np.array([0.0]),
+        ranges=[RANGE],
+        seconds=times,
+        window_seconds=86400.0,
+        slot_seconds=period,
+    )
+    plain = injecting(inject_share=1.0, step_seconds=None).inject(
+        values, targets, np.random.default_rng(0), (kind,)
+    )
+    out = injecting(inject_share=1.0, step_seconds=300.0).inject(
+        values, targets, np.random.default_rng(0), (kind,)
+    )
+    assert out.kinds == [kind]
+    lp = LongPreProcess(PreProcess(), Decompose(), LongWindowSettings())
+    _, plain_grid, _ = lp.time_grid(times, plain.values)
+    _, grid, filled = lp.time_grid(times, out.values)
+    assert filled == 289  # bucket 0 centred on t=0, bucket 288 holds t=86,376 s
+    # unscaled fake averages away; grid-stepped fake keeps nearly all its amplitude
+    assert float(plain_grid.std()) < 0.25 * float(plain.values.std())
+    assert float(grid.std()) >= 0.85 * float(out.values.std())
+
+
+@pytest.mark.parametrize("kind", ["sine", "pattern", "uniform"])
+def test_step_seconds_leaves_slow_sensors_unchanged(kind):
+    period = 900.0  # 15 min: slower than the 300 s grid
+    times = np.arange(96, dtype=np.float64) * period
+    values = walk(len(times), seed=5)
+    targets = FaultTargets(
+        source="uci_load",
+        rows=[np.arange(len(times))],
+        following=np.array([-1]),
+        train=np.array([True]),
+        spread=np.array([1.0]),
+        step=np.array([0.0]),
+        ranges=[RANGE],
+        seconds=times,
+        window_seconds=86400.0,
+        slot_seconds=period,
+    )
+    plain = injecting(inject_share=1.0, step_seconds=None).inject(
+        values, targets, np.random.default_rng(1), (kind,)
+    )
+    stepped = injecting(inject_share=1.0, step_seconds=300.0).inject(
+        values, targets, np.random.default_rng(1), (kind,)
+    )
+    np.testing.assert_array_equal(stepped.values, plain.values)
+
+
+def test_step_seconds_leaves_uniform_on_fast_sensors_unchanged():
+    period = 24.0
+    times = np.arange(3600, dtype=np.float64) * period
+    values = walk(len(times), seed=6)
+    targets = FaultTargets(
+        source="array_of_things",
+        rows=[np.arange(len(times))],
+        following=np.array([-1]),
+        train=np.array([True]),
+        spread=np.array([1.0]),
+        step=np.array([0.0]),
+        ranges=[RANGE],
+        seconds=times,
+        window_seconds=86400.0,
+        slot_seconds=period,
+    )
+    plain = injecting(inject_share=1.0, step_seconds=None).inject(
+        values, targets, np.random.default_rng(2), ("uniform",)
+    )
+    stepped = injecting(inject_share=1.0, step_seconds=300.0).inject(
+        values, targets, np.random.default_rng(2), ("uniform",)
+    )
+    np.testing.assert_array_equal(stepped.values, plain.values)

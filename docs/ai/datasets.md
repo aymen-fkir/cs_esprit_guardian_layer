@@ -199,6 +199,7 @@ It has two public steps:
 1. **`read(source: str, readings: Iterable[LabeledReading]) -> SourceReadings`**: slow, run once per source. It reads the stream into numpy columns on the source's sample-period time grid.
    - `check_source` takes the period from `injection.sample_seconds`. A source missing there raises `ValueError`.
    - `collect` gathers the readings. A source listed in `sample_every_hours` keeps only one `block_hours` block in each `every_hours`.
+   - `drop_skipped` drops sensors whose type matches `skipped_types` for that source.
    - `drop_fast` drops sensors faster than `fast_sensor_share` × the period.
    - `rank_sensors` and `assemble` order the sensors the way the notebook ordered its targets.
 2. **`build(data: SourceReadings, seed: int, kinds: tuple[str, ...] | None = None, process: Process = process_window, feature_keys: tuple[str, ...] | None = None) -> WindowDataset`**: fast, run once per seed.
@@ -268,6 +269,8 @@ Module helpers:
 | `block_hours` | `2` | hours kept in each sampling block |
 | `sample_every_hours` | `array_of_things: 745`, `grid_frequency: 53`, `grid_frequency_100ms: 31` | keep one block in this many hours |
 | `fast_sensor_share` | `0.5` | drop a sensor reporting faster than this share of the period |
+| `skipped_types` | `array_of_things: ^(ep_\|nc_\|wagman_\|alphasense_opc_n2_(fw\|sampl))` | source → regex of sensor types dropped after reading (works on raw and Parquet alike) |
+| `step_seconds` | `null` | seconds per step for fabricated `sine` and `pattern` on sensors faster than this; `null` counts raw readings |
 
 ### `injection.faults` (`FaultSettings`)
 
@@ -309,8 +312,9 @@ This block holds only what the long-window model changes. Everything else comes 
 | `fault_kinds` | `[stuck, drift]` | Hour-long windows are averaged into buckets, which smooth out spikes, noise and oscillations. Drift and stuck build up over hours. |
 | `fabricated_kinds` | `[sine, ramp, pattern, uniform]` | as in `injection` |
 | `block_hours` | `24` | a block must hold a whole 6 h or 24 h window |
-| `sample_every_hours` | `array_of_things: 1801` | merged into `injection.sample_every_hours` |
+| `sample_every_hours` | `array_of_things: 1800` | merged into `injection.sample_every_hours` |
 | `durations` | `stuck: [21600.0, 259200.0]`, `drift: [43200.0, 259200.0]` | replaces `injection.durations` |
+| `step_seconds` | `300.0` | matches `long_window.grid_seconds` so 5-minute bucket averaging does not erase `sine`/`pattern` on fast sensors |
 
 ### `screening` (`ScreeningSettings`)
 

@@ -292,7 +292,8 @@ class LabelledWindows:
         self, source: str, raw: RawReadings, period: float, every_hours: int
     ) -> SourceReadings:
         """The collected readings (or a Parquet copy's, #158) on the time grid."""
-        keep = self.drop_fast(source, raw, period)
+        keep = self.drop_skipped(source, raw)
+        keep = self.drop_fast(source, raw, period, keep)
         ranked = self.rank_sensors(raw, keep)
         data = self.assemble(source, raw, keep, ranked, period, every_hours)
         logger.info(
@@ -418,13 +419,43 @@ class LabelledWindows:
             upper_range=np.array(uppers, dtype=np.float64),
         )
 
-    def drop_fast(self, source: str, raw: RawReadings, period: float) -> BoolArray:
+    def drop_skipped(self, source: str, raw: RawReadings) -> BoolArray:
+        """Which readings to keep: those whose sensor type is not skipped."""
+        pattern = self.settings.injection.skipped_types.get(source)
+        if pattern is None:
+            return np.ones(len(raw.sensor), dtype=np.bool_)
+        compiled = re.compile(pattern)
+        skipped_sensors = np.array(
+            [bool(compiled.search(str(kind))) for kind in raw.sensor_type],
+            dtype=np.bool_,
+        )
+        keep = ~skipped_sensors[raw.sensor]
+        if not keep.any():  # raised, not logged: one event is never both
+            raise ValueError(
+                f"{source}: no reading left after skipping the types {pattern}"
+            )
+        dropped_sensors = int(skipped_sensors.sum())
+        if dropped_sensors:
+            # sensors as an int, not a list: data.py reads lists as fast sensors
+            logger.info(
+                "Skipped sensor types",
+                source=source,
+                sensors=dropped_sensors,
+                readings=int((~keep).sum()),
+            )
+        return keep
+
+    def drop_fast(
+        self, source: str, raw: RawReadings, period: float, keep: BoolArray
+    ) -> BoolArray:
         """Which readings to keep: those of the sensors not faster than the period."""
         fast = self.fast_sensors(
-            raw.time, raw.sensor, self.settings.injection.fast_sensor_share * period
+            raw.time[keep],
+            raw.sensor[keep],
+            self.settings.injection.fast_sensor_share * period,
         )
         names = [str(raw.sensor_id[index]) for index in fast]
-        keep = ~np.isin(raw.sensor, fast)
+        keep = keep & ~np.isin(raw.sensor, fast)
         if not keep.any():  # raised, not logged: one event is never both
             raise ValueError(
                 f"{source}: no reading left after dropping fast sensors: {names}"
@@ -780,6 +811,7 @@ class LabelledWindows:
             ranges=[stats.ranges[str(name)] for name in groups.group_type[index]],
             seconds=data.readings.slot * seconds,
             window_seconds=groups.window_slots * seconds,
+            slot_seconds=seconds,
         )
 
     def inject_groups(

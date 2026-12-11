@@ -85,7 +85,7 @@ def window_name(window_seconds: float) -> str:
 
 def long_source(name: str) -> SourceReadings:
     """The source read for the long windows: Array of Things in 24 h blocks, every
-    1,801 h; the others as section 1 reads them."""
+    1,800 h; the others as section 1 reads them."""
     settings = get_dataset_settings().long_window(
         get_settings().long_window.window_seconds[0]
     )

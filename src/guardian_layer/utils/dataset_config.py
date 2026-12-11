@@ -742,6 +742,13 @@ class InjectionSettings(BaseModel):
     # a sensor reporting faster than this fraction of its source's sample period
     # is dropped
     fast_sensor_share: float = 0.5
+    # source name -> pattern of the reading types left out: Array of Things boxes also
+    # report on themselves (disk, memory, uptime, their inner climate)
+    skipped_types: dict[str, str] = {
+        "array_of_things": r"^(ep_|nc_|wagman_|alphasense_opc_n2_(fw|sampl))",
+    }
+    # seconds per step for fabricated sine and pattern; unset counts raw readings
+    step_seconds: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None
 
 
 class LongInjectionSettings(BaseModel):
@@ -759,9 +766,12 @@ class LongInjectionSettings(BaseModel):
     }
     # a block must hold a whole 6 h or 24 h window
     block_hours: int = 24
-    # merged into injection's: 1,801 shares no factor with 24 and is no multiple of
-    # 168, so the blocks fall on every hour and weekday (about 10 days of the source)
-    sample_every_hours: dict[str, PositiveInt] = {"array_of_things": 1801}
+    # merged into injection's: a multiple of 24, so a block is one whole UTC day, the
+    # window's length, but not of 168, so every weekday comes up (about 10 days)
+    sample_every_hours: dict[str, PositiveInt] = {"array_of_things": 1800}
+    # match long_window.grid_seconds so 5-minute bucket means do not erase sine/pattern
+    # on fast sensors (24 s AoT, 31 s Intel Lab); slower sources keep raw readings
+    step_seconds: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 300.0
 
 
 # "source/type" pattern -> a test's limits, or null: no test. The first pattern found in
@@ -780,8 +790,6 @@ class ScreeningSettings(BaseModel):
     gap_slots: PositiveInt = 3
     # (lowest, highest) value such a sensor can give, in its unit
     gross_range: TestLimits = {
-        # a node's own computer, not a sensor
-        "array_of_things/(ep|nc|wagman|alphasense_opc_n2_(fw|sampl))": None,
         "wind_direction": (-1.0, 361.0),
         "wind_speed|wind_gust": (-0.5, 75.0),  # m/s, or knots
         "humidity": (0.5, 110.0),  # cheap sensors read past 100
@@ -797,7 +805,6 @@ class ScreeningSettings(BaseModel):
     }
     # (suspect, fail) size of a jump there and back, in the sensor's normal spreads
     spike: TestLimits = {
-        "array_of_things/(ep|nc|wagman|alphasense_opc_n2_(fw|sampl))": None,
         # bursts, nights, north
         "rain|call_count|intensity|wind_direction|wind_speed_min": None,
         "pm10|pm2_5|pm25|pm1|pm4|number|particle": None,  # a smoke plume jumps and goes
@@ -811,7 +818,6 @@ class ScreeningSettings(BaseModel):
     }
     # (suspect, fail) change from one reading to the next, in the same spreads
     rate_of_change: TestLimits = {
-        "array_of_things/(ep|nc|wagman|alphasense_opc_n2_(fw|sampl))": None,
         "rain|call_count|intensity|wind_direction": None,  # as for spike
         "pm10|pm2_5|pm25|pm1|pm4|number|particle": None,
         "uk_flood/level": None,  # a flood, a gate or a pump
@@ -822,7 +828,6 @@ class ScreeningSettings(BaseModel):
     }
     # (suspect, fail) hours at one value
     flat_line: TestLimits = {
-        "array_of_things/(ep|nc|wagman|alphasense_opc_n2_(fw|sampl))": None,
         "rain|call_count|sub_metering|wind_direction_m|wind_speed_min": None,
         "groundwater|reservoir|velocity": None,  # still water
         "uk_flood/level": (24.0, 60.0),  # of its 72 h
@@ -908,6 +913,7 @@ class DatasetSettings(BaseSettings):
                     **self.injection.sample_every_hours,
                     **override.sample_every_hours,
                 },
+                "step_seconds": override.step_seconds,
             }
         )
         return self.model_copy(update={"injection": injection})
