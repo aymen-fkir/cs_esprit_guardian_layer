@@ -25,3 +25,5 @@ infra/openstack/ansible/inventory/group_vars/
 infra/openstack/ansible/.ansible/
 env.yaml
 triton_repository/
+.env.dev
+.env.prod
