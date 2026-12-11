@@ -139,6 +139,37 @@ def sample_rate(data: WindowDataset) -> FloatArray:
     return np.array([1.0 / seconds[str(name)] for name in data.dataset])
 
 
+def rate_thresholds(
+    scores: FloatArray,
+    truth: IntArray,
+    rate: FloatArray,
+    pooled: float,
+    window_seconds: float,
+) -> dict[float, float]:
+    """Per-rate thresholds when ``pooled`` leaves a rate over the false-alarm budget,
+    else empty. Only rates over budget get their own threshold; every other rate is
+    still written out at ``pooled``, because ``BaselineModel.threshold_for`` would
+    otherwise give an omitted rate the nearest rate's stricter threshold."""
+    budget = get_research_settings().long_window.false_alarms_per_sensor_day
+    unique_rates = np.unique(rate)
+    over = {
+        float(r)
+        for r in unique_rates
+        if per_sensor_day(scores > pooled, (truth == 0) & (rate == r), window_seconds)
+        > budget
+    }
+    if not over:
+        return {}
+    return {
+        float(r): (
+            budget_threshold(scores[rate == r], truth[rate == r], window_seconds)
+            if float(r) in over
+            else pooled
+        )
+        for r in unique_rates
+    }
+
+
 def long_fit(
     data: WindowDataset,
     early: BoolArray,
@@ -149,12 +180,11 @@ def long_fit(
     params: dict[str, Any] | None = None,
 ) -> tuple[BaselineModel, Metrics]:
     """Section 4's model on these columns of the ``early`` rows, with the budget
-    threshold of the ``late`` rows pooled, and one per sampling rate when the pooled
-    one keeps a rate over budget (``columns``: the table's, ``params``: XGBoost
+    threshold of the ``late`` rows pooled, tightened per sampling rate only where
+    the pooled one goes over budget (``columns``: the table's, ``params``: XGBoost
     settings, both for section 13)."""
     if columns is None:
         columns = long_columns()
-    budget = get_research_settings().long_window.false_alarms_per_sensor_day
     classes = default_classes()
     index = [columns.index(key) for key in keys]
     truth = class_index(data, classes)
@@ -169,23 +199,9 @@ def long_fit(
     )
     scores = fitted.score(data.features[late][:, index])
     pooled = budget_threshold(scores, truth[late], window_seconds)
-    rate = sample_rate(data)[late]
-    over = [
-        float(r)
-        for r in np.unique(rate)
-        if per_sensor_day(
-            scores > pooled, (truth[late] == 0) & (rate == r), window_seconds
-        )
-        > budget
-    ]
-    rates = {}
-    if over:
-        rates = {
-            float(r): budget_threshold(
-                scores[rate == r], truth[late][rate == r], window_seconds
-            )
-            for r in np.unique(rate)
-        }
+    rates = rate_thresholds(
+        scores, truth[late], sample_rate(data)[late], pooled, window_seconds
+    )
     model = BaselineModel(
         fitted.classifier,
         fitted.method,
@@ -195,7 +211,9 @@ def long_fit(
         rates,
         float(window_seconds),
     )
-    return model, {"threshold": pooled, "rates_over_budget": float(len(over))}
+    # a rate over budget always gets a strictly higher threshold than pooled
+    over_count = sum(threshold > pooled for threshold in rates.values())
+    return model, {"threshold": pooled, "rates_over_budget": float(over_count)}
 
 
 def long_scores(
