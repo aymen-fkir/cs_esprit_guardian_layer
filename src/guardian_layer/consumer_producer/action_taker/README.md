@@ -1,8 +1,11 @@
 # action_taker
 
 Consumes `telemetry-dlq` (records Flink rejected) and `telemetry-anomaly` (Guardian's
-anomaly detections) and contains devices through the twin's MCP server
-(`http://<host>:8000/sse`). Issue #116.
+anomaly detections) and contains devices through the twin's mutual-TLS MCP gateway
+(`https://<host>:8740/mcp`, Streamable HTTP over TLS 1.3). In `ENVIRONMENT=prod` with
+`JWE_DECRYPT=true`, inbound Kafka messages are decrypted as X25519 JWEs using the Vault
+Agent rendered private key (`/vault/secrets/comm/guardian/<peer>/private.{json,pem}` +
+`private.prev.json`). Issue #116.
 
 ## What it does
 
@@ -53,10 +56,19 @@ error. Unknown keys are rejected.
 | `kafka.dlq_topic` / `kafka.anomaly_topic` | `telemetry-dlq` / `telemetry-anomaly` | input topics |
 | `kafka.auto_offset_reset` | `earliest` | where a new group starts |
 | `kafka.pause_seconds` | `5.0` | pause while MCP is down |
-| `mcp.url` | `http://host.docker.internal:8000/sse` | MCP SSE endpoint |
+| `mcp.url` | `https://host.docker.internal:8740/mcp` | Twin MCP Streamable HTTP endpoint (overridden by `MCP_URL`) |
+| `mcp.ca_cert` | `/etc/mcp/certs/triplet-ca.cert.pem` | CA certificate verifying the Twin (overridden by `MCP_CA_CERT`) |
+| `mcp.client_cert` | `/etc/mcp/certs/guardian.cert.pem` | Guardian mTLS client certificate (overridden by `MCP_CLIENT_CERT`) |
+| `mcp.client_key` | `/etc/mcp/certs/guardian.key.pem` | Guardian mTLS private key (overridden by `MCP_CLIENT_KEY`) |
+| `mcp.tls_min_version` | `1.3` | Minimum TLS version (`1.2` or `1.3`, overridden by `MCP_TLS_MIN_VERSION`) |
+| `mcp.check_hostname` | `true` | Verify server hostname against SANs (overridden by `MCP_CHECK_HOSTNAME`) |
 | `mcp.timeout` | `3.0` | seconds per MCP call |
 | `mcp.retry_attempts` | `5` | tries per call before pausing |
 | `mcp.retry_backoff_seconds` | `0.5` | exponential backoff multiplier |
+| `jwe.enabled` | `true` | decrypt inbound JWEs when `ENVIRONMENT=prod` (overridden by `JWE_DECRYPT`) |
+| `jwe.vault_secrets_dir` | `/vault/secrets` | Vault Agent rendered secrets root (overridden by `VAULT_SECRETS_DIR`) |
+| `jwe.peer` | `guardian` | Vault key peer under `comm/guardian/<peer>/private.*` (overridden by `ACTION_TAKER_JWE_PEER` / `JWE_PEER`) |
+| `jwe.rotation_grace_seconds` | `3600.0` | grace period for rotated private keys (overridden by `VAULT_ROTATION_GRACE_SECONDS`) |
 | `rules.repeat_threshold` | `3` | hits that count as "repeated" |
 | `rules.repeat_window_seconds` | `60.0` | window for those hits |
 | `dry_run` | `true` | log the intended action, make no MCP call |

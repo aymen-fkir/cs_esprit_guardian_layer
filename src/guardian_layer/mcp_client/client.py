@@ -1,8 +1,13 @@
 import asyncio
+import ssl
 import threading
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastmcp import Client
+from fastmcp.client.transports.http import StreamableHttpTransport
+from fastmcp.client.transports.sse import SSETransport
 
 from guardian_layer.utils.logger import get_logger
 
@@ -13,20 +18,87 @@ class McpError(RuntimeError):
     """MCP server unreachable, timed out, or the tool returned an error."""
 
 
+def build_mtls_context(
+    *,
+    ca_cert: str | Path | None = None,
+    client_cert: str | Path | None = None,
+    client_key: str | Path | None = None,
+    tls_min_version: str = "1.3",
+    check_hostname: bool = True,
+) -> ssl.SSLContext | None:
+    """Build a TLS client context for mTLS against the Twin's HTTPS MCP gateway.
+
+    Returns ``None`` when no TLS/mTLS files are configured.
+    """
+    if ca_cert is None and client_cert is None and client_key is None:
+        return None
+    if bool(client_cert) != bool(client_key):
+        raise ValueError("Both client_cert and client_key must be provided for mTLS")
+
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = (
+        ssl.TLSVersion.TLSv1_2
+        if str(tls_min_version).strip() in ("1.2", "TLSv1.2")
+        else ssl.TLSVersion.TLSv1_3
+    )
+    context.check_hostname = check_hostname
+    context.verify_mode = ssl.CERT_REQUIRED
+
+    if ca_cert is not None:
+        context.load_verify_locations(cafile=str(ca_cert))
+    else:
+        context.load_default_certs()
+
+    if client_cert is not None and client_key is not None:
+        context.load_cert_chain(certfile=str(client_cert), keyfile=str(client_key))
+
+    return context
+
+
 class McpToolClient:
     """Blocking facade: one background event loop, one short session per call."""
 
-    def __init__(self, url: str, timeout_s: float = 3.0):
+    def __init__(
+        self,
+        url: str,
+        timeout_s: float = 3.0,
+        *,
+        ca_cert: str | Path | None = None,
+        client_cert: str | Path | None = None,
+        client_key: str | Path | None = None,
+        tls_min_version: str = "1.3",
+        check_hostname: bool = True,
+    ):
         self._url = url
         self._timeout = timeout_s
+        self._is_https = urlsplit(url).scheme.lower() == "https"
+        self._ssl_context = (
+            build_mtls_context(
+                ca_cert=ca_cert,
+                client_cert=client_cert,
+                client_key=client_key,
+                tls_min_version=tls_min_version,
+                check_hostname=check_hostname,
+            )
+            if self._is_https
+            else None
+        )
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(
             target=self._loop.run_forever, daemon=True, name="mcp-client"
         )
         self._thread.start()
 
+    def _build_transport(self) -> Any:
+        if self._ssl_context is None:
+            return self._url
+        path = urlsplit(self._url).path.rstrip("/")
+        if path.endswith("/sse"):
+            return SSETransport(self._url, verify=self._ssl_context)
+        return StreamableHttpTransport(self._url, verify=self._ssl_context)
+
     async def _call(self, name: str, args: dict[str, Any]) -> Any:
-        async with Client(self._url, timeout=self._timeout) as client:
+        async with Client(self._build_transport(), timeout=self._timeout) as client:
             result = await asyncio.wait_for(client.call_tool(name, args), self._timeout)
             return result.data
 

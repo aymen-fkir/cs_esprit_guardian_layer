@@ -78,6 +78,32 @@ EOH
 }
 
 # ---------------------------------------------------------------------------
+# Guardian verdict Ed25519 verification public key (telemetry-confirmation)
+# ---------------------------------------------------------------------------
+
+template {
+  destination      = "/vault/secrets/signing/guardian/public.pem"
+  perms            = "0644"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/data/signing/guardian/public" -}}
+{{- if .Data.data.public_key }}{{ .Data.data.public_key }}{{ else if .Data.data.key }}{{ .Data.data.key }}{{ end -}}
+{{- end -}}
+EOH
+}
+
+template {
+  destination      = "/vault/secrets/signing/guardian/public.json"
+  perms            = "0644"
+  create_dest_dirs = true
+  contents         = <<EOH
+{{- with secret "secret/data/signing/guardian/public" -}}
+{{ .Data | toJSON }}
+{{- end -}}
+EOH
+}
+
+# ---------------------------------------------------------------------------
 # Kafka broker CA certificate & Twin SASL password
 # ---------------------------------------------------------------------------
 

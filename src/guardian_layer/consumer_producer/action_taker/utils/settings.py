@@ -82,10 +82,77 @@ class KafkaSettings(BaseModel):
 class McpSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    url: str = "http://host.docker.internal:8000/sse"
+    url: str = "https://host.docker.internal:8740/mcp"
+    ca_cert: Path | None = None
+    client_cert: Path | None = None
+    client_key: Path | None = None
+    tls_min_version: Literal["1.2", "1.3"] = "1.3"
+    check_hostname: bool = True
     timeout: float = Field(default=3.0, gt=0)
     retry_attempts: int = Field(default=5, ge=1)
     retry_backoff_seconds: float = Field(default=0.5, ge=0)
+
+    def model_post_init(self, context: Any, /) -> None:
+        url_override = os.environ.get("MCP_URL", "").strip()
+        if url_override:
+            self.url = url_override
+
+        ca_override = os.environ.get("MCP_CA_CERT", "").strip()
+        if ca_override:
+            self.ca_cert = Path(ca_override)
+
+        cert_override = os.environ.get("MCP_CLIENT_CERT", "").strip()
+        if cert_override:
+            self.client_cert = Path(cert_override)
+
+        key_override = os.environ.get("MCP_CLIENT_KEY", "").strip()
+        if key_override:
+            self.client_key = Path(key_override)
+
+        tls_override = os.environ.get("MCP_TLS_MIN_VERSION", "").strip()
+        if tls_override in ("1.2", "1.3"):
+            self.tls_min_version = tls_override  # type: ignore[assignment]
+
+        hostname_override = os.environ.get("MCP_CHECK_HOSTNAME", "").strip().lower()
+        if hostname_override:
+            self.check_hostname = hostname_override in ("1", "true", "yes")
+
+
+class JweSettings(BaseModel):
+    """Inbound JWE decryption settings (active only in ``ENVIRONMENT=prod``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = True
+    vault_secrets_dir: Path = Path("/vault/secrets")
+    peer: str = "guardian"
+    rotation_grace_seconds: float = Field(default=3600.0, ge=0)
+
+    def model_post_init(self, context: Any, /) -> None:
+        decrypt_override = os.environ.get("JWE_DECRYPT", "").strip().lower()
+        if decrypt_override:
+            self.enabled = decrypt_override in ("1", "true", "yes")
+
+        vault_override = os.environ.get("VAULT_SECRETS_DIR", "").strip()
+        if vault_override:
+            self.vault_secrets_dir = Path(vault_override)
+
+        peer_override = (
+            os.environ.get("ACTION_TAKER_JWE_PEER", "").strip()
+            or os.environ.get("JWE_PEER", "").strip()
+        )
+        if peer_override:
+            self.peer = peer_override.lower()
+
+        grace_override = os.environ.get("VAULT_ROTATION_GRACE_SECONDS", "").strip()
+        if grace_override:
+            self.rotation_grace_seconds = float(grace_override)
+
+    @property
+    def active(self) -> bool:
+        """True only when running in ``prod`` and JWE decryption is enabled."""
+        is_prod = os.environ.get("ENVIRONMENT", "dev").strip().lower() == "prod"
+        return is_prod and self.enabled
 
 
 class RuleSettings(BaseModel):
@@ -98,6 +165,7 @@ class RuleSettings(BaseModel):
 class Settings(BaseSettings):
     kafka: KafkaSettings = Field(default_factory=KafkaSettings)
     mcp: McpSettings = Field(default_factory=McpSettings)
+    jwe: JweSettings = Field(default_factory=JweSettings)
     rules: RuleSettings = Field(default_factory=RuleSettings)
     dry_run: bool = True  # log the intended action without calling MCP
 

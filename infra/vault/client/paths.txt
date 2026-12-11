@@ -4,6 +4,7 @@ brain = {
         "comm/brain/twin/private",
         "comm/guardian/brain/public",
         "comm/twin/brain/public",
+        "signing/guardian/public",
         "broker/kafka/brain",
         "broker/kafka/ca",
     ]
@@ -13,9 +14,14 @@ guardian = {
     "read": [
         "comm/guardian/twin/private",
         "comm/guardian/brain/private",
+        "comm/guardian/guardian/private",
+        "comm/guardian/guardian/public",
         "comm/twin/guardian/public",
         "comm/brain/guardian/public",
+        "signing/guardian/private",
+        "signing/guardian/public",
         "broker/kafka/guardian",
+        "broker/kafka/action_taker",
         "broker/kafka/ca",
         "supabase_db_roles/*",
     ]
@@ -27,6 +33,7 @@ twin = {
         "comm/twin/brain/private",
         "comm/guardian/twin/public",
         "comm/brain/twin/public",
+        "signing/guardian/public",
         "broker/kafka/twin",
         "broker/kafka/ca",
     ]

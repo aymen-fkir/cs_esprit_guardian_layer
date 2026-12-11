@@ -10,12 +10,13 @@ from guardian_layer.models.sensor import AnomalyRecord
 
 
 class ToolName(StrEnum):
-    """Twin MCP tools action_taker calls (names from twin/mcp_server.py)."""
+    """Twin MCP tools action_taker calls (names from twin/guardian_mcp.py)."""
 
     ISOLATE_DEVICE = "isolate_device"
     QUARANTINE_DEVICE = "quarantine_device"
     ROLLBACK_READING = "rollback_reading"
     REINSTATE_DEVICE = "reinstate_device"
+    RELEASE_DEVICE = "release_device"
     GET_DEVICE_STATE = "get_device_state"
 
 

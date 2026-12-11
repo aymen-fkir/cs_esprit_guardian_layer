@@ -96,6 +96,8 @@ COPY src/guardian_layer/utils/__init__.py \
     src/guardian_layer/utils/schema.py \
     src/guardian_layer/utils/sensor_verification.py \
     guardian_layer/utils/
+COPY src/guardian_layer/utils/crypto/ \
+    guardian_layer/utils/crypto/
 
 # ------------------------------------------
 # Runtime environment configuration

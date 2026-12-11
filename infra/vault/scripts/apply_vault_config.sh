@@ -11,6 +11,7 @@
 #       secret/broker/kafka/tls  (full OpenStack CA key, keystore password, .p12 keystores; kafka-broker only)
 #       secret/supabase_db_roles/{reader,raw_data_writer,processed_writer,transform_writer,
 #                                 inference_writer,training_writer,schema_owner,mlflow_user}
+#       secret/signing/guardian/{private,public} (Ed25519 verdict signing/verification keypair)
 #       secret/comm/{owner}/{peer}/{public,private} (X25519 keypairs via rotate_keys.py)
 #
 # Requirements:
@@ -152,7 +153,7 @@ configure_policies_and_roles() {
             token_policies="$role" \
             token_ttl=15m \
             token_max_ttl=1h \
-            secret_id_ttl=24h >/dev/null
+            secret_id_ttl=720h >/dev/null
         echo "[OK] Policy + AppRole configured: $role"
     done
 }
@@ -255,7 +256,48 @@ upload_supabase_secrets() {
 }
 
 # -----------------------------------------------------------------------------
-# 5. Seed comm/* X25519 Communication Keypairs via rotate_keys.py
+# 5. Seed signing/guardian/{private,public} Ed25519 Verdict Signing Keypair
+# -----------------------------------------------------------------------------
+
+upload_verdict_signing_keys() {
+    local local_key="$SECRETS_DIR/verdict_signing_key.pem"
+    local priv_pem pub_pem fp
+
+    if [[ -f "$local_key" ]]; then
+        echo "[INFO] Uploading verdict Ed25519 signing keypair from $local_key to ${VAULT_KV_MOUNT}/signing/guardian/*..."
+        priv_pem="$(cat "$local_key")"
+        pub_pem="$(openssl pkey -in "$local_key" -pubout 2>/dev/null)"
+    elif vault kv metadata get -mount="$VAULT_KV_MOUNT" "signing/guardian/private" >/dev/null 2>&1 \
+        && vault kv metadata get -mount="$VAULT_KV_MOUNT" "signing/guardian/public" >/dev/null 2>&1; then
+        echo "[OK] signing/guardian/{private,public} already exist in Vault."
+        return 0
+    else
+        echo "[INFO] Generating Ed25519 verdict signing keypair in memory for ${VAULT_KV_MOUNT}/signing/guardian/*..."
+        priv_pem="$(openssl genpkey -algorithm ED25519 2>/dev/null)"
+        pub_pem="$(printf '%s\n' "$priv_pem" | openssl pkey -pubout 2>/dev/null)"
+    fi
+
+    fp="$(printf '%s' "$pub_pem" | sha256sum | awk '{print $1}')"
+
+    jq -n \
+        --arg private_key "$priv_pem" \
+        --arg algorithm "Ed25519" \
+        '{private_key: $private_key, algorithm: $algorithm}' \
+        | vault kv put -mount="$VAULT_KV_MOUNT" "signing/guardian/private" - >/dev/null
+
+    jq -n \
+        --arg public_key "$pub_pem" \
+        --arg algorithm "Ed25519" \
+        --arg fingerprint "$fp" \
+        '{public_key: $public_key, algorithm: $algorithm, fingerprint: $fingerprint}' \
+        | vault kv put -mount="$VAULT_KV_MOUNT" "signing/guardian/public" - >/dev/null
+
+    unset priv_pem pub_pem fp
+    echo "[OK] Uploaded signing/guardian/{private,public} (Ed25519)."
+}
+
+# -----------------------------------------------------------------------------
+# 6. Seed comm/* X25519 Communication Keypairs via rotate_keys.py
 # -----------------------------------------------------------------------------
 
 seed_comm_keys() {
@@ -358,6 +400,8 @@ verify_rbac() {
     _assert_can_read guardian-app "$tok" "comm/guardian/guardian/private"
     _assert_can_read guardian-app "$tok" "comm/guardian/guardian/public"
     _assert_can_read guardian-app "$tok" "comm/twin/guardian/public"
+    _assert_can_read guardian-app "$tok" "signing/guardian/private"
+    _assert_can_read guardian-app "$tok" "signing/guardian/public"
     _assert_cannot_read guardian-app "$tok" "broker/kafka/brain"
     _assert_cannot_read guardian-app "$tok" "broker/kafka/twin"
     _assert_cannot_read guardian-app "$tok" "broker/kafka/tls"
@@ -372,6 +416,8 @@ verify_rbac() {
     _assert_can_read brain-app "$tok" "broker/kafka/ca"
     _assert_can_read brain-app "$tok" "comm/brain/guardian/private"
     _assert_can_read brain-app "$tok" "comm/guardian/brain/public"
+    _assert_can_read brain-app "$tok" "signing/guardian/public"
+    _assert_cannot_read brain-app "$tok" "signing/guardian/private"
     _assert_cannot_read brain-app "$tok" "broker/kafka/guardian"
     _assert_cannot_read brain-app "$tok" "broker/kafka/twin"
     _assert_cannot_read brain-app "$tok" "broker/kafka/tls"
@@ -386,6 +432,8 @@ verify_rbac() {
     _assert_can_read twin-app "$tok" "broker/kafka/ca"
     _assert_can_read twin-app "$tok" "comm/twin/guardian/private"
     _assert_can_read twin-app "$tok" "comm/guardian/twin/public"
+    _assert_can_read twin-app "$tok" "signing/guardian/public"
+    _assert_cannot_read twin-app "$tok" "signing/guardian/private"
     _assert_cannot_read twin-app "$tok" "broker/kafka/guardian"
     _assert_cannot_read twin-app "$tok" "broker/kafka/brain"
     _assert_cannot_read twin-app "$tok" "broker/kafka/tls"
@@ -454,6 +502,7 @@ configure_policies_and_roles
 if [[ "$SKIP_SECRETS" == "false" ]]; then
     upload_kafka_secrets
     upload_supabase_secrets
+    upload_verdict_signing_keys
     seed_comm_keys
 else
     echo "[INFO] Skipping secret uploads (--skip-secrets)."

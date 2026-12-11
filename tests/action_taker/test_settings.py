@@ -4,7 +4,9 @@ import pytest
 from pydantic import ValidationError
 
 from guardian_layer.consumer_producer.action_taker.utils.settings import (
+    JweSettings,
     KafkaSettings,
+    McpSettings,
     get_settings,
 )
 
@@ -85,3 +87,60 @@ def test_password_not_in_settings_repr(tmp_path):
     kafka.client_config()
     assert "ab12" not in repr(kafka)
     assert "ab12" not in kafka.model_dump_json()
+
+
+def test_mcp_url_defaults_to_8740_and_honors_mtls_env_overrides(monkeypatch, tmp_path):
+    for var in (
+        "MCP_URL",
+        "MCP_CA_CERT",
+        "MCP_CLIENT_CERT",
+        "MCP_CLIENT_KEY",
+        "MCP_TLS_MIN_VERSION",
+        "MCP_CHECK_HOSTNAME",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    default = McpSettings()
+    assert default.url == "https://host.docker.internal:8740/mcp"
+    assert default.tls_min_version == "1.3"
+    assert default.check_hostname is True
+
+    ca = tmp_path / "triplet-ca.cert.pem"
+    cert = tmp_path / "guardian.cert.pem"
+    key = tmp_path / "guardian.key.pem"
+    monkeypatch.setenv("MCP_URL", "https://twin-host:8740/mcp")
+    monkeypatch.setenv("MCP_CA_CERT", str(ca))
+    monkeypatch.setenv("MCP_CLIENT_CERT", str(cert))
+    monkeypatch.setenv("MCP_CLIENT_KEY", str(key))
+    monkeypatch.setenv("MCP_TLS_MIN_VERSION", "1.2")
+    monkeypatch.setenv("MCP_CHECK_HOSTNAME", "false")
+
+    overridden = McpSettings()
+    assert overridden.url == "https://twin-host:8740/mcp"
+    assert overridden.ca_cert == ca
+    assert overridden.client_cert == cert
+    assert overridden.client_key == key
+    assert overridden.tls_min_version == "1.2"
+    assert overridden.check_hostname is False
+
+
+def test_jwe_settings_active_only_in_prod(monkeypatch, tmp_path):
+    monkeypatch.setenv("ENVIRONMENT", "dev")
+    monkeypatch.delenv("JWE_DECRYPT", raising=False)
+    monkeypatch.delenv("JWE_PEER", raising=False)
+    monkeypatch.delenv("ACTION_TAKER_JWE_PEER", raising=False)
+    monkeypatch.delenv("VAULT_SECRETS_DIR", raising=False)
+    assert JweSettings().active is False
+
+    monkeypatch.setenv("ENVIRONMENT", "prod")
+    monkeypatch.setenv("VAULT_SECRETS_DIR", str(tmp_path))
+    monkeypatch.setenv("ACTION_TAKER_JWE_PEER", "guardian")
+    monkeypatch.setenv("VAULT_ROTATION_GRACE_SECONDS", "1800")
+    prod = JweSettings()
+    assert prod.active is True
+    assert prod.vault_secrets_dir == tmp_path
+    assert prod.peer == "guardian"
+    assert prod.rotation_grace_seconds == 1800.0
+
+    monkeypatch.setenv("JWE_DECRYPT", "false")
+    assert JweSettings().active is False
