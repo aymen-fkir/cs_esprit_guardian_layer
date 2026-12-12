@@ -434,3 +434,52 @@ def test_block_bounds_empty_source_returns_empty_list(
     empty.write_parquet(parts / "part-00000.parquet")
     reader = ParquetReadings(with_root(settings, tmp_path))
     assert reader.block_bounds("src", parts) == []
+
+
+def test_scan_and_collect_block_filter_skipped_types_without_type_column(
+    tmp_path, make_readings, with_root
+):
+    readings = make_readings(slots=5 * 48, period=1800.0)
+    settings = config(
+        sample_every_hours={"src": 48},
+        block_hours=24,
+        skipped_types={"src": "^humid"},
+    )
+    export_fake(settings, readings, tmp_path)
+    reader = ParquetReadings(with_root(settings, tmp_path))
+    parts, _ = reader.verified_parts("src")
+    bounds = reader.block_bounds("src", parts)
+    cols = ("timestamp", "sensor_id", "value")
+    plan_text = reader.scan_block(parts, "src", bounds[0], cols).explain()
+    assert "contains" in plan_text
+    frames = [reader.collect_block(parts, "src", block, cols) for block in bounds]
+    combined = pl.concat([f for f in frames if f.height > 0])
+    assert combined.columns == list(cols)
+    assert not any(":humidity" in sid for sid in combined["sensor_id"].to_list())
+    full = reader.frame(parts, "src").select(*cols)
+    assert combined.equals(full)
+
+
+def test_nothing_in_sampled_hours_with_skipped_types_raises_empty_not_skipped(
+    tmp_path, make_readings, with_root, reader_log
+):
+    readings = make_readings(slots=10, period=60.0)
+    hour = int(readings[0].sensor.timestamp.timestamp() // 3600)
+    every = next(n for n in range(3, 100) if hour % n >= 2)
+    settings = config(
+        sample_every_hours={"src": every},
+        block_hours=2,
+        skipped_types={"src": "^humid"},
+    )
+    export_fake(settings, readings, tmp_path)
+    with pytest.raises(
+        ValueError,
+        match=r"no reading \(empty source, or none in the sampled hours\)",
+    ) as pq_err:
+        ParquetReadings(with_root(settings, tmp_path)).raw("src")
+    with pytest.raises(ValueError) as raw_err:
+        raw_path(settings, "src", readings)
+    assert str(pq_err.value) == str(raw_err.value)
+    assert not [
+        r for r in reader_log.records if r.getMessage() == "Skipped sensor types"
+    ]
