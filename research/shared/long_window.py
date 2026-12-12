@@ -11,12 +11,20 @@ import hashlib
 import json
 import logging
 import shutil
+from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
+from guardian_layer.ai.datasets.parquet.manifest import current_pair, read_manifest
+from guardian_layer.ai.datasets.parquet.reader import parquet_root
 from guardian_layer.ai.datasets.screening import CleanScreen
-from guardian_layer.ai.datasets.windows import LabelledWindows, process_window
+from guardian_layer.ai.datasets.streaming import BlockStreamBuilder, concat_datasets
+from guardian_layer.ai.datasets.windows import (
+    LabelledWindows,
+    NoEligibleWindows,
+    process_window,
+)
 from guardian_layer.models.dataset import Process
 from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.long_preprocess import (
@@ -25,14 +33,20 @@ from guardian_layer.pipelines.long_preprocess import (
 )
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.config import LongWindowSettings, get_settings
-from guardian_layer.utils.dataset_config import get_dataset_settings
-from guardian_layer.utils.schema import Sensor, SourceReadings, WindowDataset
+from guardian_layer.utils.dataset_config import DatasetSettings, get_dataset_settings
+from guardian_layer.utils.schema import (
+    PreparedBlock,
+    Sensor,
+    SourceReadings,
+    StreamPlan,
+    WindowDataset,
+)
 from research.shared.arrays.columns import LongColumns
 from research.shared.arrays.registry import make_runner
 from research.shared.arrays.schema import LongTableSpec, RunnerInputs, TablePlan
 from research.shared.cache import load_pickle, save_pickle
 from research.shared.data import data_key, join_parts, source_readings
-from research.shared.parallel import sized_pool
+from research.shared.parallel import ChunkPool, reset_chunk_pool, sized_pool
 from research.shared.paths import cache_root
 from research.shared.settings import get_research_settings
 from research.shared.short_window import base_keys
@@ -226,6 +240,26 @@ def long_part(
         return None
 
 
+def can_stream_pair(name: str, settings: DatasetSettings) -> bool:
+    """Whether ``name`` under ``settings`` has non-overlapping sampled blocks wide
+    enough that no window can span a gap between blocks."""
+    every_hours, block_hours = current_pair(settings, name)
+    if every_hours <= block_hours:
+        return False
+    window_seconds = settings.injection.window_seconds
+    return (
+        window_seconds is None or (every_hours - block_hours) * 3600 >= window_seconds
+    )
+
+
+def should_stream(name: str, settings: DatasetSettings) -> bool:
+    """Whether to read and build ``name`` block-by-block instead of all at once."""
+    if not can_stream_pair(name, settings):
+        return False
+    entry = read_manifest(parquet_root(settings)).sources.get(name)
+    return entry is not None and entry.rows > settings.parquet.stream_above_rows
+
+
 def long_key(
     window_seconds: float,
     sources: tuple[str, ...],
@@ -236,6 +270,15 @@ def long_key(
     the injection seed."""
     dataset_settings = get_dataset_settings().long_window(window_seconds)
     runner = get_research_settings().long_window.table_runner
+    data_entries = data_key(sources, dataset_settings)
+    streamed = [
+        s
+        for s in sources
+        if can_stream_pair(s, dataset_settings)
+        and isinstance(info := data_entries.get(s), dict)
+        and isinstance(copy := info.get("copy"), dict)
+        and copy.get("rows", 0) > dataset_settings.parquet.stream_above_rows
+    ]
     read = json.dumps(
         [
             get_research_settings().long_window.long_cache_version,
@@ -243,7 +286,7 @@ def long_key(
             # readings whatever its part size (#158)
             dataset_settings.model_dump(mode="json", exclude={"parquet"}),
             # a new export of a source changes the readings under the same settings
-            data_key(sources, dataset_settings),
+            data_entries,
             long_window.model_dump(mode="json"),
             get_settings().preprocess.model_dump(mode="json"),
             sources,
@@ -253,6 +296,8 @@ def long_key(
             *(["wide", wide_long_columns()] if wide else []),
             # only for the array runner: the object tables keep their names
             *(["runner", "arrays"] if runner == "arrays" else []),
+            # only when any source streams by block: non-streamed keys stay unchanged
+            *(["streamed", streamed] if streamed else []),
         ],
         sort_keys=True,
     )
@@ -284,6 +329,124 @@ def clean_columns_path(
     return cache_root() / "long_clean_columns" / file
 
 
+def clean_block_columns_path(
+    name: str,
+    block_id: int,
+    window_seconds: float,
+    long_window: LongWindowSettings,
+    wide: bool,
+) -> Path:
+    """Where the seed reuse caches one streamed block's fault-free columns (#186)."""
+    key = long_key(window_seconds, (name,), long_window, wide)
+    file = f"{window_name(window_seconds)}_{name}_b{block_id}_{key}.pkl"
+    return cache_root() / "long_clean_columns" / file
+
+
+def _stream_block_group(
+    name: str,
+    window_seconds: float,
+    stream_builder: BlockStreamBuilder,
+    plan: StreamPlan,
+    prepared: PreparedBlock,
+    pool: ChunkPool,
+    runner_name: str,
+    lw: LongWindowSettings,
+    wide: bool,
+    group_specs: Sequence[tuple[int, LongTableSpec]],
+    block_parts: list[list[WindowDataset]],
+) -> None:
+    """Build all specs sharing ``(lw, wide)`` on one prepared block."""
+    long_preprocess = LongPreProcess(PreProcess(), Decompose(), lw)
+    process = partial(wide_long_window if wide else long_and_base, long_preprocess)
+    keys = wide_long_columns() if wide else long_columns()
+    inputs = RunnerInputs(
+        pool,
+        LongColumns(long_preprocess, wide, long_extra_methods()),
+        stream_builder.builder,
+        prepared.data,
+        keys,
+        clean_block_columns_path(
+            name, prepared.block.block_id, window_seconds, lw, wide
+        ),
+        require_eligible=False,
+    )
+    runner = make_runner(runner_name, inputs)
+    kinds = long_kinds()
+    for spec_idx, spec in group_specs:
+        part = stream_builder.build_block(
+            plan,
+            prepared,
+            spec.seed,
+            kinds,
+            partial(quietly, process),
+            keys,
+            chunks=pool.chunks,
+            run=runner.run,
+            trusted=True,
+        )
+        block_parts[spec_idx].append(part)
+
+
+def stream_long_source(
+    name: str,
+    window_seconds: float,
+    specs: Sequence[LongTableSpec],
+) -> list[WindowDataset | None]:
+    """Build every ``spec``'s long table for a large sampled source block-by-block,
+    preparing and screening each block once across seeds (#186)."""
+    if not specs:
+        return []
+    builder = LabelledWindows(
+        get_dataset_settings().long_window(window_seconds),
+        method="none",
+        screen=CleanScreen(),
+    )
+    stream_builder = BlockStreamBuilder(builder)
+    try:
+        plan = stream_builder.plan(name)
+    except NoEligibleWindows as error:
+        print(f"{name} {window_name(window_seconds)}: skipped: {error}", flush=True)
+        return [None] * len(specs)
+
+    default_lw = get_settings().long_window
+    grouped: dict[
+        tuple[str, bool],
+        tuple[LongWindowSettings, bool, list[tuple[int, LongTableSpec]]],
+    ] = {}
+    for spec_idx, spec in enumerate(specs):
+        lw = default_lw if spec.long_window is None else spec.long_window
+        key = (lw.model_dump_json(), spec.wide)
+        if key not in grouped:
+            grouped[key] = (lw, spec.wide, [])
+        grouped[key][2].append((spec_idx, spec))
+
+    runner_name = get_research_settings().long_window.table_runner
+    block_parts: list[list[WindowDataset]] = [[] for _ in specs]
+    for block in plan.non_empty_blocks:
+        prepared: PreparedBlock | None = None
+        try:
+            prepared = stream_builder.prepare_block(plan, block)
+            pool = sized_pool(builder, prepared.data, runner_name)
+            for lw, wide, group_specs in grouped.values():
+                _stream_block_group(
+                    name,
+                    window_seconds,
+                    stream_builder,
+                    plan,
+                    prepared,
+                    pool,
+                    runner_name,
+                    lw,
+                    wide,
+                    group_specs,
+                    block_parts,
+                )
+        finally:
+            del prepared
+            reset_chunk_pool()
+    return [concat_datasets(parts) for parts in block_parts]
+
+
 def long_table(
     window_seconds: float,
     injection_seed: int,
@@ -299,10 +462,21 @@ def long_table(
     path = long_table_path(window_seconds, injection_seed, sources, long_window, wide)
     if path.exists():
         return load_table(path)
+    dataset_settings = get_dataset_settings().long_window(window_seconds)
+    spec = LongTableSpec(injection_seed, long_window, wide)
     parts = {
         # a read error stops long_table, as before
-        name: long_part(
-            name, long_source(name), window_seconds, injection_seed, long_window, wide
+        name: (
+            stream_long_source(name, window_seconds, [spec])[0]
+            if should_stream(name, dataset_settings)
+            else long_part(
+                name,
+                long_source(name),
+                window_seconds,
+                injection_seed,
+                long_window,
+                wide,
+            )
         )
         for name in sources
     }
@@ -351,9 +525,17 @@ def build_parts(
 ) -> None:
     """Every missing table's part of each source on disk, each source read once; a
     source whose parts are all there already is not read."""
+    dataset_settings = get_dataset_settings().long_window(window_seconds)
     for name in sources:
         todo = [plan for plan in missing if not (plan.parts / f"{name}.pkl").exists()]
         if not todo:
+            continue
+        if should_stream(name, dataset_settings):
+            parts = stream_long_source(
+                name, window_seconds, [plan.spec for plan in todo]
+            )
+            for plan, part in zip(todo, parts, strict=True):
+                save_part(part, plan.parts / f"{name}.pkl")
             continue
         data = long_source(name)  # a read error stops the run, as in long_table
         for plan in todo:

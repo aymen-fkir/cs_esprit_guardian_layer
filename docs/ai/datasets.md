@@ -198,12 +198,12 @@ It has two public steps:
 
 1. **`read(source: str, readings: Iterable[LabeledReading]) -> SourceReadings`**: slow, run once per source. It reads the stream into numpy columns on the source's sample-period time grid.
    - `check_source` takes the period from `injection.sample_seconds`. A source missing there raises `ValueError`.
-   - `collect` gathers the readings. A source listed in `sample_every_hours` keeps only one `block_hours` block in each `every_hours`.
-   - `drop_skipped` drops sensors whose type matches `skipped_types` for that source.
+   - `collect` gathers the readings. A source listed in `sample_every_hours` keeps only one `block_hours` block in each `every_hours`, and drops readings whose type matches `skipped_types` for that source during collection.
+   - `drop_skipped` drops sensors whose type matches `skipped_types` for that source when `finish` is called directly on collected readings.
    - `drop_fast` drops sensors faster than `fast_sensor_share` × the period.
    - `rank_sensors` and `assemble` order the sensors the way the notebook ordered its targets.
 2. **`build(data: SourceReadings, seed: int, kinds: tuple[str, ...] | None = None, process: Process = process_window, feature_keys: tuple[str, ...] | None = None) -> WindowDataset`**: fast, run once per seed.
-   - `window_groups` cuts the readings into sensor-windows and marks each one as a real fault, an event, clean, or clean with enough readings.
+   - `window_groups` cuts the readings into sensor-windows and marks each one as a real fault, an event, clean, or clean with enough readings. Raises `NoEligibleWindows` (a `ValueError`) when no clean sensor-window has `min_samples`+ readings (unless `require_eligible=False`).
    - `time_cuts` sends the earliest `train_share` of windows to training, with one time cut for the whole source. The last `validation_share` of those validates.
    - `screened` runs the `screen`. The windows it finds are neither clean nor faulty, and the table leaves them out.
    - `training_stats` computes the spreads, steps and fallback ranges from clean training windows only.
@@ -311,7 +311,7 @@ This block holds only what the long-window model changes. Everything else comes 
 |---|---|---|
 | `fault_kinds` | `[stuck, drift]` | Hour-long windows are averaged into buckets, which smooth out spikes, noise and oscillations. Drift and stuck build up over hours. |
 | `fabricated_kinds` | `[sine, ramp, pattern, uniform]` | as in `injection` |
-| `block_hours` | `24` | a block must hold a whole 6 h or 24 h window |
+| `block_hours` | `96` | four consecutive UTC days per block (~40 days for Array of Things across 10 blocks, holding 3-day faults) |
 | `sample_every_hours` | `array_of_things: 1800` | merged into `injection.sample_every_hours` |
 | `durations` | `stuck: [21600.0, 259200.0]`, `drift: [43200.0, 259200.0]` | replaces `injection.durations` |
 | `step_seconds` | `300.0` | matches `long_window.grid_seconds` so 5-minute bucket averaging does not erase `sine`/`pattern` on fast sensors |
@@ -334,6 +334,7 @@ Each test maps regex patterns to its limits. The first pattern found in a sensor
 | Key | Default | Effect |
 |---|---|---|
 | `chunk_rows` | `5000000` | readings per Parquet part file the export writes; the export holds one chunk in memory, about 350 bytes a reading (1.7 GB at the default), so lower it on a small machine |
+| `stream_above_rows` | `50000000` | sources above this row count stream block-by-block rather than materializing all sampled blocks at once |
 | `presampled` | `[array_of_things, grid_frequency, grid_frequency_100ms]` | loaders that drop unsampled raw lines before parsing; the reader recounts their `packet_order` over the sampled rows |
 
 ## Parquet copies (#158)
@@ -344,7 +345,7 @@ Parsing the raw files row by row is slow: a first read of a big source takes min
 |---|---|
 | `export` | `ParquetExporter(settings).export(names, out)` runs the loaders with sampling off and writes `out/<source>/part-*.parquet` (zstd). A source's folder only appears once its export has finished. |
 | `cut` | `cut_copy(full, out, settings)` writes the shared copy: each source in `injection.sample_every_hours` keeps only the blocks of its short-model pair, plus its long-model pair when `long_injection.sample_every_hours` names it. Every other source is copied whole. |
-| `reader` | `ParquetReadings(settings).raw(source)` filters to the sampled blocks, stops at `max_readings`, and recounts `packet_order` for the `presampled` sources. The result equals `collect` on a raw read. |
+| `reader` | `ParquetReadings(settings).raw(source)` filters to the sampled blocks with pushed-down `skipped_types` filtering, stops at `max_readings`, and recounts `packet_order` for the `presampled` sources; `block_bounds`, `scan_block`, and `collect_block` scan range-pruned `[t_start, t_end)` blocks for streaming. The result equals `collect` on a raw read. |
 | `manifest` | `manifest.json` (rows, sensors, time span, size, loader settings, cut pairs) and the `README.md` beside it. |
 
 Research reads only Parquet: `datasets.root` (default `../datasets`) is the copy's folder, and `research/shared/data.py` reads it through `ParquetReadings` on every call, with no readings cache (a read takes seconds). The research feature-table caches key on `data_key`: each source's manifest entry and its loader settings, so a new export or a changed loader setting builds the tables again. The raw files are needed only to export, so they can live elsewhere, such as an external drive.
@@ -384,6 +385,15 @@ Measured on 2026-11-27 on the full copy, with the sampling in `config/datasets.y
 | `array_of_things`, long | 44,279,527 | 2,839 s | 21.1 s |
 
 The full export took about 22 hours, nearly all of it for Array of Things (3.19 billion readings, 11.4 GB).
+
+### Block streaming (#186)
+
+`BlockStreamBuilder` (`ai/datasets/streaming.py`) builds large sampled Parquet sources one `[t_start, t_end)` block at a time instead of materializing every sampled block in memory at once:
+
+- **Pass 1 (`plan(source)`)** scans projected columns block-by-block through `ParquetReadings.collect_block` (with `skipped_types` pushed down into `scan_block`) to find fast sensors, the global start timestamp, natural sensor ranking, presampled `packet_order` offsets, exact global train/validation cuts across all blocks (raising `NoEligibleWindows` if none exist), and within-window training statistics + QARTOD `CleanScreen` flags.
+- **Pass 2 (`prepare_block` / `build_block`)** reads one non-empty block at a time, injects faults with per-block seed `(seed, block_id)`, computes features preserving global `window` numbers, and joins per-block `WindowDataset`s via `concat_datasets`.
+
+In `research/shared/long_window.py`, `long_table()` and `build_parts()` check `should_stream()` before calling `long_source()` and dispatch to `stream_long_source()` whenever `entry.rows > parquet.stream_above_rows` and the sampling pair has non-overlapping blocks with inter-block gap at least `window_seconds`. Each block is prepared and screened once across all seeds sharing a `(long_window, wide)` configuration, with per-block clean columns cached under `long_clean_columns/*_b*.pkl` and the loky worker pool reset between blocks.
 
 ## How to add a dataset loader
 

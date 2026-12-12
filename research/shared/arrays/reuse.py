@@ -32,9 +32,12 @@ def clean_columns(
     runner: ArrayRunner,
     chunks: int,
     feature_keys: tuple[str, ...],
+    require_eligible: bool = True,
 ) -> dict[int, SensorColumns]:
     """Every sensor-window's columns with no fault injected, by group."""
-    groups = builder.window_groups(data, builder.min_samples)
+    groups = builder.window_groups(
+        data, builder.min_samples, require_eligible=require_eligible
+    )
     # process is the object path's: the array runner does not call it
     builder.window_features(
         data,
@@ -61,6 +64,7 @@ def cached_clean_columns(inputs: RunnerInputs) -> dict[int, SensorColumns]:
         ArrayRunner(inputs.table, inputs.pool.workers),
         inputs.pool.chunks,
         inputs.feature_keys,
+        require_eligible=inputs.require_eligible,
     )
     inputs.clean_path.parent.mkdir(parents=True, exist_ok=True)
     save_pickle(clean, inputs.clean_path)  # an interrupted write is not cached

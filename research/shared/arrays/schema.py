@@ -77,6 +77,7 @@ class RunnerInputs:
     data: SourceReadings  # the source's readings, no fault injected
     feature_keys: tuple[str, ...]
     clean_path: Path  # where the seed reuse caches the fault-free columns
+    require_eligible: bool = True
 
 
 @dataclass(frozen=True, slots=True)
