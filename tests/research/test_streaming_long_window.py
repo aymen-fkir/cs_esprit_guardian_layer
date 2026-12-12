@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import numpy as np
 import pytest
@@ -28,19 +29,23 @@ from guardian_layer.utils.dataset_config import (
 from guardian_layer.utils.helpers import find_project_root
 from guardian_layer.utils.schema import LabeledReading, Metadata, Sensor, WindowDataset
 from research.shared import long_window
-from research.shared.arrays.schema import LongTableSpec
+from research.shared.arrays import reuse
+from research.shared.arrays.columns import LongColumns
+from research.shared.arrays.reuse import cached_clean_columns
+from research.shared.arrays.schema import LongTableSpec, RunnerInputs
 from research.shared.long_window import (
     can_stream_pair,
     ensure_long_tables,
     long_and_base,
     long_columns,
+    long_extra_methods,
     long_key,
     long_kinds,
     long_table,
     should_stream,
     stream_long_source,
 )
-from research.shared.parallel import reset_chunk_pool
+from research.shared.parallel import ChunkPool, reset_chunk_pool
 from research.shared.settings import reset_research_settings
 
 # 2024-01-06T00:00:00Z = 2466 * 192 * 3600: hour % 192 == 0 at block starts
@@ -255,14 +260,16 @@ def test_should_stream_and_long_key_marker_and_mocked_data_key(
     key_streamed = long_key(WINDOW_SECONDS, ("src",), lw, False)
     assert key_streamed != key_100
 
-    # Mocked data_key returning {name: "fixed"} must not raise in long_key()
-    monkeypatch.setattr(
-        long_window,
-        "data_key",
-        lambda names, _settings: {name: "fixed" for name in names},
-    )
-    mocked_key = long_key(WINDOW_SECONDS, ("src", "intel_lab"), lw, False)
-    assert isinstance(mocked_key, str) and len(mocked_key) == 12
+    # Mocked data_key returning {name: "fixed"} must not raise or read manifest
+    with monkeypatch.context() as ctx:
+        ctx.setattr(long_window, "read_manifest", fail_manifest)
+        ctx.setattr(
+            long_window,
+            "data_key",
+            lambda names, _settings: {name: "fixed" for name in names},
+        )
+        mocked_key = long_key(WINDOW_SECONDS, ("src", "intel_lab"), lw, False)
+        assert isinstance(mocked_key, str) and len(mocked_key) == 12
 
 
 def test_ensure_long_tables_streams_blocks_once_across_seeds_and_resets_pool(
@@ -517,3 +524,89 @@ def test_stream_long_source_groups_unhashable_long_window_and_wide(
     assert len(parts) == 2
     assert parts[0] is not None and parts[1] is not None
     assert parts[0].features.shape[1] < parts[1].features.shape[1]
+
+
+def test_clean_columns_and_stream_long_source_reuse_prepared_groups(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    readings = build_block_readings("src", block_ids=(0,), include_skipped=False)
+    configure_and_export(
+        tmp_path,
+        monkeypatch,
+        "src",
+        readings,
+        stream_above_rows=10,
+        skipped_pattern=None,
+    )
+
+    # 1. Direct RunnerInputs(..., groups=prep.groups) skips builder.window_groups
+    ds_settings = get_dataset_settings().long_window(WINDOW_SECONDS)
+    builder = LabelledWindows(ds_settings, method="none", screen=CleanScreen())
+    streamer = BlockStreamBuilder(builder)
+    plan = streamer.plan("src")
+    prep = streamer.prepare_block(plan, plan.non_empty_blocks[0])
+    lw = get_settings().long_window
+    long_preprocess = LongPreProcess(PreProcess(), Decompose(), lw)
+    inputs = RunnerInputs(
+        ChunkPool(workers=1, chunks=2),
+        LongColumns(long_preprocess, False, long_extra_methods()),
+        builder,
+        prep.data,
+        long_columns(),
+        tmp_path / "direct_clean.pkl",
+        require_eligible=False,
+        groups=prep.groups,
+    )
+    with monkeypatch.context() as ctx:
+        ctx.setattr(
+            builder,
+            "window_groups",
+            mock.Mock(
+                side_effect=AssertionError(
+                    "window_groups should not be called by clean_columns"
+                )
+            ),
+        )
+        direct_clean = cached_clean_columns(inputs)
+    assert len(direct_clean) == len(prep.groups.groups)
+
+    # 2. stream_long_source passes prepared.groups to clean_columns across groups
+    calls_during_clean: list[int] = []
+    clean_groups_passed: list[bool] = []
+    in_clean = False
+    orig_window_groups = LabelledWindows.window_groups
+    orig_clean_columns = reuse.clean_columns
+
+    def spy_window_groups(
+        self: LabelledWindows,
+        data: Any,
+        min_samples: int,
+        require_eligible: bool = True,
+    ) -> Any:
+        if in_clean:
+            calls_during_clean.append(len(data.readings.slot))
+        return orig_window_groups(
+            self, data, min_samples, require_eligible=require_eligible
+        )
+
+    def spy_clean_columns(*args: Any, **kwargs: Any) -> Any:
+        nonlocal in_clean
+        clean_groups_passed.append(kwargs.get("groups") is not None)
+        in_clean = True
+        try:
+            return orig_clean_columns(*args, **kwargs)
+        finally:
+            in_clean = False
+
+    monkeypatch.setattr(LabelledWindows, "window_groups", spy_window_groups)
+    monkeypatch.setattr(reuse, "clean_columns", spy_clean_columns)
+
+    specs = (
+        LongTableSpec(seed=0, long_window=None, wide=False),
+        LongTableSpec(seed=0, long_window=None, wide=True),
+    )
+    parts = stream_long_source("src", WINDOW_SECONDS, specs)
+    assert len(parts) == 2
+    assert parts[0] is not None and parts[1] is not None
+    assert clean_groups_passed == [True, True]
+    assert calls_during_clean == []

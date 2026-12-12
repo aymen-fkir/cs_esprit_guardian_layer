@@ -259,12 +259,16 @@ def _frame_to_source_readings(
         .astype(np.int64, copy=False)
     )
     times = pop_float_column(frame, "timestamp")
-    value = pop_float_column(frame, "value")
-    label = _pop_labels(frame)
-    event = frame.drop_in_place("event").to_numpy().astype(np.bool_, copy=False)
     slot = np.round((times - global_start) / period).astype(np.int64)
     rows = np.lexsort((np.arange(len(times)), times, row_station[sensor], slot))
+    del times
     n = len(rows)
+
+    slot = slot[rows]
+    sensor = sensor[rows]
+    value = pop_float_column(frame, "value")[rows]
+    label = _pop_labels(frame)[rows]
+    event = frame.drop_in_place("event").to_numpy().astype(np.bool_, copy=False)[rows]
 
     if lightweight:
         packet_order = np.zeros(n, dtype=np.int64)
@@ -278,17 +282,18 @@ def _frame_to_source_readings(
         )
         lat = pop_float_column(frame, "lat")[rows]
         lon = pop_float_column(frame, "lon")[rows]
+    del rows
 
     return SourceReadings(
         readings=ReadingColumns(
-            slot=slot[rows],
-            value=value[rows],
+            slot=slot,
+            value=value,
             packet_order=packet_order,
             lat=lat,
             lon=lon,
-            label=label[rows],
-            event=event[rows],
-            sensor=sensor[rows],
+            label=label,
+            event=event,
+            sensor=sensor,
         ),
         sensors=sensors,
         info=_read_info(source, global_start, period, every_hours, block_hours),
@@ -556,7 +561,7 @@ class BlockStreamBuilder:
         )
         row_station = _station_ranks(plan.sensors)
         offsets = (
-            plan.packet_offsets[block.block_id]
+            plan.packet_offsets.get(block.block_id, {})
             if plan.source in self.builder.settings.parquet.presampled
             else None
         )

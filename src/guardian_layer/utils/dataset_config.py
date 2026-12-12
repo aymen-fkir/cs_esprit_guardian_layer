@@ -767,8 +767,8 @@ class LongInjectionSettings(BaseModel):
     # four consecutive UTC days per block (~40 days for AoT across 10 blocks, holding
     # 3-day faults)
     block_hours: int = 96
-    # merged into injection's: a multiple of 24, so a block is one whole UTC day, the
-    # window's length, but not of 168, so every weekday comes up (about 10 days)
+    # merged into injection's: a multiple of 24, so 4-day blocks align to whole UTC
+    # days, but not of 168, so every weekday comes up (~40 days across 10 blocks)
     sample_every_hours: dict[str, PositiveInt] = {"array_of_things": 1800}
     # match long_window.grid_seconds so 5-minute bucket means do not erase sine/pattern
     # on fast sensors (24 s AoT, 31 s Intel Lab); slower sources keep raw readings

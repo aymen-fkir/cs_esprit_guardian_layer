@@ -250,9 +250,9 @@ class ParquetReadings:
     ) -> tuple[int, int]:
         every_hours, block_hours = current_pair(self.settings, source)
         if every_hours > block_hours:
+            base = scan_parts(folder)
             counts = [
-                scan_parts(folder)
-                .filter(
+                base.filter(
                     (pl.col("timestamp") >= block.t_start)
                     & (pl.col("timestamp") < block.t_end)
                     & pl.col("type").str.contains(pattern)
@@ -276,7 +276,11 @@ class ParquetReadings:
         return int(skipped_sensors), int(skipped_readings)
 
     def columns(self, frame: pl.DataFrame) -> RawReadings:
-        """The rows as collect's columns: sensors indexed in first-seen order."""
+        """The rows as collect's columns: sensors indexed in first-seen order.
+
+        Drains ``frame`` in-place via ``drop_in_place`` so callers must not
+        reuse ``frame`` afterwards.
+        """
         # the first reading of each sensor gives its per-sensor values, as in collect
         per_sensor = frame.select(
             "sensor_id", "cluster_id", "unit", "type", "lower_range", "upper_range"

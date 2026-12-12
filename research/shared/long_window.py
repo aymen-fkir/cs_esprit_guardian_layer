@@ -369,6 +369,7 @@ def _stream_block_group(
             name, prepared.block.block_id, window_seconds, lw, wide
         ),
         require_eligible=False,
+        groups=prepared.groups,
     )
     runner = make_runner(runner_name, inputs)
     kinds = long_kinds()

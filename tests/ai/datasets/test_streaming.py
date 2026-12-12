@@ -1029,3 +1029,25 @@ def test_train_share_zero_gives_late_split_none_and_builds_cleanly(tmp_path):
     assert not dataset.train.any()
     assert not dataset.late.any()
     assert not dataset.label.any()
+
+
+def test_prepare_block_presampled_empty_block_raises_value_error(tmp_path):
+    source = "src"
+    readings = build_four_block_readings(
+        source, include_skipped=False, include_fast=False, include_discrete=False
+    )
+    b1_start = START + timedelta(hours=EVERY_HOURS)
+    b1_end = b1_start + timedelta(hours=BLOCK_HOURS)
+    readings = [r for r in readings if not (b1_start <= r.sensor.timestamp < b1_end)]
+    settings = export_source(
+        tmp_path,
+        source,
+        readings,
+        streaming_settings(source, presampled=(source,), skipped_types={}),
+    )
+    streamer = BlockStreamBuilder(LabelledWindows(settings, method="none"))
+    plan = streamer.plan(source)
+    assert len(plan.blocks) == 4
+    assert plan.blocks[1] not in plan.non_empty_blocks
+    with pytest.raises(ValueError, match="block has no kept readings"):
+        streamer.prepare_block(plan, plan.blocks[1])
