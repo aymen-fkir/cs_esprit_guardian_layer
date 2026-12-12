@@ -326,3 +326,28 @@ def test_skipping_every_type_in_parquet_matches_collect_without_logging(
     assert not [
         r for r in reader_log.records if r.getMessage() == "Skipped sensor types"
     ]
+
+
+def test_nothing_in_sampled_hours_with_skipped_types_raises_empty_not_skipped(
+    tmp_path, make_readings, with_root, reader_log
+):
+    readings = make_readings(slots=10, period=60.0)
+    hour = int(readings[0].sensor.timestamp.timestamp() // 3600)
+    every = next(n for n in range(3, 100) if hour % n >= 2)
+    settings = config(
+        sample_every_hours={"src": every},
+        block_hours=2,
+        skipped_types={"src": "^humid"},
+    )
+    export_fake(settings, readings, tmp_path)
+    with pytest.raises(
+        ValueError,
+        match=r"no reading \(empty source, or none in the sampled hours\)",
+    ) as pq_err:
+        ParquetReadings(with_root(settings, tmp_path)).raw("src")
+    with pytest.raises(ValueError) as raw_err:
+        raw_path(settings, "src", readings)
+    assert str(pq_err.value) == str(raw_err.value)
+    assert not [
+        r for r in reader_log.records if r.getMessage() == "Skipped sensor types"
+    ]

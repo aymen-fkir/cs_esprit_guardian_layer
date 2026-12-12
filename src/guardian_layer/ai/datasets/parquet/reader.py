@@ -147,9 +147,9 @@ class ParquetReadings:
                 pattern is not None
                 and self.sampled_scan(folder, source)
                 .head(1)
-                .select(pl.lit(1))
+                .select(pl.len())
                 .collect()
-                .height
+                .item()
                 > 0
             ):
                 raise ValueError(
