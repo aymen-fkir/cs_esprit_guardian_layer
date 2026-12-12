@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields
 from datetime import datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, Self
 
 import numpy as np
@@ -354,6 +355,51 @@ class BlockBounds:
     block_id: int
     t_start: float
     t_end: float
+
+
+@dataclass(frozen=True, slots=True)
+class SensorGapStats:
+    """Running gap statistics for one sensor across streamed Parquet blocks (#186)."""
+
+    below: int
+    total: int
+    max_below: float
+    min_at_or_above: float
+    last_time: float
+
+
+@dataclass(frozen=True, slots=True)
+class StreamPlan:
+    """Global pass-1 summary used to stream and assemble one source by blocks (#186)."""
+
+    source: str
+    parts: Path
+    period: float
+    every_hours: int
+    window_slots: int
+    global_start: float
+    sensors: SensorTable
+    sensor_rank: dict[str, int]
+    fast_sensors: frozenset[str]
+    blocks: tuple[BlockBounds, ...]
+    non_empty_blocks: tuple[BlockBounds, ...]
+    train_split: float
+    late_split: float | None
+    screen_spread: FloatArray
+    stats: TrainingStats
+    train_dirty: dict[int, BoolArray]
+    packet_offsets: dict[int, dict[str, int]]
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedBlock:
+    """One block's readings, groups, time cuts, and QARTOD dirty flags (#186)."""
+
+    block: BlockBounds
+    data: SourceReadings
+    groups: WindowGroups
+    cuts: TimeCuts
+    dirty: BoolArray
 
 
 class SourceEntry(BaseModel):

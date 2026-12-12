@@ -11,7 +11,7 @@ import dataclasses
 import math
 import re
 from array import array
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 
 import numpy as np
@@ -254,6 +254,10 @@ def optional(number: float) -> float | None:
 def station_of(sensor_id: str, sensor_type: str) -> str:
     """The station inside a "source:station:type" sensor id."""
     return sensor_id.partition(":")[2].removesuffix(":" + sensor_type)
+
+
+class NoEligibleWindows(ValueError):
+    """Raised when a source has no clean sensor-window with enough readings."""
 
 
 class LabelledWindows:
@@ -617,13 +621,56 @@ class LabelledWindows:
         rows, out = self.window_features(
             data, groups, values, process, feature_keys, chunks, run, trusted
         )
+        dataset = self.assemble_dataset(
+            data,
+            groups,
+            cuts,
+            stats,
+            dirty,
+            hidden,
+            kind,
+            out_of_range,
+            rows,
+            out,
+            kinds,
+            feature_keys,
+        )
+        logger.info(
+            "Built windows",
+            source=str(data.info.source),
+            seed=seed,
+            windows=len(dataset.label),
+            injected=int(dataset.label.sum()),
+            real_faults=int(dataset.real_fault.sum()),
+            events=int(dataset.event.sum()),
+            screened=int(dirty.sum()),
+            hidden_faults=int(hidden.sum()),
+        )
+        return dataset
+
+    def assemble_dataset(
+        self,
+        data: SourceReadings,
+        groups: WindowGroups,
+        cuts: TimeCuts,
+        stats: TrainingStats,
+        dirty: BoolArray,
+        hidden: BoolArray,
+        kind: list[str],
+        out_of_range: BoolArray,
+        rows: list[list[float]],
+        out: IntArray,
+        kinds: tuple[str, ...],
+        feature_keys: tuple[str, ...],
+    ) -> WindowDataset:
+        """Assemble the final WindowDataset after feature extraction."""
         # dropped last: the neighbours' features read these windows, as they do live
         kept = ~(dirty | hidden)[out]
         out = out[kept]
         features = np.array(rows, dtype=np.float64).reshape(-1, len(feature_keys))
 
         kind_column = np.array([kind[g] for g in out], dtype=np.str_)
-        dataset = WindowDataset(
+        return WindowDataset(
             features=features[kept],
             label=np.isin(kind_column, kinds),
             kind=kind_column,
@@ -642,20 +689,10 @@ class LabelledWindows:
             dataset=np.full(len(out), str(data.info.source)),
             spreads=stats.spreads,
         )
-        logger.info(
-            "Built windows",
-            source=str(data.info.source),
-            seed=seed,
-            windows=len(out),
-            injected=int(dataset.label.sum()),
-            real_faults=int(dataset.real_fault.sum()),
-            events=int(dataset.event.sum()),
-            screened=int(dirty.sum()),
-            hidden_faults=int(hidden.sum()),
-        )
-        return dataset
 
-    def window_groups(self, data: SourceReadings, min_samples: int) -> WindowGroups:
+    def window_groups(
+        self, data: SourceReadings, min_samples: int, require_eligible: bool = True
+    ) -> WindowGroups:
         """The sensor-windows: the rows of each (window, sensor), in time order, and
         which are real faults, events, clean, or clean with min_samples+ readings."""
         # the sensor index is its target rank, so groups come in target order
@@ -673,8 +710,10 @@ class LabelledWindows:
         clean = ~real & ~event
         sizes = np.diff(np.concatenate((starts, [len(order)])))
         eligible = clean & (sizes >= min_samples)
-        if not eligible.any():  # np.quantile of nothing fails unclearly
-            raise ValueError(
+        if (
+            require_eligible and not eligible.any()
+        ):  # np.quantile of nothing fails unclearly
+            raise NoEligibleWindows(
                 f"{data.info.source}: no clean sensor-window with "
                 f"{min_samples}+ readings"
             )
@@ -842,7 +881,7 @@ class LabelledWindows:
         groups: WindowGroups,
         cuts: TimeCuts,
         stats: TrainingStats,
-        seed: int,
+        seed: int | Sequence[int],
         kinds: tuple[str, ...],
     ) -> tuple[FloatArray, list[str], BoolArray, BoolArray]:
         """The faulty values, the kind of each sensor-window ("", an injected kind,
