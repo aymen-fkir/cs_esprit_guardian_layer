@@ -4,6 +4,7 @@ import dataclasses
 import logging
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -206,16 +207,23 @@ def build_four_block_readings(
     return readings
 
 
+def _given_readings(
+    source: str,
+    readings: list[LabeledReading],
+    name: str,
+    _settings: DatasetSettings,
+) -> list[LabeledReading]:
+    assert name == source
+    return readings
+
+
 def export_source(
     tmp_path: Path,
     source: str,
     readings: list[LabeledReading],
     settings: DatasetSettings,
 ) -> DatasetSettings:
-    def load(name: str, _settings: DatasetSettings):
-        assert name == source
-        return readings
-
+    load = partial(_given_readings, source, readings)
     ParquetExporter(settings, load=load).export([source], tmp_path)
     return settings.model_copy(update={"root": str(tmp_path)})
 
@@ -737,6 +745,31 @@ def test_type_with_zero_clean_training_windows_after_screening(tmp_path, capture
     assert not dataset.label[dataset.sensor_type == "flat_ranged"].any()
 
 
+def _run_streamed_seed(
+    settings: DatasetSettings,
+    source: str,
+    keys: tuple[str, ...],
+    seed: int,
+) -> tuple[StreamPlan, WindowDataset]:
+    builder = LabelledWindows(settings, method="none", screen=screening_for_test())
+    streamer = BlockStreamBuilder(builder)
+    plan = streamer.plan(source)
+    parts = [
+        streamer.build_block(
+            plan,
+            streamer.prepare_block(plan, block),
+            seed=seed,
+            kinds=("stuck", "drift", "uniform"),
+            process=process_window,
+            feature_keys=keys,
+            chunks=2,
+            run=run_sequential,
+        )
+        for block in plan.non_empty_blocks
+    ]
+    return plan, concat_datasets(parts)
+
+
 def test_concat_datasets_preserves_global_window_numbers_and_reproducibility(tmp_path):
     source = "src"
     readings = build_four_block_readings(source)
@@ -745,28 +778,9 @@ def test_concat_datasets_preserves_global_window_numbers_and_reproducibility(tmp
     )
     keys = PreProcess("none").feature_keys()
 
-    def run_once(seed: int) -> tuple[StreamPlan, WindowDataset]:
-        builder = LabelledWindows(settings, method="none", screen=screening_for_test())
-        streamer = BlockStreamBuilder(builder)
-        plan = streamer.plan(source)
-        parts = [
-            streamer.build_block(
-                plan,
-                streamer.prepare_block(plan, block),
-                seed=seed,
-                kinds=("stuck", "drift", "uniform"),
-                process=process_window,
-                feature_keys=keys,
-                chunks=2,
-                run=run_sequential,
-            )
-            for block in plan.non_empty_blocks
-        ]
-        return plan, concat_datasets(parts)
-
-    plan_a, ds_a = run_once(11)
-    _, ds_b = run_once(11)
-    _, ds_diff = run_once(12)
+    plan_a, ds_a = _run_streamed_seed(settings, source, keys, 11)
+    _, ds_b = _run_streamed_seed(settings, source, keys, 11)
+    _, ds_diff = _run_streamed_seed(settings, source, keys, 12)
 
     for field in dataclasses.fields(ds_a):
         x, y = getattr(ds_a, field.name), getattr(ds_b, field.name)

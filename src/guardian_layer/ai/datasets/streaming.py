@@ -10,13 +10,13 @@ numbers so ``concat_datasets`` joins block outputs with zero offset shifts.
 import dataclasses
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
 import polars as pl
 
+from guardian_layer.ai.datasets.exceptions import NoEligibleWindows
 from guardian_layer.ai.datasets.injection import window_spread
 from guardian_layer.ai.datasets.parquet.reader import (
     ParquetReadings,
@@ -26,7 +26,6 @@ from guardian_layer.ai.datasets.parquet.reader import (
 from guardian_layer.ai.datasets.windows import (
     ChunkRunner,
     LabelledWindows,
-    NoEligibleWindows,
     natural_key,
     station_of,
 )
@@ -36,14 +35,18 @@ from guardian_layer.utils.schema import (
     Anomalies,
     BlockBounds,
     BoolArray,
+    CutsPassResult,
     FloatArray,
     IntArray,
+    MetadataPassResult,
     PreparedBlock,
     ReadInfo,
     ReadingColumns,
     SensorGapStats,
+    SensorMeta,
     SensorTable,
     SourceReadings,
+    StatsAccumulator,
     StreamPlan,
     TimeCuts,
     TrainingStats,
@@ -54,59 +57,8 @@ from guardian_layer.utils.schema import (
 logger = get_logger(__name__)
 
 
-@dataclass(frozen=True, slots=True)
-class _SensorMeta:
-    """First-seen sensor metadata accumulated across blocks."""
-
-    cluster_id: str
-    unit: str
-    sensor_type: str
-    lower_range: float
-    upper_range: float
-
-
-@dataclass(slots=True)
-class _StatsAccumulator:
-    """Streaming accumulator for within-window training statistics."""
-
-    seen_types: dict[str, None]
-    type_varied: dict[str, list[float]]
-    sensor_varied: dict[int, list[float]]
-    type_min: dict[str, float]
-    type_max: dict[str, float]
-    abs_max: FloatArray
-    step_buckets: list[dict[int, tuple[float, float]]]
-    exact_step: FloatArray
-
-
-@dataclass(frozen=True, slots=True)
-class _MetadataPassResult:
-    """Outputs of Pass 1a-i before cut scanning."""
-
-    source: str
-    period: float
-    every_hours: int
-    window_slots: int
-    global_start: float
-    sensors: SensorTable
-    sensor_rank: dict[str, int]
-    fast_sensors: frozenset[str]
-    blocks: tuple[BlockBounds, ...]
-    packet_offsets: dict[int, dict[str, int]]
-
-
-@dataclass(frozen=True, slots=True)
-class _CutsPassResult:
-    """Outputs of Pass 1a-ii."""
-
-    non_empty_blocks: tuple[BlockBounds, ...]
-    train_blocks: tuple[BlockBounds, ...]
-    train_split: float
-    late_split: float | None
-
-
-def _new_stats_accumulator(n_sensors: int) -> _StatsAccumulator:
-    return _StatsAccumulator(
+def _new_stats_accumulator(n_sensors: int) -> StatsAccumulator:
+    return StatsAccumulator(
         seen_types={},
         type_varied={},
         sensor_varied={},
@@ -219,6 +171,41 @@ def _group_eligibility(
     return group_window, group_sensor, clean & (sizes >= min_samples)
 
 
+def _recount_packet_orders(
+    frame: pl.DataFrame, packet_offsets: dict[str, int]
+) -> pl.DataFrame:
+    """Recount presampled packet_order in file order without mutating buffers."""
+    return frame.with_columns(
+        packet_order=(
+            pl.int_range(1, pl.len() + 1, dtype=pl.Int64).over("sensor_id")
+            + pl.col("sensor_id").replace_strict(
+                packet_offsets, default=0, return_dtype=pl.Int64
+            )
+        )
+    )
+
+
+def _pop_optional_columns(
+    frame: pl.DataFrame, rows: IntArray, *, lightweight: bool
+) -> tuple[IntArray, FloatArray, FloatArray]:
+    """Pop sorted (packet_order, lat, lon), or allocate placeholders for Pass 1b."""
+    n = len(rows)
+    if lightweight:
+        return (
+            np.zeros(n, dtype=np.int64),
+            np.full(n, math.nan, dtype=np.float64),
+            np.full(n, math.nan, dtype=np.float64),
+        )
+    packet_order = (
+        frame.drop_in_place("packet_order")
+        .to_numpy()
+        .astype(np.int64, copy=False)[rows]
+    )
+    lat = pop_float_column(frame, "lat")[rows]
+    lon = pop_float_column(frame, "lon")[rows]
+    return packet_order, lat, lon
+
+
 def _frame_to_source_readings(
     frame: pl.DataFrame,
     source: str,
@@ -239,19 +226,8 @@ def _frame_to_source_readings(
         frame = frame.filter(~pl.col("sensor_id").is_in(list(fast_sensors)))
     if frame.height == 0:
         raise ValueError(f"{source}: block has no kept readings")
-
     if not lightweight and packet_offsets is not None:
-        # Recount packet_order in file order before sorting; creates a fresh column
-        # instead of mutating zero-copy Polars buffers in place.
-        frame = frame.with_columns(
-            packet_order=(
-                pl.int_range(1, pl.len() + 1, dtype=pl.Int64).over("sensor_id")
-                + pl.col("sensor_id").replace_strict(
-                    packet_offsets, default=0, return_dtype=pl.Int64
-                )
-            )
-        )
-
+        frame = _recount_packet_orders(frame, packet_offsets)
     sensor = (
         frame.drop_in_place("sensor_id")
         .replace_strict(sensor_rank, return_dtype=pl.Int64)
@@ -262,28 +238,13 @@ def _frame_to_source_readings(
     slot = np.round((times - global_start) / period).astype(np.int64)
     rows = np.lexsort((np.arange(len(times)), times, row_station[sensor], slot))
     del times
-    n = len(rows)
-
     slot = slot[rows]
     sensor = sensor[rows]
     value = pop_float_column(frame, "value")[rows]
     label = _pop_labels(frame)[rows]
     event = frame.drop_in_place("event").to_numpy().astype(np.bool_, copy=False)[rows]
-
-    if lightweight:
-        packet_order = np.zeros(n, dtype=np.int64)
-        lat = np.full(n, math.nan, dtype=np.float64)
-        lon = np.full(n, math.nan, dtype=np.float64)
-    else:
-        packet_order = (
-            frame.drop_in_place("packet_order")
-            .to_numpy()
-            .astype(np.int64, copy=False)[rows]
-        )
-        lat = pop_float_column(frame, "lat")[rows]
-        lon = pop_float_column(frame, "lon")[rows]
+    packet_order, lat, lon = _pop_optional_columns(frame, rows, lightweight=lightweight)
     del rows
-
     return SourceReadings(
         readings=ReadingColumns(
             slot=slot,
@@ -301,7 +262,7 @@ def _frame_to_source_readings(
 
 
 def _block_source_readings(
-    meta: _MetadataPassResult,
+    meta: MetadataPassResult,
     block_hours: int,
     row_station: IntArray,
     frame: pl.DataFrame,
@@ -323,7 +284,7 @@ def _block_source_readings(
 
 
 def _record_sensor_gaps(
-    acc: _StatsAccumulator,
+    acc: StatsAccumulator,
     sensor: int,
     chunks: list[FloatArray],
     global_abs_max: FloatArray | None,
@@ -350,8 +311,7 @@ def _record_sensor_gaps(
     exps = np.floor(np.log2(gaps)).astype(np.int64)
     for exp in np.unique(exps).tolist():
         exp_gaps = gaps[exps == exp]
-        bmin = float(exp_gaps.min())
-        bmax = float(exp_gaps.max())
+        bmin, bmax = float(exp_gaps.min()), float(exp_gaps.max())
         if exp in buckets:
             old_min, old_max = buckets[exp]
             buckets[exp] = (min(old_min, bmin), max(old_max, bmax))
@@ -360,7 +320,7 @@ def _record_sensor_gaps(
 
 
 def _accumulate_stats(
-    acc: _StatsAccumulator,
+    acc: StatsAccumulator,
     data: SourceReadings,
     groups: WindowGroups,
     mask: BoolArray,
@@ -374,13 +334,10 @@ def _accumulate_stats(
         kind = str(groups.group_type[g])
         sensor = int(groups.group_sensor[g])
         acc.seen_types[kind] = None
-        vmin = float(vals.min())
-        vmax = float(vals.max())
+        vmin, vmax = float(vals.min()), float(vals.max())
         if kind in acc.type_min:
-            if vmin < acc.type_min[kind]:
-                acc.type_min[kind] = vmin
-            if vmax > acc.type_max[kind]:
-                acc.type_max[kind] = vmax
+            acc.type_min[kind] = min(acc.type_min[kind], vmin)
+            acc.type_max[kind] = max(acc.type_max[kind], vmax)
         else:
             acc.type_min[kind] = vmin
             acc.type_max[kind] = vmax
@@ -396,7 +353,7 @@ def _accumulate_stats(
 
 
 def _resolve_bucket_steps(
-    acc: _StatsAccumulator,
+    acc: StatsAccumulator,
 ) -> tuple[FloatArray, list[int]]:
     """Resolve log2 gap buckets against abs_max; return (steps, straddling_sensors)."""
     n_sensors = len(acc.abs_max)
@@ -419,13 +376,8 @@ def _resolve_bucket_steps(
     return step, straddling
 
 
-def _finalize_stats(
-    acc: _StatsAccumulator,
-    sensors: SensorTable,
-    min_spread_windows: int,
-    step_override: FloatArray | None = None,
-) -> TrainingStats:
-    """Assemble global TrainingStats from accumulated per-block training stats."""
+def _finalize_type_spreads(acc: StatsAccumulator) -> dict[str, float]:
+    """Compute per-type median within-window spread and warn on flat types."""
     spreads: dict[str, float] = {}
     flat: list[str] = []
     for kind in acc.seen_types:
@@ -441,7 +393,13 @@ def _finalize_stats(
             types=sorted(flat),
         )
     logger.debug("Training statistics", spreads=spreads)
+    return spreads
 
+
+def _finalize_type_ranges(
+    acc: StatsAccumulator, sensors: SensorTable
+) -> dict[str, tuple[float, float]]:
+    """Resolve metadata or observed training (min, max) for types seen in training."""
     ranges: dict[str, tuple[float, float]] = {}
     for kind in acc.seen_types:
         known = (
@@ -457,22 +415,38 @@ def _finalize_stats(
             )
         else:
             ranges[kind] = (acc.type_min[kind], acc.type_max[kind])
+    return ranges
 
+
+def _finalize_sensor_spreads(
+    acc: StatsAccumulator,
+    sensors: SensorTable,
+    spreads: dict[str, float],
+    min_spread_windows: int,
+) -> tuple[FloatArray, BoolArray]:
+    """Compute per-sensor spread (own when enough varied windows, else type spread)."""
     types = sensors.sensor_type
-    type_spread = np.array(
-        [spreads.get(str(name), 0.0) for name in types], dtype=np.float64
-    )
-    spread = type_spread.copy()
+    spread = np.array([spreads.get(str(name), 0.0) for name in types], dtype=np.float64)
     own = np.zeros(len(types), dtype=np.bool_)
     for sensor, varied in acc.sensor_varied.items():
         if len(varied) >= min_spread_windows:
             spread[sensor] = float(np.median(varied))
             own[sensor] = True
+    return spread, own
 
-    if step_override is not None:
-        step = step_override.copy()
-    else:
-        step = acc.exact_step.copy()
+
+def _finalize_stats(
+    acc: StatsAccumulator,
+    sensors: SensorTable,
+    min_spread_windows: int,
+    step_override: FloatArray | None = None,
+) -> TrainingStats:
+    """Assemble global TrainingStats from accumulated per-block training stats."""
+    spreads = _finalize_type_spreads(acc)
+    ranges = _finalize_type_ranges(acc, sensors)
+    spread, own = _finalize_sensor_spreads(acc, sensors, spreads, min_spread_windows)
+    step = (acc.exact_step if step_override is None else step_override).copy()
+    types = sensors.sensor_type
     for name in np.unique(types):
         known_steps = step[(types == name) & (step > 0)]
         if len(known_steps):
@@ -487,6 +461,145 @@ def _finalize_stats(
         own_spread=own,
         screen_spread=screened,
     )
+
+
+def _count_skipped_in_block(
+    base_scan: pl.LazyFrame, block: BlockBounds, pattern: str
+) -> tuple[list[str], int]:
+    """Count skipped sensor IDs and rows inside one footer-pruned block."""
+    skipped_frame = (
+        base_scan.filter(
+            (pl.col("timestamp") >= block.t_start)
+            & (pl.col("timestamp") < block.t_end)
+            & pl.col("type").str.contains(pattern)
+        )
+        .group_by("sensor_id")
+        .len()
+        .collect()
+    )
+    if skipped_frame.height == 0:
+        return [], 0
+    return skipped_frame["sensor_id"].to_list(), int(skipped_frame["len"].sum())
+
+
+def _record_block_meta(
+    frame: pl.DataFrame, seen_meta: dict[str, SensorMeta]
+) -> list[str]:
+    """Extract first-seen per-sensor metadata from one block and drop meta columns."""
+    per_sensor = frame.select(
+        "sensor_id", "cluster_id", "unit", "type", "lower_range", "upper_range"
+    ).unique(subset=["sensor_id"], keep="first", maintain_order=True)
+    for name in ("cluster_id", "unit", "type", "lower_range", "upper_range"):
+        frame.drop_in_place(name)
+    block_sids = per_sensor["sensor_id"].to_list()
+    clusters = per_sensor["cluster_id"].to_list()
+    units = per_sensor["unit"].to_list()
+    types = per_sensor["type"].to_list()
+    lowers = pop_float_column(per_sensor, "lower_range")
+    uppers = pop_float_column(per_sensor, "upper_range")
+    for idx, sid in enumerate(block_sids):
+        if sid not in seen_meta:
+            seen_meta[sid] = SensorMeta(
+                cluster_id=clusters[idx],
+                unit=units[idx],
+                sensor_type=types[idx],
+                lower_range=float(lowers[idx]),
+                upper_range=float(uppers[idx]),
+            )
+    return block_sids
+
+
+def _record_block_gaps(
+    frame: pl.DataFrame,
+    block_sids: list[str],
+    first_timestamp: dict[str, float],
+    gap_stats: dict[str, SensorGapStats],
+    cumulative_packets: dict[str, int],
+    min_gap: float,
+    *,
+    presampled: bool,
+) -> dict[str, int]:
+    """Update per-sensor gap stats, first timestamp, and presampled packet offsets."""
+    sensor_codes = (
+        frame.drop_in_place("sensor_id")
+        .replace_strict(block_sids, list(range(len(block_sids))), return_dtype=pl.Int64)
+        .to_numpy()
+        .astype(np.int64, copy=False)
+    )
+    times = pop_float_column(frame, "timestamp")
+    order = np.lexsort((times, sensor_codes))
+    bounds = np.flatnonzero(np.diff(sensor_codes[order])) + 1
+    block_offsets: dict[str, int] = {}
+    for rows in np.split(order, bounds):
+        sid = block_sids[int(sensor_codes[rows[0]])]
+        sorted_times = times[rows]
+        block_first, block_last = float(sorted_times[0]), float(sorted_times[-1])
+        if sid not in first_timestamp or block_first < first_timestamp[sid]:
+            first_timestamp[sid] = block_first
+        if presampled:
+            prev_count = cumulative_packets.get(sid, 0)
+            block_offsets[sid] = prev_count
+            cumulative_packets[sid] = prev_count + len(rows)
+        gap_stats[sid] = _update_gap_stats(
+            gap_stats.get(sid), sorted_times, block_first, block_last, min_gap
+        )
+    return block_offsets
+
+
+def _build_sensor_table(
+    seen_meta: dict[str, SensorMeta], alive: list[str]
+) -> tuple[SensorTable, dict[str, int]]:
+    """Build globally ranked SensorTable and sensor_id -> rank mapping."""
+    type_rank = {
+        kind: rank
+        for rank, kind in enumerate(
+            dict.fromkeys(seen_meta[sid].sensor_type for sid in alive)
+        )
+    }
+    ordered = sorted(
+        (
+            natural_key(station_of(sid, seen_meta[sid].sensor_type)),
+            type_rank[seen_meta[sid].sensor_type],
+            idx,
+        )
+        for idx, sid in enumerate(alive)
+    )
+    ranked_ids = [alive[idx] for *_, idx in ordered]
+    sensor_rank = {sid: rank for rank, sid in enumerate(ranked_ids)}
+    sensors = SensorTable(
+        sensor_id=np.array(ranked_ids, dtype=np.str_),
+        cluster_id=np.array(
+            [seen_meta[sid].cluster_id for sid in ranked_ids], dtype=np.str_
+        ),
+        unit=np.array([seen_meta[sid].unit for sid in ranked_ids], dtype=np.str_),
+        sensor_type=np.array(
+            [seen_meta[sid].sensor_type for sid in ranked_ids], dtype=np.str_
+        ),
+        station=np.array(
+            [station_of(sid, seen_meta[sid].sensor_type) for sid in ranked_ids],
+            dtype=np.str_,
+        ),
+        lower_range=np.array(
+            [seen_meta[sid].lower_range for sid in ranked_ids], dtype=np.float64
+        ),
+        upper_range=np.array(
+            [seen_meta[sid].upper_range for sid in ranked_ids], dtype=np.float64
+        ),
+    )
+    return sensors, sensor_rank
+
+
+def _block_time_cuts(
+    groups: WindowGroups, train_split: float, late_split: float | None
+) -> TimeCuts:
+    """Apply global train/validation thresholds to one block's WindowGroups."""
+    train = groups.group_window * groups.window_slots < train_split
+    late = (
+        np.zeros_like(train)
+        if late_split is None
+        else train & (groups.group_window >= late_split)
+    )
+    return TimeCuts(train, late)
 
 
 def concat_datasets(parts: Sequence[WindowDataset]) -> WindowDataset:
@@ -559,7 +672,6 @@ class BlockStreamBuilder:
         frame = self.reader.collect_block(
             plan.parts, plan.source, block, columns, warn_cap=False
         )
-        row_station = _station_ranks(plan.sensors)
         offsets = (
             plan.packet_offsets.get(block.block_id, {})
             if plan.source in self.builder.settings.parquet.presampled
@@ -575,26 +687,15 @@ class BlockStreamBuilder:
             plan.sensors,
             plan.sensor_rank,
             plan.fast_sensors,
-            row_station,
+            _station_ranks(plan.sensors),
             lightweight=False,
             packet_offsets=offsets,
         )
         groups = self.builder.window_groups(
             data, self.builder.min_samples, require_eligible=False
         )
-        train = groups.group_window * groups.window_slots < plan.train_split
-        late = (
-            np.zeros_like(train)
-            if plan.late_split is None
-            else train & (groups.group_window >= plan.late_split)
-        )
-        cuts = TimeCuts(train, late)
-        if block.block_id in plan.train_dirty:
-            dirty = plan.train_dirty[block.block_id]
-        elif self.builder.screen is not None:
-            dirty = groups.clean & self.builder.screen(data, groups, plan.screen_spread)
-        else:
-            dirty = np.zeros(len(groups.groups), dtype=np.bool_)
+        cuts = _block_time_cuts(groups, plan.train_split, plan.late_split)
+        dirty = self._block_dirty(plan, block, data, groups)
         return PreparedBlock(
             block=block,
             data=data,
@@ -602,6 +703,20 @@ class BlockStreamBuilder:
             cuts=cuts,
             dirty=dirty,
         )
+
+    def _block_dirty(
+        self,
+        plan: StreamPlan,
+        block: BlockBounds,
+        data: SourceReadings,
+        groups: WindowGroups,
+    ) -> BoolArray:
+        """Reuse Pass 1b dirty flags when cached, else screen once if enabled."""
+        if block.block_id in plan.train_dirty:
+            return plan.train_dirty[block.block_id]
+        if self.builder.screen is not None:
+            return groups.clean & self.builder.screen(data, groups, plan.screen_spread)
+        return np.zeros(len(groups.groups), dtype=np.bool_)
 
     def build_block(
         self,
@@ -649,11 +764,11 @@ class BlockStreamBuilder:
             feature_keys,
         )
 
-    def _pass_metadata(self, source: str, parts: Path) -> _MetadataPassResult:
-        """Pass 1a-i: validate bounds, find fast sensors, global start, and rank."""
+    def _validate_stream_bounds(self, source: str) -> tuple[float, int, int]:
+        """Validate source streaming geometry before scanning blocks."""
         injection = self.builder.settings.injection
         if source not in injection.sample_seconds:
-            self.builder.check_source(source)  # raises with standard message
+            self.builder.check_source(source)
         period = injection.sample_seconds[source]
         every_hours = injection.sample_every_hours.get(source, 1)
         block_hours = injection.block_hours
@@ -671,104 +786,20 @@ class BlockStreamBuilder:
                 f"window ({window_seconds}s)"
             )
         self.builder.check_source(source)
-        blocks = tuple(self.reader.block_bounds(source, parts))
+        return period, every_hours, window_slots
 
-        pattern = injection.skipped_types.get(source)
-        presampled = source in self.builder.settings.parquet.presampled
-        min_gap = injection.fast_sensor_share * period
-        columns = (
-            "timestamp",
-            "sensor_id",
-            "cluster_id",
-            "unit",
-            "type",
-            "lower_range",
-            "upper_range",
-        )
-        seen_meta: dict[str, _SensorMeta] = {}
-        first_timestamp: dict[str, float] = {}
-        gap_stats: dict[str, SensorGapStats] = {}
-        cumulative_packets: dict[str, int] = {}
-        packet_offsets: dict[int, dict[str, int]] = {}
-        skipped_sensor_ids: set[str] = set()
-        skipped_readings = 0
-        total_kept = 0
-
-        for block in blocks:
-            if pattern is not None:
-                skipped_frame = (
-                    scan_parts(parts)
-                    .filter(
-                        (pl.col("timestamp") >= block.t_start)
-                        & (pl.col("timestamp") < block.t_end)
-                        & pl.col("type").str.contains(pattern)
-                    )
-                    .group_by("sensor_id")
-                    .len()
-                    .collect()
-                )
-                if skipped_frame.height > 0:
-                    skipped_sensor_ids.update(skipped_frame["sensor_id"].to_list())
-                    skipped_readings += int(skipped_frame["len"].sum())
-
-            frame = self.reader.collect_block(
-                parts, source, block, columns, warn_cap=True
-            )
-            if frame.height == 0:
-                continue
-            total_kept += frame.height
-
-            per_sensor = frame.select(
-                "sensor_id", "cluster_id", "unit", "type", "lower_range", "upper_range"
-            ).unique(subset=["sensor_id"], keep="first", maintain_order=True)
-            for name in ("cluster_id", "unit", "type", "lower_range", "upper_range"):
-                frame.drop_in_place(name)
-            block_sids = per_sensor["sensor_id"].to_list()
-            clusters = per_sensor["cluster_id"].to_list()
-            units = per_sensor["unit"].to_list()
-            types = per_sensor["type"].to_list()
-            lowers = pop_float_column(per_sensor, "lower_range")
-            uppers = pop_float_column(per_sensor, "upper_range")
-            for idx, sid in enumerate(block_sids):
-                if sid not in seen_meta:
-                    seen_meta[sid] = _SensorMeta(
-                        cluster_id=clusters[idx],
-                        unit=units[idx],
-                        sensor_type=types[idx],
-                        lower_range=float(lowers[idx]),
-                        upper_range=float(uppers[idx]),
-                    )
-
-            sensor_codes = (
-                frame.drop_in_place("sensor_id")
-                .replace_strict(
-                    block_sids, list(range(len(block_sids))), return_dtype=pl.Int64
-                )
-                .to_numpy()
-                .astype(np.int64, copy=False)
-            )
-            times = pop_float_column(frame, "timestamp")
-            del frame
-            order = np.lexsort((times, sensor_codes))
-            bounds = np.flatnonzero(np.diff(sensor_codes[order])) + 1
-            block_offsets: dict[str, int] = {}
-            for rows in np.split(order, bounds):
-                sid = block_sids[int(sensor_codes[rows[0]])]
-                sorted_times = times[rows]
-                block_first = float(sorted_times[0])
-                block_last = float(sorted_times[-1])
-                if sid not in first_timestamp or block_first < first_timestamp[sid]:
-                    first_timestamp[sid] = block_first
-                if presampled:
-                    prev_count = cumulative_packets.get(sid, 0)
-                    block_offsets[sid] = prev_count
-                    cumulative_packets[sid] = prev_count + len(rows)
-                gap_stats[sid] = _update_gap_stats(
-                    gap_stats.get(sid), sorted_times, block_first, block_last, min_gap
-                )
-            if presampled:
-                packet_offsets[block.block_id] = block_offsets
-
+    def _finalize_skipped_and_fast(
+        self,
+        source: str,
+        pattern: str | None,
+        total_kept: int,
+        skipped_sensor_ids: set[str],
+        skipped_readings: int,
+        seen_meta: dict[str, SensorMeta],
+        gap_stats: dict[str, SensorGapStats],
+        min_gap: float,
+    ) -> frozenset[str]:
+        """Validate non-empty source, log skipped types, and classify fast sensors."""
         if total_kept == 0:
             if skipped_readings > 0:
                 raise ValueError(
@@ -784,7 +815,6 @@ class BlockStreamBuilder:
                 sensors=len(skipped_sensor_ids),
                 readings=skipped_readings,
             )
-
         fast_ids = [
             sid for sid in seen_meta if _is_fast_sensor(gap_stats[sid], min_gap)
         ]
@@ -798,52 +828,116 @@ class BlockStreamBuilder:
                 source=source,
                 sensors=fast_ids,
             )
-        fast_set = frozenset(fast_ids)
+        return frozenset(fast_ids)
 
+    def _scan_metadata_blocks(
+        self,
+        source: str,
+        parts: Path,
+        blocks: tuple[BlockBounds, ...],
+        pattern: str | None,
+        min_gap: float,
+        *,
+        presampled: bool,
+    ) -> tuple[
+        dict[str, SensorMeta],
+        dict[str, float],
+        dict[str, SensorGapStats],
+        dict[int, dict[str, int]],
+        set[str],
+        int,
+        int,
+    ]:
+        """Scan all candidate blocks to gather first-seen metadata, gaps, and skips."""
+        columns = (
+            "timestamp",
+            "sensor_id",
+            "cluster_id",
+            "unit",
+            "type",
+            "lower_range",
+            "upper_range",
+        )
+        base_scan = scan_parts(parts) if pattern is not None else None
+        seen_meta: dict[str, SensorMeta] = {}
+        first_timestamp: dict[str, float] = {}
+        gap_stats: dict[str, SensorGapStats] = {}
+        cumulative_packets: dict[str, int] = {}
+        packet_offsets: dict[int, dict[str, int]] = {}
+        skipped_sensor_ids: set[str] = set()
+        skipped_readings = 0
+        total_kept = 0
+        for block in blocks:
+            if pattern is not None and base_scan is not None:
+                sids, count = _count_skipped_in_block(base_scan, block, pattern)
+                skipped_sensor_ids.update(sids)
+                skipped_readings += count
+            frame = self.reader.collect_block(
+                parts, source, block, columns, warn_cap=True
+            )
+            if frame.height == 0:
+                continue
+            total_kept += frame.height
+            block_sids = _record_block_meta(frame, seen_meta)
+            offsets = _record_block_gaps(
+                frame,
+                block_sids,
+                first_timestamp,
+                gap_stats,
+                cumulative_packets,
+                min_gap,
+                presampled=presampled,
+            )
+            del frame
+            if presampled:
+                packet_offsets[block.block_id] = offsets
+        return (
+            seen_meta,
+            first_timestamp,
+            gap_stats,
+            packet_offsets,
+            skipped_sensor_ids,
+            skipped_readings,
+            total_kept,
+        )
+
+    def _pass_metadata(self, source: str, parts: Path) -> MetadataPassResult:
+        """Pass 1a-i: validate bounds, find fast sensors, global start, and rank."""
+        period, every_hours, window_slots = self._validate_stream_bounds(source)
+        blocks = tuple(self.reader.block_bounds(source, parts))
+        injection = self.builder.settings.injection
+        pattern = injection.skipped_types.get(source)
+        presampled = source in self.builder.settings.parquet.presampled
+        min_gap = injection.fast_sensor_share * period
+        (
+            seen_meta,
+            first_timestamp,
+            gap_stats,
+            packet_offsets,
+            skipped_sensor_ids,
+            skipped_readings,
+            total_kept,
+        ) = self._scan_metadata_blocks(
+            source, parts, blocks, pattern, min_gap, presampled=presampled
+        )
+        fast_set = self._finalize_skipped_and_fast(
+            source,
+            pattern,
+            total_kept,
+            skipped_sensor_ids,
+            skipped_readings,
+            seen_meta,
+            gap_stats,
+            min_gap,
+        )
         alive = [sid for sid in seen_meta if sid not in fast_set]
-        global_start = min(first_timestamp[sid] for sid in alive)
-        type_rank = {
-            kind: rank
-            for rank, kind in enumerate(
-                dict.fromkeys(seen_meta[sid].sensor_type for sid in alive)
-            )
-        }
-        ordered = sorted(
-            (
-                natural_key(station_of(sid, seen_meta[sid].sensor_type)),
-                type_rank[seen_meta[sid].sensor_type],
-                idx,
-            )
-            for idx, sid in enumerate(alive)
-        )
-        ranked_ids = [alive[idx] for *_, idx in ordered]
-        sensor_rank = {sid: rank for rank, sid in enumerate(ranked_ids)}
-        sensors = SensorTable(
-            sensor_id=np.array(ranked_ids, dtype=np.str_),
-            cluster_id=np.array(
-                [seen_meta[sid].cluster_id for sid in ranked_ids], dtype=np.str_
-            ),
-            unit=np.array([seen_meta[sid].unit for sid in ranked_ids], dtype=np.str_),
-            sensor_type=np.array(
-                [seen_meta[sid].sensor_type for sid in ranked_ids], dtype=np.str_
-            ),
-            station=np.array(
-                [station_of(sid, seen_meta[sid].sensor_type) for sid in ranked_ids],
-                dtype=np.str_,
-            ),
-            lower_range=np.array(
-                [seen_meta[sid].lower_range for sid in ranked_ids], dtype=np.float64
-            ),
-            upper_range=np.array(
-                [seen_meta[sid].upper_range for sid in ranked_ids], dtype=np.float64
-            ),
-        )
-        return _MetadataPassResult(
+        sensors, sensor_rank = _build_sensor_table(seen_meta, alive)
+        return MetadataPassResult(
             source=source,
             period=period,
             every_hours=every_hours,
             window_slots=window_slots,
-            global_start=global_start,
+            global_start=min(first_timestamp[sid] for sid in alive),
             sensors=sensors,
             sensor_rank=sensor_rank,
             fast_sensors=fast_set,
@@ -851,59 +945,75 @@ class BlockStreamBuilder:
             packet_offsets=packet_offsets,
         )
 
+    def _scan_block_cuts(
+        self,
+        parts: Path,
+        source: str,
+        block: BlockBounds,
+        meta: MetadataPassResult,
+        station: IntArray,
+        pair_count: int,
+    ) -> tuple[IntArray, IntArray | None, IntArray | None] | None:
+        """Scan one block for window eligibility; None when block has no kept rows."""
+        columns = ("timestamp", "sensor_id", "label", "event")
+        frame = self.reader.collect_block(parts, source, block, columns, warn_cap=False)
+        if meta.fast_sensors and frame.height > 0:
+            frame = frame.filter(~pl.col("sensor_id").is_in(list(meta.fast_sensors)))
+        if frame.height == 0:
+            return None
+        times = pop_float_column(frame, "timestamp")
+        sensor = (
+            frame.drop_in_place("sensor_id")
+            .replace_strict(meta.sensor_rank, return_dtype=pl.Int64)
+            .to_numpy()
+            .astype(np.int64, copy=False)
+        )
+        label = _pop_labels(frame)
+        event = frame.drop_in_place("event").to_numpy().astype(np.bool_, copy=False)
+        slot = np.round((times - meta.global_start) / meta.period).astype(np.int64)
+        group_window, group_sensor, eligible = _group_eligibility(
+            slot // meta.window_slots,
+            sensor,
+            label,
+            event,
+            len(meta.sensors.sensor_id),
+            self.builder.min_samples,
+        )
+        all_wins = np.unique(group_window)
+        if not eligible.any():
+            return all_wins, None, None
+        elig_win = group_window[eligible]
+        pairs = np.unique(elig_win * pair_count + station[group_sensor[eligible]])
+        return all_wins, pairs, elig_win
+
     def _pass_cuts(
-        self, source: str, parts: Path, meta: _MetadataPassResult
-    ) -> _CutsPassResult:
+        self, source: str, parts: Path, meta: MetadataPassResult
+    ) -> CutsPassResult:
         """Pass 1a-ii: find non-empty blocks and exact global train/validation cuts."""
         _, station = np.unique(meta.sensors.station, return_inverse=True)
         pair_count = int(station.max()) + 1
-        n_sensors = len(meta.sensors.sensor_id)
-        min_samples = self.builder.min_samples
-        columns = ("timestamp", "sensor_id", "label", "event")
-
         non_empty_blocks: list[BlockBounds] = []
         block_all_windows: list[tuple[BlockBounds, IntArray]] = []
         block_pair_list: list[IntArray] = []
         block_elig_windows: list[IntArray] = []
 
         for block in meta.blocks:
-            frame = self.reader.collect_block(
-                parts, source, block, columns, warn_cap=False
+            scanned = self._scan_block_cuts(
+                parts, source, block, meta, station, pair_count
             )
-            if meta.fast_sensors and frame.height > 0:
-                frame = frame.filter(
-                    ~pl.col("sensor_id").is_in(list(meta.fast_sensors))
-                )
-            if frame.height == 0:
+            if scanned is None:
                 continue
+            all_wins, pairs, elig_win = scanned
             non_empty_blocks.append(block)
-            times = pop_float_column(frame, "timestamp")
-            sensor = (
-                frame.drop_in_place("sensor_id")
-                .replace_strict(meta.sensor_rank, return_dtype=pl.Int64)
-                .to_numpy()
-                .astype(np.int64, copy=False)
-            )
-            label = _pop_labels(frame)
-            event = frame.drop_in_place("event").to_numpy().astype(np.bool_, copy=False)
-            slot = np.round((times - meta.global_start) / meta.period).astype(np.int64)
-            window = slot // meta.window_slots
-
-            group_window, group_sensor, eligible = _group_eligibility(
-                window, sensor, label, event, n_sensors, min_samples
-            )
-            block_all_windows.append((block, np.unique(group_window)))
-            if eligible.any():
-                elig_win = group_window[eligible]
-                elig_sen = group_sensor[eligible]
-                block_pair_list.append(
-                    np.unique(elig_win * pair_count + station[elig_sen])
-                )
+            block_all_windows.append((block, all_wins))
+            if pairs is not None and elig_win is not None:
+                block_pair_list.append(pairs)
                 block_elig_windows.append(elig_win)
 
         if not block_pair_list:
             raise NoEligibleWindows(
-                f"{source}: no clean sensor-window with {min_samples}+ readings"
+                f"{source}: no clean sensor-window with "
+                f"{self.builder.min_samples}+ readings"
             )
         injection = self.builder.settings.injection
         all_pairs = np.unique(np.concatenate(block_pair_list))
@@ -912,13 +1022,11 @@ class BlockStreamBuilder:
                 all_pairs // pair_count * meta.window_slots, injection.train_share
             )
         )
-        all_elig_windows = np.concatenate(block_elig_windows)
-        train_windows = all_elig_windows[
-            all_elig_windows * meta.window_slots < train_split
-        ]
+        all_elig = np.concatenate(block_elig_windows)
+        train_wins = all_elig[all_elig * meta.window_slots < train_split]
         late_split = (
-            float(np.quantile(train_windows, 1 - injection.validation_share))
-            if len(train_windows)
+            float(np.quantile(train_wins, 1 - injection.validation_share))
+            if len(train_wins)
             else None
         )
         train_blocks = tuple(
@@ -926,60 +1034,26 @@ class BlockStreamBuilder:
             for block, wins in block_all_windows
             if bool((wins * meta.window_slots < train_split).any())
         )
-        return _CutsPassResult(
+        return CutsPassResult(
             non_empty_blocks=tuple(non_empty_blocks),
             train_blocks=train_blocks,
             train_split=train_split,
             late_split=late_split,
         )
 
-    def _pass_training_stats(
+    def _collect_train_pass(
         self,
-        meta: _MetadataPassResult,
-        cuts: _CutsPassResult,
+        meta: MetadataPassResult,
+        cuts: CutsPassResult,
         parts: Path,
-    ) -> tuple[TrainingStats, FloatArray, dict[int, BoolArray]]:
-        """Pass 1b: compute pre-screen spreads, run QARTOD once, and finalize stats."""
+        row_station: IntArray,
+        screen_spread: FloatArray | None,
+    ) -> tuple[StatsAccumulator, dict[int, BoolArray]]:
+        """Accumulate training stats over train_blocks, optionally running screen."""
         columns = ("timestamp", "sensor_id", "value", "label", "event")
-        n_sensors = len(meta.sensors.sensor_id)
         min_samples = self.builder.min_samples
-        min_spread_windows = self.builder.settings.injection.min_spread_windows
         block_hours = self.builder.settings.injection.block_hours
-        row_station = _station_ranks(meta.sensors)
-
-        acc1 = _new_stats_accumulator(n_sensors)
-        for block in cuts.train_blocks:
-            frame = self.reader.collect_block(
-                parts, meta.source, block, columns, warn_cap=False
-            )
-            block_data = _block_source_readings(meta, block_hours, row_station, frame)
-            groups = self.builder.window_groups(
-                block_data, min_samples, require_eligible=False
-            )
-            train = groups.group_window * groups.window_slots < cuts.train_split
-            _accumulate_stats(
-                acc1, block_data, groups, groups.clean & train, min_samples
-            )
-
-        step1, straddling1 = _resolve_bucket_steps(acc1)
-        if straddling1:
-            step1 = self._recompute_straddling_steps(
-                meta,
-                cuts,
-                parts,
-                row_station,
-                straddling1,
-                acc1.abs_max,
-                step1,
-                train_dirty=None,
-            )
-        initial_stats = _finalize_stats(
-            acc1, meta.sensors, min_spread_windows, step_override=step1
-        )
-        if self.builder.screen is None:
-            return initial_stats, initial_stats.screen_spread, {}
-
-        acc2 = _new_stats_accumulator(n_sensors)
+        acc = _new_stats_accumulator(len(meta.sensors.sensor_id))
         train_dirty: dict[int, BoolArray] = {}
         for block in cuts.train_blocks:
             frame = self.reader.collect_block(
@@ -990,40 +1064,72 @@ class BlockStreamBuilder:
                 block_data, min_samples, require_eligible=False
             )
             train = groups.group_window * groups.window_slots < cuts.train_split
-            dirty = groups.clean & self.builder.screen(
-                block_data, groups, initial_stats.screen_spread
-            )
-            train_dirty[block.block_id] = dirty
-            _accumulate_stats(
-                acc2,
-                block_data,
-                groups,
-                groups.clean & ~dirty & train,
-                min_samples,
-                global_abs_max=None,
-            )
+            if screen_spread is not None and self.builder.screen is not None:
+                dirty = groups.clean & self.builder.screen(
+                    block_data, groups, screen_spread
+                )
+                train_dirty[block.block_id] = dirty
+                mask = groups.clean & ~dirty & train
+            else:
+                mask = groups.clean & train
+            _accumulate_stats(acc, block_data, groups, mask, min_samples)
+        return acc, train_dirty
 
-        step2, straddling2 = _resolve_bucket_steps(acc2)
-        if straddling2:
-            step2 = self._recompute_straddling_steps(
+    def _resolve_stats(
+        self,
+        acc: StatsAccumulator,
+        meta: MetadataPassResult,
+        cuts: CutsPassResult,
+        parts: Path,
+        row_station: IntArray,
+        train_dirty: dict[int, BoolArray] | None,
+    ) -> TrainingStats:
+        """Resolve log2 step buckets (recomputing straddling sensors) and finalize."""
+        step, straddling = _resolve_bucket_steps(acc)
+        if straddling:
+            step = self._recompute_straddling_steps(
                 meta,
                 cuts,
                 parts,
                 row_station,
-                straddling2,
-                acc2.abs_max,
-                step2,
+                straddling,
+                acc.abs_max,
+                step,
                 train_dirty=train_dirty,
             )
-        final_stats = _finalize_stats(
-            acc2, meta.sensors, min_spread_windows, step_override=step2
+        min_spread_windows = self.builder.settings.injection.min_spread_windows
+        return _finalize_stats(
+            acc, meta.sensors, min_spread_windows, step_override=step
+        )
+
+    def _pass_training_stats(
+        self,
+        meta: MetadataPassResult,
+        cuts: CutsPassResult,
+        parts: Path,
+    ) -> tuple[TrainingStats, FloatArray, dict[int, BoolArray]]:
+        """Pass 1b: compute pre-screen spreads, run QARTOD once, and finalize stats."""
+        row_station = _station_ranks(meta.sensors)
+        acc1, _ = self._collect_train_pass(
+            meta, cuts, parts, row_station, screen_spread=None
+        )
+        initial_stats = self._resolve_stats(
+            acc1, meta, cuts, parts, row_station, train_dirty=None
+        )
+        if self.builder.screen is None:
+            return initial_stats, initial_stats.screen_spread, {}
+        acc2, train_dirty = self._collect_train_pass(
+            meta, cuts, parts, row_station, screen_spread=initial_stats.screen_spread
+        )
+        final_stats = self._resolve_stats(
+            acc2, meta, cuts, parts, row_station, train_dirty=train_dirty
         )
         return final_stats, initial_stats.screen_spread, train_dirty
 
     def _recompute_straddling_steps(
         self,
-        meta: _MetadataPassResult,
-        cuts: _CutsPassResult,
+        meta: MetadataPassResult,
+        cuts: CutsPassResult,
         parts: Path,
         row_station: IntArray,
         straddling: list[int],
@@ -1035,7 +1141,7 @@ class BlockStreamBuilder:
         columns = ("timestamp", "sensor_id", "value", "label", "event")
         min_samples = self.builder.min_samples
         block_hours = self.builder.settings.injection.block_hours
-        target_set = set(straddling)
+        target_ids = list(set(straddling))
         acc = _new_stats_accumulator(len(meta.sensors.sensor_id))
         for block in cuts.train_blocks:
             frame = self.reader.collect_block(
@@ -1045,11 +1151,13 @@ class BlockStreamBuilder:
             groups = self.builder.window_groups(
                 block_data, min_samples, require_eligible=False
             )
-            train = groups.group_window * groups.window_slots < cuts.train_split
-            mask = groups.clean & train
+            mask = (
+                groups.clean
+                & (groups.group_window * groups.window_slots < cuts.train_split)
+                & np.isin(groups.group_sensor, target_ids)
+            )
             if train_dirty is not None:
                 mask = mask & ~train_dirty[block.block_id]
-            mask = mask & np.isin(groups.group_sensor, list(target_set))
             if mask.any():
                 _accumulate_stats(
                     acc,

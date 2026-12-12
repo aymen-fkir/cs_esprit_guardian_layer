@@ -16,13 +16,13 @@ from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
+from guardian_layer.ai.datasets.exceptions import NoEligibleWindows
 from guardian_layer.ai.datasets.parquet.manifest import current_pair, read_manifest
 from guardian_layer.ai.datasets.parquet.reader import parquet_root
 from guardian_layer.ai.datasets.screening import CleanScreen
 from guardian_layer.ai.datasets.streaming import BlockStreamBuilder, concat_datasets
 from guardian_layer.ai.datasets.windows import (
     LabelledWindows,
-    NoEligibleWindows,
     process_window,
 )
 from guardian_layer.models.dataset import Process
@@ -388,6 +388,24 @@ def _stream_block_group(
         block_parts[spec_idx].append(part)
 
 
+def _group_specs_by_config(
+    specs: Sequence[LongTableSpec],
+) -> list[tuple[LongWindowSettings, bool, list[tuple[int, LongTableSpec]]]]:
+    """Group table specs by hashable ``(long_window_json, wide)`` key."""
+    default_lw = get_settings().long_window
+    grouped: dict[
+        tuple[str, bool],
+        tuple[LongWindowSettings, bool, list[tuple[int, LongTableSpec]]],
+    ] = {}
+    for spec_idx, spec in enumerate(specs):
+        lw = default_lw if spec.long_window is None else spec.long_window
+        key = (lw.model_dump_json(), spec.wide)
+        if key not in grouped:
+            grouped[key] = (lw, spec.wide, [])
+        grouped[key][2].append((spec_idx, spec))
+    return list(grouped.values())
+
+
 def stream_long_source(
     name: str,
     window_seconds: float,
@@ -409,18 +427,7 @@ def stream_long_source(
         print(f"{name} {window_name(window_seconds)}: skipped: {error}", flush=True)
         return [None] * len(specs)
 
-    default_lw = get_settings().long_window
-    grouped: dict[
-        tuple[str, bool],
-        tuple[LongWindowSettings, bool, list[tuple[int, LongTableSpec]]],
-    ] = {}
-    for spec_idx, spec in enumerate(specs):
-        lw = default_lw if spec.long_window is None else spec.long_window
-        key = (lw.model_dump_json(), spec.wide)
-        if key not in grouped:
-            grouped[key] = (lw, spec.wide, [])
-        grouped[key][2].append((spec_idx, spec))
-
+    groups = _group_specs_by_config(specs)
     runner_name = get_research_settings().long_window.table_runner
     block_parts: list[list[WindowDataset]] = [[] for _ in specs]
     for block in plan.non_empty_blocks:
@@ -428,7 +435,7 @@ def stream_long_source(
         try:
             prepared = stream_builder.prepare_block(plan, block)
             pool = sized_pool(builder, prepared.data, runner_name)
-            for lw, wide, group_specs in grouped.values():
+            for lw, wide, group_specs in groups:
                 _stream_block_group(
                     name,
                     window_seconds,

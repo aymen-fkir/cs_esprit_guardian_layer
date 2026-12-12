@@ -204,6 +204,72 @@ def configure_and_export(
     return settings
 
 
+def _fail_manifest(_folder: Path) -> Any:
+    raise AssertionError("read_manifest should not be called")
+
+
+def _fail_long_source(name: str) -> Any:
+    raise AssertionError(f"long_source({name!r}) must not be called when streaming")
+
+
+def _fail_build_block(*_args: Any, **_kwargs: Any) -> Any:
+    raise RuntimeError("boom inside block")
+
+
+def _spy_prepare(
+    calls: list[int],
+    orig: Any,
+    self: BlockStreamBuilder,
+    plan: Any,
+    block: Any,
+) -> Any:
+    calls.append(block.block_id)
+    return orig(self, plan, block)
+
+
+def _spy_reset(calls: list[int], orig: Any) -> None:
+    calls.append(1)
+    orig()
+
+
+def _spy_stream(
+    calls: list[tuple[str, float, int]],
+    orig: Any,
+    name: str,
+    window_seconds: float,
+    specs: Any,
+) -> Any:
+    calls.append((name, window_seconds, len(specs)))
+    return orig(name, window_seconds, specs)
+
+
+def _spy_window_groups(
+    state: dict[str, Any],
+    orig: Any,
+    self: LabelledWindows,
+    data: Any,
+    min_samples: int,
+    require_eligible: bool = True,
+) -> Any:
+    if state["in_clean"]:
+        state["calls_during_clean"].append(len(data.readings.slot))
+    return orig(self, data, min_samples, require_eligible=require_eligible)
+
+
+def _spy_clean_columns(
+    state: dict[str, Any],
+    orig: Any,
+    *args: Any,
+    **kwargs: Any,
+) -> Any:
+    state["clean_groups_passed"].append(kwargs.get("groups") is not None)
+    state["in_clean"] = True
+    try:
+        return orig(*args, **kwargs)
+    finally:
+        state["in_clean"] = False
+
+
 def test_should_stream_and_long_key_marker_and_mocked_data_key(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -214,11 +280,8 @@ def test_should_stream_and_long_key_marker_and_mocked_data_key(
 
     # Unsampled source (every_hours == 1) and overlapping-block source
     # (grid_frequency: 53 <= 96) return False without touching read_manifest.
-    def fail_manifest(_folder: Path) -> Any:
-        raise AssertionError("read_manifest should not be called")
-
     with monkeypatch.context() as ctx:
-        ctx.setattr(long_window, "read_manifest", fail_manifest)
+        ctx.setattr(long_window, "read_manifest", _fail_manifest)
         assert not can_stream_pair("intel_lab", long_settings)
         assert not should_stream("intel_lab", long_settings)
         assert not can_stream_pair("grid_frequency", long_settings)
@@ -262,7 +325,7 @@ def test_should_stream_and_long_key_marker_and_mocked_data_key(
 
     # Mocked data_key returning {name: "fixed"} must not raise or read manifest
     with monkeypatch.context() as ctx:
-        ctx.setattr(long_window, "read_manifest", fail_manifest)
+        ctx.setattr(long_window, "read_manifest", _fail_manifest)
         ctx.setattr(
             long_window,
             "data_key",
@@ -278,29 +341,23 @@ def test_ensure_long_tables_streams_blocks_once_across_seeds_and_resets_pool(
     readings = build_block_readings("src", block_ids=(0, 1, 2))
     configure_and_export(tmp_path, monkeypatch, "src", readings, stream_above_rows=10)
 
-    def fail_long_source(name: str) -> Any:
-        raise AssertionError(f"long_source({name!r}) must not be called when streaming")
-
-    monkeypatch.setattr(long_window, "long_source", fail_long_source)
+    monkeypatch.setattr(long_window, "long_source", _fail_long_source)
 
     prepare_calls: list[int] = []
     orig_prepare = BlockStreamBuilder.prepare_block
+    monkeypatch.setattr(
+        BlockStreamBuilder,
+        "prepare_block",
+        lambda self, plan, block: _spy_prepare(
+            prepare_calls, orig_prepare, self, plan, block
+        ),
+    )
 
-    def spy_prepare(self: BlockStreamBuilder, plan: Any, block: Any) -> Any:
-        prepare_calls.append(block.block_id)
-        return orig_prepare(self, plan, block)
-
-    monkeypatch.setattr(BlockStreamBuilder, "prepare_block", spy_prepare)
-
-    reset_calls = 0
+    reset_calls: list[int] = []
     orig_reset = long_window.reset_chunk_pool
-
-    def spy_reset() -> None:
-        nonlocal reset_calls
-        reset_calls += 1
-        orig_reset()
-
-    monkeypatch.setattr(long_window, "reset_chunk_pool", spy_reset)
+    monkeypatch.setattr(
+        long_window, "reset_chunk_pool", partial(_spy_reset, reset_calls, orig_reset)
+    )
 
     specs = (
         LongTableSpec(seed=0, long_window=None, wide=False),
@@ -310,7 +367,7 @@ def test_ensure_long_tables_streams_blocks_once_across_seeds_and_resets_pool(
 
     first_block = int(START.timestamp() // 3600) // EVERY_HOURS
     assert prepare_calls == [first_block, first_block + 1, first_block + 2]
-    assert reset_calls == 3
+    assert len(reset_calls) == 3
 
     clean_files = sorted((tmp_path / "cache" / "long_clean_columns").glob("*_b*.pkl"))
     assert len(clean_files) == 3
@@ -375,19 +432,15 @@ def test_long_table_dispatches_to_streaming_before_long_source(
     readings = build_block_readings("src", block_ids=(0, 1))
     configure_and_export(tmp_path, monkeypatch, "src", readings, stream_above_rows=10)
 
-    def fail_long_source(name: str) -> Any:
-        raise AssertionError(f"long_source({name!r}) must not be called when streaming")
-
-    monkeypatch.setattr(long_window, "long_source", fail_long_source)
+    monkeypatch.setattr(long_window, "long_source", _fail_long_source)
 
     stream_calls: list[tuple[str, float, int]] = []
     orig_stream = long_window.stream_long_source
-
-    def spy_stream(name: str, window_seconds: float, specs: Any) -> Any:
-        stream_calls.append((name, window_seconds, len(specs)))
-        return orig_stream(name, window_seconds, specs)
-
-    monkeypatch.setattr(long_window, "stream_long_source", spy_stream)
+    monkeypatch.setattr(
+        long_window,
+        "stream_long_source",
+        partial(_spy_stream, stream_calls, orig_stream),
+    )
 
     ds = long_table(WINDOW_SECONDS, 0, sources=("src",))
     assert isinstance(ds, WindowDataset)
@@ -479,20 +532,12 @@ def test_stream_long_source_resets_pool_on_error(
     readings = build_block_readings("src", block_ids=(0, 1))
     configure_and_export(tmp_path, monkeypatch, "src", readings, stream_above_rows=10)
 
-    reset_calls = 0
+    reset_calls: list[int] = []
     orig_reset = long_window.reset_chunk_pool
-
-    def spy_reset() -> None:
-        nonlocal reset_calls
-        reset_calls += 1
-        orig_reset()
-
-    monkeypatch.setattr(long_window, "reset_chunk_pool", spy_reset)
-
-    def fail_build_block(*_args: Any, **_kwargs: Any) -> Any:
-        raise RuntimeError("boom inside block")
-
-    monkeypatch.setattr(BlockStreamBuilder, "build_block", fail_build_block)
+    monkeypatch.setattr(
+        long_window, "reset_chunk_pool", partial(_spy_reset, reset_calls, orig_reset)
+    )
+    monkeypatch.setattr(BlockStreamBuilder, "build_block", _fail_build_block)
 
     with pytest.raises(RuntimeError, match="boom inside block"):
         stream_long_source(
@@ -500,7 +545,7 @@ def test_stream_long_source_resets_pool_on_error(
             WINDOW_SECONDS,
             (LongTableSpec(seed=0, long_window=None, wide=False),),
         )
-    assert reset_calls == 1
+    assert len(reset_calls) == 1
 
 
 def test_stream_long_source_groups_unhashable_long_window_and_wide(
@@ -571,35 +616,25 @@ def test_clean_columns_and_stream_long_source_reuse_prepared_groups(
     assert len(direct_clean) == len(prep.groups.groups)
 
     # 2. stream_long_source passes prepared.groups to clean_columns across groups
-    calls_during_clean: list[int] = []
-    clean_groups_passed: list[bool] = []
-    in_clean = False
+    state: dict[str, Any] = {
+        "in_clean": False,
+        "calls_during_clean": [],
+        "clean_groups_passed": [],
+    }
     orig_window_groups = LabelledWindows.window_groups
     orig_clean_columns = reuse.clean_columns
-
-    def spy_window_groups(
-        self: LabelledWindows,
-        data: Any,
-        min_samples: int,
-        require_eligible: bool = True,
-    ) -> Any:
-        if in_clean:
-            calls_during_clean.append(len(data.readings.slot))
-        return orig_window_groups(
-            self, data, min_samples, require_eligible=require_eligible
-        )
-
-    def spy_clean_columns(*args: Any, **kwargs: Any) -> Any:
-        nonlocal in_clean
-        clean_groups_passed.append(kwargs.get("groups") is not None)
-        in_clean = True
-        try:
-            return orig_clean_columns(*args, **kwargs)
-        finally:
-            in_clean = False
-
-    monkeypatch.setattr(LabelledWindows, "window_groups", spy_window_groups)
-    monkeypatch.setattr(reuse, "clean_columns", spy_clean_columns)
+    monkeypatch.setattr(
+        LabelledWindows,
+        "window_groups",
+        lambda self, data, min_samples, require_eligible=True: _spy_window_groups(
+            state, orig_window_groups, self, data, min_samples, require_eligible
+        ),
+    )
+    monkeypatch.setattr(
+        reuse,
+        "clean_columns",
+        partial(_spy_clean_columns, state, orig_clean_columns),
+    )
 
     specs = (
         LongTableSpec(seed=0, long_window=None, wide=False),
@@ -608,5 +643,5 @@ def test_clean_columns_and_stream_long_source_reuse_prepared_groups(
     parts = stream_long_source("src", WINDOW_SECONDS, specs)
     assert len(parts) == 2
     assert parts[0] is not None and parts[1] is not None
-    assert clean_groups_passed == [True, True]
-    assert calls_during_clean == []
+    assert state["clean_groups_passed"] == [True, True]
+    assert state["calls_during_clean"] == []

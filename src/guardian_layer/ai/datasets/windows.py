@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 import numpy as np
 
 from guardian_layer.ai.datasets.common import in_sampled_block
+from guardian_layer.ai.datasets.exceptions import NoEligibleWindows
 from guardian_layer.ai.datasets.injection import FaultInjector, varied_spreads
 from guardian_layer.models.dataset import Process, Screen
 from guardian_layer.pipelines.decompose import Decompose
@@ -254,10 +255,6 @@ def optional(number: float) -> float | None:
 def station_of(sensor_id: str, sensor_type: str) -> str:
     """The station inside a "source:station:type" sensor id."""
     return sensor_id.partition(":")[2].removesuffix(":" + sensor_type)
-
-
-class NoEligibleWindows(ValueError):
-    """Raised when a source has no clean sensor-window with enough readings."""
 
 
 class LabelledWindows:

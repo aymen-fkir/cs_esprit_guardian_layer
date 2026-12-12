@@ -392,6 +392,57 @@ class StreamPlan:
 
 
 @dataclass(frozen=True, slots=True)
+class SensorMeta:
+    """First-seen sensor metadata accumulated across streamed blocks (#186)."""
+
+    cluster_id: str
+    unit: str
+    sensor_type: str
+    lower_range: float
+    upper_range: float
+
+
+@dataclass(frozen=True, slots=True)
+class StatsAccumulator:
+    """Streaming accumulator for within-window training statistics (#186)."""
+
+    seen_types: dict[str, None]
+    type_varied: dict[str, list[float]]
+    sensor_varied: dict[int, list[float]]
+    type_min: dict[str, float]
+    type_max: dict[str, float]
+    abs_max: FloatArray
+    step_buckets: list[dict[int, tuple[float, float]]]
+    exact_step: FloatArray
+
+
+@dataclass(frozen=True, slots=True)
+class MetadataPassResult:
+    """Outputs of Pass 1a-i before cut scanning (#186)."""
+
+    source: str
+    period: float
+    every_hours: int
+    window_slots: int
+    global_start: float
+    sensors: SensorTable
+    sensor_rank: dict[str, int]
+    fast_sensors: frozenset[str]
+    blocks: tuple[BlockBounds, ...]
+    packet_offsets: dict[int, dict[str, int]]
+
+
+@dataclass(frozen=True, slots=True)
+class CutsPassResult:
+    """Outputs of Pass 1a-ii before Pass 1b training stats (#186)."""
+
+    non_empty_blocks: tuple[BlockBounds, ...]
+    train_blocks: tuple[BlockBounds, ...]
+    train_split: float
+    late_split: float | None
+
+
+@dataclass(frozen=True, slots=True)
 class PreparedBlock:
     """One block's readings, groups, time cuts, and QARTOD dirty flags (#186)."""
 
