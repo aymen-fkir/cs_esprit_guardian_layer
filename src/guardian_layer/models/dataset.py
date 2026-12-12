@@ -347,6 +347,15 @@ PARQUET_SCHEMA: dict[str, type[pl.DataType]] = {
 }
 
 
+@dataclass(frozen=True, slots=True)
+class BlockBounds:
+    """UTC epoch range ``[t_start, t_end)`` of one sampled Parquet block."""
+
+    block_id: int
+    t_start: float
+    t_end: float
+
+
 class SourceEntry(BaseModel):
     """One source of a Parquet copy: what it holds and how it was made."""
 

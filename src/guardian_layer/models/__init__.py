@@ -13,6 +13,7 @@ from guardian_layer.models.buffer import (
 )
 from guardian_layer.models.dataset import (
     PARQUET_SCHEMA,
+    BlockBounds,
     ChunkRows,
     DatasetRow,
     FaultTargets,
@@ -75,6 +76,7 @@ __all__ = [
     "Anomalies",
     "AnomalyRecord",
     "ApprovalStatus",
+    "BlockBounds",
     "BoolArray",
     "Buffer",
     "CheckResult",

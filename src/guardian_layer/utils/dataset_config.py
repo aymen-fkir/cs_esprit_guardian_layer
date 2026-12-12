@@ -764,8 +764,9 @@ class LongInjectionSettings(BaseModel):
         "stuck": (21600.0, 259200.0),  # 6 h to 3 days
         "drift": (43200.0, 259200.0),  # 12 h to 3 days
     }
-    # a block must hold a whole 6 h or 24 h window
-    block_hours: int = 24
+    # four consecutive UTC days per block (~40 days for AoT across 10 blocks, holding
+    # 3-day faults)
+    block_hours: int = 96
     # merged into injection's: a multiple of 24, so a block is one whole UTC day, the
     # window's length, but not of 168, so every weekday comes up (about 10 days)
     sample_every_hours: dict[str, PositiveInt] = {"array_of_things": 1800}
@@ -853,6 +854,8 @@ class ParquetSettings(BaseModel):
 
     # readings per Parquet part file the export writes
     chunk_rows: PositiveInt = 5_000_000
+    # sources above this row count stream block-by-block rather than all at once
+    stream_above_rows: PositiveInt = 50_000_000
     # the loaders that drop unsampled raw lines before parsing: they count
     # packet_order over the sampled lines only, so the reader recounts it
     presampled: tuple[str, ...] = (

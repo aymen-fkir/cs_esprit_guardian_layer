@@ -6,6 +6,7 @@ and the pre-sampled sources get their packet_order recounted over the sampled ro
 as their loaders count it.
 """
 
+import math
 from collections.abc import Sequence
 from functools import reduce
 from operator import or_
@@ -24,7 +25,7 @@ from guardian_layer.ai.datasets.parquet.manifest import (
     mismatch,
     read_manifest,
 )
-from guardian_layer.models import RawReadings
+from guardian_layer.models import BlockBounds, RawReadings, SourceEntry
 from guardian_layer.utils.dataset_config import DatasetSettings
 from guardian_layer.utils.helpers import find_project_root
 from guardian_layer.utils.logger import get_logger
@@ -78,9 +79,8 @@ class ParquetReadings:
     def __init__(self, settings: DatasetSettings) -> None:
         self.settings = settings
 
-    def raw(self, source: str) -> RawReadings:
-        """The source's sampled readings; raises when the copy cannot give them as
-        these settings ask."""
+    def verified_parts(self, source: str) -> tuple[Path, SourceEntry]:
+        """Verify the source's Parquet copy matches settings and return parts/entry."""
         folder = parquet_root(self.settings)
         entry = read_manifest(folder).sources.get(source)
         if entry is None:
@@ -102,7 +102,81 @@ class ParquetReadings:
                 f"{source}: the manifest lists {entry.rows} rows but {parts} holds "
                 f"{rows}; export or copy the source again"
             )
+        return parts, entry
+
+    def raw(self, source: str) -> RawReadings:
+        """The source's sampled readings; raises when the copy cannot give them as
+        these settings ask."""
+        parts, _ = self.verified_parts(source)
         return self.columns(self.frame(parts, source))
+
+    def block_bounds(self, source: str, parts: Path) -> list[BlockBounds]:
+        """Return non-overlapping ``[t_start, t_end)`` bounds for each sampled block."""
+        every_hours, block_hours = current_pair(self.settings, source)
+        if every_hours <= block_hours:
+            raise ValueError(
+                f"{source}: block_bounds requires every_hours ({every_hours}) > "
+                f"block_hours ({block_hours})"
+            )
+        min_ts, max_ts = (
+            scan_parts(parts)
+            .select(
+                min_ts=pl.col("timestamp").min(),
+                max_ts=pl.col("timestamp").max(),
+            )
+            .collect()
+            .row(0)
+        )
+        if min_ts is None or max_ts is None:
+            return []
+        first_block = int(math.floor(float(min_ts) / 3600.0)) // every_hours
+        last_block = int(math.floor(float(max_ts) / 3600.0)) // every_hours
+        return [
+            BlockBounds(
+                block_id,
+                float(block_id * every_hours * 3600),
+                float((block_id * every_hours + block_hours) * 3600),
+            )
+            for block_id in range(first_block, last_block + 1)
+        ]
+
+    def scan_block(
+        self,
+        folder: Path,
+        source: str,
+        block: BlockBounds,
+        columns: Sequence[str],
+    ) -> pl.LazyFrame:
+        """Scan one sampled block ``[t_start, t_end)`` with type filtering and cap."""
+        injection = self.settings.injection
+        lazy = scan_parts(folder).filter(
+            (pl.col("timestamp") >= block.t_start) & (pl.col("timestamp") < block.t_end)
+        )
+        if (pattern := injection.skipped_types.get(source)) is not None:
+            lazy = lazy.filter(~pl.col("type").str.contains(pattern))
+        return lazy.select(list(columns)).head(injection.max_readings + 1)
+
+    def collect_block(
+        self,
+        folder: Path,
+        source: str,
+        block: BlockBounds,
+        columns: Sequence[str],
+        *,
+        warn_cap: bool = True,
+    ) -> pl.DataFrame:
+        """Collect one sampled block, capping at ``max_readings``."""
+        injection = self.settings.injection
+        frame = self.scan_block(folder, source, block, columns).collect()
+        if frame.height > injection.max_readings:
+            if warn_cap:
+                logger.warning(
+                    "Stopped reading at max_readings",
+                    source=source,
+                    max_readings=injection.max_readings,
+                )
+            frame = frame.head(injection.max_readings)
+        return frame
 
     def sampled_scan(self, folder: Path, source: str) -> pl.LazyFrame:
         """The query for the sampled rows in file order, before skipping or capping."""
@@ -159,21 +233,47 @@ class ParquetReadings:
                 f"{source}: no reading (empty source, or none in the sampled hours)"
             )
         if pattern is not None:
-            skipped_sensors, skipped_readings = (
-                self.sampled_scan(folder, source)
-                .filter(pl.col("type").str.contains(pattern))
-                .select(sensors=pl.col("sensor_id").n_unique(), readings=pl.len())
-                .collect()
-                .row(0)
+            skipped_sensors, skipped_readings = self._skipped_counts(
+                folder, source, pattern
             )
             if skipped_sensors > 0:
                 logger.info(
                     "Skipped sensor types",
                     source=source,
-                    sensors=int(skipped_sensors),
-                    readings=int(skipped_readings),
+                    sensors=skipped_sensors,
+                    readings=skipped_readings,
                 )
         return frame
+
+    def _skipped_counts(
+        self, folder: Path, source: str, pattern: str
+    ) -> tuple[int, int]:
+        every_hours, block_hours = current_pair(self.settings, source)
+        if every_hours > block_hours:
+            counts = [
+                scan_parts(folder)
+                .filter(
+                    (pl.col("timestamp") >= block.t_start)
+                    & (pl.col("timestamp") < block.t_end)
+                    & pl.col("type").str.contains(pattern)
+                )
+                .group_by("sensor_id")
+                .len()
+                .collect()
+                for block in self.block_bounds(source, folder)
+            ]
+            if not counts:
+                return 0, 0
+            combined = pl.concat(counts)
+            return int(combined["sensor_id"].n_unique()), int(combined["len"].sum())
+        skipped_sensors, skipped_readings = (
+            self.sampled_scan(folder, source)
+            .filter(pl.col("type").str.contains(pattern))
+            .select(sensors=pl.col("sensor_id").n_unique(), readings=pl.len())
+            .collect()
+            .row(0)
+        )
+        return int(skipped_sensors), int(skipped_readings)
 
     def columns(self, frame: pl.DataFrame) -> RawReadings:
         """The rows as collect's columns: sensors indexed in first-seen order."""

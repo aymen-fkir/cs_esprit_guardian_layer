@@ -29,7 +29,7 @@ def test_a_manifest_round_trips_through_json():
         end=60.0,
         bytes=10,
         loader={"folder": "x"},
-        cuts=[(745, 2), (1800, 24)],
+        cuts=[(745, 2), (1800, 96)],
     )
     manifest = ParquetManifest(sources={"src": entry})
     assert ParquetManifest.model_validate_json(manifest.model_dump_json()) == manifest
@@ -60,14 +60,14 @@ def with_sampling(settings: DatasetSettings, **every: int) -> DatasetSettings:
 
 def test_cut_pairs_follow_the_short_and_long_settings():
     s = DatasetSettings()
-    assert cut_pairs(s, "array_of_things") == [(745, 2), (1800, 24)]
+    assert cut_pairs(s, "array_of_things") == [(745, 2), (1800, 96)]
     assert cut_pairs(s, "grid_frequency") == [(53, 2)]
     assert cut_pairs(s, "jena") == []
 
 
 def test_the_long_settings_read_their_own_pair():
     long = DatasetSettings().long_window(86400.0)
-    assert current_pair(long, "array_of_things") == (1800, 24)
+    assert current_pair(long, "array_of_things") == (1800, 96)
 
 
 def test_a_recorded_pair_is_readable():
