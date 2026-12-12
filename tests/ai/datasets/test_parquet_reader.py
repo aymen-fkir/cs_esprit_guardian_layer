@@ -31,13 +31,17 @@ SRC = {"sample_seconds": {"src": 1800.0}}
 
 @pytest.fixture
 def reader_log(caplog):
-    # the guardian_layer logger does not propagate: caplog's root handler sees nothing
+    # the module logger gets caplog's handler directly, and must not also reach it
+    # through the root, or every record is captured twice
     name = "guardian_layer.ai.datasets.parquet.reader"
     module_logger = logging.getLogger(name)
+    propagate = module_logger.propagate
+    module_logger.propagate = False
     module_logger.addHandler(caplog.handler)
     caplog.set_level(logging.DEBUG, logger=name)
     yield caplog
     module_logger.removeHandler(caplog.handler)
+    module_logger.propagate = propagate
 
 
 def config(**injection) -> DatasetSettings:
@@ -281,3 +285,44 @@ def test_a_listed_source_without_its_folder_raises(tmp_path, make_readings, with
     shutil.rmtree(tmp_path / "src")
     with pytest.raises(ParquetSourceMissing, match="src"):
         ParquetReadings(with_root(config(), tmp_path)).raw("src")
+
+
+def test_skipped_types_filtered_before_max_readings_and_equals_collect(
+    tmp_path, make_readings, same, with_root, reader_log
+):
+    readings = make_readings(slots=60, period=1800.0)
+    # 3 stations x 2 types ("temperature", "humidity"); skip humidity and cap tightly
+    settings = config(skipped_types={"src": "^humid"}, max_readings=40)
+    export_fake(settings, readings, tmp_path)
+    reader = ParquetReadings(with_root(settings, tmp_path))
+    plan = reader.scan(tmp_path / "src", "src").explain()
+    assert plan.index("SLICE") < plan.index("contains")
+    parquet = reader.raw("src")
+    expected = raw_path(settings, "src", readings)
+    same(parquet, expected)
+    assert len(parquet.time) == 40
+    assert "humidity" not in parquet.sensor_type.tolist()
+    skipped_logs = [
+        r
+        for r in reader_log.records
+        if r.levelno == logging.INFO and r.getMessage() == "Skipped sensor types"
+    ]
+    assert len(skipped_logs) == 1
+    assert type(skipped_logs[0].sensors) is int and skipped_logs[0].sensors > 0
+    assert type(skipped_logs[0].readings) is int and skipped_logs[0].readings > 0
+
+
+def test_skipping_every_type_in_parquet_matches_collect_without_logging(
+    tmp_path, make_readings, with_root, reader_log
+):
+    readings = make_readings(slots=20, period=1800.0)
+    settings = config(skipped_types={"src": "."})
+    export_fake(settings, readings, tmp_path)
+    with pytest.raises(ValueError, match="no reading left after skipping") as pq_err:
+        ParquetReadings(with_root(settings, tmp_path)).raw("src")
+    with pytest.raises(ValueError) as raw_err:
+        raw_path(settings, "src", readings)
+    assert str(pq_err.value) == str(raw_err.value)
+    assert not [
+        r for r in reader_log.records if r.getMessage() == "Skipped sensor types"
+    ]

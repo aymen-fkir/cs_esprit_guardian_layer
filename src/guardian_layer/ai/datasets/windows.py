@@ -256,11 +256,6 @@ def station_of(sensor_id: str, sensor_type: str) -> str:
     return sensor_id.partition(":")[2].removesuffix(":" + sensor_type)
 
 
-def kept_rows(column: np.ndarray, keep: BoolArray, rows: IntArray) -> np.ndarray:
-    """One per-reading column: the kept readings, in the sorted row order."""
-    return column[keep][rows]
-
-
 class LabelledWindows:
     def __init__(
         self,
@@ -347,6 +342,8 @@ class LabelledWindows:
     ) -> RawReadings:
         """The sampled readings as columns, in loader order."""
         s = self.settings.injection
+        pattern = s.skipped_types.get(source)
+        compiled = None if pattern is None else re.compile(pattern)
         label_index = {label.value: index for index, label in enumerate(Anomalies)}
 
         # array.array: 8 bytes a value, where a list of Python floats costs ~32
@@ -361,10 +358,21 @@ class LabelledWindows:
         lowers: list[float] = []
         uppers: list[float] = []
         kept = 0
+        skipped_ids: set[str] = set()
+        skipped_readings = 0
         for reading in readings:
             moment = reading.sensor.timestamp.timestamp()
             # the rule the biggest loaders already apply to raw lines
             if not in_sampled_block(moment, every_hours, s.block_hours):
+                continue
+            meta = reading.sensor.metadata
+            if meta is None:  # every loader sets it: packet_order and type live there
+                raise ValueError(
+                    f"{source}: reading without metadata: {reading.sensor.sensor_id}"
+                )
+            if compiled is not None and compiled.search(meta.type):
+                skipped_ids.add(reading.sensor.sensor_id)
+                skipped_readings += 1
                 continue
             if kept == s.max_readings:  # the safety net, counted after sampling
                 logger.warning(
@@ -374,11 +382,6 @@ class LabelledWindows:
                 )
                 break
             kept += 1
-            meta = reading.sensor.metadata
-            if meta is None:  # every loader sets it: packet_order and type live there
-                raise ValueError(
-                    f"{source}: reading without metadata: {reading.sensor.sensor_id}"
-                )
             index = ids.setdefault(reading.sensor.sensor_id, len(ids))
             if index == len(clusters):
                 clusters.append(reading.sensor.cluster_id)
@@ -399,8 +402,20 @@ class LabelledWindows:
             label.append(-1 if reading.label is None else label_index[reading.label])
             event.append(reading.event)
         if not time:
+            if skipped_readings:
+                raise ValueError(
+                    f"{source}: no reading left after skipping the types {pattern}"
+                )
             raise ValueError(
                 f"{source}: no reading (empty source, or none in the sampled hours)"
+            )
+        if skipped_readings:
+            # sensors as an int, not a list: data.py reads lists as fast sensors
+            logger.info(
+                "Skipped sensor types",
+                source=source,
+                sensors=len(skipped_ids),
+                readings=skipped_readings,
             )
         return RawReadings(
             time=np.asarray(time),
@@ -429,6 +444,8 @@ class LabelledWindows:
             [bool(compiled.search(str(kind))) for kind in raw.sensor_type],
             dtype=np.bool_,
         )
+        if not skipped_sensors.any():
+            return np.ones(len(raw.sensor), dtype=np.bool_)
         keep = ~skipped_sensors[raw.sensor]
         if not keep.any():  # raised, not logged: one event is never both
             raise ValueError(
@@ -449,13 +466,15 @@ class LabelledWindows:
         self, source: str, raw: RawReadings, period: float, keep: BoolArray
     ) -> BoolArray:
         """Which readings to keep: those of the sensors not faster than the period."""
+        all_kept = bool(keep.all())
         fast = self.fast_sensors(
-            raw.time[keep],
-            raw.sensor[keep],
+            raw.time if all_kept else raw.time[keep],
+            raw.sensor if all_kept else raw.sensor[keep],
             self.settings.injection.fast_sensor_share * period,
         )
         names = [str(raw.sensor_id[index]) for index in fast]
-        keep = keep & ~np.isin(raw.sensor, fast)
+        if fast:
+            keep = keep & ~np.isin(raw.sensor, fast)
         if not keep.any():  # raised, not logged: one event is never both
             raise ValueError(
                 f"{source}: no reading left after dropping fast sensors: {names}"
@@ -471,7 +490,7 @@ class LabelledWindows:
     def rank_sensors(self, raw: RawReadings, keep: BoolArray) -> IntArray:
         """The kept sensors' first-seen indices, in the notebook's (mote, type) target
         order: station in natural order, then type first-seen."""
-        alive = np.unique(raw.sensor[keep]).tolist()
+        alive = np.unique(raw.sensor if keep.all() else raw.sensor[keep]).tolist()
         sensor_ids, types = raw.sensor_id.tolist(), raw.sensor_type.tolist()
         type_rank = {
             kind: rank
@@ -510,7 +529,9 @@ class LabelledWindows:
         station_rank = {name: n for n, name in enumerate(dict.fromkeys(stations))}
         row_station = np.array([station_rank[name] for name in stations])
 
-        times, sensors = raw.time[keep], rank[raw.sensor[keep]]
+        all_kept = bool(keep.all())
+        times = raw.time if all_kept else raw.time[keep]
+        sensors = rank[raw.sensor if all_kept else raw.sensor[keep]]
         start = float(times.min())
         slot = np.round((times - start) / period).astype(np.int64)
         # rows by (slot, station, time, loader order): the notebook's (slot, mote)
@@ -518,16 +539,17 @@ class LabelledWindows:
         # first row, then of its second, as to_messages did. The target and group
         # order come from the sensor index in build, not from this sort.
         rows = np.lexsort((np.arange(len(times)), times, row_station[sensors], slot))
+        chosen = rows if all_kept else np.flatnonzero(keep)[rows]
 
         return SourceReadings(
             readings=ReadingColumns(
                 slot=slot[rows],
-                value=kept_rows(raw.value, keep, rows),
-                packet_order=kept_rows(raw.packet_order, keep, rows),
-                lat=kept_rows(raw.lat, keep, rows),
-                lon=kept_rows(raw.lon, keep, rows),
-                label=kept_rows(raw.label, keep, rows),
-                event=kept_rows(raw.event, keep, rows),
+                value=raw.value[chosen],
+                packet_order=raw.packet_order[chosen],
+                lat=raw.lat[chosen],
+                lon=raw.lon[chosen],
+                label=raw.label[chosen],
+                event=raw.event[chosen],
                 sensor=sensors[rows],
             ),
             sensors=SensorTable(

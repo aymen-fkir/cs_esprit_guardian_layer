@@ -61,13 +61,17 @@ def block_filter(pairs: Sequence[tuple[int, int]]) -> pl.Expr:
     return reduce(or_, blocks) if blocks else pl.lit(True)
 
 
-def float_column(frame: pl.DataFrame, name: str) -> np.ndarray:
-    """A float column with null as NaN, as collect stores none."""
-    return frame[name].fill_null(float("nan")).to_numpy().astype(np.float64)
+def pop_float_column(frame: pl.DataFrame, name: str) -> np.ndarray:
+    """Pop a float column with null as NaN, as collect stores none."""
+    series = frame.drop_in_place(name)
+    if series.null_count():
+        series = series.fill_null(float("nan"))
+    return series.to_numpy().astype(np.float64, copy=False)
 
 
-def str_column(frame: pl.DataFrame, name: str) -> np.ndarray:
-    return np.array(frame[name].to_list(), dtype=np.str_)
+def pop_str_column(frame: pl.DataFrame, name: str) -> np.ndarray:
+    """Pop a string column as a numpy unicode array."""
+    return np.array(frame.drop_in_place(name).to_list(), dtype=np.str_)
 
 
 class ParquetReadings:
@@ -100,13 +104,20 @@ class ParquetReadings:
             )
         return self.columns(self.frame(parts, source))
 
-    def scan(self, folder: Path, source: str) -> pl.LazyFrame:
-        """The query for the sampled rows in file order, one past max_readings."""
-        injection = self.settings.injection
+    def sampled_scan(self, folder: Path, source: str) -> pl.LazyFrame:
+        """The query for the sampled rows in file order, before skipping or capping."""
         every_hours, block_hours = current_pair(self.settings, source)
         lazy = scan_parts(folder)
         if every_hours > 1:
             lazy = lazy.filter(block_filter([(every_hours, block_hours)]))
+        return lazy
+
+    def scan(self, folder: Path, source: str) -> pl.LazyFrame:
+        """The query for the sampled rows in file order, one past max_readings."""
+        injection = self.settings.injection
+        lazy = self.sampled_scan(folder, source)
+        if (pattern := injection.skipped_types.get(source)) is not None:
+            lazy = lazy.filter(~pl.col("type").str.contains(pattern))
         # the cap first: a window function blocks the limit, so recounting first
         # would read every filtered row; a row's recount needs only earlier rows
         lazy = lazy.head(injection.max_readings + 1)
@@ -122,6 +133,7 @@ class ParquetReadings:
     def frame(self, folder: Path, source: str) -> pl.DataFrame:
         """The sampled rows in file order, at most max_readings of them."""
         injection = self.settings.injection
+        pattern = injection.skipped_types.get(source)
         frame = self.scan(folder, source).collect()
         if frame.height > injection.max_readings:  # collect's safety net
             logger.warning(
@@ -131,38 +143,76 @@ class ParquetReadings:
             )
             frame = frame.head(injection.max_readings)
         if frame.height == 0:
+            if (
+                pattern is not None
+                and self.sampled_scan(folder, source)
+                .head(1)
+                .select(pl.lit(1))
+                .collect()
+                .height
+                > 0
+            ):
+                raise ValueError(
+                    f"{source}: no reading left after skipping the types {pattern}"
+                )
             raise ValueError(
                 f"{source}: no reading (empty source, or none in the sampled hours)"
             )
+        if pattern is not None:
+            skipped_sensors, skipped_readings = (
+                self.sampled_scan(folder, source)
+                .filter(pl.col("type").str.contains(pattern))
+                .select(sensors=pl.col("sensor_id").n_unique(), readings=pl.len())
+                .collect()
+                .row(0)
+            )
+            if skipped_sensors > 0:
+                logger.info(
+                    "Skipped sensor types",
+                    source=source,
+                    sensors=int(skipped_sensors),
+                    readings=int(skipped_readings),
+                )
         return frame
 
     def columns(self, frame: pl.DataFrame) -> RawReadings:
         """The rows as collect's columns: sensors indexed in first-seen order."""
-        ids = frame["sensor_id"].unique(maintain_order=True)
-        sensor = frame["sensor_id"].replace_strict(
-            ids.to_list(), list(range(len(ids))), return_dtype=pl.Int64
-        )
         # the first reading of each sensor gives its per-sensor values, as in collect
-        per_sensor = frame.group_by("sensor_id", maintain_order=True).first()
+        per_sensor = frame.select(
+            "sensor_id", "cluster_id", "unit", "type", "lower_range", "upper_range"
+        ).unique(subset=["sensor_id"], keep="first", maintain_order=True)
+        for name in ("cluster_id", "unit", "type", "lower_range", "upper_range"):
+            frame.drop_in_place(name)
+        ids = per_sensor["sensor_id"]
+        sensor = (
+            frame.drop_in_place("sensor_id")
+            .replace_strict(ids.to_list(), list(range(len(ids))), return_dtype=pl.Int64)
+            .to_numpy()
+            .astype(np.int64, copy=False)
+        )
         label_index = {label.value: index for index, label in enumerate(Anomalies)}
         label = (
-            frame["label"]
+            frame.drop_in_place("label")
             .replace_strict(label_index, return_dtype=pl.Int8)
             .fill_null(-1)
+            .to_numpy()
+            .astype(np.int8, copy=False)
         )
         return RawReadings(
-            time=float_column(frame, "timestamp"),
-            value=float_column(frame, "value"),
-            lat=float_column(frame, "lat"),
-            lon=float_column(frame, "lon"),
-            sensor=sensor.to_numpy().astype(np.int64),
-            packet_order=frame["packet_order"].to_numpy().astype(np.int64),
-            label=label.to_numpy().astype(np.int8),
-            event=frame["event"].to_numpy().astype(np.bool_),
-            sensor_id=np.array(ids.to_list(), dtype=np.str_),
-            cluster_id=str_column(per_sensor, "cluster_id"),
-            unit=str_column(per_sensor, "unit"),
-            sensor_type=str_column(per_sensor, "type"),
-            lower_range=float_column(per_sensor, "lower_range"),
-            upper_range=float_column(per_sensor, "upper_range"),
+            time=pop_float_column(frame, "timestamp"),
+            value=pop_float_column(frame, "value"),
+            lat=pop_float_column(frame, "lat"),
+            lon=pop_float_column(frame, "lon"),
+            sensor=sensor,
+            packet_order=frame.drop_in_place("packet_order")
+            .to_numpy()
+            .astype(np.int64, copy=False),
+            label=label,
+            event=frame.drop_in_place("event").to_numpy().astype(np.bool_, copy=False),
+            sensor_id=pop_str_column(per_sensor, "sensor_id"),
+            cluster_id=pop_str_column(per_sensor, "cluster_id"),
+            unit=pop_str_column(per_sensor, "unit"),
+            sensor_type=pop_str_column(per_sensor, "type"),
+            lower_range=pop_float_column(per_sensor, "lower_range"),
+            upper_range=pop_float_column(per_sensor, "upper_range"),
         )

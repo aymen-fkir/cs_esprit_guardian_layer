@@ -1392,3 +1392,19 @@ def test_fast_skipped_sensor_is_not_logged_as_fast(windows_log):
 def test_the_array_of_things_device_stats_are_skipped(kind, skipped):
     pattern = InjectionSettings().skipped_types["array_of_things"]
     assert bool(re.search(pattern, kind)) == skipped
+
+
+def test_skipped_types_do_not_consume_max_readings(windows_log):
+    readings = stream()
+    kept = [
+        r
+        for r in readings
+        if r.sensor.metadata and r.sensor.metadata.type != "humidity"
+    ]
+    # cap equals all non-humidity readings; humidity must be skipped before counting
+    builder = LabelledWindows(
+        settings(skipped_types={"src": "^humid"}, max_readings=len(kept))
+    )
+    data = builder.read("src", readings)
+    assert len(data.readings.slot) == len(kept)
+    assert not [r for r in windows_log.records if r.levelno == logging.WARNING]
