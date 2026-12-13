@@ -677,3 +677,12 @@ def test_native_grid_is_bounded_by_a_burst_of_close_timestamps():
 
 def test_known_keys_include_the_long_keys():
     assert set(get_settings().preprocess.long_keys) <= PreProcess().known_keys()
+
+
+def test_rolling_variance_ratio_caps_near_zero_median_variance():
+    # mostly flat series with floating-point rounding noise across rolling windows
+    # leaves middle ~ 1e-31 > 0; top / middle must still respect ratio_cap (#186)
+    values = np.full(20, 0.3, dtype=np.float64) + np.arange(20) * 1e-16
+    values[-1] = 100.0
+    features = PreProcess().shape_features(values)
+    assert features["rolling_variance_ratio"] == CONFIG.ratio_cap
