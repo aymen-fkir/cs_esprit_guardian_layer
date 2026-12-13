@@ -212,7 +212,7 @@ long_window:
     - lw_neighbor_count
   long_model_dir: models/long_window
   false_alarms_per_sensor_day: 0.04
-  long_workers: 6
+  long_workers: 2
   long_cache_version: 3
   live_hours: 24
   long_only:

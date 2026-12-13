@@ -55,7 +55,8 @@ from research.shared.optimization import (
     default_classes,
     late_windows,
 )
-from research.shared.paths import research_root
+from research.shared.parallel import reset_chunk_pool
+from research.shared.paths import display_model_dir, resolve_model_dir
 from research.shared.report import frame_rows, markdown_table, mean_sd_frame
 from research.shared.settings import get_research_settings
 from research.shared.short_scoring import mean_of, merge_runs
@@ -64,7 +65,7 @@ from research.shared.short_window import base_keys, embargo
 
 def long_model_dir() -> Path:
     """Where the long-window models are written; the folder is committed (shipped)."""
-    return research_root() / get_research_settings().long_window.long_model_dir
+    return resolve_model_dir(get_research_settings().long_window.long_model_dir)
 
 
 def long_column(data: WindowDataset, key: str) -> FloatArray:
@@ -296,9 +297,12 @@ def live_reports(sources: tuple[str, ...]) -> Runs:
     """Test 5: the Intel-only model on live-shaped windows of each slow source."""
     min_samples = get_settings().preprocess.min_samples
     intel = BaselineModel.load(default_model_dir())
-    parts = Parallel(
-        n_jobs=min(len(sources), get_research_settings().long_window.long_workers)
-    )(delayed(live_part)(name) for name in sources)
+    n_jobs = min(len(sources), get_research_settings().long_window.long_workers)
+    try:
+        parts = Parallel(n_jobs=n_jobs)(delayed(live_part)(name) for name in sources)
+    finally:
+        if n_jobs > 1:
+            reset_chunk_pool()
     runs: Runs = {}
     count = base_keys().index("sample_count")
     for name, part in zip(sources, parts, strict=True):
@@ -594,7 +598,7 @@ def long_main(
                 indent=2,
             )
         )
-        relative = model_dir.relative_to(research_root()).as_posix()  # no local path
+        relative = display_model_dir(model_dir)
         print(f"\n# {window_name(window_seconds)}: model {relative}")
         print(f"settings: {json.dumps(run_settings)}")
         print(f"latency: {json.dumps(latency)}")
