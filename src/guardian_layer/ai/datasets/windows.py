@@ -2,10 +2,12 @@
 
 ``read`` turns a loader's stream into numpy columns once (slow); ``build`` cuts them
 into sensor-windows, injects faults with one seed and builds the features (fast).
-The targets and the random draws come in the research notebook's order, so Intel Lab
-with a seed gives the notebook's dataset.
+The targets come in the research notebook's order, and a seed always gives the same
+dataset. A window with a fault of its own (``screen``) or an injected one that does not
+show has no row (#186).
 """
 
+import dataclasses
 import math
 import re
 from array import array
@@ -15,8 +17,8 @@ from datetime import UTC, datetime, timedelta
 import numpy as np
 
 from guardian_layer.ai.datasets.common import in_sampled_block
-from guardian_layer.ai.datasets.injection import FaultInjector
-from guardian_layer.models.dataset import Process
+from guardian_layer.ai.datasets.injection import FaultInjector, varied_spreads
+from guardian_layer.models.dataset import Process, Screen
 from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.dataset_config import DatasetSettings, get_dataset_settings
@@ -25,6 +27,7 @@ from guardian_layer.utils.schema import (
     Anomalies,
     BoolArray,
     ChunkRows,
+    FaultTargets,
     FloatArray,
     IntArray,
     LabeledReading,
@@ -36,6 +39,9 @@ from guardian_layer.utils.schema import (
     SensorSeries,
     SensorTable,
     SourceReadings,
+    StrArray,
+    TimeCuts,
+    TrainingStats,
     WindowChunk,
     WindowDataset,
     WindowGroups,
@@ -51,6 +57,15 @@ def natural_key(text: str) -> tuple[str | int, ...]:
         int(part) if index % 2 else part
         for index, part in enumerate(re.split(r"(\d+)", text))
     )
+
+
+def smallest_step(values: FloatArray) -> float:
+    """The smallest gap between two different values, 0 when there is only one."""
+    distinct = np.unique(values)
+    gaps = np.diff(distinct)
+    # far below any sensor's resolution: one value written as two floats
+    gaps = gaps[gaps > 1e-9 * np.abs(distinct[[0, -1]]).max()]
+    return float(gaps.min()) if len(gaps) else 0.0
 
 
 # the former PreProcess.process, kept here until the orchestrator chains the
@@ -255,12 +270,14 @@ class LabelledWindows:
         preprocessor: PreProcess | None = None,
         decompose: Decompose | None = None,
         min_samples: int | None = None,
+        screen: Screen | None = None,
     ):
         self.settings = settings or get_dataset_settings()
         self.preprocessor = preprocessor or PreProcess(method)
         self.method = self.preprocessor.method
         self.decompose = decompose or Decompose()
         self.injector = injector or FaultInjector(self.settings.injection)
+        self.screen = screen
         self.min_samples = (
             self.decompose.settings.min_samples if min_samples is None else min_samples
         )
@@ -275,7 +292,8 @@ class LabelledWindows:
         self, source: str, raw: RawReadings, period: float, every_hours: int
     ) -> SourceReadings:
         """The collected readings (or a Parquet copy's, #158) on the time grid."""
-        keep = self.drop_fast(source, raw, period)
+        keep = self.drop_skipped(source, raw)
+        keep = self.drop_fast(source, raw, period, keep)
         ranked = self.rank_sensors(raw, keep)
         data = self.assemble(source, raw, keep, ranked, period, every_hours)
         logger.info(
@@ -316,6 +334,13 @@ class LabelledWindows:
             return s.window_slots
         # at least one: a window shorter than one period still holds a reading
         return max(1, round(s.window_seconds / period))
+
+    def slot_seconds(self, data: SourceReadings) -> float:
+        """Windows set in seconds keep the readings' real spacing, as live; else one
+        second per slot, as the notebook did (#95)."""
+        if self.settings.injection.window_seconds is None:
+            return 1.0
+        return float(data.info.sample_seconds)
 
     def collect(
         self, source: str, readings: Iterable[LabeledReading], every_hours: int
@@ -394,13 +419,43 @@ class LabelledWindows:
             upper_range=np.array(uppers, dtype=np.float64),
         )
 
-    def drop_fast(self, source: str, raw: RawReadings, period: float) -> BoolArray:
+    def drop_skipped(self, source: str, raw: RawReadings) -> BoolArray:
+        """Which readings to keep: those whose sensor type is not skipped."""
+        pattern = self.settings.injection.skipped_types.get(source)
+        if pattern is None:
+            return np.ones(len(raw.sensor), dtype=np.bool_)
+        compiled = re.compile(pattern)
+        skipped_sensors = np.array(
+            [bool(compiled.search(str(kind))) for kind in raw.sensor_type],
+            dtype=np.bool_,
+        )
+        keep = ~skipped_sensors[raw.sensor]
+        if not keep.any():  # raised, not logged: one event is never both
+            raise ValueError(
+                f"{source}: no reading left after skipping the types {pattern}"
+            )
+        dropped_sensors = int(skipped_sensors.sum())
+        if dropped_sensors:
+            # sensors as an int, not a list: data.py reads lists as fast sensors
+            logger.info(
+                "Skipped sensor types",
+                source=source,
+                sensors=dropped_sensors,
+                readings=int((~keep).sum()),
+            )
+        return keep
+
+    def drop_fast(
+        self, source: str, raw: RawReadings, period: float, keep: BoolArray
+    ) -> BoolArray:
         """Which readings to keep: those of the sensors not faster than the period."""
         fast = self.fast_sensors(
-            raw.time, raw.sensor, self.settings.injection.fast_sensor_share * period
+            raw.time[keep],
+            raw.sensor[keep],
+            self.settings.injection.fast_sensor_share * period,
         )
         names = [str(raw.sensor_id[index]) for index in fast]
-        keep = ~np.isin(raw.sensor, fast)
+        keep = keep & ~np.isin(raw.sensor, fast)
         if not keep.any():  # raised, not logged: one event is never both
             raise ValueError(
                 f"{source}: no reading left after dropping fast sensors: {names}"
@@ -533,21 +588,21 @@ class LabelledWindows:
         if feature_keys is None:
             feature_keys = self.preprocessor.feature_keys()
 
-        groups = self.window_groups(data, self.min_samples)
-        train = self.split_by_time(data, groups)
-        spreads, ranges = self.training_stats(data, groups, train, self.min_samples)
-        values, kind, out_of_range = self.inject_groups(
-            data, groups, spreads, ranges, seed, kinds
+        groups, cuts, stats, dirty = self.screened(data)
+        values, kind, out_of_range, hidden = self.inject_groups(
+            data, groups, cuts, stats, seed, kinds
         )
         rows, out = self.window_features(
             data, groups, values, process, feature_keys, chunks, run, trusted
         )
+        # dropped last: the neighbours' features read these windows, as they do live
+        kept = ~(dirty | hidden)[out]
+        out = out[kept]
+        features = np.array(rows, dtype=np.float64).reshape(-1, len(feature_keys))
 
         kind_column = np.array([kind[g] for g in out], dtype=np.str_)
         dataset = WindowDataset(
-            features=np.array(rows, dtype=np.float64).reshape(
-                len(out), len(feature_keys)
-            ),
+            features=features[kept],
             label=np.isin(kind_column, kinds),
             kind=kind_column,
             sensor_type=groups.group_type[out],
@@ -557,12 +612,13 @@ class LabelledWindows:
                 [self.source_label(data, groups.groups[g]) for g in out],
                 dtype=np.str_,
             ),
-            train=train[out],
+            train=cuts.train[out],
+            late=cuts.late[out],
             out_of_range=out_of_range[out],
             sensor_id=data.sensors.sensor_id[groups.group_sensor[out]],
             window=groups.group_window[out],
             dataset=np.full(len(out), str(data.info.source)),
-            spreads=spreads,
+            spreads=stats.spreads,
         )
         logger.info(
             "Built windows",
@@ -572,6 +628,8 @@ class LabelledWindows:
             injected=int(dataset.label.sum()),
             real_faults=int(dataset.real_fault.sum()),
             events=int(dataset.event.sum()),
+            screened=int(dirty.sum()),
+            hidden_faults=int(hidden.sum()),
         )
         return dataset
 
@@ -611,6 +669,17 @@ class LabelledWindows:
             eligible=eligible,
         )
 
+    def time_cuts(self, data: SourceReadings, groups: WindowGroups) -> TimeCuts:
+        """The train/test cut, and the cut inside the training windows after which
+        they validate."""
+        train = self.split_by_time(data, groups)
+        windows = groups.group_window[groups.eligible & train]
+        late = np.zeros_like(train)
+        if len(windows):
+            share = self.settings.injection.validation_share
+            late = train & (groups.group_window >= np.quantile(windows, 1 - share))
+        return TimeCuts(train, late)
+
     def split_by_time(self, data: SourceReadings, groups: WindowGroups) -> BoolArray:
         """Which sensor-windows train: those before a quantile of the start slots of
         the eligible (window, station) pairs, each counted once, as the notebook
@@ -627,64 +696,157 @@ class LabelledWindows:
         )
         return groups.group_window * groups.window_slots < split
 
+    def screened(
+        self, data: SourceReadings
+    ) -> tuple[WindowGroups, TimeCuts, TrainingStats, BoolArray]:
+        """The sensor-windows once the ``screen`` has run, their time cuts and normal
+        values, and which of them it took out of the clean ones."""
+        groups = self.window_groups(data, self.min_samples)
+        # before the screening, which then cannot move them
+        cuts = self.time_cuts(data, groups)
+        stats = self.training_stats(data, groups, cuts.train, self.min_samples)
+        dirty = np.zeros(len(groups.groups), dtype=np.bool_)
+        if self.screen is not None:
+            dirty = groups.clean & self.screen(data, groups, stats.screen_spread)
+            groups = self.without_dirty(groups, dirty)
+            stats = self.training_stats(data, groups, cuts.train, self.min_samples)
+        return groups, cuts, stats, dirty
+
+    def without_dirty(self, groups: WindowGroups, dirty: BoolArray) -> WindowGroups:
+        """The same sensor-windows, the ``dirty`` ones no longer clean."""
+        return dataclasses.replace(
+            groups, clean=groups.clean & ~dirty, eligible=groups.eligible & ~dirty
+        )
+
     def training_stats(
         self,
         data: SourceReadings,
         groups: WindowGroups,
         train: BoolArray,
         min_samples: int,
-    ) -> tuple[dict[str, float], dict[str, tuple[float, float]]]:
-        """Per type, from the clean training sensor-windows only: the spread of its
-        values, and the fallback range."""
-        training: dict[str, list[FloatArray]] = {}
+    ) -> TrainingStats:
+        """The spread, range and step of the values, from the clean training
+        sensor-windows only."""
+        by_type: dict[str, list[FloatArray]] = {}
+        by_sensor: dict[int, list[FloatArray]] = {}
         for g in np.flatnonzero(groups.clean & train):
-            training.setdefault(str(groups.group_type[g]), []).append(
-                data.readings.value[groups.groups[g]]
-            )
-        spreads = self.injector.within_window_spreads(training, min_samples)
+            readings = data.readings.value[groups.groups[g]]
+            by_type.setdefault(str(groups.group_type[g]), []).append(readings)
+            by_sensor.setdefault(int(groups.group_sensor[g]), []).append(readings)
+        spreads = self.injector.within_window_spreads(by_type, min_samples)
         logger.debug("Training statistics", spreads=spreads)
         ranges = {
             name: self.value_range(data, name, arrays)
-            for name, arrays in training.items()
+            for name, arrays in by_type.items()
         }
-        return spreads, ranges
+        types = data.sensors.sensor_type
+        type_spread = np.array([spreads.get(str(name), 0.0) for name in types])
+        spread, own = self.sensor_spreads(type_spread, by_sensor, min_samples)
+        step = self.sensor_steps(types, by_sensor)
+        sized = np.maximum(spread, step)
+        screened = np.where(spread > 0, sized, 0.0)
+        return TrainingStats(spreads, ranges, sized, step, own, screened)
+
+    def sensor_spreads(
+        self,
+        type_spread: FloatArray,
+        by_sensor: dict[int, list[FloatArray]],
+        min_samples: int,
+    ) -> tuple[FloatArray, BoolArray]:
+        """Each sensor's spread, its type's when too few of its windows vary, and
+        whether it is its own."""
+        spread = type_spread.copy()
+        own = np.zeros(len(spread), dtype=np.bool_)
+        for sensor, arrays in by_sensor.items():
+            varied = varied_spreads(arrays, min_samples)
+            if len(varied) >= self.settings.injection.min_spread_windows:
+                spread[sensor] = np.median(varied)
+                own[sensor] = True
+        return spread, own
+
+    def sensor_steps(
+        self, types: StrArray, by_sensor: dict[int, list[FloatArray]]
+    ) -> FloatArray:
+        """Each sensor's smallest change of value, or its type's smallest when it has
+        no clean training window, or flat ones only."""
+        step = np.zeros(len(types))
+        for sensor, arrays in by_sensor.items():
+            step[sensor] = smallest_step(np.concatenate(arrays))
+        for name in np.unique(types):
+            known = step[(types == name) & (step > 0)]
+            if len(known):
+                step[(types == name) & (step == 0)] = known.min()
+        return step
+
+    def fault_targets(
+        self,
+        data: SourceReadings,
+        groups: WindowGroups,
+        cuts: TimeCuts,
+        stats: TrainingStats,
+        index: IntArray,
+    ) -> FaultTargets:
+        """The sensor-windows ``index`` as fault targets."""
+        sensor, window = groups.group_sensor[index], groups.group_window[index]
+        # a fault goes on into its sensor's next window, unless that is not a target
+        # or lies past the test or the validation cut
+        order = np.lexsort((window, sensor))
+        before, after = order[:-1], order[1:]
+        linked = (
+            (sensor[before] == sensor[after])
+            & (window[before] + 1 == window[after])
+            & (cuts.train[index[before]] == cuts.train[index[after]])
+            & (cuts.late[index[before]] == cuts.late[index[after]])
+        )
+        following = np.full(len(index), -1, dtype=np.int64)
+        following[before[linked]] = after[linked]
+        seconds = self.slot_seconds(data)
+        return FaultTargets(
+            source=str(data.info.source),
+            rows=[groups.groups[group] for group in index],
+            following=following,
+            train=cuts.train[index],
+            spread=stats.sensor_spread[sensor],
+            step=stats.sensor_step[sensor],
+            ranges=[stats.ranges[str(name)] for name in groups.group_type[index]],
+            seconds=data.readings.slot * seconds,
+            window_seconds=groups.window_slots * seconds,
+            slot_seconds=seconds,
+        )
 
     def inject_groups(
         self,
         data: SourceReadings,
         groups: WindowGroups,
-        spreads: dict[str, float],
-        ranges: dict[str, tuple[float, float]],
+        cuts: TimeCuts,
+        stats: TrainingStats,
         seed: int,
         kinds: tuple[str, ...],
-    ) -> tuple[FloatArray, list[str], BoolArray]:
+    ) -> tuple[FloatArray, list[str], BoolArray, BoolArray]:
         """The faulty values, the kind of each sensor-window ("", an injected kind,
-        "real_fault" or "event") and whether it went out of its range. The only step
-        that draws random numbers."""
+        "real_fault" or "event"), whether it went out of its range, and whether it
+        holds a fault that does not show. The only step that draws random numbers."""
         # a type with no clean training window has no spread or range;
         # dropped before any random draw so the draws of the others stay the same
         types = groups.group_type
-        missing = sorted(set(types[groups.eligible].tolist()) - ranges.keys())
+        missing = sorted(set(types[groups.eligible].tolist()) - stats.ranges.keys())
         if missing:
             logger.warning(
                 "Not injecting types with no clean training window",
                 source=str(data.info.source),
                 types=missing,
             )
-        targets: list[int] = []
-        target_rows: list[IntArray] = []
-        target_types: list[str] = []
-        for g in np.flatnonzero(groups.eligible):
-            if types[g] in ranges:
-                targets.append(int(g))
-                target_rows.append(groups.groups[g])
-                target_types.append(str(types[g]))
-        values, applied = self.injector.inject(
+        index = np.flatnonzero(groups.eligible & ~np.isin(types, missing))
+        logger.info(
+            "Sized faults",
+            source=str(data.info.source),
+            sensors=len(stats.own_spread),
+            # the sensors whose faults take their type's spread, not their own
+            type_spread=int((~stats.own_spread).sum()),
+        )
+        faults = self.injector.inject(
             data.readings.value,
-            target_rows,
-            target_types,
-            spreads,
-            ranges,
+            self.fault_targets(data, groups, cuts, stats, index),
             np.random.default_rng(seed),
             kinds,
         )
@@ -693,13 +855,15 @@ class LabelledWindows:
             for r, e in zip(groups.real, groups.event, strict=True)
         ]
         out_of_range = np.zeros(len(groups.groups), dtype=np.bool_)
-        for g, applied_kind in zip(targets, applied, strict=True):
+        for g, applied_kind in zip(index, faults.kinds, strict=True):
             if applied_kind:
                 kind[g] = applied_kind
-                low, high = ranges[str(types[g])]
-                faulted = values[groups.groups[g]]
+                low, high = stats.ranges[str(types[g])]
+                faulted = faults.values[groups.groups[g]]
                 out_of_range[g] = bool(((faulted < low) | (faulted > high)).any())
-        return values, kind, out_of_range
+        hidden = np.zeros(len(groups.groups), dtype=np.bool_)
+        hidden[index] = faults.excluded
+        return faults.values, kind, out_of_range, hidden
 
     def window_features(
         self,
@@ -717,13 +881,7 @@ class LabelledWindows:
         if chunks < 1:
             raise ValueError(f"chunks must be at least 1, got {chunks}")
         base = datetime.fromtimestamp(float(data.info.start), UTC)
-        # windows set in seconds keep the readings' real spacing, as live; else one
-        # second per slot, as the notebook did (#95)
-        slot_seconds = (
-            float(data.info.sample_seconds)
-            if self.settings.injection.window_seconds is not None
-            else 1.0
-        )
+        slot_seconds = self.slot_seconds(data)
         row_group = np.empty(len(groups.window), dtype=np.int64)
         row_group[np.concatenate(groups.groups)] = np.repeat(
             np.arange(len(groups.groups)), [len(rows) for rows in groups.groups]

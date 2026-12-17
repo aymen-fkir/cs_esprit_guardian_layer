@@ -423,17 +423,10 @@ def best_threshold(scores: FloatArray, truth: IntArray) -> float:
 
 
 def late_windows(data: WindowDataset, train: BoolArray) -> BoolArray:
-    """The last validation_share of the ``train`` windows, cut in each dataset's own
-    windows so every source adds its late windows."""
-    share_late = get_research_settings().optimization.validation_share
-    late = np.zeros_like(train)
-    for name in np.unique(data.dataset):
-        rows = train & (data.dataset == name)
-        if rows.any():
-            late[rows] = data.window[rows] >= np.quantile(
-                data.window[rows], 1 - share_late
-            )
-    return late
+    """The ``train`` windows that validate: each source's last training windows, past
+    the cut its build keeps the injected faults from crossing (#186), or the
+    generator's last runs."""
+    return train & data.late
 
 
 def evaluate(
@@ -444,8 +437,7 @@ def evaluate(
     test: BoolArray,
 ) -> Metrics:
     """Test metrics at 0.5, and at the threshold that a model trained on the first
-    windows of ``train`` finds best on the last validation_share of them, cut in each
-    dataset's own training windows so every source adds its late windows."""
+    windows of ``train`` finds best on the last of them (late_windows)."""
     result = scored(*predict(train, test), truth[test], data.kind[test])
     late = late_windows(data, train)
     early = train & ~late
@@ -495,6 +487,7 @@ def generator_table(seed: int) -> WindowDataset:
         event=nowhere,
         source_label=nothing,
         train=nowhere,
+        late=nowhere,
         out_of_range=nowhere,
         sensor_id=np.array(ids),
         window=np.array(numbers),

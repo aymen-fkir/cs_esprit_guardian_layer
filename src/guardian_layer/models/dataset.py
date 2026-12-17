@@ -154,6 +154,77 @@ class WindowGroups:
 
 
 @dataclass(frozen=True, slots=True)
+class TimeCuts:
+    """Per sensor-window, the sides of the two time cuts."""
+
+    train: BoolArray
+    late: BoolArray  # the last training windows, which validate
+
+
+@dataclass(frozen=True, slots=True)
+class TrainingStats:
+    """What the clean training windows say about normal values."""
+
+    spreads: dict[str, float]  # per type, the median within-window std
+    ranges: dict[str, tuple[float, float]]  # per type
+    # per sensor, the spread faults are sized with (its own, or its type's when it
+    # has too few windows; at least one step) and its smallest change of value
+    sensor_spread: FloatArray
+    sensor_step: FloatArray
+    own_spread: BoolArray  # the sensor's spread is its own
+    # the spread its jumps are screened with: 0, no test, when the type has none
+    screen_spread: FloatArray
+
+
+@dataclass(frozen=True, slots=True)
+class SensorScale:
+    """What a sensor's faults are sized with (#186)."""
+
+    spread: float  # its normal within-window std
+    value_range: tuple[float, float]  # its type's
+    step: float = 0.0  # its smallest change of value, 0 = none known
+
+
+@dataclass(frozen=True, slots=True)
+class FaultTargets:
+    """The sensor-windows faults may be injected into, in target order (#186)."""
+
+    source: str
+    rows: list[IntArray]  # each one's readings, in time order
+    # the target right after it that a fault may go on into, -1 for none
+    following: IntArray
+    train: BoolArray  # training and test targets each get their share of faults
+    spread: FloatArray  # its sensor's normal within-window std, at least one step
+    step: FloatArray  # its sensor's smallest change of value, 0 = none known
+    ranges: list[tuple[float, float]]  # its type's range
+    seconds: FloatArray  # the time of each reading of the source, not per target
+    window_seconds: float
+    slot_seconds: float = 1.0  # seconds between consecutive slots
+
+    def scale(self, target: int) -> SensorScale:
+        return SensorScale(
+            float(self.spread[target]), self.ranges[target], float(self.step[target])
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class InjectedFaults:
+    values: FloatArray  # every reading of the source, faulted
+    kinds: list[str]  # per target, "" = no visible fault
+    excluded: BoolArray  # per target, it holds a fault nobody can see
+
+
+@dataclass(frozen=True, slots=True)
+class InjectionRun:
+    """One source's injection: what is faulted so far, where faults may go and the
+    random draws."""
+
+    faults: InjectedFaults
+    targets: FaultTargets
+    rng: np.random.Generator
+
+
+@dataclass(frozen=True, slots=True)
 class WindowChunk:
     """Whole consecutive windows of one source, with what a worker needs to turn
     them into feature rows: only this chunk's readings, never the whole source.
@@ -243,11 +314,17 @@ class WindowDataset:
     event: BoolArray  # inside a real-world event window, not a fault (kept apart)
     source_label: StrArray  # the source's Anomalies value, or ""
     train: BoolArray
+    late: BoolArray  # the last training windows, which validate
     out_of_range: BoolArray  # injected, with a value outside its type's range
     sensor_id: StrArray
     window: IntArray  # window number: consecutive windows differ by 1
     dataset: StrArray  # the source name
     spreads: dict[str, float]  # per type, the spread faults were sized with
+
+
+# which clean sensor-windows hold a fault of their own, from the source's readings, its
+# sensor-windows and each sensor's normal spread (#186)
+Screen = Callable[[SourceReadings, WindowGroups, FloatArray], BoolArray]
 
 
 # the columns of one source's Parquet file (#158), in file order: collect's columns,

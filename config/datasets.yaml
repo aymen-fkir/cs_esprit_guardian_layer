@@ -211,6 +211,8 @@ chicago_beach:
   column_missing:
     Wind Speed: ["999.9"]
     Maximum Wind Speed: ["999.9"]
+  battery_column: Battery Life
+  battery_min: 10.5  # volts; below this, a 12 V battery is flat
   # file -> [station column, column -> [type, unit]]; units from the Chicago Data
   # Portal column descriptions
   files:
@@ -228,7 +230,7 @@ chicago_beach:
   skipped:
     water_sensors.csv: lake conditions (waves, turbidity, depth), not a flood
     Solar Radiation: not related to flooding
-    Battery Life: housekeeping
+    Battery Life: housekeeping; used only for the fault label
     Heading: "housekeeping: the wind unit's heading"
     Precipitation Type: categorical
     Total Rain: cumulative of Interval Rain since midnight
@@ -443,8 +445,12 @@ injection:
   # share of the eligible (window, station) pairs, earliest first, that train (one
   # time cut for the whole source, not per sensor)
   train_share: 0.7
-  inject_share: 0.1  # share of windows that get a fault
-  # the fault kinds drawn from, in this order (the order fixes the random draws)
+  # the last share of the training windows validates; no fault crosses its cut
+  validation_share: 0.2
+  # share of windows that get a fault, split equally between the kinds, in the
+  # training windows and in the test ones
+  inject_share: 0.1
+  # the fault kinds injected, in this order (the order fixes the random draws)
   fault_kinds: [stuck, spike, drift, noise, oscillation, spoof]
   # fabricated signals that replace a whole window; they are not sensor data
   fabricated_kinds: [sine, ramp, pattern, uniform]
@@ -461,10 +467,10 @@ injection:
     uniform: not_sensor_data
   faults:
     spike_count_max: 3  # most spikes in one window
-    # (low, high) ranges drawn per fault; "spreads" are multiples of the type's normal
-    # within-window spread (median std of clean training sensor-windows of that type)
+    # (low, high) ranges drawn per fault; "spreads" are multiples of the sensor's normal
+    # within-window spread (median std of its clean training windows)
     spike_spreads: [5.0, 10.0]  # size of a spike
-    drift_spreads: [3.0, 6.0]  # size of a drift
+    drift_spreads: [3.0, 6.0]  # rise of a drift per window
     noise_spreads: [1.0, 3.0]  # size of the added noise
     oscillation_spreads: [2.0, 4.0]  # size of an oscillation
     period_readings: [4.0, 8.0]  # oscillation and sine period
@@ -473,6 +479,30 @@ injection:
     ramp_spreads: [3.0, 6.0]  # size of a ramp
     pattern_values: [2, 4]  # motif length, both ends included
     pattern_spreads: 3.0  # motif values lie within this many spreads
+  # kind -> its shortest and longest fault in seconds (#186); kinds absent here fault
+  # one whole window; the others start at any reading and run on into the next windows
+  durations:
+    stuck: [20.0, 600.0]
+    noise: [20.0, 600.0]
+    oscillation: [20.0, 600.0]
+  # a sensor with fewer clean, non-flat training windows than this has its faults
+  # sized with its type's spread, not its own
+  min_spread_windows: 5
+  # places tried per window a kind should fault, where the fault may not show
+  tries_per_window: 20
+  # when a fault shows inside one window; a window whose part of a fault does not show
+  # is neither clean nor faulty
+  visibility:
+    # stuck: readings the freeze changed, at least this many and this share of them
+    stuck_readings: 3
+    stuck_share: 0.25
+    # the rest, "spreads" being multiples of the spread the fault was sized with
+    spike_spreads: 3.0  # a reading moved by this much
+    drift_spreads: 2.0  # the offset rises or falls this much
+    noise_ratio: 1.5  # the std grew this many times (Sharma et al. 2010)
+    oscillation_spreads: 1.0  # std of the added wave
+    spoof_spreads: 2.0  # the mean moved by this much
+    fabricated_spreads: 1.0  # root mean square change of the window
   # source name -> measured seconds between one sensor's readings (median gap over the
   # first 500,000 readings, whole seconds; Intel Lab keeps the notebook's 31.0)
   sample_seconds:
@@ -514,6 +544,12 @@ injection:
   # a sensor reporting faster than this fraction of its source's sample period
   # is dropped
   fast_sensor_share: 0.5
+  # source name -> pattern of the reading types left out: Array of Things boxes also
+  # report on themselves (disk, memory, uptime, their inner climate)
+  skipped_types:
+    array_of_things: '^(ep_|nc_|wagman_|alphasense_opc_n2_(fw|sampl))'
+  # seconds per step for fabricated sine and pattern; unset counts raw readings
+  step_seconds: null
 
 # what the long-window model (#96) changes in injection; the rest is shared
 long_injection:
@@ -521,12 +557,80 @@ long_injection:
   # build up over hours
   fault_kinds: [stuck, drift]
   fabricated_kinds: [sine, ramp, pattern, uniform]
+  durations:
+    stuck: [21600.0, 259200.0]  # 6 h to 3 days
+    drift: [43200.0, 259200.0]  # 12 h to 3 days
   # a block must hold a whole 6 h or 24 h window
   block_hours: 24
-  # merged into injection's: 1,801 shares no factor with 24 and is no multiple of
-  # 168, so the blocks fall on every hour and weekday (about 10 days of the source)
+  # merged into injection's: a multiple of 24, so a block is one whole UTC day, the
+  # window's length, but not of 168, so every weekday comes up (about 10 days)
   sample_every_hours:
-    array_of_things: 1801
+    array_of_things: 1800
+  # match long_window.grid_seconds so 5-minute bucket means do not erase sine/pattern
+  # on fast sensors (24 s AoT, 31 s Intel Lab); slower sources keep raw readings
+  step_seconds: 300.0
+
+# the QARTOD tests that keep real faults out of the clean windows (#186); chosen on the
+# training windows; beijing's no2 and o3, which never fail there, follow its so2 and co
+screening:
+  # the sources that mark their own faults: not screened
+  labelled_sources: [intel_lab, bellinge]
+  # readings further apart than this many sample periods are not neighbours
+  gap_slots: 3
+  # "source/type" pattern -> a test's limits, or null: no test. The first pattern found
+  # in a sensor's "source/type" sets its limits; none found, no test.
+  # (lowest, highest) value such a sensor can give, in its unit
+  gross_range:
+    'wind_direction': [-1.0, 361.0]
+    'wind_speed|wind_gust': [-0.5, 75.0]  # m/s, or knots
+    'humidity': [0.5, 110.0]  # cheap sensors read past 100
+    'uk_flood/temperature': [-20.0, 45.0]
+    'lightsense.*temperature': [-60.0, 90.0]  # inside a box in the sun
+    'temperature|dew_point': [-60.0, 60.0]
+    'sensor_community/.*pressure': [50000.0, 110000.0]  # Pa
+    'pressure': [850.0, 1100.0]  # hPa
+    'pm10|pm2_5|pm25|pm1_|pm1$|pm4$': [0.0, 2000.0]  # ug/m3
+    'interval_rain|rain_intensity|rainfall': [0.0, 500.0]
+    'region_speed|average_speed': [0.0, 120.0]  # mph
+    'grid_frequency': [-1000.0, 1000.0]  # mHz
+  # (suspect, fail) size of a jump there and back, in the sensor's normal spreads
+  spike:
+    'rain|call_count|intensity|wind_direction|wind_speed_min': null  # bursts, nights, north
+    'pm10|pm2_5|pm25|pm1|pm4|number|particle': null  # a smoke plume jumps and goes
+    'groundwater|sump': null  # pumps
+    'uk_flood/level': [50.0, 100.0]  # gates; a flood does not return at once
+    'beijing/(so2|co)$': [20.0, 40.0]  # fireworks
+    'magnetic_field|acceleration': [50.0, 100.0]  # passing vehicles
+    'uci_load|uci_household': null  # machines
+    'traffic': [15.0, 30.0]
+    '.*': [10.0, 20.0]
+  # (suspect, fail) change from one reading to the next, in the same spreads
+  rate_of_change:
+    'rain|call_count|intensity|wind_direction': null  # as for spike
+    'pm10|pm2_5|pm25|pm1|pm4|number|particle': null
+    'uk_flood/level': null  # a flood, a gate or a pump
+    'magnetic_field|acceleration': [100.0, 300.0]
+    'uci_load|uci_household': null
+    'concentration': [50.0, 100.0]
+    '.*': [20.0, 50.0]
+  # (suspect, fail) hours at one value
+  flat_line:
+    # long zeros are normal
+    'rain|call_count|sub_metering|wind_direction_m|wind_speed_min': null
+    'groundwater|reservoir|velocity': null  # still water
+    'uk_flood/level': [24.0, 60.0]  # of its 72 h
+    'beijing/(so2|co|no2|o3)$|concentration': null  # the lowest value it can give
+    'array_of_things/.*intensity': [18.0, 22.0]  # dark all night, not all day
+    'array_of_things/(alphasense|plantower)': [6.0, 12.0]
+    'array_of_things': [2.0, 6.0]  # of a 24 h block
+    'grid_frequency': [0.0008, 0.0028]  # 3 and 10 seconds
+    'uci_household': [2.0, 6.0]
+    'pm10|pm2_5|pm25|pm1|pm4': [24.0, 48.0]  # clean air reads 0
+    'uci_load': [24.0, 72.0]  # a closed site
+    '^ett/': [24.0, 48.0]
+    'humidity|uk_flood': [24.0, 48.0]  # fog
+    'temperature|dew_point|pressure': [6.0, 12.0]
+    '.*': [12.0, 24.0]
 
 # the Parquet copies of the datasets (#158)
 parquet:

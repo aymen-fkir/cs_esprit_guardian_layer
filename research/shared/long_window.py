@@ -15,6 +15,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
+from guardian_layer.ai.datasets.screening import CleanScreen
 from guardian_layer.ai.datasets.windows import LabelledWindows, process_window
 from guardian_layer.models.dataset import Process
 from guardian_layer.pipelines.decompose import Decompose
@@ -84,7 +85,7 @@ def window_name(window_seconds: float) -> str:
 
 def long_source(name: str) -> SourceReadings:
     """The source read for the long windows: Array of Things in 24 h blocks, every
-    1,801 h; the others as section 1 reads them."""
+    1,800 h; the others as section 1 reads them."""
     settings = get_dataset_settings().long_window(
         get_settings().long_window.window_seconds[0]
     )
@@ -190,7 +191,9 @@ def long_part(
         long_window = get_settings().long_window
     long_preprocess = LongPreProcess(PreProcess(), Decompose(), long_window)
     builder = LabelledWindows(
-        get_dataset_settings().long_window(window_seconds), method="none"
+        get_dataset_settings().long_window(window_seconds),
+        method="none",
+        screen=CleanScreen(),
     )
     # wide (section 13): also every long decoupling candidate
     process = partial(wide_long_window if wide else long_and_base, long_preprocess)

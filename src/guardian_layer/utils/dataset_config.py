@@ -11,7 +11,7 @@ from functools import cache
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt
+from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, PositiveInt
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -304,6 +304,8 @@ class ChicagoBeachSettings(BaseModel):
         "Wind Speed": ("999.9",),
         "Maximum Wind Speed": ("999.9",),
     }
+    battery_column: str = "Battery Life"
+    battery_min: float = 10.5  # volts; below this, a 12 V battery is flat
     # file -> (station column, column -> (type, unit)); units from the Chicago Data
     # Portal column descriptions
     files: dict[str, tuple[str, dict[str, tuple[str, str]]]] = {
@@ -325,7 +327,7 @@ class ChicagoBeachSettings(BaseModel):
     skipped: dict[str, str] = {
         "water_sensors.csv": "lake conditions (waves, turbidity, depth), not a flood",
         "Solar Radiation": "not related to flooding",
-        "Battery Life": "housekeeping",
+        "Battery Life": "housekeeping; used only for the fault label",
         "Heading": "housekeeping: the wind unit's heading",
         "Precipitation Type": "categorical",
         "Total Rain": "cumulative of Interval Rain since midnight",
@@ -607,10 +609,10 @@ class FaultSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     spike_count_max: int = 3  # most spikes in one window
-    # (low, high) ranges drawn per fault; "spreads" are multiples of the type's normal
-    # within-window spread (median std of clean training sensor-windows of that type)
+    # (low, high) ranges drawn per fault; "spreads" are multiples of the sensor's normal
+    # within-window spread (median std of its clean training windows)
     spike_spreads: tuple[float, float] = (5.0, 10.0)  # size of a spike
-    drift_spreads: tuple[float, float] = (3.0, 6.0)  # size of a drift
+    drift_spreads: tuple[float, float] = (3.0, 6.0)  # rise of a drift per window
     noise_spreads: tuple[float, float] = (1.0, 3.0)  # size of the added noise
     oscillation_spreads: tuple[float, float] = (2.0, 4.0)  # size of an oscillation
     period_readings: tuple[float, float] = (4.0, 8.0)  # oscillation and sine period
@@ -619,6 +621,28 @@ class FaultSettings(BaseModel):
     ramp_spreads: tuple[float, float] = (3.0, 6.0)  # size of a ramp
     pattern_values: tuple[int, int] = (2, 4)  # motif length, both ends included
     pattern_spreads: float = 3.0  # motif values lie within this many spreads
+
+
+class VisibilitySettings(BaseModel):
+    """When a fault shows inside one window (#186); a window whose part of a fault
+    does not show is neither clean nor faulty."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # stuck: readings the freeze changed, at least this many and this share of them
+    stuck_readings: PositiveInt = 3
+    stuck_share: float = 0.25
+    # the rest, "spreads" being multiples of the spread the fault was sized with
+    spike_spreads: float = 3.0  # a reading moved by this much
+    drift_spreads: float = 2.0  # the offset rises or falls this much
+    noise_ratio: float = 1.5  # the std grew this many times (Sharma et al. 2010)
+    oscillation_spreads: float = 1.0  # std of the added wave
+    spoof_spreads: float = 2.0  # the mean moved by this much
+    fabricated_spreads: float = 1.0  # root mean square change of the window
+
+
+# a kind's (shortest, longest) fault in seconds
+Durations = dict[str, tuple[PositiveFloat, PositiveFloat]]
 
 
 class InjectionSettings(BaseModel):
@@ -633,8 +657,12 @@ class InjectionSettings(BaseModel):
     # share of the eligible (window, station) pairs, earliest first, that train (one
     # time cut for the whole source, not per sensor)
     train_share: float = 0.7
-    inject_share: float = 0.10  # share of windows that get a fault
-    # the fault kinds drawn from, in this order (the order fixes the random draws)
+    # the last share of the training windows validates; no fault crosses its cut
+    validation_share: float = 0.2
+    # share of windows that get a fault, split equally between the kinds, in the
+    # training windows and in the test ones
+    inject_share: float = 0.10
+    # the fault kinds injected, in this order (the order fixes the random draws)
     fault_kinds: tuple[str, ...] = (
         "stuck",
         "spike",
@@ -658,6 +686,19 @@ class InjectionSettings(BaseModel):
         "uniform": Anomalies.NOT_SENSOR_DATA,
     }
     faults: FaultSettings = FaultSettings()
+    # kinds absent here fault one whole window; the others start at any reading and
+    # run on into the next windows
+    durations: Durations = {
+        "stuck": (20.0, 600.0),
+        "noise": (20.0, 600.0),
+        "oscillation": (20.0, 600.0),
+    }
+    # a sensor with fewer clean, non-flat training windows than this has its faults
+    # sized with its type's spread, not its own
+    min_spread_windows: PositiveInt = 5
+    # places tried per window a kind should fault, where the fault may not show
+    tries_per_window: PositiveInt = 20
+    visibility: VisibilitySettings = VisibilitySettings()
     # source name -> measured seconds between one sensor's readings (median gap over the
     # first 500,000 readings, whole seconds; Intel Lab keeps the notebook's 31.0)
     sample_seconds: dict[str, float] = {
@@ -701,6 +742,13 @@ class InjectionSettings(BaseModel):
     # a sensor reporting faster than this fraction of its source's sample period
     # is dropped
     fast_sensor_share: float = 0.5
+    # source name -> pattern of the reading types left out: Array of Things boxes also
+    # report on themselves (disk, memory, uptime, their inner climate)
+    skipped_types: dict[str, str] = {
+        "array_of_things": r"^(ep_|nc_|wagman_|alphasense_opc_n2_(fw|sampl))",
+    }
+    # seconds per step for fabricated sine and pattern; unset counts raw readings
+    step_seconds: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None
 
 
 class LongInjectionSettings(BaseModel):
@@ -712,11 +760,90 @@ class LongInjectionSettings(BaseModel):
     # build up over hours
     fault_kinds: tuple[str, ...] = ("stuck", "drift")
     fabricated_kinds: tuple[str, ...] = ("sine", "ramp", "pattern", "uniform")
+    durations: Durations = {
+        "stuck": (21600.0, 259200.0),  # 6 h to 3 days
+        "drift": (43200.0, 259200.0),  # 12 h to 3 days
+    }
     # a block must hold a whole 6 h or 24 h window
     block_hours: int = 24
-    # merged into injection's: 1,801 shares no factor with 24 and is no multiple of
-    # 168, so the blocks fall on every hour and weekday (about 10 days of the source)
-    sample_every_hours: dict[str, PositiveInt] = {"array_of_things": 1801}
+    # merged into injection's: a multiple of 24, so a block is one whole UTC day, the
+    # window's length, but not of 168, so every weekday comes up (about 10 days)
+    sample_every_hours: dict[str, PositiveInt] = {"array_of_things": 1800}
+    # match long_window.grid_seconds so 5-minute bucket means do not erase sine/pattern
+    # on fast sensors (24 s AoT, 31 s Intel Lab); slower sources keep raw readings
+    step_seconds: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 300.0
+
+
+# "source/type" pattern -> a test's limits, or null: no test. The first pattern found in
+# a sensor's "source/type" sets its limits; none found, no test.
+TestLimits = dict[str, tuple[float, float] | None]
+
+
+class ScreeningSettings(BaseModel):
+    """The QARTOD tests that keep real faults out of the clean windows (#186)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # the sources that mark their own faults: not screened
+    labelled_sources: tuple[str, ...] = ("intel_lab", "bellinge")
+    # readings further apart than this many sample periods are not neighbours
+    gap_slots: PositiveInt = 3
+    # (lowest, highest) value such a sensor can give, in its unit
+    gross_range: TestLimits = {
+        "wind_direction": (-1.0, 361.0),
+        "wind_speed|wind_gust": (-0.5, 75.0),  # m/s, or knots
+        "humidity": (0.5, 110.0),  # cheap sensors read past 100
+        "uk_flood/temperature": (-20.0, 45.0),
+        "lightsense.*temperature": (-60.0, 90.0),  # inside a box in the sun
+        "temperature|dew_point": (-60.0, 60.0),
+        "sensor_community/.*pressure": (50000.0, 110000.0),  # Pa
+        "pressure": (850.0, 1100.0),  # hPa
+        "pm10|pm2_5|pm25|pm1_|pm1$|pm4$": (0.0, 2000.0),  # ug/m3
+        "interval_rain|rain_intensity|rainfall": (0.0, 500.0),
+        "region_speed|average_speed": (0.0, 120.0),  # mph
+        "grid_frequency": (-1000.0, 1000.0),  # mHz
+    }
+    # (suspect, fail) size of a jump there and back, in the sensor's normal spreads
+    spike: TestLimits = {
+        # bursts, nights, north
+        "rain|call_count|intensity|wind_direction|wind_speed_min": None,
+        "pm10|pm2_5|pm25|pm1|pm4|number|particle": None,  # a smoke plume jumps and goes
+        "groundwater|sump": None,  # pumps
+        "uk_flood/level": (50.0, 100.0),  # gates; a flood does not return at once
+        "beijing/(so2|co)$": (20.0, 40.0),  # fireworks
+        "magnetic_field|acceleration": (50.0, 100.0),  # passing vehicles
+        "uci_load|uci_household": None,  # machines
+        "traffic": (15.0, 30.0),
+        ".*": (10.0, 20.0),
+    }
+    # (suspect, fail) change from one reading to the next, in the same spreads
+    rate_of_change: TestLimits = {
+        "rain|call_count|intensity|wind_direction": None,  # as for spike
+        "pm10|pm2_5|pm25|pm1|pm4|number|particle": None,
+        "uk_flood/level": None,  # a flood, a gate or a pump
+        "magnetic_field|acceleration": (100.0, 300.0),
+        "uci_load|uci_household": None,
+        "concentration": (50.0, 100.0),
+        ".*": (20.0, 50.0),
+    }
+    # (suspect, fail) hours at one value
+    flat_line: TestLimits = {
+        "rain|call_count|sub_metering|wind_direction_m|wind_speed_min": None,
+        "groundwater|reservoir|velocity": None,  # still water
+        "uk_flood/level": (24.0, 60.0),  # of its 72 h
+        "beijing/(so2|co|no2|o3)$|concentration": None,  # the lowest value it can give
+        "array_of_things/.*intensity": (18.0, 22.0),  # dark all night, not all day
+        "array_of_things/(alphasense|plantower)": (6.0, 12.0),
+        "array_of_things": (2.0, 6.0),  # of a 24 h block
+        "grid_frequency": (0.0008, 0.0028),  # 3 and 10 seconds
+        "uci_household": (2.0, 6.0),
+        "pm10|pm2_5|pm25|pm1|pm4": (24.0, 48.0),  # clean air reads 0
+        "uci_load": (24.0, 72.0),  # a closed site
+        "^ett/": (24.0, 48.0),
+        "humidity|uk_flood": (24.0, 48.0),  # fog
+        "temperature|dew_point|pressure": (6.0, 12.0),
+        ".*": (12.0, 24.0),
+    }
 
 
 class ParquetSettings(BaseModel):
@@ -767,6 +894,7 @@ class DatasetSettings(BaseSettings):
     emergency_calls: EmergencyCallsSettings = EmergencyCallsSettings()
     injection: InjectionSettings = InjectionSettings()
     long_injection: LongInjectionSettings = LongInjectionSettings()
+    screening: ScreeningSettings = ScreeningSettings()
     parquet: ParquetSettings = ParquetSettings()
 
     def long_window(self, window_seconds: float) -> "DatasetSettings":
@@ -779,11 +907,13 @@ class DatasetSettings(BaseSettings):
                 "window_seconds": window_seconds,
                 "fault_kinds": override.fault_kinds,
                 "fabricated_kinds": override.fabricated_kinds,
+                "durations": override.durations,
                 "block_hours": override.block_hours,
                 "sample_every_hours": {
                     **self.injection.sample_every_hours,
                     **override.sample_every_hours,
                 },
+                "step_seconds": override.step_seconds,
             }
         )
         return self.model_copy(update={"injection": injection})
