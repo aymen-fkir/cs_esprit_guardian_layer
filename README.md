@@ -1,4 +1,4 @@
-# Guardian Layer (Layer 3)
+# Guardian Layer (Layer 3) (First Place winner in Tsyp Cs challenge) 
 ## Zero-Trust Intelligent Security Perimeter for Municipal IoT Infrastructure
 
 The **Guardian Layer** is an active, zero-trust edge security and anomaly detection gatekeeper in a 3-layer urban monitoring architecture:
