@@ -134,6 +134,14 @@ class MetaRegistry(FakeRegistry):
         self.meta_dir = meta_dir
         self.paths: list[str] = []
 
+    def get_model_version(self, name: str, version: str) -> SimpleNamespace:
+        # MLflow answers RESOURCE_DOES_NOT_EXIST for a numeric version it lacks
+        if (name, version) not in self.version_runs:
+            raise MlflowException(
+                f"no version {version} of {name}", RESOURCE_DOES_NOT_EXIST
+            )
+        return super().get_model_version(name, version)
+
     def download_artifacts(
         self, run_id: str, path: str, dst_path: str | None = None
     ) -> str:

@@ -3,9 +3,10 @@ production alias in MLflow (#194), loaded the way the comparison gate loads it."
 
 from __future__ import annotations
 
+import re
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 
 from mlflow.tracking import MlflowClient
@@ -14,11 +15,16 @@ from tenacity import Retrying, retry_if_exception, stop_after_attempt, wait_expo
 from guardian_layer.ai.dataset_builder.pipeline.labeling import PredictorLabeler
 from guardian_layer.mlops.exceptions import NoProductionModelError
 from guardian_layer.mlops.gate.client import RegistryClient
-from guardian_layer.mlops.gate.pipeline.scoring import is_transient, load_version
+from guardian_layer.mlops.gate.pipeline.scoring import (
+    is_transient,
+    load_meta,
+    load_version,
+)
 from guardian_layer.mlops.gate.storage.lifecycle import CandidateLifecycle
 from guardian_layer.mlops.gate.utils.helpers import run_id_of
 from guardian_layer.mlops.gate.utils.schema import CandidateRef, LifecycleTags
 from guardian_layer.mlops.model_loading.load import Download, download_artifacts
+from guardian_layer.models.processing import ModelMeta
 from guardian_layer.utils.config import Settings
 from guardian_layer.utils.logger import get_logger
 
@@ -54,18 +60,30 @@ class ProductionLabelerSource:
             )
         ref = CandidateRef(model_name, version)
         run_id = run_id_of(self._client, ref)
+        labeler = self._retrying()(self._load_once, ref, run_id)
+        logger.info("labeling with %s v%s (run %s)", model_name, version, run_id)
+        return labeler
+
+    def meta_for(self, ref: CandidateRef) -> ModelMeta:
+        """The meta.json of a registered version: the training scripts take their
+        keys, method, classes and window from the model that labeled the data."""
+        run_id = run_id_of(self._client, ref)
+        return self._retrying()(self._meta_once, run_id)
+
+    def _retrying(self) -> Retrying:
         # a dropped download is retried; a missing file, a changed meta.json or a
         # flavor with no loader fails at once (is_transient, shared with the gate)
-        attempts = Retrying(
+        return Retrying(
             stop=stop_after_attempt(self._attempts),
             wait=wait_exponential(multiplier=2, max=30),
             retry=retry_if_exception(is_transient),
             sleep=self._sleep,
             reraise=True,
         )
-        labeler = attempts(self._load_once, ref, run_id)
-        logger.info("labeling with %s v%s (run %s)", model_name, version, run_id)
-        return labeler
+
+    def _meta_once(self, run_id: str) -> ModelMeta:
+        with tempfile.TemporaryDirectory() as tmp:
+            return load_meta(self._client, run_id, self._meta_file, Path(tmp))
 
     def _load_once(self, ref: CandidateRef, run_id: str) -> PredictorLabeler:
         # a clean folder per try; the loaded model stays in memory after it goes
@@ -74,6 +92,27 @@ class ProductionLabelerSource:
                 self._client, self._download, ref, run_id, self._meta_file, Path(tmp)
             )
         return PredictorLabeler(predict, meta, ref.model_name, ref.version)
+
+
+def label_version(
+    model_names: Collection[str], versions: Collection[str], expected_model: str
+) -> str:
+    """The one MLflow version of `expected_model` that labeled a dataset."""
+    if set(model_names) != {expected_model}:
+        raise ValueError(
+            f"dataset labeled by {sorted(model_names)}, expected {expected_model}"
+        )
+    unique = sorted(set(versions))
+    if len(unique) != 1:
+        raise ValueError(f"dataset mixes label-model versions {unique}")
+    [version] = unique
+    # MLflow versions are positive integers; older datasets carry a file hash or
+    # the model name and cannot be traced to a registered version
+    if not re.fullmatch(r"[1-9][0-9]*", version):
+        raise ValueError(
+            f"dataset labeled before #194 by version {version!r}; rebuild the dataset"
+        )
+    return version
 
 
 def labeler_source(settings: Settings) -> ProductionLabelerSource:

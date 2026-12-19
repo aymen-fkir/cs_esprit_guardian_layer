@@ -17,12 +17,13 @@ from guardian_layer.ai.dataset_builder.schema import WindowRow
 from guardian_layer.ai.inference.model import BaselineModel
 from guardian_layer.mlops.exceptions import NoProductionModelError
 from guardian_layer.mlops.gate.storage.lifecycle import CandidateLifecycle
-from guardian_layer.mlops.gate.utils.schema import LifecycleTags
+from guardian_layer.mlops.gate.utils.schema import CandidateRef, LifecycleTags
 from guardian_layer.mlops.model_loading.exceptions import UnsupportedFlavorError
 from guardian_layer.mlops.model_loading.load import Download
 from guardian_layer.mlops.orchestration import labeler as labeler_mod
 from guardian_layer.mlops.orchestration.labeler import (
     ProductionLabelerSource,
+    label_version,
     labeler_source,
 )
 from guardian_layer.pipelines.preprocess import PreProcess
@@ -160,3 +161,48 @@ def test_labeler_source_is_wired_from_the_settings(
     monkeypatch.setattr(labeler_mod, "download_artifacts", SavedModel(model.classifier))
     labeler = labeler_source(SETTINGS).labeler_for(MODEL)
     assert labeler.model_version == "4"  # read through comparison_gate's alias
+
+
+def test_label_version_returns_the_single_version() -> None:
+    assert label_version({MODEL}, {"4"}, MODEL) == "4"
+
+
+def test_label_version_refuses_another_labeling_model() -> None:
+    with pytest.raises(ValueError, match="long_window_24h"):
+        label_version({"long_window_24h"}, {"4"}, MODEL)
+
+
+def test_label_version_refuses_mixed_versions() -> None:
+    with pytest.raises(ValueError, match="mixes"):
+        label_version({MODEL}, {"3", "4"}, MODEL)
+
+
+def test_label_version_refuses_a_pre_fix_file_hash() -> None:
+    with pytest.raises(ValueError, match="rebuild"):
+        label_version({MODEL}, {"9d1d95032af3"}, MODEL)
+
+
+def test_label_version_refuses_the_old_model_name_version() -> None:
+    with pytest.raises(ValueError, match="rebuild"):
+        label_version({MODEL}, {MODEL}, MODEL)
+
+
+def test_meta_for_reads_only_the_meta_of_that_version(tmp_path: Path) -> None:
+    model, meta_dir = _trained(tmp_path)
+    registry = _registry(meta_dir)
+    download = SavedModel(model.classifier)
+    meta = _source(registry, download).meta_for(CandidateRef(MODEL, "4"))
+    assert meta.window_seconds == 20.0
+    assert meta.keys == KEYS
+    assert registry.paths == ["training/model/meta.json"]
+    assert download.uris == []  # the weights are never needed for the reference
+
+
+def test_meta_for_an_unregistered_version_downloads_nothing(tmp_path: Path) -> None:
+    model, meta_dir = _trained(tmp_path)
+    registry = _registry(meta_dir)  # no version "7"
+    with pytest.raises(MlflowException, match="7"):
+        _source(registry, SavedModel(model.classifier)).meta_for(
+            CandidateRef(MODEL, "7")
+        )
+    assert registry.paths == []

@@ -6,19 +6,23 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import matplotlib
 import polars as pl
 import pytest
 
+import guardian_layer.mlops.orchestration.labeler as labeler_mod
+from guardian_layer.mlops.gate.utils.schema import CandidateRef
+from guardian_layer.models.processing import ModelMeta
+from guardian_layer.pipelines.preprocess import PreProcess
+from guardian_layer.utils.config import get_settings
+
+# headless, as in the training image; Windows uv Pythons ship no Tk files
+matplotlib.use("Agg")
 ROOT = Path(__file__).resolve().parents[2]
 TRAINING_DIR = ROOT / "infra" / "airflow" / "training"
 NOTEBOOKS = (
-    ("short", "short_window_training.py", "short_window", "models/short_window"),
-    (
-        "long",
-        "long_window_training.py",
-        "long_window_24h",
-        "models/long_window/24h",
-    ),
+    ("short", "short_window_training.py", "short_window"),
+    ("long", "long_window_training.py", "long_window_24h"),
 )
 REQUIRED_METRICS = {
     "accuracy",
@@ -51,12 +55,6 @@ def normalized_source(source: str) -> str:
         source,
         flags=re.MULTILINE,
     )
-    source = re.sub(
-        r"^REFERENCE_MODEL_DIR = .+$",
-        "REFERENCE_MODEL_DIR = '<model_dir>'",
-        source,
-        flags=re.MULTILINE,
-    )
     return re.sub(r"short|long", "<horizon>", source, flags=re.IGNORECASE)
 
 
@@ -64,10 +62,40 @@ def module_structure(module: str) -> list[tuple[str, str]]:
     return [("code", normalized_source(module))]
 
 
-def make_dataset(path: Path, model_dir: Path, model_name: str) -> None:
-    metadata = json.loads((model_dir / "meta.json").read_text(encoding="utf-8"))
-    feature_keys = metadata["keys"]
-    labels = ["normal", *metadata["classes"]]
+class MetaSource:
+    """Stands in for the MLflow source: records the versions asked for."""
+
+    def __init__(self, meta: ModelMeta) -> None:
+        self.meta = meta
+        self.refs: list[CandidateRef] = []
+
+    def __call__(self, settings: object) -> "MetaSource":
+        return self
+
+    def meta_for(self, ref: CandidateRef) -> ModelMeta:
+        self.refs.append(ref)
+        return self.meta
+
+
+def reference_meta() -> ModelMeta:
+    return ModelMeta(
+        "none",
+        0.5,
+        tuple(PreProcess().feature_keys("none")),
+        tuple(get_settings().inference.classes),
+        {},
+        20.0,
+    )
+
+
+def make_dataset(
+    path: Path,
+    meta: ModelMeta,
+    model_name: str,
+    versions: tuple[str, ...] = ("4",),
+) -> None:
+    feature_keys = meta.keys
+    labels = ["normal", *(str(label) for label in meta.classes)]
     rows: list[dict[str, Any]] = []
     start = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -82,7 +110,8 @@ def make_dataset(path: Path, model_dir: Path, model_name: str) -> None:
                         + timedelta(days=split_index, seconds=label_index * 2 + repeat)
                     ).isoformat(),
                     "model_name": model_name,
-                    "model_version": model_name,
+                    # the builder writes the MLflow version (#194)
+                    "model_version": versions[repeat % len(versions)],
                 }
                 row.update(
                     {
@@ -102,23 +131,38 @@ def test_short_and_long_modules_have_identical_structure() -> None:
     assert module_structure(short) == module_structure(long)
 
 
-@pytest.mark.parametrize(
-    ("horizon", "filename", "model_name", "model_dir"),
-    NOTEBOOKS,
-)
+@pytest.mark.parametrize(("horizon", "filename", "model_name"), NOTEBOOKS)
+def test_training_refuses_a_dataset_with_two_label_versions(
+    horizon: str,
+    filename: str,
+    model_name: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = MetaSource(reference_meta())
+    monkeypatch.setattr(labeler_mod, "labeler_source", source)
+    dataset_path = tmp_path / f"{horizon}.parquet"
+    make_dataset(dataset_path, source.meta, model_name, versions=("3", "4"))
+    monkeypatch.setenv("GUARDIAN_TRAINING_DATASET", str(dataset_path))
+    monkeypatch.setenv("GUARDIAN_TRAINING_OUTPUT_ROOT", str(tmp_path / "out"))
+    with pytest.raises(ValueError, match="mixes"):
+        runpy.run_path(str(TRAINING_DIR / filename), run_name="__main__")
+    assert source.refs == []
+
+
+@pytest.mark.parametrize(("horizon", "filename", "model_name"), NOTEBOOKS)
 def test_training_module_smoke(
     horizon: str,
     filename: str,
     model_name: str,
-    model_dir: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    if not (ROOT / model_dir / "meta.json").is_file():
-        pytest.skip(f"baseline model directory not present: {model_dir}")
+    source = MetaSource(reference_meta())
+    monkeypatch.setattr(labeler_mod, "labeler_source", source)
     dataset_path = tmp_path / f"{horizon}.parquet"
     output_root = tmp_path / "artifacts"
-    make_dataset(dataset_path, ROOT / model_dir, model_name)
+    make_dataset(dataset_path, source.meta, model_name)
     monkeypatch.setenv("GUARDIAN_TRAINING_DATASET", str(dataset_path))
     monkeypatch.setenv("GUARDIAN_TRAINING_OUTPUT_ROOT", str(output_root))
 
@@ -165,3 +209,4 @@ def test_training_module_smoke(
     assert tracking_call["dataset_uri"] == str(dataset_path.resolve())
     assert tracking_call["split_sizes"] == {"train": 6, "val": 6, "test": 6}
     assert "model_size_mb" in tracking_call["metrics"]
+    assert source.refs == [CandidateRef(model_name, "4")]

@@ -19,8 +19,11 @@ from sklearn.metrics import (
 )
 
 from guardian_layer.ai.inference.model import BaselineModel
+from guardian_layer.mlops.gate.utils.schema import CandidateRef
+from guardian_layer.mlops.orchestration.labeler import label_version, labeler_source
 from guardian_layer.mlops.training_dataset import download_latest_dataset
 from guardian_layer.mlops.training_tracking import publish_training_run
+from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.helpers import find_project_root
 
 ROOT = find_project_root(Path.cwd())
@@ -28,7 +31,6 @@ if ROOT is None:
     raise FileNotFoundError("Open the training project inside the repository.")
 HORIZON = "long"
 EXPECTED_LABEL_MODEL = "long_window_24h"
-REFERENCE_MODEL_DIR = ROOT / "models" / "long_window" / "24h"
 dataset_override = os.environ.get("GUARDIAN_TRAINING_DATASET")
 if dataset_override:
     DATASET_PATH = Path(dataset_override).expanduser().resolve()
@@ -44,12 +46,22 @@ else:
     DATASET_URI = selected_dataset.uri
     DATASET_LAST_MODIFIED = selected_dataset.last_modified.isoformat()
 
-reference_model = BaselineModel.load(REFERENCE_MODEL_DIR)
 dataset = pl.read_parquet(DATASET_PATH)
 required_columns = {"label", "split", "window_end", "model_name", "model_version"}
 missing_columns = sorted(required_columns - set(dataset.columns))
 if missing_columns:
     raise ValueError(f"Dataset is missing required columns: {missing_columns}")
+# the reference is the MLflow version that labeled the windows (#194): the
+# features were computed with its keys and window
+label_model_version = label_version(
+    set(dataset.get_column("model_name").unique().to_list()),
+    set(dataset.get_column("model_version").unique().to_list()),
+    EXPECTED_LABEL_MODEL,
+)
+reference_model = labeler_source(get_settings()).meta_for(
+    CandidateRef(EXPECTED_LABEL_MODEL, label_model_version)
+)
+print(f"Label model: {EXPECTED_LABEL_MODEL} v{label_model_version}")
 feature_columns = [name for name in dataset.columns if name.startswith("feat_")]
 feature_keys = tuple(name.removeprefix("feat_") for name in feature_columns)
 if feature_keys != reference_model.keys:
@@ -57,12 +69,6 @@ if feature_keys != reference_model.keys:
         f"Dataset feature schema does not match the long model. "
         f"Expected {reference_model.keys}, got {feature_keys}."
     )
-if set(dataset.get_column("model_name").unique().to_list()) != {EXPECTED_LABEL_MODEL}:
-    raise ValueError(f"Dataset must be labeled by {EXPECTED_LABEL_MODEL}.")
-if set(dataset.get_column("model_version").unique().to_list()) != {
-    EXPECTED_LABEL_MODEL
-}:
-    raise ValueError(f"Dataset label-model version must be {EXPECTED_LABEL_MODEL}.")
 if not feature_columns:
     raise ValueError("Dataset contains no feat_* columns.")
 digest = hashlib.sha256()

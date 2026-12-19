@@ -80,6 +80,17 @@ def is_transient(error: BaseException) -> bool:
     return isinstance(error, OSError)
 
 
+def load_meta(
+    client: RegistryClient, run_id: str, meta_file: str, workdir: Path
+) -> ModelMeta:
+    """The meta.json a run logged with its model; only that one file is
+    downloaded (#194)."""
+    meta_path = client.download_artifacts(
+        run_id, f"{META_ARTIFACT}/{meta_file}", str(workdir / "meta")
+    )
+    return read_meta(Path(meta_path).parent)
+
+
 def load_version(
     client: RegistryClient,
     download: Download,
@@ -93,10 +104,7 @@ def load_version(
     Only meta.json is downloaded from the run: the weights come from
     ``models:/``, so the run's copy of the model file is never needed.
     """
-    meta_path = client.download_artifacts(
-        run_id, f"{META_ARTIFACT}/{meta_file}", str(workdir / "meta")
-    )
-    meta = read_meta(Path(meta_path).parent)
+    meta = load_meta(client, run_id, meta_file, workdir)
     model_dir = download(f"models:/{ref.model_name}/{ref.version}", workdir / "model")
     return load_model(model_dir).model.predict, meta
 
