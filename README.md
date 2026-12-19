@@ -389,3 +389,25 @@ uv run ruff format .
 - **NIST SP 800-207 (Zero Trust Architecture):** The City Brain holds incoming telemetry in `WAITING_FOR_GUARDIAN_TRUST`, preventing unverified readings from triggering false city actuations.
 - **NIST SP 800-57 & Ed25519 Cryptography:** Asymmetric signatures provide cryptographic non-repudiation on ingest streams and outgoing trust confirmation messages.
 - **Least Privilege:** Microservices use dedicated SASL credentials with topic-scoped permissions. Internal database and broker ports are bound strictly to `127.0.0.1`.
+
+---
+
+## 10. Contributors & Acknowledgments
+
+A sincere thank you to all the contributors whose hard work, collaboration, and expertise brought **Guardian Layer** to life and earned **First Place in the TSYP CS Challenge**. Thank you to every member of the team for your dedication across development, AI research, DevOps, security, and quality assurance.
+
+| Contributor | Role |
+| :--- | :--- |
+| **Yassine Smaoui** | Dev |
+| **Firas Lahiani** | Dev |
+| **Maryem Bennani** | Research AI |
+| **Edam Hakim** | AI Team |
+| **Yessine Hakim** | AI Team |
+| **Malek Manai** | AI Team |
+| **Jlassi Imen** | DevOps |
+| **Amina Balti** | Security (HashiCorp Vault configuration) |
+| **Rania Kaabi** | Security (HashiCorp Vault configuration) |
+| **Ritej Bejaoui** | QA |
+| **Mariem Gzih** | QA |
+| **Khalil Aloui** | QA |
+| **Wala Oueslati** | Tester |
