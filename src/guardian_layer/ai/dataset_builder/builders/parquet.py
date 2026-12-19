@@ -34,7 +34,7 @@ class ParquetDatasetBuilder(DatasetBuilder):
         engine: Engine,
         uploader: Uploader,
         verifier: ObjectVerifier,
-        labeler: Labeler | None = None,
+        labeler: Labeler,
         register_schema: bool = True,
     ) -> DatasetBuildResult:
         batch = self._service.prepare(

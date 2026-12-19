@@ -32,7 +32,7 @@ Same registry idea as `DatasetFactory` + `ai/datasets/` and `TransformerFactory`
 
 **Shared (`DatasetBuildService`)**
 
-1. Resolve labeler + feature keys (`LabelerResolver`, `FeatureRegistry`)
+1. Take the caller's labeler and resolve the feature keys (`FeatureRegistry`)
 2. Read the readings after the checkpoint (`ReadingSource` + `CheckpointStore`) and cut them into windows with their features (`WindowFeatures`)
 3. Validate features and coverage (`CoveragePolicy`)
 4. Label and chronological-split (`ChronologicalSplitter`)
@@ -88,6 +88,8 @@ from datetime import UTC, datetime
 
 from guardian_layer.ai.dataset_builder import build_dataset
 from guardian_layer.ai.dataset_builder.storage import S3ObjectVerifier, S3Uploader
+from guardian_layer.mlops.auth import configure_mlflow_authentication
+from guardian_layer.mlops.orchestration.labeler import labeler_source
 from guardian_layer.storage.database import make_engine
 from guardian_layer.training.datasets.client import create_s3_client
 from guardian_layer.training.datasets.config import load_s3_settings
@@ -95,9 +97,14 @@ from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.helpers import find_project_root
 
 engine = make_engine()  # GUARDIAN_DATABASE_URL
+root = find_project_root()
 # the same S3 client and settings the training task reads the bucket with
-client = create_s3_client(load_s3_settings(find_project_root()))
+client = create_s3_client(load_s3_settings(root))
 bucket = get_settings().dataset_builder.bucket
+# windows are labeled by the version of the model holding production in MLflow
+configure_mlflow_authentication(root)
+# "short_window" for short, "long_window_24h" for long
+labeler = labeler_source(get_settings()).labeler_for("short_window")
 
 result = build_dataset(
     "short",  # or "long"
@@ -105,6 +112,7 @@ result = build_dataset(
     engine=engine,
     uploader=S3Uploader(client, bucket),
     verifier=S3ObjectVerifier(client, bucket),
+    labeler=labeler,
     # builder_name="parquet",
 )
 ```
@@ -126,7 +134,7 @@ Test doubles (`MemoryUploader`, `MemoryObjectVerifier`, `StubLabeler`) live in `
 - A reading stored after its window was built is not included in any dataset. Pass an `end_time` far enough in the past for late readings to have landed (for example the Airflow logical date).
 - Two builds of the same horizon at once: the save locks the checkpoint row and checks it has not moved since the batch was read. The second build raises `ConcurrentBuildError` and records nothing; rerun it.
 - An upload that is not visible afterwards raises `UploadVerificationError`; nothing is recorded.
-- The label model version is a 12-character SHA-256 of the model folder's files (`model_version_of`): it changes only when the model does.
+- The label model version is the MLflow registry version of the labeling model (#194): the version holding the `production` alias when the build ran.
 
 ## Config
 
@@ -140,7 +148,6 @@ Test doubles (`MemoryUploader`, `MemoryObjectVerifier`, `StubLabeler`) live in `
 | `min_coverage_short_hours` | 4.0 | Min span for `short` |
 | `min_coverage_long_hours` | 72.0 | Min span for `long` |
 | `short_model_dir` | `models/short_window` | Short label model |
-| `long_model_dir` | `models/long_window/24h` | Long label model |
 
 ## Live env
 

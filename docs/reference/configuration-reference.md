@@ -19,7 +19,7 @@ see [Configuration](../getting-started/configuration.md).
 | `triton_export` | validation target, `atol: 1e-5`, `max_batch_size: 1024`, timeouts | tags `triton_export=validated|failed` |
 | `triton_deploy` | buckets, aliases, `bucket_timeout_s: 60`, `bucket_retries: 3` | production and staging environments |
 | `mlflow_webhook` | secret/encryption key paths, replay window 300 s | HMAC-SHA256 |
-| `dataset_builder` | splits `0.70/0.15/0.15`, coverage minima, `short_model_dir`, `long_model_dir` | note: configured model dirs are legacy paths; committed models are under `ai/models_bin/` |
+| `dataset_builder` | splits `0.70/0.15/0.15`, coverage minima, `short_model_dir` | note: `short_model_dir` is a legacy path; the build step labels with the production model from MLflow (#194) |
 | `training_orchestration` | retries 3, 60 s backoff, schedules `0 2 * * *` / `0 3 * * *` | `GUARDIAN_TRAINING_*` overrides |
 
 ## Environment variables (most used)

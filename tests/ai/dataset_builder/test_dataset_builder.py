@@ -30,12 +30,9 @@ from guardian_layer.ai.dataset_builder.errors import (
 )
 from guardian_layer.ai.dataset_builder.pipeline.checkpoint import CheckpointStore
 from guardian_layer.ai.dataset_builder.pipeline.parquet_io import ParquetSerializer
-from guardian_layer.ai.dataset_builder.pipeline.service import (
-    LabelerResolver,
-    default_service,
-)
+from guardian_layer.ai.dataset_builder.pipeline.service import default_service
 from guardian_layer.ai.dataset_builder.pipeline.split import ChronologicalSplitter
-from guardian_layer.ai.dataset_builder.schema import Horizon, LabeledRow, WindowRow
+from guardian_layer.ai.dataset_builder.schema import LabeledRow, WindowRow
 from guardian_layer.storage import (
     DatasetBuildArtifact,
     DatasetBuildCheckpoint,
@@ -358,19 +355,17 @@ def test_unknown_horizon_raises(engine) -> None:
         _build(engine, START + timedelta(days=1), horizon="medium")
 
 
-@pytest.mark.parametrize(
-    ("horizon", "window_seconds"), [("short", 20.0), ("long", 86400.0)]
-)
-def test_default_labeler_is_the_shipped_model(
-    horizon: Horizon, window_seconds: float
-) -> None:
-    try:
-        labeler = LabelerResolver().default_for(horizon)
-    except FileNotFoundError as exc:
-        pytest.skip(f"shipped baseline model not present locally: {exc}")
-    assert labeler.window_seconds == window_seconds
-    assert labeler.keys
-    assert len(labeler.model_version) == 12
+def test_build_without_a_labeler_is_refused(engine) -> None:
+    # #194: no models/ default; the caller passes the production labeler
+    uploader, verifier = _memory()
+    with pytest.raises(TypeError, match="labeler"):
+        build_dataset(  # type: ignore[call-arg]
+            "short",
+            START + timedelta(days=1),
+            engine=engine,
+            uploader=uploader,
+            verifier=verifier,
+        )
 
 
 def _insert_second_checkpoint(
