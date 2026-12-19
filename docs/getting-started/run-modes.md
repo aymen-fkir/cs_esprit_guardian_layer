@@ -20,7 +20,8 @@ root files above. See [Compose topology](../deployment/compose-topology.md).
 | `compose/services/compose.broker.yml` | `kafka-1/2/3`, `kafka-init`, `kafka-ui` |
 | `compose/services/compose.processing.yml` | `vault-agent`, `jobmanager`, `taskmanager`, four `*-submitter` jobs, `action-taker` |
 | `compose/services/compose.monitoring.yml` | `postgres`, InfluxDB, Elasticsearch, Fluent Bit, Grafana, init jobs |
-| `compose/services/compose.triton.yml` | `triton-validate`, `triton`, `triton-staging`, `triton-repository-init` |
+| `compose/services/compose.triton-production.yml` | `triton`, `triton-repository-init-production` |
+| `compose/services/compose.triton-staging.yml` | `triton-validate`, `triton-staging`, `triton-repository-init-staging` (profiles; manual) |
 | `compose/services/compose.mlops.yml` | `mlflow`, `mlflow-users-init`, `mlflow-webhook-receiver`, `mlflow-webhook-init` |
 | `compose/services/compose.airflow.yml` | `airflow`, training runners, secret/artifact init, users init |
 | `compose/services/compose.mock-twin.yml` | `twin-vault-agent`, `kafka-healthcheck`, `mock-twin`, `mock-twin-mcp` |

@@ -10,14 +10,15 @@ docker-compose.dev.yml
   ├─ compose/services/compose.broker.yml     + (no overlay)
   ├─ compose/services/compose.processing.yml + compose/env/processing.dev.yml
   ├─ compose/services/compose.monitoring.yml + compose/env/monitoring.dev.yml
-  ├─ compose/services/compose.triton.yml     + compose/env/triton.dev.yml
+  ├─ compose/services/compose.triton-production.yml + compose/env/triton-production.dev.yml
+  ├─ compose/services/compose.triton-staging.yml    (profiles, started manually)
   └─ compose/services/compose.mock-twin.yml
      (mlops + airflow includes are commented out; local OpenSearch is a separate project)
 
 docker-compose.prod.yml
   ├─ compose/services/compose.processing.yml + compose/env/processing.prod.yml
   ├─ compose/services/compose.monitoring.yml + compose/env/monitoring.prod.yml
-  ├─ compose/services/compose.triton.yml     + compose/env/triton.prod.yml
+  ├─ compose/services/compose.triton-production.yml + compose/env/triton-production.prod.yml
   ├─ compose/services/compose.mlops.yml      + compose/env/mlops.prod.yml
   └─ compose/services/compose.airflow.yml    + compose/env/airflow.prod.yml
      (no broker, no mock-twin; KAFKA_BOOTSTRAP is required)
@@ -25,7 +26,7 @@ docker-compose.prod.yml
 
 All stacks join the external network `shared-backend` (`docker network create shared-backend`).
 The Compose *project* name inside each service file is its short name (`brokers`, `processing`,
-`monitoring`, `triton`, `mlops`, `airflow`, `guardian-mock`, `opensearch-local`,
+`monitoring`, `triton-production`, `triton-staging`, `mlops`, `airflow`, `guardian-mock`, `opensearch-local`,
 `guardian-deployment`).
 
 ## Services by stack
@@ -35,7 +36,8 @@ The Compose *project* name inside each service file is its short name (`brokers`
 | `compose.broker.yml` | `kafka-1`, `kafka-2`, `kafka-3`, `kafka-init`, `kafka-ui` |
 | `compose.processing.yml` | `vault-agent`, `jobmanager`, `taskmanager`, `job-submitter`, `raw-ingestor-submitter`, `static-check-submitter`, `model-inference-submitter`, `action-taker` |
 | `compose.monitoring.yml` | `postgres`, `grafana-postgres-init`, `grafana-elasticsearch-init`, `elasticsearch`, `influxdb`, `influxdb-dashboard-init`, `fluent-bit`, `grafana` |
-| `compose.triton.yml` | `triton-validate` (profile), `triton`, `triton-staging` (profile), `triton-repository-init` |
+| `compose.triton-production.yml` | `triton`, `triton-repository-init-production` |
+| `compose.triton-staging.yml` | `triton-validate` (profile), `triton-staging` (profile), `triton-repository-init-staging` |
 | `compose.mlops.yml` | `mlflow`, `mlflow-users-init`, `mlflow-webhook-receiver`, `mlflow-webhook-init` |
 | `compose.airflow.yml` | `training-runner` (profile), `training-secrets-init`, `training-artifacts-init`, `airflow`, `airflow-users-init` |
 | `compose.mock-twin.yml` | `twin-vault-agent`, `kafka-healthcheck`, `mock-twin`, `mock-twin-mcp` |

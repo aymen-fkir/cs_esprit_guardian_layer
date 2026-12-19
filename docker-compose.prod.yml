@@ -18,8 +18,8 @@ include:
       - compose/services/compose.monitoring.yml
       - compose/env/monitoring.prod.yml
   - path:
-      - compose/services/compose.triton.yml
-      - compose/env/triton.prod.yml
+      - compose/services/compose.triton-production.yml
+      - compose/env/triton-production.prod.yml
   - path:
       - compose/services/compose.mlops.yml
       - compose/env/mlops.prod.yml

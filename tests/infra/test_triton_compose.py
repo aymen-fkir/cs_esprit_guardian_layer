@@ -1,5 +1,5 @@
-"""compose/services/compose.triton.yml:
-    the validation Triton #144 loads exports into and
+"""compose/services/compose.triton-production.yml and compose.triton-staging.yml:
+the validation Triton #144 loads exports into and
 the serving Tritons #145 deploys to, checked without running Docker."""
 
 from typing import Any
@@ -9,29 +9,42 @@ import yaml
 
 from guardian_layer.utils.helpers import find_project_root
 
-TRITON_FILE = "compose/services/compose.triton.yml"
+TRITON_PRODUCTION_FILE = "compose/services/compose.triton-production.yml"
+TRITON_STAGING_FILE = "compose/services/compose.triton-staging.yml"
 
 
-# serving service -> (its repository volume, its host ports)
+# serving service -> (compose file key, repository volume, host ports)
 SERVING = {
     "triton": (
+        "production",
         "triton_repository",
         ["127.0.0.1:8000:8000", "127.0.0.1:8001:8001", "127.0.0.1:8002:8002"],
     ),
-    "triton-staging": ("triton_repository_staging", ["127.0.0.1:8020:8000"]),
+    "triton-staging": (
+        "staging",
+        "triton_repository_staging",
+        ["127.0.0.1:8020:8000"],
+    ),
 }
 
 
 @pytest.fixture(scope="module")
-def mlops() -> dict[str, Any]:
+def triton_production() -> dict[str, Any]:
     root = find_project_root()
     assert root is not None
-    return yaml.safe_load((root / TRITON_FILE).read_text(encoding="utf-8"))
+    return yaml.safe_load((root / TRITON_PRODUCTION_FILE).read_text(encoding="utf-8"))
 
 
 @pytest.fixture(scope="module")
-def triton(mlops: dict[str, Any]) -> dict[str, Any]:
-    return mlops["services"]["triton-validate"]
+def triton_staging() -> dict[str, Any]:
+    root = find_project_root()
+    assert root is not None
+    return yaml.safe_load((root / TRITON_STAGING_FILE).read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def triton(triton_staging: dict[str, Any]) -> dict[str, Any]:
+    return triton_staging["services"]["triton-validate"]
 
 
 def command(triton: dict[str, Any]) -> str:
@@ -79,9 +92,14 @@ def test_starts_only_with_its_profile(triton: dict[str, Any]) -> None:
 
 
 @pytest.mark.parametrize("name", list(SERVING))
-def test_serving_triton(mlops: dict[str, Any], name: str) -> None:
-    service = mlops["services"][name]
-    volume, ports = SERVING[name]
+def test_serving_triton(
+    triton_production: dict[str, Any],
+    triton_staging: dict[str, Any],
+    name: str,
+) -> None:
+    target, volume, ports = SERVING[name]
+    compose_doc = triton_production if target == "production" else triton_staging
+    service = compose_doc["services"][name]
     assert service["image"] == "nvcr.io/nvidia/tritonserver:26.10-py3"
     for flag in (
         "--model-repository=/models",
@@ -95,37 +113,47 @@ def test_serving_triton(mlops: dict[str, Any], name: str) -> None:
         assert flag in command(service)
     assert service["volumes"] == [f"{volume}:/models:ro"]
     assert service["ports"] == ports
-    assert service["mem_limit"] == "2g"
+    assert service["mem_limit"] == "1g"
     assert "/v2/health/ready" in " ".join(service["healthcheck"]["test"])
     assert service["networks"] == ["shared-backend"]
     # the deploy DAG's task containers mount the volume by this name
-    assert mlops["volumes"][volume] == {"name": volume}
+    assert compose_doc["volumes"][volume] == {"name": volume}
 
 
-def test_production_triton_always_runs(mlops: dict[str, Any]) -> None:
-    service = mlops["services"]["triton"]
+def test_production_triton_always_runs(triton_production: dict[str, Any]) -> None:
+    service = triton_production["services"]["triton"]
     assert service["restart"] == "unless-stopped"
     assert "profiles" not in service
 
 
-def test_staging_triton_starts_only_with_its_profile(mlops: dict[str, Any]) -> None:
-    service = mlops["services"]["triton-staging"]
+def test_staging_triton_starts_only_with_its_profile(
+    triton_staging: dict[str, Any],
+) -> None:
+    service = triton_staging["services"]["triton-staging"]
     assert service["profiles"] == ["triton-staging"]
     assert service["restart"] == "no"
 
 
 def test_repository_init_gives_both_volumes_to_the_training_user(
-    mlops: dict[str, Any],
+    triton_production: dict[str, Any],
+    triton_staging: dict[str, Any],
 ) -> None:
-    init = mlops["services"]["triton-repository-init"]
-    assert init["restart"] == "no"
-    assert {mount.split(":")[0] for mount in init["volumes"]} == {
-        "triton_repository",
-        "triton_repository_staging",
-    }
-    script = "\n".join(init["command"])
-    targets = [mount.split(":")[1] for mount in init["volumes"]]
-    assert f"chown -R 10001:0 {' '.join(targets)}" in script
+    expected = (
+        (
+            triton_production["services"]["triton-repository-init-production"],
+            "triton_repository",
+        ),
+        (
+            triton_staging["services"]["triton-repository-init-staging"],
+            "triton_repository_staging",
+        ),
+    )
+    for init, volume in expected:
+        assert init["restart"] == "no"
+        assert {mount.split(":")[0] for mount in init["volumes"]} == {volume}
+        script = "\n".join(init["command"])
+        targets = [mount.split(":")[1] for mount in init["volumes"]]
+        assert f"chown -R 10001:0 {' '.join(targets)}" in script
 
 
 def _include_paths(compose_data: dict[str, Any]) -> list[str]:
@@ -144,8 +172,12 @@ def test_root_compose_includes_triton() -> None:
     assert root is not None
     for filename in ("docker-compose.dev.yml", "docker-compose.prod.yml"):
         raw = yaml.safe_load((root / filename).read_text(encoding="utf-8"))
-        assert TRITON_FILE in _include_paths(raw), filename
+        assert TRITON_PRODUCTION_FILE in _include_paths(raw), filename
 
 
-def test_triton_uses_shared_network(mlops: dict[str, Any]) -> None:
-    assert mlops["networks"]["shared-backend"]["external"] is True
+def test_triton_uses_shared_network(
+    triton_production: dict[str, Any],
+    triton_staging: dict[str, Any],
+) -> None:
+    assert triton_production["networks"]["shared-backend"]["external"] is True
+    assert triton_staging["networks"]["shared-backend"]["external"] is True

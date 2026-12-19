@@ -106,12 +106,12 @@ The Parquet test data is read with the training code's S3 settings (`load_s3_set
 
 ## The validation Triton
 
-`triton-validate` is in `docker-compose.mlops.yml`. It runs `nvcr.io/nvidia/tritonserver:26.10-py3` on CPU, with explicit model control and an empty in-memory `/models` folder (the image has none, and Triton exits without one). It listens on `127.0.0.1:8010` on the host (container port `8000`), avoiding port conflicts with production Triton (`8000`-`8002`). Its logs go to the `logs-triton` index.
+`triton-validate` is in `compose/services/compose.triton-staging.yml`. It runs `nvcr.io/nvidia/tritonserver:26.10-py3` on CPU, with explicit model control and an empty in-memory `/models` folder (the image has none, and Triton exits without one). It listens on `127.0.0.1:8010` on the host (container port `8000`), avoiding port conflicts with production Triton (`8000`-`8002`). Its logs go to the `logs-triton` index.
 
 It does not run by default: it sits behind the `triton-validate` compose profile, so a plain `docker compose up` leaves it off. Whoever runs an export starts it first and stops it after. Start it (`--wait` returns once the healthcheck passes):
 
 ```powershell
-docker compose -f docker-compose.mlops.yml up -d --wait triton-validate
+docker compose -f compose/services/compose.triton-staging.yml up -d --wait triton-validate
 ```
 
 Check it is ready (prints `200`):
@@ -123,7 +123,7 @@ curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:8010/v2/health/ready
 Stop it after the export:
 
 ```powershell
-docker compose -f docker-compose.mlops.yml stop triton-validate
+docker compose -f compose/services/compose.triton-staging.yml stop triton-validate
 ```
 
 Use `stop`, not `down`: `down` on this file stops `mlflow` too. The image is about 10 GB, so the first pull takes a while.
@@ -135,7 +135,7 @@ An export run while it is stopped fails with `TritonUnavailableError` and tags t
 `infra/airflow/dags/triton_export.py` runs one export with Triton started and stopped for it. Create the container once on the Docker host, at deploy time (it stays stopped):
 
 ```powershell
-docker compose -f docker-compose.mlops.yml create triton-validate
+docker compose -f compose/services/compose.triton-staging.yml create triton-validate
 ```
 
 After that the DAG uses only the container's name, through Docker's API, never the compose file. The MLflow webhook receiver triggers `triton_export` when a version is approved (#145, `docs/triton-deploy.md`). By hand, trigger it with:

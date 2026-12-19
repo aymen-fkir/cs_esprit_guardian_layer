@@ -146,7 +146,7 @@ services:
   kafka-ui:
     image: ghcr.io/kafbat/kafka-ui:latest
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${KAFKA_UI_PORT:-8082}:8080"
     environment:
       SPRING_CONFIG_ADDITIONAL_LOCATION: /run/secrets/kafka_ui_config.yml
     secrets:

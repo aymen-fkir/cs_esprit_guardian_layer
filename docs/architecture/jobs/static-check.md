@@ -52,7 +52,7 @@ anomalies and DLQ to `guardian`.
 | Variable / key | Default | Meaning |
 |---|---|---|
 | `STATIC_CHECK_WINDOW_SECONDS` / `STATIC_CHECK_SLIDE_SECONDS` | 20 / 5 | window sizing |
-| `STATIC_CHECK_PARALLELISM` | 6 | job parallelism |
+| `STATIC_CHECK_PARALLELISM` | 4 | job parallelism |
 | `STATIC_CHECK_EMIT_BATCH` | true | window batch vs legacy rows |
 | `down_after_seconds` (`config/settings.yaml`) | 60.0 | silence threshold |
 | `spoof_delta`, `min_neighbors` | 0.2, 3 | spatial spoof rule |
@@ -60,7 +60,7 @@ anomalies and DLQ to `guardian`.
 > [!NOTE]
 > The kept document [`../../static-check-job.md`](../../static-check-job.md) describes the same
 > job but still states parallelism 3 and 3 TaskManagers with 3 slots. The current Compose file
-> uses 8 slots per TaskManager and `STATIC_CHECK_PARALLELISM=6`.
+> uses 8 slots per TaskManager and `STATIC_CHECK_PARALLELISM=4`.
 
 ## Related
 

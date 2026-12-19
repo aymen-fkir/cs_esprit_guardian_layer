@@ -37,7 +37,7 @@ x-flink-common: &flink-common
     MCP_CHECK_HOSTNAME: ${MCP_CHECK_HOSTNAME:-true}
     ENVIRONMENT: ${ENVIRONMENT:-dev}
     GUARDIAN_LAYER_LOG_FORMAT: json
-    PARALLELISM: "6"
+    PARALLELISM: "4"
     VAULT_SECRETS_DIR: /vault/secrets
     KEY_SOURCE: ${KEY_SOURCE:-mcp}
     VAULT_ROTATION_GRACE_SECONDS: ${VAULT_ROTATION_GRACE_SECONDS:-3600}
@@ -49,9 +49,9 @@ x-flink-common: &flink-common
     FLINK_PROPERTIES: |
       jobmanager.rpc.address: jobmanager
       jobmanager.memory.process.size: 1024m
-      taskmanager.memory.process.size: 2048m
+      taskmanager.memory.process.size: 1536m
       taskmanager.numberOfTaskSlots: 8
-      parallelism.default: 6
+      parallelism.default: 4
       python.executable: /opt/venv/bin/python
       python.client.executable: /opt/venv/bin/python
       state.backend.type: hashmap
@@ -108,6 +108,9 @@ services:
     <<: *flink-common
     container_name: flink-jobmanager
     command: jobmanager
+    # JVM budget is 1024m (FLINK_PROPERTIES); the rest is headroom
+    cpus: 1
+    mem_limit: 1280m
     depends_on:
       vault-agent:
         condition: service_healthy
@@ -123,6 +126,11 @@ services:
   taskmanager:
     <<: *flink-common
     command: taskmanager
+    # JVM budget is 1536m (FLINK_PROPERTIES); each PyFlink slot also runs a Python
+    # worker outside that budget, and 2g was OOM-killed under load. The cap keeps
+    # Flink from starving Triton and the other services.
+    cpus: 3
+    mem_limit: 4g
     environment:
       <<: *flink-env
       INFLUXDB_URL: http://influxdb:8086
@@ -144,11 +152,13 @@ services:
       vault-agent:
         condition: service_healthy
     deploy:
-      replicas: 3 # 24 slots (3 x 8): 6 sensor validation + 6 influxdb ingestor + 6 static check + 3 model inference
+      replicas: 2 # 16 slots (2 x 8): 4 sensor validation + 4 influxdb ingestor + 4 static check + 3 model inference
 
   job-submitter:
     <<: *flink-common
     restart: "no"
+    cpus: 1
+    mem_limit: 1g
     command: >
       flink run -d -m jobmanager:8081
       -py /opt/flink/usrlib/guardian_layer/consumer_producer/kafka_consumer/job.py
@@ -173,6 +183,8 @@ services:
   raw-ingestor-submitter:
     <<: *flink-common
     restart: "no"
+    cpus: 1
+    mem_limit: 1g
     command: >
       flink run -d -m jobmanager:8081
       -py /opt/flink/usrlib/guardian_layer/consumer_producer/kafka_consumer/raw_ingestor_job.py
@@ -203,6 +215,8 @@ services:
   static-check-submitter:
     <<: *flink-common
     restart: "no"
+    cpus: 1
+    mem_limit: 1g
     command: >
       flink run -d -m jobmanager:8081
       -py /opt/flink/usrlib/guardian_layer/consumer_producer/kafka_consumer/static_check_job.py
@@ -226,6 +240,8 @@ services:
   model-inference-submitter:
     <<: *flink-common
     restart: "no"
+    cpus: 1
+    mem_limit: 1g
     command: >
       flink run -d -m jobmanager:8081
       -py /opt/flink/usrlib/guardian_layer/consumer_producer/kafka_consumer/model_inference_job.py
