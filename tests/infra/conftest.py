@@ -20,7 +20,8 @@ BASE_COMPOSE_FILES = (
     "compose/services/compose.broker.yml",
     "compose/services/compose.processing.yml",
     "compose/services/compose.monitoring.yml",
-    "compose/services/compose.triton.yml",
+    "compose/services/compose.triton-production.yml",
+    "compose/services/compose.triton-staging.yml",
     "compose/services/compose.mlops.yml",
     "compose/services/compose.airflow.yml",
 )

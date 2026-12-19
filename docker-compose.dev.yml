@@ -17,8 +17,9 @@ include:
       - compose/services/compose.monitoring.yml
       - compose/env/monitoring.dev.yml
   - path:
-      - compose/services/compose.triton.yml
-      - compose/env/triton.dev.yml
+      - compose/services/compose.triton-production.yml
+      - compose/env/triton-production.dev.yml
+#   - compose/services/compose.triton-staging.yml
 #   - compose/services/compose.mlops.yml
 #   - compose/services/compose.airflow.yml
   - compose/services/compose.mock-twin.yml

@@ -29,7 +29,7 @@ see [Configuration](../getting-started/configuration.md).
 | `ENVIRONMENT` | all | `prod` enables strict JWE/Vault checks |
 | `KAFKA_BOOTSTRAP_SERVERS` / `KAFKA_BOOTSTRAP` | Flink, prod stack | broker addresses; required in prod |
 | `KAFKA_INPUT_TOPIC`, `KAFKA_VALIDATED_TOPIC`, `KAFKA_VERIFICATION_TOPIC`, `KAFKA_ANOMALY_TOPIC`, `KAFKA_CONFIRMATION_TOPIC`, `KAFKA_DLQ_TOPIC` | Flink jobs | topic overrides |
-| `PARALLELISM` | Flink submitters | default 6 (inference 3) |
+| `PARALLELISM` | Flink submitters | default 4 (inference 3) |
 | `STATIC_CHECK_WINDOW_SECONDS` / `STATIC_CHECK_SLIDE_SECONDS` | static-check | default 20 / 5 |
 | `TRITON_GRPC_URL`, `TRITON_MODEL_NAME` | inference job | `triton:8001`, `short_window` |
 | `GUARDIAN_DATABASE_URL` | Flink sinks | Postgres/Supabase DSN |

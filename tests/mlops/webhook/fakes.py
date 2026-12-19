@@ -9,7 +9,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
-from mlflow.webhooks.delivery import _generate_hmac_signature  # pyright: ignore[reportPrivateUsage]
+from mlflow.webhooks.delivery import (
+    _generate_hmac_signature,  # pyright: ignore[reportPrivateUsage]
+)
 
 SECRET = "whsec-test"
 PASSWORD = "pw"

@@ -197,7 +197,7 @@ docker compose --env-file .env.prod -f compose/services/compose.mock-twin.yml up
 
 # 2. Start prod monitoring (OpenSearch + Grafana + InfluxDB, no Elasticsearch) and Triton
 docker compose --env-file .env.prod -f compose/services/compose.monitoring.yml -f compose/env/monitoring.prod.yml up -d
-docker compose --env-file .env.prod -f compose/services/compose.triton.yml -f compose/env/triton.prod.yml up -d
+docker compose --env-file .env.prod -f compose/services/compose.triton-production.yml -f compose/env/triton-production.prod.yml up -d
 
 # 3. Start prod processing with the temporary mock-twin mTLS overlay
 docker compose --env-file .env.prod \

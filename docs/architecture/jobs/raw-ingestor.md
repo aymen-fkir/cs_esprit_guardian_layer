@@ -42,7 +42,7 @@ The dashboard definition is `infra/influxdb/dashboards/guardian-telemetry.yml`, 
 | `INFLUXDB_URL`, `INFLUXDB_ORG`, `INFLUXDB_BUCKET` | destination |
 | `INFLUXDB_TOKEN_FILE` / secret path | write token (must match the init token) |
 | `KAFKA_VALIDATED_TOPIC`, `KAFKA_DLQ_TOPIC` | source and DLQ |
-| `RAW_INGESTOR_PARALLELISM` | default 6 |
+| `RAW_INGESTOR_PARALLELISM` | default 4 |
 
 ## Related
 

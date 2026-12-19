@@ -1,0 +1,80 @@
+# Production Triton Inference Server (#145), split from the former compose.triton.yml.
+# Serves what the deploy DAG writes to the `triton_repository` volume, plus the
+# one-shot helper that prepares that volume. Staging and the validation Triton live
+# in compose.triton-staging.yml so they can be started, stopped and recreated
+# without touching production.
+# Runs through docker-compose.dev.yml / docker-compose.prod.yml include.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+    tag: "{{.Name}}"
+    labels: "com.docker.compose.service,com.docker.compose.project"
+
+name: triton-production
+services:
+  # Production Triton (#145): --load-model=* makes a restart load whatever is
+  # there; explicit mode loads nothing by default. --exit-on-error=false: a model
+  # folder a killed first deploy left half-written must not stop the others
+  # (reconcile_triton reports it). Read-only: only the deploy task writes the repository.
+  triton:
+    image: nvcr.io/nvidia/tritonserver:26.10-py3
+    restart: unless-stopped
+    command:
+      - tritonserver
+      - --model-repository=/models
+      - --model-control-mode=explicit
+      - --disable-auto-complete-config
+      - --load-model=*
+      - --exit-on-error=false
+      # small footprint: one loader thread, quiet logs; gRPC and HTTP stay on
+      - --model-load-thread-count=1
+      - --log-info=false
+      - --log-verbose=0
+    environment:
+      # CPU backends (FIL/OpenMP) use at most the 2 cores the container is given
+      OMP_NUM_THREADS: "2"
+    volumes:
+      - triton_repository:/models:ro
+    ports:
+      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:8001:8001"
+      - "127.0.0.1:8002:8002"
+    cpus: 2
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/v2/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+  # The deploy task runs as the training image's user (10001), which must own the
+  # repository; Triton runs as root and only reads it.
+  triton-repository-init-production:
+    image: alpine:3.20.3
+    restart: "no"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        chown -R 10001:0 /repository/production
+        echo "Triton production repository volume prepared."
+    volumes:
+      - triton_repository:/repository/production
+    networks:
+      - shared-backend
+    logging: *default-logging
+
+networks:
+  shared-backend:
+    external: true
+
+volumes:
+  # fixed name: the deploy DAG's task containers mount it by name
+  triton_repository:
+    name: triton_repository

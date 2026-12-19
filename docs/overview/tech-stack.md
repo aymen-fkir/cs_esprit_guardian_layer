@@ -26,7 +26,7 @@ Python) both are shown.
 | Apache Flink / PyFlink | base `flink:1.20.1-scala_2.12-java17`; image `sensor-flink:1.20` | Four streaming jobs; `container/Dockerfile.flink` |
 | Flink Kafka connector | `flink-sql-connector-kafka-3.3.0-1.20.jar` | Kafka source/sink |
 | CI PyFlink | `apache-flink==2.3.0` (`pyproject.toml`) | Tests and local imports; differs from the 1.20.1 image |
-| Flink state | `hashmap`, checkpoints every 30 000 ms, exponential-delay restart | 3 TaskManagers × 8 slots = 24 slots |
+| Flink state | `hashmap`, checkpoints every 30 000 ms, exponential-delay restart | 2 TaskManagers × 8 slots = 16 slots |
 | confluent-kafka | 2.16.1 | Action Taker consumer |
 
 ## AI and model serving

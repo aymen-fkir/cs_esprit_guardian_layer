@@ -1,7 +1,7 @@
 """Starts and stops the validation Triton for the triton_export DAG (#144).
 
 The container `triton-validate` is created once at deploy time
-(`docker compose -f compose/services/compose.triton.yml create triton-validate`).
+(`docker compose -f compose/services/compose.triton-staging.yml create triton-validate`)
 After that only its name is used, through Docker's API, so the compose file's name or
 location never matters. This file sits next to the DAG because the Airflow
 image does not install guardian_layer.
@@ -26,7 +26,8 @@ from tenacity import (
 logger = logging.getLogger(__name__)
 
 CREATE_COMMAND = (
-    "docker compose -f compose/services/compose.triton.yml create triton-validate"
+    "docker compose -f compose/services/compose.triton-staging.yml "
+    "create triton-validate"
 )
 
 

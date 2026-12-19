@@ -312,7 +312,7 @@ def test_dev_and_prod_compose_entrypoints(root: Path) -> None:
     assert "compose/services/compose.mock-twin.yml" in dev_paths
     assert "compose/env/processing.dev.yml" in dev_paths
     assert "compose/env/monitoring.dev.yml" in dev_paths
-    assert "compose/env/triton.dev.yml" in dev_paths
+    assert "compose/env/triton-production.dev.yml" in dev_paths
     assert "compose/services/compose.opensearch-local.yml" not in dev_paths
 
     assert "compose/services/compose.broker.yml" not in prod_paths
@@ -321,7 +321,7 @@ def test_dev_and_prod_compose_entrypoints(root: Path) -> None:
     for overlay in (
         "compose/env/processing.prod.yml",
         "compose/env/monitoring.prod.yml",
-        "compose/env/triton.prod.yml",
+        "compose/env/triton-production.prod.yml",
         "compose/env/mlops.prod.yml",
         "compose/env/airflow.prod.yml",
     ):

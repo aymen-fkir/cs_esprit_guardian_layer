@@ -34,14 +34,14 @@ From `compose.processing.yml` and the job entrypoints:
 | Setting | Value |
 |---|---|
 | Image | `sensor-flink:1.20`, built from `flink:1.20.1-scala_2.12-java17` + Python 3.11 + `flink-sql-connector-kafka-3.3.0-1.20.jar` |
-| Parallelism | 6 default (model inference 3); 3 TaskManagers × 8 slots = 24 slots |
+| Parallelism | 4 default (model inference 3); 2 TaskManagers × 8 slots = 16 slots (TaskManager: 2 GB limit, 3 CPUs) |
 | Checkpointing | enabled, 30 000 ms interval; `state.backend.type: hashmap` |
 | Restart strategy | `exponential-delay`, 1 s → 1 min |
 | State | savepoints/checkpoints on the `flink_checkpoints` / `flink_savepoints` volumes |
 | Delivery | at-least-once; idempotent DB sinks and manual Action Taker commits |
 | JobManager / TaskManager memory | 1024 m / 2048 m |
 
-Slot accounting: 6 validation + 6 raw ingestion + 6 static check + 3 inference = 21 of 24 slots.
+Slot accounting: 4 validation + 4 raw ingestion + 4 static check + 3 inference = 15 of 16 slots.
 
 > [!NOTE]
 > The CI/development Python package pins `apache-flink==2.3.0` (`pyproject.toml`) while the

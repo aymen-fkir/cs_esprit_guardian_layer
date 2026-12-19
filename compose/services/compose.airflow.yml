@@ -77,6 +77,8 @@ services:
     user: "${AIRFLOW_UID:-50000}:0"
     group_add:
       - "0"
+      # Linux host docker group GID for /var/run/docker.sock (0 on Docker Desktop)
+      - "${DOCKER_GID:-0}"
     ports:
       - "127.0.0.1:8080:8080"
     environment:

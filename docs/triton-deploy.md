@@ -124,12 +124,12 @@ docker exec airflow airflow dags trigger triton_export --run-id approved__short_
 
 Run before the first production deploy, with the user's OK. Staging uses `triton-staging`, the `staging/` bucket folders and the model name `staging_short_window`; production is not touched.
 
-1. `docker compose --profile triton-staging up -d triton-staging`.
+1. `docker compose -f compose/services/compose.triton-staging.yml --profile triton-staging up -d triton-staging`.
 2. Register two versions of `staging_short_window` from real `short_window` versions (same source run and model artifact). Set `approval_status=approved` and `candidate` on the first, as `admin`. The webhook fires but the receiver refuses the name (400, logged).
 3. Trigger `triton_export` with `{"model_name": "staging_short_window", "version": "1", "environment": "staging"}`. Check `deploy_model` ran, Triton serves v1, `production` is v1 and the status is `deployed`.
 4. Same for v2. Check `previous` is v1 and `triton-backup/staging/staging_short_window/1/` exists.
 5. Register v3 and run the export DAG for it before approving it: the export passes and `mark_deployable` refuses (expected), so nothing deploys. Log an altered copy of its export (change a value in `expected/sample.parquet`) and point `triton_export_path` and `triton_export_sha256` at the copy. Set `approved` and `candidate`, and trigger `triton_export` for v3 again (the export reuses its result). Expected: the health check fails, Triton serves v2 again, the aliases are as after step 4, and the alert email arrives.
-6. `docker compose --profile triton-staging stop triton-staging`.
+6. `docker compose -f compose/services/compose.triton-staging.yml --profile triton-staging stop triton-staging`.
 
 ### Record
 

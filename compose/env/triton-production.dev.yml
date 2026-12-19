@@ -1,5 +1,5 @@
 # Development overlay for the Triton inference stack (bind-mounts local triton_repository).
-# Applied by docker-compose.dev.yml alongside compose/services/compose.triton.yml.
+# Applied by docker-compose.dev.yml alongside compose/services/compose.triton-production.yml.
 
 services:
   triton:
