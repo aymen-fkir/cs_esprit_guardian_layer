@@ -149,16 +149,8 @@ def threshold_for(
     *,
     window_seconds: float | None = None,
 ) -> float:
-    """Nearest rate threshold on a log scale (matches BaselineModel.threshold_for)."""
-    span = meta.window_seconds if window_seconds is None else window_seconds
-    if not meta.rate_thresholds or not span or sample_count <= 0:
-        return meta.threshold
-    rate = sample_count / span
-    nearest = min(
-        meta.rate_thresholds,
-        key=lambda key: abs(math.log(rate / key)),
-    )
-    return meta.rate_thresholds[nearest]
+    """Nearest rate threshold on a log scale (``ModelMeta.threshold_for``)."""
+    return meta.threshold_for(sample_count, window_seconds)
 
 
 def anomaly_scores(probabilities: npt.NDArray[Any]) -> tuple[Float64Array, Int64Array]:

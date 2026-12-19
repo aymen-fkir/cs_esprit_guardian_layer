@@ -1,4 +1,5 @@
-"""Label feature rows with a configured BaselineModel (#140)."""
+"""Label feature rows with a model (#140); the build step uses the production
+model from MLflow (#194)."""
 
 from __future__ import annotations
 
@@ -9,7 +10,9 @@ from pathlib import Path
 import numpy as np
 
 from guardian_layer.ai.dataset_builder.schema import LabeledRow, WindowRow
-from guardian_layer.ai.inference.model import BaselineModel
+from guardian_layer.ai.inference.model import BaselineModel, anomaly_scores
+from guardian_layer.mlops.model_loading.schema import Predictor
+from guardian_layer.models.processing import ModelMeta
 
 
 def model_version_of(directory: Path) -> str:
@@ -81,6 +84,50 @@ class BaselineModelLabeler(Labeler):
             threshold = self.model.threshold_for(sample_count)
             if float(score) > threshold:
                 label = str(self.model.classes[int(class_index) - 1])
+            else:
+                label = "normal"
+            out.append(
+                LabeledRow(
+                    window=row,
+                    score=float(score),
+                    label=label,
+                    model_name=self.model_name,
+                    model_version=self.model_version,
+                )
+            )
+        return out
+
+
+class PredictorLabeler(Labeler):
+    """Labels with a model loaded through its MLflow flavor and its meta.json,
+    the way the comparison gate scores production (#194)."""
+
+    def __init__(
+        self, predict: Predictor, meta: ModelMeta, model_name: str, model_version: str
+    ) -> None:
+        if meta.window_seconds is None:
+            raise ValueError(f"model {model_name} records no window_seconds")
+        super().__init__(model_name, model_version, meta.window_seconds)
+        self.predict = predict
+        self.meta = meta
+
+    @property
+    def keys(self) -> list[str]:
+        return list(self.meta.keys)
+
+    def label(self, rows: list[WindowRow]) -> list[LabeledRow]:
+        if not rows:
+            return []
+        matrix = np.array(
+            [[float(row.features[key]) for key in self.meta.keys] for row in rows],
+            dtype=np.float32,
+        )
+        scores, classes = anomaly_scores(self.predict(matrix))
+        out: list[LabeledRow] = []
+        for row, score, class_index in zip(rows, scores, classes, strict=True):
+            sample_count = float(row.features.get("sample_count", 0.0))
+            if float(score) > self.meta.threshold_for(sample_count):
+                label = str(self.meta.classes[int(class_index) - 1])
             else:
                 label = "normal"
             out.append(

@@ -560,6 +560,11 @@ class TrainingOrchestrationSettings(BaseModel):
         default="logs-airflow-*",
         description="OpenSearch index pattern mentioned in failure emails",
     )
+    labeler_download_attempts: int = Field(
+        default=3,
+        ge=1,
+        description="Tries to download the production labeling model (#194)",
+    )
 
 
 class KafkaSettings(BaseModel):

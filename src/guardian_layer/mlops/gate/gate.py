@@ -190,6 +190,7 @@ def run_gate(model_name: str, version: str) -> ApprovalStatus:
             create_s3_client(load_s3_settings(root)),
             cache_root() / "gate",
             gate.rescore_attempts,
+            settings.inference.meta_file,
         ),
         notifier=load_email_notifier(root, gate),
         thresholds=GateThresholds.from_settings(gate),

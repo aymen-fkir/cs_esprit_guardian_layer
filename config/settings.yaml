@@ -276,3 +276,4 @@ training_orchestration:
   short_schedule: "0 2 * * *"  # 02:00 UTC; past midnight so late readings land
   long_schedule: "0 3 * * *"
   opensearch_log_hint: "logs-airflow-*"
+  labeler_download_attempts: 3  # #194: production model + meta.json download tries

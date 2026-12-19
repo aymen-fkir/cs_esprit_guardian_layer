@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import re
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 
+import mlflow.sklearn
+import mlflow.xgboost
 from mlflow.exceptions import MlflowException
-from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
+from mlflow.protos.databricks_pb2 import (
+    INVALID_PARAMETER_VALUE,
+    RESOURCE_DOES_NOT_EXIST,
+)
 
 
 @dataclass
@@ -113,3 +119,63 @@ class FakeRegistry:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(self.logged_texts[(run_id, path)], encoding="utf-8")
         return str(target)
+
+
+class MetaRegistry(FakeRegistry):
+    """Serves the production run's training/model files from `meta_dir`.
+
+    Like the MLflow server (probed for #194): a file path returns that one file,
+    and a missing artifact raises RESOURCE_DOES_NOT_EXIST. Every requested path is
+    recorded in `paths`.
+    """
+
+    def __init__(self, meta_dir: Path | None = None) -> None:
+        super().__init__()
+        self.meta_dir = meta_dir
+        self.paths: list[str] = []
+
+    def download_artifacts(
+        self, run_id: str, path: str, dst_path: str | None = None
+    ) -> str:
+        self.paths.append(path)
+        source = None if self.meta_dir is None else self.meta_dir / Path(path).name
+        if source is None or not source.is_file():
+            raise MlflowException(
+                f"no artifact {run_id}/{path}", RESOURCE_DOES_NOT_EXIST
+            )
+        target = Path(dst_path or ".") / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+        return str(target)
+
+
+class SavedModel:
+    """A fake `models:/` download: saves `model` with its MLflow flavor."""
+
+    def __init__(self, model: object, flavor: str = "xgboost") -> None:
+        self.model = model
+        self.flavor = flavor
+        self.uris: list[str] = []
+
+    def __call__(self, uri: str, dst: Path) -> Path:
+        self.uris.append(uri)
+        if self.flavor == "xgboost":
+            mlflow.xgboost.save_model(self.model, str(dst))
+        else:
+            mlflow.sklearn.save_model(self.model, str(dst))
+        return dst
+
+
+class FlakyDownload:
+    """Fails `failures` times with a dropped connection, then saves `model`."""
+
+    def __init__(self, model: object, failures: int) -> None:
+        self.saved = SavedModel(model)
+        self.failures = failures
+        self.calls = 0
+
+    def __call__(self, uri: str, dst: Path) -> Path:
+        self.calls += 1
+        if self.calls <= self.failures:
+            raise ConnectionError("connection reset")
+        return self.saved(uri, dst)
