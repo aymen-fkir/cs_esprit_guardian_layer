@@ -8,7 +8,12 @@ from typing import TYPE_CHECKING
 
 from guardian_layer.ai.datasets.windows import LabelledWindows
 from guardian_layer.utils.config import LongWindowSettings
-from guardian_layer.utils.schema import ChunkRows, FloatArray, SourceReadings
+from guardian_layer.utils.schema import (
+    ChunkRows,
+    FloatArray,
+    SourceReadings,
+    WindowGroups,
+)
 from research.shared.parallel import ChunkPool
 
 if TYPE_CHECKING:  # interface.py reads this module's types
@@ -77,6 +82,8 @@ class RunnerInputs:
     data: SourceReadings  # the source's readings, no fault injected
     feature_keys: tuple[str, ...]
     clean_path: Path  # where the seed reuse caches the fault-free columns
+    require_eligible: bool = True
+    groups: WindowGroups | None = None
 
 
 @dataclass(frozen=True, slots=True)

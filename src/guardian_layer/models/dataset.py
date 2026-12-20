@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields
 from datetime import datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, Self
 
 import numpy as np
@@ -345,6 +346,111 @@ PARQUET_SCHEMA: dict[str, type[pl.DataType]] = {
     "label": pl.String,  # the Anomalies value, null = none
     "event": pl.Boolean,
 }
+
+
+@dataclass(frozen=True, slots=True)
+class BlockBounds:
+    """UTC epoch range ``[t_start, t_end)`` of one sampled Parquet block."""
+
+    block_id: int
+    t_start: float
+    t_end: float
+
+
+@dataclass(frozen=True, slots=True)
+class SensorGapStats:
+    """Running gap statistics for one sensor across streamed Parquet blocks (#186)."""
+
+    below: int
+    total: int
+    max_below: float
+    min_at_or_above: float
+    last_time: float
+
+
+@dataclass(frozen=True, slots=True)
+class StreamPlan:
+    """Global pass-1 summary used to stream and assemble one source by blocks (#186)."""
+
+    source: str
+    parts: Path
+    period: float
+    every_hours: int
+    window_slots: int
+    global_start: float
+    sensors: SensorTable
+    sensor_rank: dict[str, int]
+    fast_sensors: frozenset[str]
+    blocks: tuple[BlockBounds, ...]
+    non_empty_blocks: tuple[BlockBounds, ...]
+    train_split: float
+    late_split: float | None
+    screen_spread: FloatArray
+    stats: TrainingStats
+    train_dirty: dict[int, BoolArray]
+    packet_offsets: dict[int, dict[str, int]]
+
+
+@dataclass(frozen=True, slots=True)
+class SensorMeta:
+    """First-seen sensor metadata accumulated across streamed blocks (#186)."""
+
+    cluster_id: str
+    unit: str
+    sensor_type: str
+    lower_range: float
+    upper_range: float
+
+
+@dataclass(frozen=True, slots=True)
+class StatsAccumulator:
+    """Streaming accumulator for within-window training statistics (#186)."""
+
+    seen_types: dict[str, None]
+    type_varied: dict[str, list[float]]
+    sensor_varied: dict[int, list[float]]
+    type_min: dict[str, float]
+    type_max: dict[str, float]
+    abs_max: FloatArray
+    step_buckets: list[dict[int, tuple[float, float]]]
+    exact_step: FloatArray
+
+
+@dataclass(frozen=True, slots=True)
+class MetadataPassResult:
+    """Outputs of Pass 1a-i before cut scanning (#186)."""
+
+    source: str
+    period: float
+    every_hours: int
+    window_slots: int
+    global_start: float
+    sensors: SensorTable
+    sensor_rank: dict[str, int]
+    fast_sensors: frozenset[str]
+    blocks: tuple[BlockBounds, ...]
+    packet_offsets: dict[int, dict[str, int]]
+
+
+@dataclass(frozen=True, slots=True)
+class CutsPassResult:
+    """Outputs of Pass 1a-ii before Pass 1b training stats (#186)."""
+
+    non_empty_blocks: tuple[BlockBounds, ...]
+    train_blocks: tuple[BlockBounds, ...]
+    train_split: float
+    late_split: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedBlock:
+    """One block's readings, groups, time cuts, and QARTOD dirty flags (#186)."""
+
+    block: BlockBounds
+    data: SourceReadings
+    groups: WindowGroups
+    cuts: TimeCuts
+    dirty: BoolArray
 
 
 class SourceEntry(BaseModel):

@@ -108,7 +108,7 @@ def test_long_window_applies_the_override():
     assert long.injection.window_seconds == 21600.0
     assert long.injection.fault_kinds == ("stuck", "drift")
     assert long.injection.fabricated_kinds == ("sine", "ramp", "pattern", "uniform")
-    assert long.injection.block_hours == 24
+    assert long.injection.block_hours == 96
     assert long.injection.sample_every_hours["array_of_things"] == 1800
     assert long.injection.sample_every_hours["grid_frequency"] == 53  # kept
     assert long.injection.step_seconds == 300.0
@@ -129,3 +129,9 @@ def test_a_long_block_is_a_whole_utc_day_and_every_weekday_comes_up():
     every = DatasetSettings().long_injection.sample_every_hours["array_of_things"]
     assert every % 24 == 0  # blocks are counted from 1970-01-01 00:00 UTC
     assert {block * every // 24 % 7 for block in range(7)} == set(range(7))
+
+
+def test_parquet_stream_above_rows_default_and_validation():
+    assert DatasetSettings().parquet.stream_above_rows == 50_000_000
+    with pytest.raises(ValidationError):
+        DatasetSettings(parquet={"stream_above_rows": 0})

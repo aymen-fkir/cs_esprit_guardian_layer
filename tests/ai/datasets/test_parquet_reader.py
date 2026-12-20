@@ -4,7 +4,9 @@ import logging
 import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
+import polars as pl
 import pytest
 
 from guardian_layer.ai.dataset_factory import DatasetFactory
@@ -31,13 +33,17 @@ SRC = {"sample_seconds": {"src": 1800.0}}
 
 @pytest.fixture
 def reader_log(caplog):
-    # the guardian_layer logger does not propagate: caplog's root handler sees nothing
+    # the module logger gets caplog's handler directly, and must not also reach it
+    # through the root, or every record is captured twice
     name = "guardian_layer.ai.datasets.parquet.reader"
     module_logger = logging.getLogger(name)
+    propagate = module_logger.propagate
+    module_logger.propagate = False
     module_logger.addHandler(caplog.handler)
     caplog.set_level(logging.DEBUG, logger=name)
     yield caplog
     module_logger.removeHandler(caplog.handler)
+    module_logger.propagate = propagate
 
 
 def config(**injection) -> DatasetSettings:
@@ -281,3 +287,199 @@ def test_a_listed_source_without_its_folder_raises(tmp_path, make_readings, with
     shutil.rmtree(tmp_path / "src")
     with pytest.raises(ParquetSourceMissing, match="src"):
         ParquetReadings(with_root(config(), tmp_path)).raw("src")
+
+
+def test_skipped_types_filtered_before_max_readings_and_equals_collect(
+    tmp_path, make_readings, same, with_root, reader_log
+):
+    readings = make_readings(slots=60, period=1800.0)
+    # 3 stations x 2 types ("temperature", "humidity"); skip humidity and cap tightly
+    settings = config(skipped_types={"src": "^humid"}, max_readings=40)
+    export_fake(settings, readings, tmp_path)
+    reader = ParquetReadings(with_root(settings, tmp_path))
+    plan = reader.scan(tmp_path / "src", "src").explain()
+    assert plan.index("SLICE") < plan.index("contains")
+    parquet = reader.raw("src")
+    expected = raw_path(settings, "src", readings)
+    same(parquet, expected)
+    assert len(parquet.time) == 40
+    assert "humidity" not in parquet.sensor_type.tolist()
+    skipped_logs = [
+        r
+        for r in reader_log.records
+        if r.levelno == logging.INFO and r.getMessage() == "Skipped sensor types"
+    ]
+    assert len(skipped_logs) == 1
+    assert type(skipped_logs[0].sensors) is int and skipped_logs[0].sensors > 0
+    assert type(skipped_logs[0].readings) is int and skipped_logs[0].readings > 0
+
+
+def test_skipping_every_type_in_parquet_matches_collect_without_logging(
+    tmp_path, make_readings, with_root, reader_log
+):
+    readings = make_readings(slots=20, period=1800.0)
+    settings = config(skipped_types={"src": "."})
+    export_fake(settings, readings, tmp_path)
+    with pytest.raises(ValueError, match="no reading left after skipping") as pq_err:
+        ParquetReadings(with_root(settings, tmp_path)).raw("src")
+    with pytest.raises(ValueError) as raw_err:
+        raw_path(settings, "src", readings)
+    assert str(pq_err.value) == str(raw_err.value)
+    assert not [
+        r for r in reader_log.records if r.getMessage() == "Skipped sensor types"
+    ]
+
+
+def test_block_bounds_and_scan_block_match_modulo_filter_with_range_pruning(
+    tmp_path, make_readings, with_root
+):
+    # 5 days at 30 min spacing; every_hours=48, block_hours=24 -> 3 blocks
+    readings = make_readings(slots=5 * 48, period=1800.0)
+    settings = config(sample_every_hours={"src": 48}, block_hours=24)
+    export_fake(settings, readings, tmp_path)
+    reader = ParquetReadings(with_root(settings, tmp_path))
+    parts, _ = reader.verified_parts("src")
+    bounds = reader.block_bounds("src", parts)
+    assert len(bounds) >= 2
+    for block in bounds:
+        assert block.t_start == float(block.block_id * 48 * 3600)
+        assert block.t_end == float((block.block_id * 48 + 24) * 3600)
+    plan = reader.scan_block(parts, "src", bounds[0], ("timestamp", "value"))
+    text = plan.explain()
+    assert ">=" in text and "<" in text and "%" not in text
+    frames = [
+        reader.collect_block(parts, "src", block, ("timestamp", "sensor_id", "value"))
+        for block in bounds
+    ]
+    combined = pl.concat([f for f in frames if f.height > 0])
+    full = reader.frame(parts, "src").select("timestamp", "sensor_id", "value")
+    assert combined.equals(full)
+
+
+def test_block_bounds_rejects_unsampled_and_overlapping_sources(
+    tmp_path, make_readings, with_root
+):
+    settings = config()
+    export_fake(settings, make_readings(), tmp_path)
+    reader = ParquetReadings(with_root(settings, tmp_path))
+    parts, _ = reader.verified_parts("src")
+    with pytest.raises(ValueError, match="every_hours"):
+        reader.block_bounds("src", parts)
+    overlap = config(sample_every_hours={"src": 24}, block_hours=24)
+    with pytest.raises(ValueError, match="every_hours"):
+        ParquetReadings(with_root(overlap, tmp_path)).block_bounds("src", parts)
+
+
+def test_collect_block_warn_cap_false_caps_without_warning(
+    tmp_path, make_readings, with_root, reader_log
+):
+    readings = make_readings(slots=3 * 48, period=1800.0)
+    settings = config(sample_every_hours={"src": 48}, block_hours=24, max_readings=10)
+    export_fake(settings, readings, tmp_path)
+    reader = ParquetReadings(with_root(settings, tmp_path))
+    parts, _ = reader.verified_parts("src")
+    bounds = reader.block_bounds("src", parts)
+    capped = reader.collect_block(
+        parts, "src", bounds[0], ("timestamp", "value"), warn_cap=False
+    )
+    assert capped.height == 10
+    assert "Stopped reading at max_readings" not in reader_log.text
+    warned = reader.collect_block(
+        parts, "src", bounds[0], ("timestamp", "value"), warn_cap=True
+    )
+    assert warned.height == 10
+    assert "Stopped reading at max_readings" in reader_log.text
+
+
+def test_sampled_source_skipped_types_pruned_summary_matches_raw(
+    tmp_path, make_readings, same, with_root, reader_log
+):
+    readings = make_readings(slots=5 * 48, period=1800.0)
+    settings = config(
+        sample_every_hours={"src": 48},
+        block_hours=24,
+        skipped_types={"src": "^humid"},
+    )
+    export_fake(settings, readings, tmp_path)
+    reader = ParquetReadings(with_root(settings, tmp_path))
+    with patch.object(reader, "block_bounds", wraps=reader.block_bounds) as spy:
+        parquet = reader.raw("src")
+    spy.assert_called_once()
+    expected = raw_path(settings, "src", readings)
+    same(parquet, expected)
+    skipped_logs = [
+        r
+        for r in reader_log.records
+        if r.levelno == logging.INFO and r.getMessage() == "Skipped sensor types"
+    ]
+    assert len(skipped_logs) == 1
+    # 3 stations have humidity; each sampled block covers 24h = 48 slots
+    expected_skipped = sum(
+        1
+        for r in readings
+        if r.sensor.metadata.type == "humidity"
+        and int(r.sensor.timestamp.timestamp() // 3600) % 48 < 24
+    )
+    assert skipped_logs[0].sensors == 3
+    assert skipped_logs[0].readings == expected_skipped
+
+
+def test_block_bounds_empty_source_returns_empty_list(
+    tmp_path, make_readings, with_root
+):
+    settings = config(sample_every_hours={"src": 48}, block_hours=24)
+    export_fake(settings, make_readings(slots=1, period=1800.0), tmp_path)
+    parts = tmp_path / "src"
+    empty = pl.read_parquet(parts / "part-00000.parquet").head(0)
+    empty.write_parquet(parts / "part-00000.parquet")
+    reader = ParquetReadings(with_root(settings, tmp_path))
+    assert reader.block_bounds("src", parts) == []
+
+
+def test_scan_and_collect_block_filter_skipped_types_without_type_column(
+    tmp_path, make_readings, with_root
+):
+    readings = make_readings(slots=5 * 48, period=1800.0)
+    settings = config(
+        sample_every_hours={"src": 48},
+        block_hours=24,
+        skipped_types={"src": "^humid"},
+    )
+    export_fake(settings, readings, tmp_path)
+    reader = ParquetReadings(with_root(settings, tmp_path))
+    parts, _ = reader.verified_parts("src")
+    bounds = reader.block_bounds("src", parts)
+    cols = ("timestamp", "sensor_id", "value")
+    plan_text = reader.scan_block(parts, "src", bounds[0], cols).explain()
+    assert "contains" in plan_text
+    frames = [reader.collect_block(parts, "src", block, cols) for block in bounds]
+    combined = pl.concat([f for f in frames if f.height > 0])
+    assert combined.columns == list(cols)
+    assert not any(":humidity" in sid for sid in combined["sensor_id"].to_list())
+    full = reader.frame(parts, "src").select(*cols)
+    assert combined.equals(full)
+
+
+def test_nothing_in_sampled_hours_with_skipped_types_raises_empty_not_skipped(
+    tmp_path, make_readings, with_root, reader_log
+):
+    readings = make_readings(slots=10, period=60.0)
+    hour = int(readings[0].sensor.timestamp.timestamp() // 3600)
+    every = next(n for n in range(3, 100) if hour % n >= 2)
+    settings = config(
+        sample_every_hours={"src": every},
+        block_hours=2,
+        skipped_types={"src": "^humid"},
+    )
+    export_fake(settings, readings, tmp_path)
+    with pytest.raises(
+        ValueError,
+        match=r"no reading \(empty source, or none in the sampled hours\)",
+    ) as pq_err:
+        ParquetReadings(with_root(settings, tmp_path)).raw("src")
+    with pytest.raises(ValueError) as raw_err:
+        raw_path(settings, "src", readings)
+    assert str(pq_err.value) == str(raw_err.value)
+    assert not [
+        r for r in reader_log.records if r.getMessage() == "Skipped sensor types"
+    ]

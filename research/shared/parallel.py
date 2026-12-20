@@ -204,6 +204,7 @@ def sized_pool(
     settings = get_research_settings().parallel
     workers = pool_workers(sizes, runner, settings)
     chunks = chunk_count(sizes.windows, workers, settings.chunks_per_worker)
+    workers = min(workers, chunks)
     logger.info(
         "%s: %d workers, %d chunks (%s)", data.info.source, workers, chunks, sizes
     )

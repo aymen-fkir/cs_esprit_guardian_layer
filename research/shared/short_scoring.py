@@ -54,7 +54,7 @@ from research.shared.optimization import (
     default_classes,
     late_windows,
 )
-from research.shared.paths import research_root
+from research.shared.paths import display_model_dir
 from research.shared.report import (
     frame_rows,
     markdown_table,
@@ -475,7 +475,7 @@ def short_main() -> None:
             indent=2,
         )
     )
-    model_dir = model_root.relative_to(research_root()).as_posix()  # no local path
+    model_dir = display_model_dir(model_root)
     print(f"model: {model_dir}; settings: {json.dumps(settings)}")
     print(
         f"latency, {research.twin_sensors} sensors x 200 readings: "

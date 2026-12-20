@@ -48,7 +48,7 @@ from research.shared.data import data_key, join_parts, source_readings, train_ki
 from research.shared.exceptions import KindCoverageError, MissingMetadataError
 from research.shared.optimization import late_windows
 from research.shared.parallel import sized_pool
-from research.shared.paths import cache_root, research_root
+from research.shared.paths import cache_root, resolve_model_dir
 from research.shared.settings import get_research_settings
 
 # the generator moved in #127; mocks.telemetry_generator re-exports only part of it
@@ -99,7 +99,7 @@ def short_settings() -> DatasetSettings:
 
 def short_model_dir() -> Path:
     """Where the short-window model is written; the folder is committed (shipped)."""
-    return research_root() / get_research_settings().short_window.short_model_dir
+    return resolve_model_dir(get_research_settings().short_window.short_model_dir)
 
 
 def base_keys() -> tuple[str, ...]:

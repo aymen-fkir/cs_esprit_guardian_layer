@@ -53,6 +53,7 @@ from research.shared.parallel import (
     WindowSizes,
     pool_workers,
     reset_chunk_pool,
+    sized_pool,
 )
 from research.shared.settings import ParallelSettings, get_research_settings
 from research.shared.short_window import (
@@ -447,6 +448,18 @@ def test_pool_workers_respects_override_without_restarting_pool() -> None:
     assert (w1, w2) == (1, 1)
     assert mocked_reset.call_count == 0
     reset_chunk_pool()
+
+
+def test_sized_pool_caps_workers_to_chunks(
+    dirty_long_source: SourceReadings,
+) -> None:
+    builder = LabelledWindows(
+        get_dataset_settings().long_window(21600.0), method="none"
+    )
+    with mock.patch("research.shared.parallel.pool_workers", return_value=12):
+        pool = sized_pool(builder, dirty_long_source, "arrays")
+    assert (pool.workers, pool.chunks) == (4, 4)
+    assert pool.workers <= pool.chunks
 
 
 def test_parallel_settings_requires_all_runner_memory_entries() -> None:

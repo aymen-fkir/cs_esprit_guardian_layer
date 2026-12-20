@@ -33,7 +33,7 @@ from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.pipelines.static_check import StaticCheck
 from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.schema import BoolArray, FloatArray, Sensor
-from research.shared.paths import research_root
+from research.shared.paths import research_root, resolve_model_dir
 from research.shared.report import (
     frame_rows,
     markdown_table,
@@ -68,8 +68,22 @@ class BenchmarkTiming:
 
 
 def default_model_dir() -> Path:
-    """The baseline model's folder, ``common.model_dir`` under the repository root."""
-    return research_root() / get_research_settings().common.model_dir
+    """The baseline model's folder, falling back to the committed models_bin bundle."""
+    configured_str = get_research_settings().common.model_dir
+    configured = resolve_model_dir(configured_str)
+    meta_file = get_settings().inference.meta_file
+    if (configured / meta_file).exists():
+        return configured
+    if configured_str == "models/anomaly_baseline":
+        bins = research_root() / "src" / "guardian_layer" / "ai" / "models_bin"
+        candidates = [
+            candidate
+            for candidate in sorted(bins.glob("anomaly_baseline-*/anomaly_baseline"))
+            if (candidate / meta_file).exists()
+        ]
+        if candidates:
+            return candidates[-1]
+    return configured
 
 
 def sensor_windows(

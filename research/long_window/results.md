@@ -4,6 +4,13 @@
 > its own tuned Kalman before the features, in training and live. Its numbers are
 > in `research/cleaning/results.md` section 8; the tables below are from before the
 > cleaning.
+>
+> **After #186** the 24 h model was retrained as-is on trustworthy labels, QARTOD
+> screening, and 40-day streamed Array of Things blocks (section 4.5, compared
+> against the shipped #128 Kalman + `fft` baseline). The target is met (`0.008`
+> false alarms per sensor-day, all 19 sources under the `0.04` budget in test 1,
+> `array_of_things` PR-AUC `0.454 -> 0.797`). The newly trained model is kept local
+> and has **not** replaced `src/guardian_layer/ai/models_bin/` yet.
 
 ## 1. Question
 
@@ -422,6 +429,195 @@ long pick: 100 trees, depth 6, rate 0.3 (today: XGBoost defaults)
 | smoother, fixed ratio 2.7, jumps 4 | 0.455 ± 0.000 | 0.892 ± 0.000 | 0.611 ± 0.000 | 0.871 ± 0.000 | 1.000 ± 0.000 | 0.954 ± 0.000 | 0.761 ± 0.000 | 0.953 ± 0.000 | 0.918 ± 0.000 | 0.614 ± 0.000 | 1.000 ± 0.000 | 0.856 ± 0.000 | 0.856 ± 0.000 | 0.889 ± 0.000 | 0.948 ± 0.000 | 0.920 ± 0.000 | 0.898 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.008 ± 0.000 | 0.958 ± 0.000 | 0.762 ± 0.000 | 0.654 ± 0.000 | 0.863 ± 0.000 |
 | filter, fixed ratio 0.9, jumps 4 | 0.439 ± 0.000 | 0.891 ± 0.000 | 0.576 ± 0.000 | 0.861 ± 0.000 | 1.000 ± 0.000 | 0.954 ± 0.000 | 0.857 ± 0.000 | 0.948 ± 0.000 | 0.916 ± 0.000 | 0.528 ± 0.000 | 1.000 ± 0.000 | 0.849 ± 0.000 | 0.841 ± 0.000 | 0.891 ± 0.000 | 0.959 ± 0.000 | 0.914 ± 0.000 | 0.903 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.010 ± 0.000 | 0.957 ± 0.000 | 0.754 ± 0.000 | 0.660 ± 0.000 | 0.859 ± 0.000 |
 long pick: smoother, fixed ratio 2.7, jumps 4 (today: smoother, fixed ratio 0.9, jumps 4)
+```
+
+### 4.5 After #186 (trustworthy labels, QARTOD screening, 40-day AoT blocks)
+
+Retrained as-is across injection seeds 0-2 (`long_main()`, all 19 `long_sources`,
+24 h windows, unchanged features, Kalman smoother, and XGBoost defaults) after
+#186's data, label, and block-streaming changes:
+
+- **Setup delta vs #128:** per-sensor spread sizing, multi-day faults (`stuck`
+  6 h-3 d, `drift` 12 h-3 d), visibility filtering (0 % invisible injected
+  labels), QARTOD `CleanScreen` on unlabelled sources, 4-day UTC blocks for Array
+  of Things (`block_hours: 96`, `sample_every_hours: 1800`, ~40 days / 45,902
+  windows streamed block-by-block with `skipped_types` device stats removed),
+  5-minute grid scaling (`step_seconds: 300.0`) on 24 h `sine`/`pattern`,
+  budget-only `rate_thresholds` (0 rates over budget on seeds 0-1, 1 on seed 2),
+  and clamping `PreProcess.shape_features` `rolling_variance_ratio` to
+  `ratio_cap` (`1e6`, preventing a `3.588e+38 > float32.max` XGBoost crash on
+  seed 1; `long_cache_version: 4`).
+- **Artifacts:** saved locally to `~/.cache/guardian_layer/models_186/long_window/24h`
+  (not committed; `src/guardian_layer/ai/models_bin/` is unchanged).
+- **Comparison baseline:** shipped #128 (Kalman + `fft`,
+  `src/guardian_layer/ai/models_bin/long_window-20261107T175846Z-1-001/long_window/24h/metrics.json`),
+  not section 3's pre-Kalman #96 `haar` tables.
+
+**Target verdict (`met=True`):**
+
+| What it measures | Pass if | #128 (shipped) | #186 (as-is) |
+|---|---|---|---|
+| Healthy sensors wrongly flagged, per sensor per day | ≤ 0.04 | 0.011 | **0.008** |
+| PR-AUC gain over reuse-only features | > 0 | +0.029 | **+0.043** |
+| PR-AUC gain over old Intel-only model | > 0 | +0.822 | +0.817 |
+
+**Key #128 vs #186 shifts (mean ± sd over seeds 0-2):**
+
+| Metric | #128 (shipped) | #186 (as-is) |
+|---|---|---|
+| Pooled held-out PR-AUC / FA per sensor-day | 0.947 ± 0.001 / 0.011 ± 0.003 | 0.935 ± 0.001 / **0.008 ± 0.001** |
+| Pooled `recall_stuck` / `recall_drift` | 0.633 ± 0.027 / 0.739 ± 0.019 | **0.680 ± 0.015** / 0.513 ± 0.017 |
+| Reuse-only PR-AUC (`long-window` gain) | 0.918 ± 0.001 (+0.029) | 0.892 ± 0.001 (**+0.043**) |
+| `array_of_things` Test 1 PR-AUC / FA per sensor-day | 0.454 / 0.145 | **0.797** / **0.030** |
+| `array_of_things` Test 4 (unseen) PR-AUC / FA per sensor-day | 0.420 / 0.257 | **0.756** / **0.097** |
+| `intel_lab` Test 1 PR-AUC / FA per sensor-day | 0.604 / 0.059 | **0.768** / **0.038** |
+| `intel_lab` Test 4 (unseen) PR-AUC / FA per sensor-day | 0.405 / 0.056 | **0.705** / **0.050** |
+| `uk_flood` Test 1 PR-AUC / FA per sensor-day | 0.906 / 0.039 | 0.814 / **0.035** |
+| `uk_flood` Test 4 (unseen) PR-AUC / FA per sensor-day | 0.906 / 0.047 | 0.661 / 0.235 |
+| `sensor_community` Test 1 / Test 4 PR-AUC | 0.707 / 0.707 | **0.865** / **0.845** |
+| `nab` Test 1 / Test 4 PR-AUC | 0.576 / 0.517 | **0.671** / **0.698** |
+| Mean unseen-source PR-AUC (19 sources) | 0.823 | 0.817 |
+| Real faults flagged (`bellinge` / `intel_lab`) | 0.045 / 0.061 | 0.043 / 0.063 |
+| Latency, 153 Intel Lab sensors (p50 / per sensor-day) | 815.9 ms / 5.33 ms | 792.6 ms / 5.18 ms |
+
+**Key findings & follow-up recommendation (`uci_load` weighting):**
+
+- **Every source is now under budget in Test 1:** `array_of_things` dropped from
+  0.145 to 0.030 false alarms/sensor-day while jumping +0.343 in held-out PR-AUC
+  (`0.454 -> 0.797`) and +0.336 unseen (`0.420 -> 0.756`). `intel_lab` also fell
+  under budget (`0.059 -> 0.038`) and jumped +0.300 unseen (`0.405 -> 0.705`).
+- **Honest multi-day drift is harder, and long-only features matter more:**
+  pooled `recall_stuck` rose (`0.633 -> 0.680`) while `recall_drift` fell
+  (`0.739 -> 0.513`) because 12 h-3 d drifts now start mid-window rather than
+  always ramping across a full 24 h window. The PR-AUC advantage of the
+  long-only features over reuse-only widened from `+0.029` to `+0.043`.
+- **`uci_load` row capping is still worth testing before shipping:** in seed 0's
+  942,616-row table, `uci_load` accounts for 431,214 rows (**45.75 %**), followed
+  by `beijing` (20.19 %), `melbourne` (11.98 %), `chicago_beach` (7.28 %),
+  `array_of_things` (4.87 %), `bellinge` (3.95 %), and `uk_flood` (1.57 %).
+  `uci_load` still drives pooled `recall_drift` (`0.713` vs `0.22-0.42` on most
+  other sources), and unseen `uk_flood` (`PR-AUC 0.661`, `0.235` FA/day) and
+  `bellinge` (`0.568`, `0.103` FA/day) remain the main generalization weak spots.
+  Run a `uci_load` row-capping / source-weighting ablation before replacing
+  `src/guardian_layer/ai/models_bin/`.
+
+Output of `long_main()`, pasted verbatim (local cache path abbreviated):
+
+```
+# 24h: model ~/.cache/guardian_layer/models_186/long_window/24h
+settings: {"window_seconds": 86400.0, "grid_seconds": 300.0, "min_grid_points": 6, "injection_seeds": [0, 1, 2], "sources": ["array_of_things", "beijing", "bellinge", "chicago_beach", "emergency_calls", "ett", "intel_lab", "jena", "melbourne", "nab", "noaa_tides", "sensor_community", "traffic_speeds", "uci_air_quality", "uci_household", "uci_load", "uk_flood", "uk_traffic", "usgs"], "kinds": ["stuck", "drift", "sine", "ramp", "pattern", "uniform"], "budget_per_sensor_day": 0.04, "detection_delay_hours_at_most": "24 + the job interval", "seconds": 2364}
+latency: {"sensors": 153.0, "readings": 295497.0, "p50_ms": 792.5766499993188, "p50_ms_per_sensor_day": 5.180239542479208}
+target (<= 0.04 per sensor-day, PR-AUC above): met=True
+{
+  "clean false alarms per sensor-day": 0.00847516252725803,
+  "PR-AUC minus reuse only": 0.04340177393091971,
+  "PR-AUC minus Intel-only": 0.8170668517485371
+}
+
+## Test 5, Intel-only on live 20 s windows
+
+| | windows | readings_per_window | share_with_4_or_more | false_alarms |
+|---|---|---|---|---|
+| array_of_things | 21294.000 ± 0.000 | 1.007 ± 0.000 | 0.000 ± 0.000 | 0.005 ± 0.000 |
+| beijing | 3167.000 ± 0.000 | 1.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 |
+| bellinge | 11148.000 ± 0.000 | 1.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 |
+| chicago_beach | 375.000 ± 0.000 | 1.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 |
+| emergency_calls | 20160.000 ± 0.000 | 1.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 |
+| ett | 1152.000 ± 0.000 | 1.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 |
+| intel_lab | 129747.000 ± 0.000 | 1.069 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 |
+| jena | 1152.000 ± 0.000 | 1.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 |
+| melbourne | 8331.000 ± 0.000 | 1.012 ± 0.000 | 0.000 ± 0.000 | 0.004 ± 0.000 |
+| nab | 1072.000 ± 0.000 | 1.004 ± 0.000 | 0.000 ± 0.000 | 0.001 ± 0.000 |
+| noaa_tides | 2400.000 ± 0.000 | 1.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 |
+| sensor_community | 175376.000 ± 0.000 | 1.024 ± 0.000 | 0.000 ± 0.000 | 0.005 ± 0.000 |
+| traffic_speeds | 3765.000 ± 0.000 | 1.039 ± 0.000 | 0.000 ± 0.000 | 0.008 ± 0.000 |
+| uci_air_quality | 262.000 ± 0.000 | 1.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 |
+| uci_household | 8634.000 ± 0.000 | 1.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 |
+| uci_load | 33696.000 ± 0.000 | 1.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 |
+| uk_flood | 406113.000 ± 0.000 | 1.005 ± 0.000 | 0.000 ± 0.000 | 0.003 ± 0.000 |
+| uk_traffic | 1920.000 ± 0.000 | 1.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 |
+| usgs | 864.000 ± 0.000 | 1.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 |
+
+## Comparisons, all held-out windows
+
+| | precision | recall | f1 | false_alarms | pr_auc | false_alarms_per_sensor_day | recall_stuck | recall_drift | recall_sine | recall_ramp | recall_pattern | recall_uniform |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| long-window | 0.917 ± 0.006 | 0.839 ± 0.007 | 0.876 ± 0.001 | 0.008 ± 0.001 | 0.935 ± 0.001 | 0.008 ± 0.001 | 0.680 ± 0.015 | 0.513 ± 0.017 | 0.981 ± 0.005 | 0.990 ± 0.001 | 0.978 ± 0.001 | 0.890 ± 0.005 |
+| reuse only | 0.904 ± 0.005 | 0.774 ± 0.006 | 0.834 ± 0.001 | 0.009 ± 0.001 | 0.892 ± 0.001 | 0.009 ± 0.001 | 0.410 ± 0.018 | 0.408 ± 0.014 | 0.982 ± 0.003 | 0.986 ± 0.002 | 0.971 ± 0.001 | 0.886 ± 0.002 |
+| without trend vs scatter | 0.921 ± 0.004 | 0.832 ± 0.006 | 0.874 ± 0.002 | 0.008 ± 0.000 | 0.934 ± 0.002 | 0.008 ± 0.000 | 0.671 ± 0.013 | 0.490 ± 0.019 | 0.981 ± 0.004 | 0.988 ± 0.001 | 0.978 ± 0.001 | 0.885 ± 0.006 |
+| without flat run | 0.913 ± 0.009 | 0.803 ± 0.006 | 0.855 ± 0.001 | 0.009 ± 0.001 | 0.918 ± 0.001 | 0.009 ± 0.001 | 0.482 ± 0.020 | 0.504 ± 0.015 | 0.981 ± 0.003 | 0.989 ± 0.002 | 0.976 ± 0.001 | 0.888 ± 0.002 |
+| without neighbour slope | 0.919 ± 0.010 | 0.807 ± 0.008 | 0.859 ± 0.001 | 0.008 ± 0.001 | 0.915 ± 0.001 | 0.008 ± 0.001 | 0.604 ± 0.014 | 0.422 ± 0.019 | 0.981 ± 0.002 | 0.985 ± 0.002 | 0.971 ± 0.002 | 0.879 ± 0.011 |
+| Intel-only (section 4) | 0.116 ± 0.000 | 0.818 ± 0.002 | 0.204 ± 0.000 | 0.695 ± 0.000 | 0.118 ± 0.000 | 0.695 ± 0.000 | 0.618 ± 0.007 | 0.740 ± 0.001 | 0.840 ± 0.006 | 0.768 ± 0.011 | 0.944 ± 0.001 | 0.999 ± 0.001 |
+| family: isolation_forest | 0.289 ± 0.015 | 0.307 ± 0.016 | 0.298 ± 0.015 | 0.085 ± 0.002 | 0.275 ± 0.009 | 0.085 ± 0.002 | 0.512 ± 0.016 | 0.071 ± 0.010 | 0.249 ± 0.090 | 0.060 ± 0.011 | 0.945 ± 0.020 | 0.004 ± 0.001 |
+| family: lof | 0.185 ± 0.008 | 0.312 ± 0.015 | 0.232 ± 0.010 | 0.155 ± 0.006 | 0.165 ± 0.008 | 0.155 ± 0.006 | 0.468 ± 0.028 | 0.298 ± 0.022 | 0.142 ± 0.019 | 0.405 ± 0.024 | 0.462 ± 0.066 | 0.099 ± 0.014 |
+| family: xgboost | 0.714 ± 0.004 | 0.913 ± 0.001 | 0.801 ± 0.002 | 0.041 ± 0.001 | 0.933 ± 0.002 | 0.041 ± 0.001 | 0.840 ± 0.004 | 0.699 ± 0.003 | 0.990 ± 0.002 | 0.998 ± 0.001 | 0.989 ± 0.002 | 0.961 ± 0.002 |
+| family: logistic_regression | 0.427 ± 0.002 | 0.750 ± 0.001 | 0.544 ± 0.002 | 0.113 ± 0.001 | 0.601 ± 0.002 | 0.113 ± 0.001 | 0.615 ± 0.005 | 0.366 ± 0.007 | 0.918 ± 0.002 | 0.885 ± 0.006 | 0.978 ± 0.002 | 0.740 ± 0.014 |
+
+## Test 1, held-out windows per source
+
+| | precision | recall | f1 | false_alarms | pr_auc | false_alarms_per_sensor_day | recall_stuck | recall_drift | recall_sine | recall_ramp | recall_pattern | recall_uniform |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| array_of_things | 0.708 ± 0.015 | 0.689 ± 0.036 | 0.699 ± 0.022 | 0.030 ± 0.002 | 0.797 ± 0.003 | 0.030 ± 0.002 | 0.603 ± 0.039 | 0.238 ± 0.064 | 0.925 ± 0.017 | 0.954 ± 0.010 | 0.932 ± 0.025 | 0.488 ± 0.132 |
+| beijing | 0.909 ± 0.006 | 0.813 ± 0.004 | 0.858 ± 0.000 | 0.009 ± 0.001 | 0.923 ± 0.001 | 0.009 ± 0.001 | 0.601 ± 0.006 | 0.424 ± 0.014 | 0.980 ± 0.004 | 0.996 ± 0.002 | 0.995 ± 0.002 | 0.884 ± 0.013 |
+| bellinge | 0.776 ± 0.035 | 0.627 ± 0.018 | 0.693 ± 0.011 | 0.021 ± 0.005 | 0.751 ± 0.006 | 0.021 ± 0.005 | 0.414 ± 0.025 | 0.224 ± 0.033 | 0.819 ± 0.027 | 0.920 ± 0.018 | 0.774 ± 0.009 | 0.628 ± 0.008 |
+| chicago_beach | 0.846 ± 0.034 | 0.713 ± 0.024 | 0.774 ± 0.007 | 0.015 ± 0.004 | 0.841 ± 0.007 | 0.015 ± 0.004 | 0.505 ± 0.062 | 0.238 ± 0.028 | 0.966 ± 0.014 | 0.970 ± 0.009 | 0.977 ± 0.012 | 0.627 ± 0.038 |
+| emergency_calls | 1.000 ± 0.000 | 0.606 ± 0.139 | 0.748 ± 0.112 | 0.000 ± 0.000 | 0.984 ± 0.022 | 0.000 ± 0.000 | 0.500 ± 0.500 | 0.167 ± 0.289 | 1.000 ± 0.000 | 0.667 ± 0.577 | 1.000 ± 0.000 | 0.333 ± 0.577 |
+| ett | 0.856 ± 0.015 | 0.750 ± 0.035 | 0.799 ± 0.016 | 0.014 ± 0.002 | 0.851 ± 0.015 | 0.014 ± 0.002 | 0.279 ± 0.047 | 0.243 ± 0.156 | 1.000 ± 0.000 | 0.984 ± 0.013 | 1.000 ± 0.000 | 0.984 ± 0.027 |
+| intel_lab | 0.675 ± 0.045 | 0.684 ± 0.074 | 0.676 ± 0.023 | 0.038 ± 0.012 | 0.768 ± 0.016 | 0.038 ± 0.012 | 0.500 ± 0.225 | 0.343 ± 0.247 | 0.960 ± 0.035 | 0.960 ± 0.035 | 0.812 ± 0.062 | 0.518 ± 0.076 |
+| jena | 0.933 ± 0.010 | 0.854 ± 0.020 | 0.892 ± 0.016 | 0.007 ± 0.001 | 0.936 ± 0.004 | 0.007 ± 0.001 | 0.862 ± 0.060 | 0.322 ± 0.087 | 1.000 ± 0.000 | 0.977 ± 0.020 | 1.000 ± 0.000 | 0.966 ± 0.034 |
+| melbourne | 0.925 ± 0.005 | 0.795 ± 0.017 | 0.855 ± 0.008 | 0.007 ± 0.001 | 0.925 ± 0.001 | 0.007 ± 0.001 | 0.630 ± 0.065 | 0.349 ± 0.033 | 0.985 ± 0.004 | 0.999 ± 0.001 | 0.964 ± 0.001 | 0.842 ± 0.005 |
+| nab | 0.933 ± 0.115 | 0.389 ± 0.255 | 0.504 ± 0.221 | 0.007 ± 0.011 | 0.671 ± 0.160 | 0.007 ± 0.011 | 0.333 ± 0.577 | 0.000 ± 0.000 | 0.333 ± 0.577 | 1.000 ± 0.000 | 0.667 ± 0.577 | 0.000 ± 0.000 |
+| noaa_tides | 1.000 ± 0.000 | 0.733 ± 0.058 | 0.845 ± 0.038 | 0.000 ± 0.000 | 0.921 ± 0.041 | 0.000 ± 0.000 | 0.333 ± 0.289 | 0.167 ± 0.289 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 |
+| sensor_community | 0.845 ± 0.032 | 0.754 ± 0.030 | 0.796 ± 0.007 | 0.015 ± 0.004 | 0.865 ± 0.023 | 0.015 ± 0.004 | 0.651 ± 0.215 | 0.262 ± 0.086 | 0.897 ± 0.090 | 0.897 ± 0.090 | 1.000 ± 0.000 | 0.833 ± 0.289 |
+| traffic_speeds | 0.981 ± 0.007 | 0.767 ± 0.024 | 0.861 ± 0.017 | 0.002 ± 0.001 | 0.936 ± 0.002 | 0.002 ± 0.001 | 0.342 ± 0.125 | 0.315 ± 0.125 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.947 ± 0.027 | 0.991 ± 0.016 |
+| uci_air_quality | 0.966 ± 0.023 | 0.700 ± 0.019 | 0.811 ± 0.020 | 0.003 ± 0.002 | 0.890 ± 0.022 | 0.003 ± 0.002 | 0.428 ± 0.086 | 0.083 ± 0.029 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.683 ± 0.029 |
+| uci_household | 0.994 ± 0.006 | 0.792 ± 0.019 | 0.881 ± 0.011 | 0.001 ± 0.001 | 0.945 ± 0.010 | 0.001 ± 0.001 | 0.481 ± 0.048 | 0.318 ± 0.048 | 0.992 ± 0.013 | 1.000 ± 0.000 | 0.984 ± 0.013 | 0.977 ± 0.023 |
+| uci_load | 0.966 ± 0.003 | 0.917 ± 0.005 | 0.941 ± 0.002 | 0.004 ± 0.000 | 0.978 ± 0.001 | 0.004 ± 0.000 | 0.805 ± 0.015 | 0.713 ± 0.014 | 0.999 ± 0.001 | 0.997 ± 0.001 | 0.995 ± 0.001 | 0.995 ± 0.002 |
+| uk_flood | 0.709 ± 0.026 | 0.763 ± 0.021 | 0.735 ± 0.016 | 0.035 ± 0.004 | 0.814 ± 0.014 | 0.035 ± 0.004 | 0.508 ± 0.067 | 0.220 ± 0.056 | 0.959 ± 0.039 | 0.976 ± 0.000 | 0.976 ± 0.012 | 0.939 ± 0.012 |
+| uk_traffic | 1.000 ± 0.000 | 0.750 ± 0.050 | 0.857 ± 0.033 | 0.000 ± 0.000 | 0.928 ± 0.011 | 0.000 ± 0.000 | 0.556 ± 0.096 | 0.306 ± 0.048 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.667 ± 0.333 |
+| usgs | 1.000 ± 0.000 | 0.889 ± 0.192 | 0.933 ± 0.115 | 0.000 ± 0.000 | 1.000 ± 0.000 | 0.000 ± 0.000 | nan ± nan | nan ± nan | 1.000 ± 0.000 | nan ± nan | nan ± nan | nan ± nan |
+
+## Test 2, real faults
+
+| | windows | flagged | clean_test_flagged |
+|---|---|---|---|
+| bellinge / long-window | 3156.000 ± 0.000 | 0.043 ± 0.008 | 0.021 ± 0.005 |
+| bellinge / Intel-only (section 4) | 3156.000 ± 0.000 | 0.432 ± 0.002 | 0.704 ± 0.002 |
+| intel_lab / long-window | 1998.000 ± 0.000 | 0.063 ± 0.006 | 0.038 ± 0.012 |
+| intel_lab / Intel-only (section 4) | 1998.000 ± 0.000 | 0.267 ± 0.000 | 0.000 ± 0.001 |
+
+## Test 3, events
+
+| | windows | flagged | clean_test_flagged |
+|---|---|---|---|
+| emergency_calls / long-window | 28.000 ± 0.000 | 0.000 ± 0.000 | 0.000 ± 0.000 |
+| emergency_calls / Intel-only (section 4) | 28.000 ± 0.000 | 0.607 ± 0.000 | 0.586 ± 0.015 |
+| nab / long-window | 26.000 ± 0.000 | 0.038 ± 0.000 | 0.007 ± 0.011 |
+| nab / Intel-only (section 4) | 26.000 ± 0.000 | 0.885 ± 0.000 | 0.882 ± 0.020 |
+
+## Test 4, unseen source
+
+| | precision | recall | f1 | false_alarms | pr_auc | false_alarms_per_sensor_day | recall_stuck | recall_drift | recall_sine | recall_ramp | recall_pattern | recall_uniform |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| array_of_things | 0.461 ± 0.055 | 0.764 ± 0.020 | 0.573 ± 0.040 | 0.097 ± 0.024 | 0.756 ± 0.010 | 0.097 ± 0.024 | 0.620 ± 0.024 | 0.333 ± 0.045 | 0.925 ± 0.025 | 0.917 ± 0.040 | 0.928 ± 0.030 | 0.869 ± 0.028 |
+| beijing | 0.816 ± 0.029 | 0.728 ± 0.004 | 0.769 ± 0.015 | 0.018 ± 0.003 | 0.851 ± 0.008 | 0.018 ± 0.003 | 0.534 ± 0.060 | 0.248 ± 0.011 | 0.989 ± 0.002 | 0.996 ± 0.001 | 0.994 ± 0.002 | 0.604 ± 0.069 |
+| bellinge | 0.395 ± 0.018 | 0.591 ± 0.006 | 0.473 ± 0.013 | 0.103 ± 0.008 | 0.568 ± 0.009 | 0.103 ± 0.008 | 0.398 ± 0.024 | 0.203 ± 0.017 | 0.823 ± 0.021 | 0.901 ± 0.022 | 0.765 ± 0.022 | 0.470 ± 0.060 |
+| chicago_beach | 0.642 ± 0.027 | 0.730 ± 0.008 | 0.683 ± 0.016 | 0.046 ± 0.005 | 0.771 ± 0.013 | 0.046 ± 0.005 | 0.377 ± 0.006 | 0.257 ± 0.028 | 0.969 ± 0.003 | 0.976 ± 0.009 | 0.982 ± 0.009 | 0.820 ± 0.020 |
+| emergency_calls | 1.000 ± 0.000 | 0.485 ± 0.052 | 0.652 ± 0.047 | 0.000 ± 0.000 | 0.963 ± 0.033 | 0.000 ± 0.000 | 0.667 ± 0.289 | 0.000 ± 0.000 | 1.000 ± 0.000 | 0.000 ± 0.000 | 0.833 ± 0.289 | 0.500 ± 0.500 |
+| ett | 0.687 ± 0.020 | 0.742 ± 0.030 | 0.713 ± 0.009 | 0.038 ± 0.005 | 0.787 ± 0.016 | 0.038 ± 0.005 | 0.178 ± 0.036 | 0.290 ± 0.140 | 1.000 ± 0.000 | 0.992 ± 0.013 | 1.000 ± 0.000 | 0.984 ± 0.013 |
+| intel_lab | 0.601 ± 0.015 | 0.667 ± 0.058 | 0.631 ± 0.035 | 0.050 ± 0.001 | 0.705 ± 0.016 | 0.050 ± 0.001 | 0.500 ± 0.108 | 0.385 ± 0.225 | 0.940 ± 0.059 | 0.880 ± 0.059 | 0.750 ± 0.000 | 0.538 ± 0.087 |
+| jena | 0.837 ± 0.020 | 0.843 ± 0.003 | 0.840 ± 0.011 | 0.018 ± 0.003 | 0.909 ± 0.003 | 0.018 ± 0.003 | 0.862 ± 0.069 | 0.253 ± 0.040 | 1.000 ± 0.000 | 0.977 ± 0.020 | 1.000 ± 0.000 | 0.966 ± 0.034 |
+| melbourne | 0.837 ± 0.006 | 0.675 ± 0.020 | 0.747 ± 0.010 | 0.015 ± 0.001 | 0.822 ± 0.005 | 0.015 ± 0.001 | 0.416 ± 0.019 | 0.153 ± 0.039 | 0.915 ± 0.012 | 0.938 ± 0.011 | 0.873 ± 0.025 | 0.756 ± 0.042 |
+| nab | 0.917 ± 0.144 | 0.333 ± 0.167 | 0.462 ± 0.161 | 0.007 ± 0.011 | 0.698 ± 0.202 | 0.007 ± 0.011 | 0.333 ± 0.577 | 0.000 ± 0.000 | 0.000 ± 0.000 | 0.667 ± 0.577 | 0.667 ± 0.577 | 0.333 ± 0.577 |
+| noaa_tides | 1.000 ± 0.000 | 0.667 ± 0.058 | 0.799 ± 0.042 | 0.000 ± 0.000 | 0.893 ± 0.037 | 0.000 ± 0.000 | 0.167 ± 0.289 | 0.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 |
+| sensor_community | 0.834 ± 0.020 | 0.711 ± 0.079 | 0.766 ± 0.053 | 0.015 ± 0.002 | 0.845 ± 0.032 | 0.015 ± 0.002 | 0.508 ± 0.198 | 0.151 ± 0.144 | 0.897 ± 0.090 | 0.897 ± 0.090 | 1.000 ± 0.000 | 0.833 ± 0.289 |
+| traffic_speeds | 0.804 ± 0.107 | 0.580 ± 0.022 | 0.671 ± 0.031 | 0.017 ± 0.011 | 0.751 ± 0.053 | 0.017 ± 0.011 | 0.108 ± 0.054 | 0.216 ± 0.143 | 0.955 ± 0.031 | 1.000 ± 0.000 | 0.363 ± 0.064 | 0.838 ± 0.027 |
+| uci_air_quality | 0.983 ± 0.019 | 0.645 ± 0.008 | 0.779 ± 0.011 | 0.001 ± 0.001 | 0.852 ± 0.005 | 0.001 ± 0.001 | 0.247 ± 0.055 | 0.033 ± 0.029 | 1.000 ± 0.000 | 0.951 ± 0.050 | 1.000 ± 0.000 | 0.633 ± 0.058 |
+| uci_household | 1.000 ± 0.000 | 0.729 ± 0.008 | 0.843 ± 0.005 | 0.000 ± 0.000 | 0.879 ± 0.026 | 0.000 ± 0.000 | 0.426 ± 0.027 | 0.070 ± 0.023 | 1.000 ± 0.000 | 0.953 ± 0.040 | 0.984 ± 0.013 | 0.938 ± 0.036 |
+| uci_load | 0.906 ± 0.019 | 0.747 ± 0.005 | 0.819 ± 0.010 | 0.009 ± 0.002 | 0.882 ± 0.003 | 0.009 ± 0.002 | 0.482 ± 0.020 | 0.101 ± 0.035 | 1.000 ± 0.000 | 0.941 ± 0.008 | 0.991 ± 0.002 | 0.967 ± 0.013 |
+| uk_flood | 0.290 ± 0.009 | 0.862 ± 0.032 | 0.434 ± 0.011 | 0.235 ± 0.013 | 0.661 ± 0.006 | 0.235 ± 0.013 | 0.720 ± 0.044 | 0.593 ± 0.102 | 0.955 ± 0.037 | 0.992 ± 0.007 | 0.984 ± 0.019 | 0.927 ± 0.012 |
+| uk_traffic | 1.000 ± 0.000 | 0.767 ± 0.058 | 0.867 ± 0.038 | 0.000 ± 0.000 | 0.930 ± 0.011 | 0.000 ± 0.000 | 0.667 ± 0.289 | 0.306 ± 0.048 | 1.000 ± 0.000 | 1.000 ± 0.000 | 1.000 ± 0.000 | 0.667 ± 0.333 |
+| usgs | 1.000 ± 0.000 | 0.889 ± 0.192 | 0.933 ± 0.115 | 0.000 ± 0.000 | 1.000 ± 0.000 | 0.000 ± 0.000 | nan ± nan | nan ± nan | 1.000 ± 0.000 | nan ± nan | nan ± nan | nan ± nan |
 ```
 
 ## 5. Caveats

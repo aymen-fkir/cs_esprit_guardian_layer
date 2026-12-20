@@ -361,7 +361,7 @@ class PreProcess:
             ).var(axis=1)
             top, middle = float(variances.max()), float(np.median(variances))
             if middle > 0:
-                features["rolling_variance_ratio"] = top / middle
+                features["rolling_variance_ratio"] = min(top / middle, cfg.ratio_cap)
             elif top > 0:  # flat most of the time, then a burst
                 features["rolling_variance_ratio"] = cfg.ratio_cap
         return features

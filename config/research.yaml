@@ -167,7 +167,7 @@ short_window:
   - 108
   - 109
   short_model_dir: models/short_window
-  cache_version: 3
+  cache_version: 4
   short_params: {}
   rate_sources:
     '1.0': grid_frequency
@@ -212,8 +212,8 @@ long_window:
     - lw_neighbor_count
   long_model_dir: models/long_window
   false_alarms_per_sensor_day: 0.04
-  long_workers: 6
-  long_cache_version: 3
+  long_workers: 2
+  long_cache_version: 4
   live_hours: 24
   long_only:
   - lw_flat_run_share
