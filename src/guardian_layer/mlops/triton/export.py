@@ -47,13 +47,20 @@ def export_to_triton(model_name: str, version: str) -> TritonExport:
         settings.backoff_s,
         settings.load_timeout_s,
     ) as triton:
-        deps = build_dependencies(settings, storage_options(s3), triton, MlflowClient())
+        deps = build_dependencies(
+            settings,
+            get_settings().inference.meta_file,
+            storage_options(s3),
+            triton,
+            MlflowClient(),
+        )
         exporter = ExporterFactory(deps).create(settings.exporter_name)
         return exporter.export(model_name, version)
 
 
 def build_dependencies(
     settings: TritonExportSettings,
+    meta_file: str,
     storage_options: dict[str, str],
     triton: TritonClient,
     client: MlflowClient,
@@ -61,11 +68,11 @@ def build_dependencies(
     """The export steps wired to MLflow, the dataset store and the given Triton."""
     renderer = ModelConfigRenderer(settings.max_batch_size)
     return ExportDependencies(
-        source=ModelSource(client, settings.dataset_uri_tag),
+        source=ModelSource(client, settings.dataset_uri_tag, meta_file),
         sampler=SplitSampler(
             settings.sample_rows, settings.min_rows_per_class, storage_options
         ),
-        builder=RepositoryBuilder(renderer),
+        builder=RepositoryBuilder(renderer, meta_file),
         renderer=renderer,
         triton=triton,
         comparer=PredictionComparer(settings.atol),

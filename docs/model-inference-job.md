@@ -46,8 +46,11 @@ telemetry-validated ──► static-check-pipeline ──► model-verification
      `/inference.GRPCInferenceService/ModelInfer` (`triton:8001`), chunking batches larger
      than `max_batch_size` (`1024`) concurrently via `asyncio.gather`.
    - Converts output probabilities (`[P(normal), P(sensor_malfunction), P(not_sensor_data)]`)
-     via `score = 1 - P(normal)` and applies the nearest rate threshold from
-     `models/short_window/meta.json`.
+     via `score = 1 - P(normal)` and applies the nearest rate threshold from the
+     `meta.json` next to the version Triton serves
+     (`/triton/production/<model>/<version>/meta.json`, mounted read-only). A served
+     version without `meta.json` stops the job; settings defaults apply only while
+     no version is deployed.
    - Emits an `AnomalyRecord` (keyed by `device_id`) to `telemetry-anomaly` whenever
      `score > threshold`.
 4. **Failure semantics (DLQ with signal & reason).** Transient gRPC errors
@@ -109,7 +112,7 @@ Environment variables of `model-inference-submitter` (read at submission time):
 | `TRITON_BACKOFF_S` | `triton_export.backoff_s` (`1.0`) |
 | `MODEL_INFERENCE_ASYNC_CAPACITY` | `100` |
 | `MODEL_INFERENCE_ASYNC_TIMEOUT_S` | `60.0` |
-| `MODEL_META_PATH` | `/opt/flink/usrlib/models/short_window/meta.json` |
+| `MODEL_META_PATH` | unset: `/triton/production/<model>/<highest version>/meta.json` |
 | `MODEL_INFERENCE_THRESHOLD` | unset (uses `meta.json` rate thresholds) |
 | `MODEL_INFERENCE_MIN_RATE` | `inference.short_window_min_rate` (`0.5`) |
 

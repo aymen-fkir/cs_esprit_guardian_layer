@@ -65,6 +65,9 @@ x-flink-common: &flink-common
     - flink_savepoints:/opt/flink/savepoints
     - vault_keys:/vault/secrets:ro
     - ../../secrets/kafka/ca.crt:/etc/kafka/secrets/ca.crt:ro
+    # #194: the inference operators read the served version's meta.json here;
+    # same path as triton_deploy.environments.production.repository_path
+    - triton_repository:/triton/production:ro
   networks:
     - shared-backend
 
@@ -315,6 +318,9 @@ volumes:
   flink_checkpoints:
   flink_savepoints:
   vault_keys:
+  # the production Triton's repository (compose.triton-production.yml), read only
+  triton_repository:
+    name: triton_repository
 
 secrets:
   kafka_client_password:

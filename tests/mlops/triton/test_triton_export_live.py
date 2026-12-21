@@ -79,6 +79,8 @@ def register(
     model = XGBClassifier(n_estimators=20, max_depth=3).fit(features, labels)
     with mlflow.start_run():
         mlflow.set_tag("dataset_uri", str(parquet))
+        # the export copies the run's meta.json next to the model (#194)
+        mlflow.log_text("{}", "training/model/meta.json")
         info = mlflow_xgboost.log_model(model, name="model", registered_model_name=name)
     return str(info.registered_model_version), model
 
@@ -100,7 +102,9 @@ def exporter() -> Iterator[FilExporter]:
         config.backoff_s,
         config.load_timeout_s,
     ) as triton:
-        yield FilExporter(build_dependencies(config, {}, triton, MlflowClient()))
+        yield FilExporter(
+            build_dependencies(config, "meta.json", {}, triton, MlflowClient())
+        )
 
 
 def with_source(exporter: FilExporter, source: ModelSource) -> FilExporter:
@@ -205,7 +209,8 @@ def test_corrupted_model_fails(
 ) -> None:
     version, _ = register(registered, tmp_path)
     corrupted = with_source(
-        exporter, ModelSource(MlflowClient(), "dataset_uri", download=corrupt)
+        exporter,
+        ModelSource(MlflowClient(), "dataset_uri", "meta.json", download=corrupt),
     )
     with pytest.raises(UnreadableModelError):
         corrupted.export(registered, version)

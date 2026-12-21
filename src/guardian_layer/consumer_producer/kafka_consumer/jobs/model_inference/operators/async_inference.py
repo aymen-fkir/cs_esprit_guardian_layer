@@ -109,6 +109,7 @@ class TritonAsyncInference(AsyncFunctionBase):
 
         self._meta = load_model_meta(
             self._meta_path,
+            model_name=self._model_name,
             threshold_override=self._threshold_override,
         )
         self._resolved_max_batch_size = (

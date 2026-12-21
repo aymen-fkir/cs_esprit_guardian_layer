@@ -7,6 +7,7 @@ from .metadata import (
     anomaly_scores,
     default_meta_path,
     load_model_meta,
+    served_meta_path,
     threshold_for,
 )
 
@@ -18,6 +19,7 @@ __all__ = [
     "encode_batch_row",
     "extract_sensor_metadata",
     "load_model_meta",
+    "served_meta_path",
     "threshold_for",
     "triton_dlq_record",
 ]

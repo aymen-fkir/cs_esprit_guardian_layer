@@ -21,6 +21,9 @@ services:
       <<: *dev-processing-env
 
   taskmanager:
+    # dev Triton serves the local folder (triton-production.dev.yml), so read it too
+    volumes:
+      - ../../triton_repository:/triton/production:ro
     environment:
       <<: *dev-processing-env
       # Pass a Postgres or Supabase URL via *_DATABASE_URL; empty falls back to local Compose Postgres

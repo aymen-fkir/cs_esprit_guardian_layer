@@ -144,11 +144,13 @@ class DirectFeatureBatch(ProcessFunction):
         self,
         window_seconds: int = 20,
         *,
+        model_name: str = "short_window",
         meta_path: str | None = None,
         min_rate: float | None = None,
     ) -> None:
         super().__init__()
         self._window_seconds = window_seconds
+        self._model_name = model_name
         self._meta_path = meta_path
         self._min_rate = min_rate
 
@@ -156,7 +158,8 @@ class DirectFeatureBatch(ProcessFunction):
         settings = get_settings()
         self._preprocessor = PreProcess()
         self._decompose = Decompose()
-        self._meta = load_model_meta(self._meta_path)
+        # in open(), not at submission: a redeploy replaces the version folder
+        self._meta = load_model_meta(self._meta_path, model_name=self._model_name)
         self._resolved_min_rate = (
             settings.inference.short_window_min_rate
             if self._min_rate is None
@@ -234,6 +237,7 @@ class FeatureBatchWindow(KeyedProcessFunction):
         window_seconds: int = 20,
         *,
         slide_seconds: int | None = None,
+        model_name: str = "short_window",
         meta_path: str | None = None,
         min_rate: float | None = None,
     ) -> None:
@@ -251,6 +255,7 @@ class FeatureBatchWindow(KeyedProcessFunction):
         self._slide_seconds = resolved_slide
         self._slide_ms = resolved_slide * 1000
         self._is_sliding = resolved_slide < window_seconds
+        self._model_name = model_name
         self._meta_path = meta_path
         self._min_rate = min_rate
 
@@ -258,7 +263,8 @@ class FeatureBatchWindow(KeyedProcessFunction):
         settings = get_settings()
         self._preprocessor = PreProcess()
         self._decompose = Decompose()
-        self._meta = load_model_meta(self._meta_path)
+        # in open(), not at submission: a redeploy replaces the version folder
+        self._meta = load_model_meta(self._meta_path, model_name=self._model_name)
         self._resolved_min_rate = (
             settings.inference.short_window_min_rate
             if self._min_rate is None

@@ -8,6 +8,7 @@ import logging
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any, cast
 
 import grpc
@@ -57,6 +58,7 @@ from guardian_layer.consumer_producer.kafka_consumer.jobs.model_inference import
     encode_infer_request,
     load_model_meta,
     normalize_grpc_target,
+    served_meta_path,
     threshold_for,
 )
 from guardian_layer.consumer_producer.kafka_consumer.shared.dlq import REJECTED
@@ -69,6 +71,7 @@ from guardian_layer.consumer_producer.kafka_consumer.shared.supabase_sink import
 from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.storage import ModelOutput, TransformedWindow, create_schema
+from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.helpers import find_project_root
 from guardian_layer.utils.schema import Anomalies, Metadata, Sensor
 
@@ -343,6 +346,52 @@ def test_load_model_meta_and_threshold_match_baseline_model(tmp_path):
     overridden = load_model_meta(meta_path, threshold_override=0.75)
     assert overridden.rate_thresholds == {}
     assert threshold_for(overridden, 20.0) == pytest.approx(0.75)
+
+
+METADATA_MODULE = (
+    "guardian_layer.consumer_producer.kafka_consumer.jobs.model_inference"
+    ".helpers.metadata"
+)
+
+
+def _serve_from(monkeypatch: pytest.MonkeyPatch, repository: Path) -> None:
+    """Point Flink's production Triton repository at `repository` (#194)."""
+    settings = get_settings().model_copy(deep=True)
+    settings.triton_deploy.environments["production"].repository_path = str(repository)
+    monkeypatch.setattr(f"{METADATA_MODULE}.get_settings", lambda: settings)
+    monkeypatch.delenv("MODEL_META_PATH", raising=False)
+
+
+def test_served_meta_path_picks_the_highest_numeric_version(tmp_path: Path) -> None:
+    # Triton loads the highest version folder; staging leftovers are not versions
+    for name in ("2", "10", ".staging-ab12", "notes"):
+        (tmp_path / name).mkdir()
+    assert served_meta_path(tmp_path, "meta.json") == tmp_path / "10" / "meta.json"
+
+
+def test_served_meta_path_is_none_when_nothing_is_deployed(tmp_path: Path) -> None:
+    assert served_meta_path(tmp_path / "short_window", "meta.json") is None
+
+
+def test_flink_reads_the_meta_of_the_served_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    version_dir = tmp_path / "short_window" / "4"
+    version_dir.mkdir(parents=True)
+    _write_short_window_meta(version_dir)
+    _serve_from(monkeypatch, tmp_path)
+    meta = load_model_meta(model_name="short_window")
+    assert meta.threshold == pytest.approx(0.8853591307997704)
+    assert meta.rate_thresholds == {1.0: 0.9419571571052074, 10.0: 0.8853591307997704}
+
+
+def test_served_version_without_meta_fails_instead_of_using_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "short_window" / "3").mkdir(parents=True)
+    _serve_from(monkeypatch, tmp_path)
+    with pytest.raises(FileNotFoundError, match="3"):
+        load_model_meta(model_name="short_window")
 
 
 def test_protobuf_request_and_response_roundtrip():

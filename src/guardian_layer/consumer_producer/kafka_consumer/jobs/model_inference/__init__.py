@@ -51,6 +51,7 @@ from .helpers import (
     encode_batch_row,
     extract_sensor_metadata,
     load_model_meta,
+    served_meta_path,
     threshold_for,
     triton_dlq_record,
 )
@@ -107,6 +108,7 @@ __all__ = [
     "encode_infer_request",
     "extract_sensor_metadata",
     "load_model_meta",
+    "served_meta_path",
     "normalize_grpc_target",
     "threshold_for",
     "triton_dlq_record",

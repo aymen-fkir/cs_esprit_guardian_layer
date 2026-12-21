@@ -147,7 +147,6 @@ Test doubles (`MemoryUploader`, `MemoryObjectVerifier`, `StubLabeler`) live in `
 | `split_train` / `split_val` / `split_test` | 0.70 / 0.15 / 0.15 | Chronological ratios |
 | `min_coverage_short_hours` | 4.0 | Min span for `short` |
 | `min_coverage_long_hours` | 72.0 | Min span for `long` |
-| `short_model_dir` | `models/short_window` | Short label model |
 
 ## Live env
 

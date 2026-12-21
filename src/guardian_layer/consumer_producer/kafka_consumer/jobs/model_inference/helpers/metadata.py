@@ -15,29 +15,38 @@ from guardian_layer.models.processing import ModelMeta
 from guardian_layer.pipelines.denoise import cleaning_setup
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.utils.config import get_settings
-from guardian_layer.utils.helpers import find_project_root
+from guardian_layer.utils.logger import get_logger
 
 from ..constants import Float64Array, Int64Array
 
+logger = get_logger(__name__)
 
-def default_meta_path() -> Path:
-    """Locate ``models/short_window/meta.json`` from env, image, or repo root."""
+# Flink scores live readings, so it reads the repository the production Triton serves
+SERVED_ENVIRONMENT = "production"
+
+
+def served_meta_path(model_dir: Path, meta_file: str) -> Path | None:
+    """The meta.json of the highest version folder, the one Triton loads (#194);
+    None when no version is deployed."""
+    if not model_dir.is_dir():
+        return None
+    versions = [p.name for p in model_dir.iterdir() if p.is_dir() and p.name.isdigit()]
+    if not versions:
+        return None
+    return model_dir / max(versions, key=int) / meta_file
+
+
+def default_meta_path(model_name: str) -> Path | None:
+    """``MODEL_META_PATH`` when set, else the served version's meta.json in the
+    production Triton repository (#194); None when no version is deployed."""
     override = os.getenv("MODEL_META_PATH", "").strip()
     if override:
         return Path(override)
     settings = get_settings()
-    relative = (
-        Path(settings.dataset_builder.short_model_dir) / settings.inference.meta_file
+    environment = settings.triton_deploy.environments[SERVED_ENVIRONMENT]
+    return served_meta_path(
+        Path(environment.repository_path) / model_name, settings.inference.meta_file
     )
-    root = find_project_root()
-    if root is not None:
-        candidate = root / relative
-        if candidate.is_file():
-            return candidate
-    image_candidate = Path("/opt/flink/usrlib") / relative
-    if image_candidate.is_file():
-        return image_candidate
-    return relative
 
 
 def _trained_cleaning(keys: tuple[str, ...]) -> dict[str, Any] | None:
@@ -76,16 +85,23 @@ def _default_model_meta(threshold_override: float | None = None) -> ModelMeta:
 def load_model_meta(
     meta_path: str | Path | None = None,
     *,
+    model_name: str = "short_window",
     threshold_override: float | None = None,
 ) -> ModelMeta:
-    """Read ``meta.json`` when present, or fall back to ``config/settings.yaml``."""
-    explicit_env = os.getenv("MODEL_META_PATH", "").strip()
-    is_explicit = meta_path is not None or bool(explicit_env)
-    path = Path(meta_path) if meta_path is not None else default_meta_path()
-    if not path.is_file():
-        if is_explicit:
-            raise FileNotFoundError(f"Model metadata file not found: {path}")
+    """Read the served model's ``meta.json`` (#194).
+
+    A path that is set or found but has no file raises: a served version without
+    its meta must not be scored with default thresholds. Only when no version is
+    deployed at all are the ``config/settings.yaml`` defaults used, with a warning.
+    """
+    path = Path(meta_path) if meta_path is not None else default_meta_path(model_name)
+    if path is None:
+        logger.warning(
+            "No deployed version of %s; using the settings thresholds", model_name
+        )
         return _default_model_meta(threshold_override=threshold_override)
+    if not path.is_file():
+        raise FileNotFoundError(f"Model metadata file not found: {path}")
 
     meta = json.loads(path.read_text(encoding="utf-8"))
     files = get_settings().inference

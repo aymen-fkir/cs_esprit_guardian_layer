@@ -80,8 +80,11 @@ def test_missing_bucket_settings_raise_missing_dataset_error(
 def test_build_dependencies_wires_settings() -> None:
     settings = TritonExportSettings(max_batch_size=8, atol=1e-3)
     triton = object()
-    deps = export.build_dependencies(settings, {}, triton, object())  # type: ignore[arg-type]
+    deps = export.build_dependencies(settings, "meta.json", {}, triton, object())  # type: ignore[arg-type]
     assert deps.renderer.max_batch_size == 8
     assert deps.max_batch_size == 8
     assert deps.atol == 1e-3
     assert deps.triton is triton
+    # #194: the export downloads and copies the run's meta.json under this name
+    assert deps.source.meta_file == "meta.json"  # type: ignore[attr-defined]
+    assert deps.builder.meta_file == "meta.json"
