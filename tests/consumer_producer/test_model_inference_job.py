@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import shutil
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -49,6 +50,7 @@ from guardian_layer.consumer_producer.kafka_consumer.jobs.model_inference import
     ModelInferRequest,
     ModelInferResponse,
     RouteInferenceOutcome,
+    ServedMeta,
     TritonAsyncInference,
     TritonAsyncProcessAdapter,
     TritonInferenceError,
@@ -392,6 +394,61 @@ def test_served_version_without_meta_fails_instead_of_using_defaults(
     _serve_from(monkeypatch, tmp_path)
     with pytest.raises(FileNotFoundError, match="3"):
         load_model_meta(model_name="short_window")
+
+
+def _serve_version(repository: Path, version: str, threshold: float) -> None:
+    version_dir = repository / "short_window" / version
+    version_dir.mkdir(parents=True)
+    path = _write_short_window_meta(version_dir)
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc["threshold"] = threshold
+    path.write_text(json.dumps(doc), encoding="utf-8")
+
+
+def test_served_meta_follows_a_deploy_without_a_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Triton loads a deployed version at once; Flink must switch thresholds too
+    _serve_version(tmp_path, "4", 0.61)
+    _serve_from(monkeypatch, tmp_path)
+    served = ServedMeta(None, model_name="short_window")
+    assert served.current().threshold == pytest.approx(0.61)
+    _serve_version(tmp_path, "5", 0.72)
+    assert served.current().threshold == pytest.approx(0.72)
+
+
+def test_served_meta_returns_to_the_kept_version_after_a_rollback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _serve_version(tmp_path, "4", 0.61)
+    _serve_version(tmp_path, "5", 0.72)
+    _serve_from(monkeypatch, tmp_path)
+    served = ServedMeta(None, model_name="short_window")
+    assert served.current().threshold == pytest.approx(0.72)
+    shutil.rmtree(tmp_path / "short_window" / "5")
+    assert served.current().threshold == pytest.approx(0.61)
+
+
+def test_served_meta_rereads_only_when_the_version_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _serve_version(tmp_path, "4", 0.61)
+    _serve_from(monkeypatch, tmp_path)
+    served = ServedMeta(None, model_name="short_window")
+    first = served.current()
+    assert served.current() is first
+
+
+def test_served_meta_keeps_an_explicit_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # MODEL_META_PATH or meta_path pins the meta; deploys do not move it
+    _serve_version(tmp_path, "4", 0.61)
+    _serve_from(monkeypatch, tmp_path)
+    pinned = tmp_path / "short_window" / "4" / "meta.json"
+    served = ServedMeta(str(pinned), model_name="short_window")
+    _serve_version(tmp_path, "5", 0.72)
+    assert served.current().threshold == pytest.approx(0.61)
 
 
 def test_protobuf_request_and_response_roundtrip():

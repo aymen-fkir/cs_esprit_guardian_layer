@@ -42,7 +42,7 @@ from guardian_layer.utils.logger import get_logger
 
 from ..helpers.batch_codec import encode_batch_row
 from ..helpers.features import build_short_window_batch
-from ..helpers.metadata import load_model_meta
+from ..helpers.metadata import ServedMeta
 
 logger = get_logger(__name__)
 
@@ -158,8 +158,8 @@ class DirectFeatureBatch(ProcessFunction):
         settings = get_settings()
         self._preprocessor = PreProcess()
         self._decompose = Decompose()
-        # in open(), not at submission: a redeploy replaces the version folder
-        self._meta = load_model_meta(self._meta_path, model_name=self._model_name)
+        # in open(), not at submission: the served version lives on the volume
+        self._meta = ServedMeta(self._meta_path, model_name=self._model_name)
         self._resolved_min_rate = (
             settings.inference.short_window_min_rate
             if self._min_rate is None
@@ -199,7 +199,7 @@ class DirectFeatureBatch(ProcessFunction):
         batch = build_short_window_batch(
             self._preprocessor,
             self._decompose,
-            self._meta,
+            self._meta.current(),
             readings,
             window_seconds=window_seconds,
             min_rate=self._resolved_min_rate,
@@ -263,8 +263,8 @@ class FeatureBatchWindow(KeyedProcessFunction):
         settings = get_settings()
         self._preprocessor = PreProcess()
         self._decompose = Decompose()
-        # in open(), not at submission: a redeploy replaces the version folder
-        self._meta = load_model_meta(self._meta_path, model_name=self._model_name)
+        # in open(), not at submission: the served version lives on the volume
+        self._meta = ServedMeta(self._meta_path, model_name=self._model_name)
         self._resolved_min_rate = (
             settings.inference.short_window_min_rate
             if self._min_rate is None
@@ -333,7 +333,7 @@ class FeatureBatchWindow(KeyedProcessFunction):
         batch = build_short_window_batch(
             self._preprocessor,
             self._decompose,
-            self._meta,
+            self._meta.current(),
             readings,
             window_seconds=float(self._window_seconds),
             min_rate=self._resolved_min_rate,

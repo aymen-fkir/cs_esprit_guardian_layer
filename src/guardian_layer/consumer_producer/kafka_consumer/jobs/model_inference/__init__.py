@@ -44,6 +44,7 @@ from .constants import (
 )
 from .exceptions import TritonInferenceError
 from .helpers import (
+    ServedMeta,
     anomaly_scores,
     build_short_window_batch,
     decode_batch_row,
@@ -108,6 +109,7 @@ __all__ = [
     "encode_infer_request",
     "extract_sensor_metadata",
     "load_model_meta",
+    "ServedMeta",
     "served_meta_path",
     "normalize_grpc_target",
     "threshold_for",

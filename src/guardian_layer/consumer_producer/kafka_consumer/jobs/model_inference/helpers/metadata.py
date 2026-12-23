@@ -159,6 +159,52 @@ def load_model_meta(
     )
 
 
+class ServedMeta:
+    """The meta of the version Triton serves, kept in step with deploys (#194).
+
+    Production Triton loads a deployed version at once (explicit control mode), so
+    the operators look up the highest version folder on every batch and re-read
+    meta.json only when it changed: a deploy adds a folder, a rollback removes one.
+    An explicit path (``meta_path`` or ``MODEL_META_PATH``) is never re-resolved.
+    """
+
+    def __init__(
+        self,
+        meta_path: str | Path | None,
+        *,
+        model_name: str = "short_window",
+        threshold_override: float | None = None,
+    ) -> None:
+        self._explicit = meta_path
+        self._model_name = model_name
+        self._threshold_override = threshold_override
+        self._path = self._resolve()
+        self._meta = self._load(self._path)
+
+    def current(self) -> ModelMeta:
+        if self._explicit is not None:
+            return self._meta
+        path = self._resolve()
+        if path != self._path:
+            # a served version without its meta raises, as at startup
+            self._meta = self._load(path)
+            logger.info("Model meta of %s now read from %s", self._model_name, path)
+            self._path = path
+        return self._meta
+
+    def _resolve(self) -> Path | None:
+        if self._explicit is not None:
+            return Path(self._explicit)
+        return default_meta_path(self._model_name)
+
+    def _load(self, path: Path | None) -> ModelMeta:
+        return load_model_meta(
+            path,
+            model_name=self._model_name,
+            threshold_override=self._threshold_override,
+        )
+
+
 def threshold_for(
     meta: ModelMeta,
     sample_count: float,

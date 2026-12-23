@@ -50,7 +50,8 @@ telemetry-validated ──► static-check-pipeline ──► model-verification
      `meta.json` next to the version Triton serves
      (`/triton/production/<model>/<version>/meta.json`, mounted read-only). A served
      version without `meta.json` stops the job; settings defaults apply only while
-     no version is deployed.
+     no version is deployed. The highest version folder is checked on every batch,
+     so a deploy or rollback switches the meta without restarting the job.
    - Emits an `AnomalyRecord` (keyed by `device_id`) to `telemetry-anomaly` whenever
      `score > threshold`.
 4. **Failure semantics (DLQ with signal & reason).** Transient gRPC errors

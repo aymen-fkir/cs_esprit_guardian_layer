@@ -42,7 +42,7 @@ from ..constants import (
 from ..exceptions import TritonInferenceError
 from ..helpers.batch_codec import decode_batch_row
 from ..helpers.dlq import triton_dlq_record
-from ..helpers.metadata import anomaly_scores, load_model_meta, threshold_for
+from ..helpers.metadata import ServedMeta, anomaly_scores, threshold_for
 
 logger = get_logger(__name__)
 
@@ -107,7 +107,7 @@ class TritonAsyncInference(AsyncFunctionBase):
         settings = get_settings()
         export_cfg = settings.triton_export
 
-        self._meta = load_model_meta(
+        self._meta = ServedMeta(
             self._meta_path,
             model_name=self._model_name,
             threshold_override=self._threshold_override,
@@ -197,6 +197,8 @@ class TritonAsyncInference(AsyncFunctionBase):
     async def async_invoke(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, value: Row
     ) -> list[Row]:
+        # one meta for the whole batch, even if a deploy lands mid-way
+        meta = self._meta.current()
         (
             cluster_id,
             window_start,
@@ -205,7 +207,7 @@ class TritonAsyncInference(AsyncFunctionBase):
             sample_counts,
             sensor_metadata,
             matrix,
-        ) = decode_batch_row(value, len(self._meta.keys))
+        ) = decode_batch_row(value, len(meta.keys))
         if not sensor_ids:
             return []
 
@@ -235,7 +237,7 @@ class TritonAsyncInference(AsyncFunctionBase):
                     features={
                         **{
                             key: float(matrix[idx, col])
-                            for col, key in enumerate(self._meta.keys)
+                            for col, key in enumerate(meta.keys)
                         },
                         "sample_count": float(sample_count),
                         "metadata": meta_dict,
@@ -267,7 +269,7 @@ class TritonAsyncInference(AsyncFunctionBase):
             probabilities, served_version = await self._triton.infer_with_version(
                 self._model_name, matrix, self._resolved_max_batch_size
             )
-            expected_shape = (len(sensor_ids), len(self._meta.classes) + 1)
+            expected_shape = (len(sensor_ids), len(meta.classes) + 1)
             if probabilities.shape != expected_shape:
                 raise TritonInferenceError(
                     f"Triton returned shape {probabilities.shape} for "
@@ -307,7 +309,7 @@ class TritonAsyncInference(AsyncFunctionBase):
             strict=True,
         ):
             cutoff = threshold_for(
-                self._meta,
+                meta,
                 sample_count,
                 window_seconds=float(self._window_seconds),
             )
@@ -315,7 +317,7 @@ class TritonAsyncInference(AsyncFunctionBase):
             is_anomaly = score_val > cutoff
             label: Anomalies | None = None
             if is_anomaly:
-                label = self._meta.classes[int(class_index) - 1]
+                label = meta.classes[int(class_index) - 1]
                 record = anomaly_record(sensor_id, label)
                 emitted.append(
                     Row(OUTCOME_ANOMALY, sensor_id, record.model_dump_json())
