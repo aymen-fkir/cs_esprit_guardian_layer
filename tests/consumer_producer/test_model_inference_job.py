@@ -406,6 +406,14 @@ def _serve_version(repository: Path, version: str, threshold: float) -> None:
     path.write_text(json.dumps(doc), encoding="utf-8")
 
 
+@pytest.fixture
+def deployed_versions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The versions the fake Triton answers with, deployed on the volume."""
+    for version in ("1", "3", "7"):
+        _serve_version(tmp_path, version, 0.50)
+    _serve_from(monkeypatch, tmp_path)
+
+
 def test_served_meta_follows_a_deploy_without_a_restart(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -500,10 +508,39 @@ def test_for_version_without_a_served_version_uses_current(
 ) -> None:
     _serve_from(monkeypatch, tmp_path)
     nothing_deployed = ServedMeta(None, model_name="short_window")
-    assert nothing_deployed.for_version("1") is nothing_deployed.current()
+    assert nothing_deployed.for_version("") is nothing_deployed.current()
     _serve_version(tmp_path, "4", 0.95)
     served = ServedMeta(None, model_name="short_window")
     assert served.for_version("") is served.current()
+
+
+def test_for_version_never_guesses_for_a_version_that_answered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Triton answers with 1, but Flink's repository is empty or not mounted
+    _serve_from(monkeypatch, tmp_path)
+    served = ServedMeta(None, model_name="short_window")
+    with pytest.raises(FileNotFoundError, match="1"):
+        served.for_version("1")
+
+
+def test_for_version_remembers_a_first_deploy_that_was_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _serve_version(tmp_path, "1", 0.95)
+    _serve_from(monkeypatch, tmp_path)
+    served = ServedMeta(None, model_name="short_window")
+    shutil.rmtree(tmp_path / "short_window")
+    assert served.for_version("1").threshold == pytest.approx(0.95)
+
+
+def test_for_version_uses_a_threshold_set_by_hand(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # MODEL_INFERENCE_THRESHOLD holds for every version, so no meta is needed
+    _serve_from(monkeypatch, tmp_path)
+    served = ServedMeta(None, model_name="short_window", threshold_override=0.8)
+    assert served.for_version("1").threshold == pytest.approx(0.8)
 
 
 def test_for_version_without_meta_raises(
@@ -622,6 +659,7 @@ async def test_async_grpc_client_retries_unavailable_and_fails_fast_on_invalid_a
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("deployed_versions")
 async def test_two_stage_window_and_async_grpc_inference_end_to_end():
     calls: list[np.ndarray] = []
 
@@ -778,6 +816,38 @@ async def test_scores_use_the_thresholds_of_the_version_that_answered(
 
 
 @pytest.mark.asyncio
+async def test_batch_from_a_version_without_meta_goes_to_the_dlq(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a rollback removed folder 5 before this operator read it; Triton still answers 5
+    _serve_version(tmp_path, "4", 0.95)
+    _serve_from(monkeypatch, tmp_path)
+
+    async def handle(request: Any, context: grpc.aio.ServicerContext) -> Any:
+        probs = np.array([[0.10, 0.85, 0.05]], dtype=np.float32)
+        return build_grpc_response("short_window", probs, model_version="5")
+
+    window_op = FeatureBatchWindow(window_seconds=20)
+    window_op.open(cast(RuntimeContext, FakeRuntime()))
+    context = FakeContext()
+    for i in range(20):
+        send_sensor(window_op, context, make_reading("rate-1hz", 2.0 + 0.01 * i, i))
+    batch_rows = list(window_op.on_timer(20_000, timer_ctx(context)))
+
+    async with fake_triton_grpc_server(handle) as target:
+        async_op = TritonAsyncInference(triton_grpc_url=target, window_seconds=20)
+        async_op.open(cast(RuntimeContext, FakeRuntime()))
+        try:
+            emitted = await async_op.async_invoke(batch_rows[0])
+        finally:
+            assert async_op._triton is not None
+            await async_op._triton.aclose()
+
+    assert [row[0] for row in emitted] == [OUTCOME_DLQ]
+    assert "version 5" in emitted[0][2]
+
+
+@pytest.mark.asyncio
 async def test_triton_unreachable_and_timeout_route_to_dlq_with_signal_reason_and_logs(
     caplog: pytest.LogCaptureFixture,
 ):
@@ -864,6 +934,7 @@ def test_window_emits_nothing_when_only_slow_sensors():
     assert window_op._timer.value() is None
 
 
+@pytest.mark.usefixtures("deployed_versions")
 def test_process_adapter_runs_async_grpc_on_flink_120_path():
     # Runs the Flink 1.20 fallback ProcessFunction adapter against a real gRPC server
     async def run_server_and_adapter() -> list[Row]:
@@ -920,6 +991,7 @@ def _memory_sqlite_engine():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("deployed_versions")
 async def test_supabase_sink_persists_transformed_windows_metadata_and_model_outputs():
     engine = _memory_sqlite_engine()
 
@@ -1049,6 +1121,7 @@ async def test_triton_outage_still_persists_transformed_window_and_routes_dlq():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("deployed_versions")
 async def test_supabase_failure_routes_dlq_without_blocking_anomalies(
     caplog: pytest.LogCaptureFixture,
 ):

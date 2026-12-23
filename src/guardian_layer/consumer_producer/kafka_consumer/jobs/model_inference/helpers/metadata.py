@@ -202,12 +202,14 @@ class ServedMeta:
         return self._meta
 
     def for_version(self, version: str) -> ModelMeta:
-        """The meta of the version that answered a request; the current one when the
-        path is pinned, nothing is deployed or the reply names no version."""
-        current = self.current()
-        if self._explicit is not None or self._path is None or not version.isdigit():
-            return current
-        return self._load(self._path.parent.parent / version / self._path.name)
+        """The meta of the version that answered a request. The current one when the
+        path or the threshold is set by hand, or the reply names no version. Raises
+        FileNotFoundError when that version's meta was never read and is not there."""
+        set_by_hand = self._explicit is not None or self._threshold_override is not None
+        if set_by_hand or not version.isdigit():
+            return self.current()
+        meta_file = get_settings().inference.meta_file
+        return self._load(_served_model_dir(self._model_name) / version / meta_file)
 
     def _resolve(self) -> Path | None:
         if self._explicit is not None:

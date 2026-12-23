@@ -38,7 +38,8 @@ that the short-window model skips, so every reading gets a verdict.
 `threshold_for(sample_count)` picks the nearest sampling rate on a log scale from the model's
 `rate_thresholds` in `meta.json` (shipped short model has rates 1.0 and 10.0 readings/s).
 The `meta.json` is the one of the version named in Triton's reply, so a deploy in progress never
-judges one version's scores with another version's thresholds.
+judges one version's scores with another version's thresholds. If that file is missing, the batch
+goes to `telemetry-dlq`.
 
 ## Failure modes
 

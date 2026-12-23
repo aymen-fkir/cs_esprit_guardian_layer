@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import create_engine
@@ -112,6 +113,30 @@ def test_run_dataset_build_passes_the_production_labeler(
     )
     assert calls[0]["labeler"] is source.labeler
     assert source.asked == ["short_window"]
+
+
+def test_run_dataset_build_logs_in_before_asking_mlflow(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    source = _stub_io(monkeypatch, tmp_path)
+    monkeypatch.setattr(build_mod, "find_existing_artifact", lambda *a, **k: None)
+    monkeypatch.setattr(
+        build_mod,
+        "configure_mlflow_authentication",
+        lambda root: source.asked.append(f"login {root}"),
+    )
+    error = InsufficientDataError(
+        horizon="long", required=timedelta(days=7), available=timedelta(days=1)
+    )
+    monkeypatch.setattr(build_mod, "build_dataset", Mock(side_effect=error))
+    monkeypatch.setattr(build_mod, "alert_insufficient_data", lambda **k: None)
+    build_mod.run_dataset_build(
+        horizon="long",
+        model_name="long_window_24h",
+        end_time=datetime(2026, 3, 1, tzinfo=UTC),
+        root=tmp_path,
+    )
+    assert source.asked == [f"login {tmp_path}", "long_window_24h"]
 
 
 def test_rerun_same_logical_day_reuses_committed_artifact(

@@ -67,7 +67,7 @@ uv run python -c "import pathlib; from cryptography.fernet import Fernet; pathli
 4. Set `triton_deploy.supabase_user_email` in `config/settings.yaml` first: the image copies `config/` at build time. Then rebuild the training image, which the receiver and the init use:
 
    ```powershell
-   docker compose -f docker-compose.airflow.yml --profile training-build build training-runner
+   docker compose --env-file .env.prod -f docker-compose.prod.yml --profile training-build build training-runner
    ```
 
 5. Start the MLOps side. `triton-repository-init` gives both volumes to the training image's user, so start it before the first deploy:
@@ -129,7 +129,7 @@ docker exec airflow airflow dags trigger triton_export --run-id approved__short_
 **Rollback by hand** (the automatic rollback failed; the alert names the step). Work on the volume as the training image's user (`10001:0`), or later deploys can't change the files you write:
 
 1. See what is on the volume: `docker run --rm --user 10001:0 -v triton_repository:/repo alpine:3.20.3 ls -R /repo/<model>`.
-2. Put the old version back. Its folder `<model>/<old>/` stays on the volume after a deploy. If it is gone, take its files from `triton-models/<model>/<old>/` (uploaded when `<old>` was deployed) or `triton-backup/<model>/<old>/`, into a local `restore/` folder. Then open a shell on the volume with `docker run --rm -it --user 10001:0 -v triton_repository:/repo -v ${PWD}/restore:/restore alpine:3.20.3 sh`. Put `config.pbtxt` at `<model>/config.pbtxt` and the model files in `<model>/<old>/`, and remove the newer version's folder: Triton serves the highest version folder.
+2. Put the old version back. Its folder `<model>/<old>/` stays on the volume after a deploy. If it is gone, take its files from `triton-models/<model>/<old>/` (uploaded when `<old>` was deployed) or `triton-backup/<model>/<old>/`, into a local `restore/` folder. Then open a shell on the volume with `docker run --rm -it --user 10001:0 -v triton_repository:/repo -v ${PWD}/restore:/restore alpine:3.20.3 sh`. Put `config.pbtxt` at `<model>/config.pbtxt` and the model files in `<model>/<old>/`, and remove the newer version's folder: Triton serves the highest version folder. If `<old>` was exported before #194, it has no `meta.json` and Flink stops without it: before you remove the newer folder, copy `training/model/meta.json` from the MLflow run of `<old>` into `<model>/<old>/`.
 3. Load and check:
 
    ```powershell

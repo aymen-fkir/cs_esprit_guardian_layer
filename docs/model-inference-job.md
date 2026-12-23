@@ -49,8 +49,9 @@ telemetry-validated ──► static-check-pipeline ──► model-verification
      via `score = 1 - P(normal)` and applies the nearest rate threshold from the
      `meta.json` next to the version Triton serves
      (`/triton/production/<model>/<version>/meta.json`, mounted read-only). A served
-     version without `meta.json` stops the job; settings defaults apply only while
-     no version is deployed. The highest version folder is checked on every batch,
+     version without `meta.json` stops the job. When Triton answers with a version
+     whose `meta.json` Flink never read and can't find, that batch goes to the DLQ;
+     no threshold is guessed. The highest version folder is checked on every batch,
      so a deploy or rollback switches the meta without restarting the job.
    - Emits an `AnomalyRecord` (keyed by `device_id`) to `telemetry-anomaly` whenever
      `score > threshold`.
@@ -65,7 +66,7 @@ telemetry-validated ──► static-check-pipeline ──► model-verification
    | --- | --- | --- |
    | `TRITON_UNREACHABLE` | `E500_TRITON_UNREACHABLE` | Triton unreachable / `UNAVAILABLE` after retries |
    | `TRITON_TIMEOUT` | `E504_TRITON_TIMEOUT` | gRPC `DEADLINE_EXCEEDED` or Async I/O timeout |
-   | `TRITON_INFERENCE_ERROR` | `E502_TRITON_INFERENCE` | Non-retryable gRPC error or malformed output |
+   | `TRITON_INFERENCE_ERROR` | `E502_TRITON_INFERENCE` | Non-retryable gRPC error, malformed output, or no `meta.json` for the version that answered |
    | `SUPABASE_SINK_ERROR` | `E503_SUPABASE_SINK` | Supabase PostgreSQL write failure after retries |
 
    The `E5xx` prefix keeps records parseable by `action_taker`'s `DlqRecord` without

@@ -280,6 +280,14 @@ class TritonAsyncInference(AsyncFunctionBase):
                 raise TritonInferenceError(
                     f"Triton returned non-finite probabilities for {self._model_name}"
                 )
+            try:
+                served_meta = self._meta.for_version(served_version)
+            except FileNotFoundError as error:
+                # a rollback removes the folder before Triton stops serving it
+                raise TritonInferenceError(
+                    f"Triton answered with version {served_version} of "
+                    f"{self._model_name}, which has no metadata file: {error}"
+                ) from error
         except TritonInferenceError as exc:
             emitted.extend(
                 self._route_dlq(
@@ -297,7 +305,6 @@ class TritonAsyncInference(AsyncFunctionBase):
         resolved_version = (
             served_version or self._model_version_fallback or self._model_name
         )
-        served_meta = self._meta.for_version(served_version)
         scores, class_indices = anomaly_scores(probabilities)
         model_output_records: list[ModelOutputRecord] = []
         flagged = 0
