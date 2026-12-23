@@ -5,18 +5,16 @@ from __future__ import annotations
 from collections import Counter
 from datetime import datetime, timedelta
 from functools import partial
-from pathlib import Path
 
 from sqlalchemy import Engine
 
-from guardian_layer.ai.dataset_builder.errors import InsufficientDataError
+from guardian_layer.ai.dataset_builder.errors import (
+    EmptySplitError,
+    InsufficientDataError,
+)
 from guardian_layer.ai.dataset_builder.pipeline.checkpoint import CheckpointStore
 from guardian_layer.ai.dataset_builder.pipeline.feature_schema import FeatureRegistry
-from guardian_layer.ai.dataset_builder.pipeline.labeling import (
-    BaselineModelLabeler,
-    Labeler,
-    model_version_of,
-)
+from guardian_layer.ai.dataset_builder.pipeline.labeling import Labeler
 from guardian_layer.ai.dataset_builder.pipeline.reader import ReadingSource
 from guardian_layer.ai.dataset_builder.pipeline.split import ChronologicalSplitter
 from guardian_layer.ai.dataset_builder.pipeline.windowing import WindowFeatures
@@ -33,28 +31,6 @@ from guardian_layer.pipelines.long_preprocess import LongPreProcess, process_lon
 from guardian_layer.pipelines.preprocess import PreProcess
 from guardian_layer.storage.models import ProcessedReading
 from guardian_layer.utils.config import get_settings
-from guardian_layer.utils.helpers import find_project_root
-
-
-class LabelerResolver:
-    """Resolve the default labeler from settings for a horizon."""
-
-    def default_for(self, horizon: Horizon) -> Labeler:
-        settings = get_settings().dataset_builder
-        root = find_project_root() or Path.cwd()
-        if horizon == "short":
-            directory = root / settings.short_model_dir
-            return BaselineModelLabeler.from_directory(
-                directory,
-                model_name="short_window",
-                model_version=model_version_of(directory),
-            )
-        directory = root / settings.long_model_dir
-        return BaselineModelLabeler.from_directory(
-            directory,
-            model_name="long_window_24h",
-            model_version=model_version_of(directory),
-        )
 
 
 class CoveragePolicy:
@@ -76,7 +52,6 @@ class DatasetBuildService:
     def __init__(
         self,
         *,
-        labelers: LabelerResolver,
         coverage: CoveragePolicy,
         readings: ReadingSource,
         windows: WindowFeatures,
@@ -84,7 +59,6 @@ class DatasetBuildService:
         splitter: ChronologicalSplitter,
         checkpoints: CheckpointStore,
     ) -> None:
-        self._labelers = labelers
         self._coverage = coverage
         self._readings = readings
         self._windows = windows
@@ -98,13 +72,13 @@ class DatasetBuildService:
         end_time: datetime,
         *,
         engine: Engine,
-        labeler: Labeler | None = None,
+        labeler: Labeler,
         register_schema: bool = True,
     ) -> PreparedBatch:
         if horizon not in ("short", "long"):
             raise ValueError(f"horizon must be 'short' or 'long', got {horizon!r}")
 
-        active = self._resolve_labeler(horizon, labeler)
+        active = labeler
         feature_keys = self._resolve_features(
             engine, active=active, register_schema=register_schema
         )
@@ -115,6 +89,7 @@ class DatasetBuildService:
         self._windows.validate_features(windows, feature_keys)
         time_start, time_end = self._ensure_coverage(horizon, windows)
         split_rows = self._label_and_split(active, windows)
+        self._require_every_split(horizon, split_rows)
 
         return PreparedBatch(
             horizon=horizon,
@@ -137,9 +112,6 @@ class DatasetBuildService:
         content_hash: str,
     ) -> DatasetBuildResult:
         return self._persist_success(engine, batch, uri=uri, content_hash=content_hash)
-
-    def _resolve_labeler(self, horizon: Horizon, labeler: Labeler | None) -> Labeler:
-        return labeler or self._labelers.default_for(horizon)
 
     def _resolve_features(
         self,
@@ -213,6 +185,17 @@ class DatasetBuildService:
             val_ratio=settings.split_val,
         )
 
+    def _require_every_split(self, horizon: Horizon, rows: list[SplitRow]) -> None:
+        """Training needs all three splits. Raised before anything is saved, so the
+        cursor stays and the next run builds these windows with newer ones (#194)."""
+        filled = {row.split for row in rows}
+        missing = [name for name in ("train", "val", "test") if name not in filled]
+        if missing:
+            ends = {row.labeled.window.window_end for row in rows}
+            raise EmptySplitError(
+                horizon=horizon, missing=missing, timestamps=len(ends)
+            )
+
     def _persist_success(
         self,
         engine: Engine,
@@ -257,7 +240,6 @@ def default_service() -> DatasetBuildService:
         preprocessor=preprocessor, decompose=decompose, settings=settings.long_window
     )
     return DatasetBuildService(
-        labelers=LabelerResolver(),
         coverage=CoveragePolicy(),
         readings=ReadingSource(),
         windows=WindowFeatures(

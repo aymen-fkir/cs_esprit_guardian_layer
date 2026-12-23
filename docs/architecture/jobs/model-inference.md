@@ -37,6 +37,9 @@ that the short-window model skips, so every reading gets a verdict.
 
 `threshold_for(sample_count)` picks the nearest sampling rate on a log scale from the model's
 `rate_thresholds` in `meta.json` (shipped short model has rates 1.0 and 10.0 readings/s).
+The `meta.json` is the one of the version named in Triton's reply, so a deploy in progress never
+judges one version's scores with another version's thresholds. If that file is missing, the batch
+goes to `telemetry-dlq`.
 
 ## Failure modes
 
@@ -56,7 +59,7 @@ Async capacity is 100 with a 60 s timeout; chunks larger than 1024 rows are spli
 |---|---|---|
 | `TRITON_GRPC_URL` | `triton:8001` | inference endpoint |
 | `TRITON_MODEL_NAME` | `short_window` | served model |
-| `MODEL_META_PATH` | model dir with `meta.json` | threshold and key order |
+| `MODEL_META_PATH` | served version's `meta.json` in `/triton/production` | threshold and key order |
 | `KAFKA_VERIFICATION_TOPIC` | `model-verification` | source |
 | `KAFKA_ANOMALY_TOPIC`, `KAFKA_CONFIRMATION_TOPIC`, `KAFKA_DLQ_TOPIC` | — | sinks |
 | `JWE_DECRYPT`, `JWE_ENCRYPT_CONFIRMATION` | off in dev | prod crypto gates |

@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import re
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 
+import mlflow.sklearn
+import mlflow.xgboost
 from mlflow.exceptions import MlflowException
-from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
+from mlflow.protos.databricks_pb2 import (
+    INVALID_PARAMETER_VALUE,
+    RESOURCE_DOES_NOT_EXIST,
+)
 
 
 @dataclass
@@ -26,6 +32,8 @@ class FakeRegistry:
     calls: list[tuple[str, ...]] = field(default_factory=list)
     # raised by every alias lookup when set, e.g. a server or network failure
     alias_error: MlflowException | None = None
+    # raised by every registered-model lookup when set, e.g. no access to the model
+    model_error: MlflowException | None = None
 
     def add_version(
         self, model: str, version: str, tags: dict[str, str], run_id: str = ""
@@ -46,6 +54,15 @@ class FakeRegistry:
             for (name, version), tags in self.version_tags.items()
             if name == model and tags.get(key) == value
         ]
+
+    def get_registered_model(self, name: str) -> SimpleNamespace:
+        if self.model_error is not None:
+            raise self.model_error
+        if not any(model == name for model, _ in self.version_tags):
+            raise MlflowException(
+                f"Registered Model with name={name} not found", RESOURCE_DOES_NOT_EXIST
+            )
+        return SimpleNamespace(name=name)
 
     def get_model_version(self, name: str, version: str) -> SimpleNamespace:
         tags = self.version_tags[(name, version)]
@@ -113,3 +130,71 @@ class FakeRegistry:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(self.logged_texts[(run_id, path)], encoding="utf-8")
         return str(target)
+
+
+class MetaRegistry(FakeRegistry):
+    """Serves the production run's training/model files from `meta_dir`.
+
+    Like the MLflow server (probed for #194): a file path returns that one file,
+    and a missing artifact raises RESOURCE_DOES_NOT_EXIST. Every requested path is
+    recorded in `paths`.
+    """
+
+    def __init__(self, meta_dir: Path | None = None) -> None:
+        super().__init__()
+        self.meta_dir = meta_dir
+        self.paths: list[str] = []
+
+    def get_model_version(self, name: str, version: str) -> SimpleNamespace:
+        # MLflow answers RESOURCE_DOES_NOT_EXIST for a numeric version it lacks
+        if (name, version) not in self.version_runs:
+            raise MlflowException(
+                f"no version {version} of {name}", RESOURCE_DOES_NOT_EXIST
+            )
+        return super().get_model_version(name, version)
+
+    def download_artifacts(
+        self, run_id: str, path: str, dst_path: str | None = None
+    ) -> str:
+        self.paths.append(path)
+        source = None if self.meta_dir is None else self.meta_dir / Path(path).name
+        if source is None or not source.is_file():
+            raise MlflowException(
+                f"no artifact {run_id}/{path}", RESOURCE_DOES_NOT_EXIST
+            )
+        target = Path(dst_path or ".") / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+        return str(target)
+
+
+class SavedModel:
+    """A fake `models:/` download: saves `model` with its MLflow flavor."""
+
+    def __init__(self, model: object, flavor: str = "xgboost") -> None:
+        self.model = model
+        self.flavor = flavor
+        self.uris: list[str] = []
+
+    def __call__(self, uri: str, dst: Path) -> Path:
+        self.uris.append(uri)
+        if self.flavor == "xgboost":
+            mlflow.xgboost.save_model(self.model, str(dst))
+        else:
+            mlflow.sklearn.save_model(self.model, str(dst))
+        return dst
+
+
+class FlakyDownload:
+    """Fails `failures` times with a dropped connection, then saves `model`."""
+
+    def __init__(self, model: object, failures: int) -> None:
+        self.saved = SavedModel(model)
+        self.failures = failures
+        self.calls = 0
+
+    def __call__(self, uri: str, dst: Path) -> Path:
+        self.calls += 1
+        if self.calls <= self.failures:
+            raise ConnectionError("connection reset")
+        return self.saved(uri, dst)

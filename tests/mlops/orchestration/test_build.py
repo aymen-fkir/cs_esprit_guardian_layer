@@ -4,14 +4,35 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from guardian_layer.ai.dataset_builder.errors import InsufficientDataError
+from guardian_layer.ai.dataset_builder.errors import (
+    EmptySplitError,
+    InsufficientDataError,
+)
 from guardian_layer.mlops.orchestration import build as build_mod
 from guardian_layer.storage.models import Base, DatasetBuildArtifact
+
+
+class _SourceStub:
+    """Stands in for labeler_source: records what was built and asked for."""
+
+    def __init__(self) -> None:
+        self.built: list[object] = []
+        self.asked: list[str] = []
+        self.labeler = object()
+
+    def __call__(self, settings: object) -> _SourceStub:
+        self.built.append(settings)
+        return self
+
+    def labeler_for(self, model_name: str) -> object:
+        self.asked.append(model_name)
+        return self.labeler
 
 
 def _stub_io(
@@ -20,7 +41,7 @@ def _stub_io(
     *,
     engine: object | None = None,
     exists: bool = False,
-) -> None:
+) -> _SourceStub:
     monkeypatch.setattr(build_mod, "find_project_root", lambda *_: tmp_path)
     monkeypatch.setattr(build_mod, "airflow_context", lambda: ("dag", "run"))
     monkeypatch.setattr(build_mod, "make_engine", lambda: engine or object())
@@ -37,6 +58,10 @@ def _stub_io(
         "S3ObjectVerifier",
         lambda *a, **k: SimpleNamespace(exists=lambda *, path: exists),
     )
+    monkeypatch.setattr(build_mod, "configure_mlflow_authentication", lambda root: None)
+    source = _SourceStub()
+    monkeypatch.setattr(build_mod, "labeler_source", source)
+    return source
 
 
 def test_run_dataset_build_success(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
@@ -64,6 +89,56 @@ def test_run_dataset_build_success(monkeypatch: pytest.MonkeyPatch, tmp_path) ->
     assert out["model_name"] == "short_window"
 
 
+def test_run_dataset_build_passes_the_production_labeler(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    source = _stub_io(monkeypatch, tmp_path)
+    monkeypatch.setattr(build_mod, "find_existing_artifact", lambda *a, **k: None)
+    calls: list[dict[str, object]] = []
+    result = SimpleNamespace(
+        uri="s3://datasets/short/abc.parquet",
+        content_hash="abcd" * 16,
+        artifact_id=7,
+        row_count=10,
+        time_end=datetime(2026, 3, 1, tzinfo=UTC),
+    )
+    monkeypatch.setattr(
+        build_mod, "build_dataset", lambda *a, **k: calls.append(k) or result
+    )
+    build_mod.run_dataset_build(
+        horizon="short",
+        model_name="short_window",
+        end_time=datetime(2026, 3, 1, tzinfo=UTC),
+        root=tmp_path,
+    )
+    assert calls[0]["labeler"] is source.labeler
+    assert source.asked == ["short_window"]
+
+
+def test_run_dataset_build_logs_in_before_asking_mlflow(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    source = _stub_io(monkeypatch, tmp_path)
+    monkeypatch.setattr(build_mod, "find_existing_artifact", lambda *a, **k: None)
+    monkeypatch.setattr(
+        build_mod,
+        "configure_mlflow_authentication",
+        lambda root: source.asked.append(f"login {root}"),
+    )
+    error = InsufficientDataError(
+        horizon="long", required=timedelta(days=7), available=timedelta(days=1)
+    )
+    monkeypatch.setattr(build_mod, "build_dataset", Mock(side_effect=error))
+    monkeypatch.setattr(build_mod, "alert_insufficient_data", lambda **k: None)
+    build_mod.run_dataset_build(
+        horizon="long",
+        model_name="long_window_24h",
+        end_time=datetime(2026, 3, 1, tzinfo=UTC),
+        root=tmp_path,
+    )
+    assert source.asked == [f"login {tmp_path}", "long_window_24h"]
+
+
 def test_rerun_same_logical_day_reuses_committed_artifact(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
@@ -86,7 +161,7 @@ def test_rerun_same_logical_day_reuses_committed_artifact(
         )
         session.commit()
 
-    _stub_io(monkeypatch, tmp_path, engine=engine, exists=True)
+    source = _stub_io(monkeypatch, tmp_path, engine=engine, exists=True)
     build_calls: list[object] = []
     monkeypatch.setattr(
         build_mod, "build_dataset", lambda *a, **k: build_calls.append((a, k))
@@ -100,25 +175,31 @@ def test_rerun_same_logical_day_reuses_committed_artifact(
         root=tmp_path,
     )
     assert build_calls == []
+    assert source.built == []  # a rerun of a built day never contacts MLflow
     assert out["ok"] is True
     assert out["reused"] is True
     assert out["uri"] == "s3://datasets/short/abc_20260302T015940Z.parquet"
     assert out["row_count"] == 100
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        InsufficientDataError(
+            horizon="short", required=timedelta(hours=4), available=timedelta(0)
+        ),
+        EmptySplitError(horizon="long", missing=["val"], timestamps=2),
+    ],
+)
 def test_insufficient_data_returns_ok_false_and_alerts(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
+    monkeypatch: pytest.MonkeyPatch, tmp_path, error: ValueError
 ) -> None:
     alerts: list[dict[str, object]] = []
     _stub_io(monkeypatch, tmp_path)
     monkeypatch.setattr(build_mod, "find_existing_artifact", lambda *a, **k: None)
 
     def boom(*_a, **_k):
-        raise InsufficientDataError(
-            horizon="short",
-            required=timedelta(hours=4),
-            available=timedelta(0),
-        )
+        raise error
 
     monkeypatch.setattr(build_mod, "build_dataset", boom)
     monkeypatch.setattr(

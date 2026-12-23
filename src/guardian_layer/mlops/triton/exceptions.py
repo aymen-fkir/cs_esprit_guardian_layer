@@ -13,6 +13,10 @@ class UnsupportedModelFormatError(TritonExportError):
     """The model file's format has no Triton backend mapping."""
 
 
+class MissingMetaError(TritonExportError):
+    """The version's run has no meta.json, so Flink would have no thresholds (#194)."""
+
+
 class MissingDatasetError(TritonExportError):
     """The test data the export compares on cannot be found or read."""
 

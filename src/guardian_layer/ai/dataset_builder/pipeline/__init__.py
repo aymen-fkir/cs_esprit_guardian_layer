@@ -7,7 +7,6 @@ from guardian_layer.ai.dataset_builder.pipeline.reader import ReadingSource
 from guardian_layer.ai.dataset_builder.pipeline.service import (
     CoveragePolicy,
     DatasetBuildService,
-    LabelerResolver,
 )
 from guardian_layer.ai.dataset_builder.pipeline.split import ChronologicalSplitter
 from guardian_layer.ai.dataset_builder.pipeline.windowing import WindowFeatures
@@ -20,7 +19,6 @@ __all__ = [
     "DatasetBuildService",
     "FeatureRegistry",
     "Horizon",
-    "LabelerResolver",
     "ParquetSerializer",
     "ReadingSource",
     "WindowFeatures",

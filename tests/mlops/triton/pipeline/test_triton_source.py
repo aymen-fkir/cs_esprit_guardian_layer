@@ -20,6 +20,7 @@ from guardian_layer.mlops.model_loading.exceptions import (
 )
 from guardian_layer.mlops.triton.exceptions import (
     MissingDatasetError,
+    MissingMetaError,
     MissingRunError,
     ModelVersionNotFoundError,
     UnsupportedModelFormatError,
@@ -27,6 +28,7 @@ from guardian_layer.mlops.triton.exceptions import (
 from guardian_layer.mlops.triton.pipeline.source import ModelSource
 
 DATASET = "s3://datasets/short/x.parquet"
+META = b'{"threshold": 0.885}'
 
 
 def train() -> XGBClassifier:
@@ -59,6 +61,17 @@ class FakeClient:
     tags: dict[str, Any] = field(default_factory=lambda: {"dataset_uri": DATASET})
     known: bool = True
     run_id: str | None = "run-1"
+    meta: bytes | None = META
+    asked: list[str] = field(default_factory=list)
+
+    def download_artifacts(self, run_id: str, path: str, dst_path: str) -> str:
+        self.asked.append(path)
+        if self.meta is None:
+            raise MlflowException("no such file", error_code=RESOURCE_DOES_NOT_EXIST)
+        target = Path(dst_path) / Path(path).name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(self.meta)
+        return str(target)
 
     def get_model_version(self, name: str, version: str) -> FakeVersion:
         if not self.known:
@@ -81,7 +94,25 @@ def saving(save: Any) -> Any:
 
 
 def source(client: FakeClient, save: Any) -> ModelSource:
-    return ModelSource(client, "dataset_uri", download=saving(save))  # type: ignore[arg-type]
+    return ModelSource(client, "dataset_uri", "meta.json", download=saving(save))  # type: ignore[arg-type]
+
+
+def test_fetch_downloads_only_the_run_meta_json(tmp_path: Path) -> None:
+    # #194: Flink reads the thresholds from the meta.json next to the served model
+    model = train()
+    client = FakeClient()
+    fetched = source(client, lambda p: mlflow.xgboost.save_model(model, str(p))).fetch(
+        "short_window", "3", tmp_path
+    )
+    assert client.asked == ["training/model/meta.json"]
+    assert fetched.meta_path.read_bytes() == META
+
+
+def test_run_without_meta_json_raises(tmp_path: Path) -> None:
+    with pytest.raises(MissingMetaError, match="meta.json"):
+        source(FakeClient(meta=None), lambda p: None).fetch(
+            "short_window", "3", tmp_path
+        )
 
 
 def test_fetch_reads_format_shape_and_dataset_uri(tmp_path: Path) -> None:

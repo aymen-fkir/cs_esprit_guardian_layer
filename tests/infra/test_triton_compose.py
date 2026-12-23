@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 import yaml
 
+from guardian_layer.utils.config import get_settings
 from guardian_layer.utils.helpers import find_project_root
 
 TRITON_PRODUCTION_FILE = "compose/services/compose.triton-production.yml"
@@ -181,3 +182,26 @@ def test_triton_uses_shared_network(
 ) -> None:
     assert triton_production["networks"]["shared-backend"]["external"] is True
     assert triton_staging["networks"]["shared-backend"]["external"] is True
+
+
+def test_flink_reads_the_production_triton_repository_read_only() -> None:
+    # #194: Flink takes its thresholds from the meta.json beside the served model
+    root = find_project_root()
+    assert root is not None
+    processing = yaml.safe_load(
+        (root / "compose/services/compose.processing.yml").read_text(encoding="utf-8")
+    )
+    dev = yaml.safe_load(
+        (root / "compose/env/processing.dev.yml").read_text(encoding="utf-8")
+    )
+    served = get_settings().triton_deploy.environments["production"].repository_path
+    assert (
+        f"triton_repository:{served}:ro"
+        in processing["services"]["taskmanager"]["volumes"]
+    )
+    assert processing["volumes"]["triton_repository"] == {"name": "triton_repository"}
+    # dev Triton serves the local folder, so dev Flink reads the same one
+    assert (
+        f"../../triton_repository:{served}:ro"
+        in dev["services"]["taskmanager"]["volumes"]
+    )

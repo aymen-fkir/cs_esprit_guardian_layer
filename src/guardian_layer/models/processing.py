@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
@@ -99,6 +100,20 @@ class ModelMeta:
     classes: tuple[Anomalies, ...]  # class i of the classifier is classes[i - 1]
     rate_thresholds: dict[float, float]  # readings per second -> threshold
     window_seconds: float | None  # the window the rates are counted in
+
+    def threshold_for(
+        self, sample_count: float, window_seconds: float | None = None
+    ) -> float:
+        """The threshold of a window with this many readings: the rate threshold
+        nearest its readings per second, else the single threshold. A window
+        length passed in replaces the saved one."""
+        span = self.window_seconds if window_seconds is None else window_seconds
+        if not self.rate_thresholds or not span or sample_count <= 0:
+            return self.threshold
+        rate = sample_count / span
+        # rates are compared as ratios: 7.5/s is nearer 10/s than 1/s
+        distance = {key: abs(math.log(rate / key)) for key in self.rate_thresholds}
+        return self.rate_thresholds[min(distance, key=distance.__getitem__)]
 
 
 @dataclass(frozen=True)

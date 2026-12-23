@@ -265,9 +265,7 @@ dataset_builder:
   split_val: 0.15
   split_test: 0.15
   min_coverage_short_hours: 4.0
-  min_coverage_long_hours: 72.0
-  short_model_dir: models/short_window
-  long_model_dir: models/long_window/24h
+  min_coverage_long_hours: 168.0  # 7 daily windows: the fewest that fill train, val and test
 training_orchestration:
   # #146: Airflow train_short_models / train_long_models
   retries: 3
@@ -276,3 +274,4 @@ training_orchestration:
   short_schedule: "0 2 * * *"  # 02:00 UTC; past midnight so late readings land
   long_schedule: "0 3 * * *"
   opensearch_log_hint: "logs-airflow-*"
+  labeler_download_attempts: 3  # #194: production model + meta.json download tries

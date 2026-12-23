@@ -18,21 +18,26 @@ from guardian_layer.mlops.triton.schema import (
 from guardian_layer.utils.helpers import folder_sha256
 
 MODEL_BYTES = b"\x7b\x00ubj-model\xff"
+META_BYTES = b'{"threshold": 0.885}'
 
 
 def source(tmp_path: Path) -> SourceModel:
     model = tmp_path / "src" / "model.ubj"
     model.parent.mkdir(parents=True, exist_ok=True)
     model.write_bytes(MODEL_BYTES)
+    meta = tmp_path / "src" / "meta" / "meta.json"
+    meta.parent.mkdir(parents=True, exist_ok=True)
+    meta.write_bytes(META_BYTES)
     return SourceModel(
         ref=ModelRef("short_window", "3", "run-1", "s3://datasets/x.parquet"),
         file=ModelFile(model, "ubj", num_feature=4, num_class=3),
         predict=np.asarray,  # the builder never predicts
+        meta_path=meta,
     )
 
 
 def build(tmp_path: Path, out: str) -> Path:
-    builder = RepositoryBuilder(ModelConfigRenderer(1024))
+    builder = RepositoryBuilder(ModelConfigRenderer(1024), "meta.json")
     return builder.build(source(tmp_path), XgboostUbj(), tmp_path / out)
 
 
@@ -46,6 +51,7 @@ def test_layout(tmp_path: Path) -> None:
     model_dir = build(tmp_path, "out")
     assert model_dir == tmp_path / "out" / "short_window"
     assert relative_files(tmp_path / "out") == [
+        "short_window/3/meta.json",
         "short_window/3/model.ubj",
         "short_window/config.pbtxt",
     ]
@@ -57,6 +63,12 @@ def test_layout(tmp_path: Path) -> None:
 def test_model_bytes_identical(tmp_path: Path) -> None:
     model_dir = build(tmp_path, "out")
     assert (model_dir / "3" / "model.ubj").read_bytes() == MODEL_BYTES
+
+
+def test_meta_json_sits_next_to_the_model(tmp_path: Path) -> None:
+    # deploy copies the whole version folder, so Flink finds the served model's meta
+    model_dir = build(tmp_path, "out")
+    assert (model_dir / "3" / "meta.json").read_bytes() == META_BYTES
 
 
 def test_hash_stable_across_builds(tmp_path: Path) -> None:

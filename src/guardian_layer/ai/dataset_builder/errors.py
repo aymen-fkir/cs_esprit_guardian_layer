@@ -65,3 +65,16 @@ class UnsplittableDataError(ValueError):
         super().__init__(
             f"cannot split {rows} rows: test needs a timestamp later than train/val"
         )
+
+
+class EmptySplitError(ValueError):
+    """Raised when the windows cannot fill every split yet (#194)."""
+
+    def __init__(self, *, horizon: str, missing: list[str], timestamps: int) -> None:
+        self.horizon = horizon
+        self.missing = missing
+        self.timestamps = timestamps
+        super().__init__(
+            f"cannot fill {missing} for horizon={horizon!r}: "
+            f"only {timestamps} distinct window ends"
+        )

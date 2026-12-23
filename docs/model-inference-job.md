@@ -46,8 +46,13 @@ telemetry-validated ──► static-check-pipeline ──► model-verification
      `/inference.GRPCInferenceService/ModelInfer` (`triton:8001`), chunking batches larger
      than `max_batch_size` (`1024`) concurrently via `asyncio.gather`.
    - Converts output probabilities (`[P(normal), P(sensor_malfunction), P(not_sensor_data)]`)
-     via `score = 1 - P(normal)` and applies the nearest rate threshold from
-     `models/short_window/meta.json`.
+     via `score = 1 - P(normal)` and applies the nearest rate threshold from the
+     `meta.json` next to the version Triton serves
+     (`/triton/production/<model>/<version>/meta.json`, mounted read-only). A served
+     version without `meta.json` stops the job. When Triton answers with a version
+     whose `meta.json` Flink never read and can't find, that batch goes to the DLQ;
+     no threshold is guessed. The highest version folder is checked on every batch,
+     so a deploy or rollback switches the meta without restarting the job.
    - Emits an `AnomalyRecord` (keyed by `device_id`) to `telemetry-anomaly` whenever
      `score > threshold`.
 4. **Failure semantics (DLQ with signal & reason).** Transient gRPC errors
@@ -61,7 +66,7 @@ telemetry-validated ──► static-check-pipeline ──► model-verification
    | --- | --- | --- |
    | `TRITON_UNREACHABLE` | `E500_TRITON_UNREACHABLE` | Triton unreachable / `UNAVAILABLE` after retries |
    | `TRITON_TIMEOUT` | `E504_TRITON_TIMEOUT` | gRPC `DEADLINE_EXCEEDED` or Async I/O timeout |
-   | `TRITON_INFERENCE_ERROR` | `E502_TRITON_INFERENCE` | Non-retryable gRPC error or malformed output |
+   | `TRITON_INFERENCE_ERROR` | `E502_TRITON_INFERENCE` | Non-retryable gRPC error, malformed output, or no `meta.json` for the version that answered |
    | `SUPABASE_SINK_ERROR` | `E503_SUPABASE_SINK` | Supabase PostgreSQL write failure after retries |
 
    The `E5xx` prefix keeps records parseable by `action_taker`'s `DlqRecord` without
@@ -109,7 +114,7 @@ Environment variables of `model-inference-submitter` (read at submission time):
 | `TRITON_BACKOFF_S` | `triton_export.backoff_s` (`1.0`) |
 | `MODEL_INFERENCE_ASYNC_CAPACITY` | `100` |
 | `MODEL_INFERENCE_ASYNC_TIMEOUT_S` | `60.0` |
-| `MODEL_META_PATH` | `/opt/flink/usrlib/models/short_window/meta.json` |
+| `MODEL_META_PATH` | unset: `/triton/production/<model>/<highest version>/meta.json` |
 | `MODEL_INFERENCE_THRESHOLD` | unset (uses `meta.json` rate thresholds) |
 | `MODEL_INFERENCE_MIN_RATE` | `inference.short_window_min_rate` (`0.5`) |
 

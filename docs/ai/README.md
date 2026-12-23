@@ -11,7 +11,7 @@ This folder documents that code:
 |---|---|
 | [datasets.md](datasets.md) | the 20 dataset loaders (21 registered names), fault injection, and the labelled training windows |
 | [pipelines.md](pipelines.md) | `StaticCheck`, `PreProcess`, `LongPreProcess`, Kalman cleaning, `Decompose`, and their settings |
-| [inference.md](inference.md) | `BaselineModel`, `AnomalyDetector`, `LongAnomalyDetector`, and the saved models in `models/` |
+| [inference.md](inference.md) | `BaselineModel`, `AnomalyDetector`, `LongAnomalyDetector`, and the saved models in MLflow |
 
 Research results live in `research/<topic>/results.md`. These pages link to them and don't repeat their numbers.
 
@@ -40,7 +40,7 @@ A buffer of readings (`Buffer.readings`, a `list[Sensor]`) goes through these st
             v                                 v
  +-----------------------------+   +-----------------------------+
  | AnomalyDetector             |   | no live verdict             |
- | models/short_window         |   | static checks only, until   |
+ | short_window                |   | static checks only, until   |
  | (inference.md#anomalydetector)  | the long-window batch job   |
  +-----------------------------+   +-----------------------------+
             |                                 |
@@ -57,7 +57,7 @@ A buffer of readings (`Buffer.readings`, a `list[Sensor]`) goes through these st
                                               v
                               +-----------------------------+
                               | LongAnomalyDetector         |
-                              | models/long_window/24h      |
+                              | long_window_24h             |
                               | (inference.md#longanomalydetector)
                               +-----------------------------+
                                               |
@@ -92,7 +92,7 @@ The models are trained on real sensor data with faults injected into it:
                                                        WindowDataset
                                                               |
                                                               v
-                                     BaselineModel.fit(...) ──> save(models/<name>)
+                                     BaselineModel.fit(...) ──> save(<folder>)
 ```
 
 Where to read about each step:
@@ -155,10 +155,10 @@ The MLflow tracking server and model registry run from `docker-compose.mlops.yml
 | `ai/inference/model.py` | [inference.md: BaselineModel](inference.md#baselinemodel) |
 | `ai/inference/detector.py` | [inference.md: AnomalyDetector](inference.md#anomalydetector) |
 | `ai/inference/long_detector.py` | [inference.md: LongAnomalyDetector](inference.md#longanomalydetector) |
-| `models/` | [inference.md: Saved models](inference.md#saved-models) |
+| MLflow registry | [inference.md: Saved models](inference.md#saved-models) |
 | `utils/config.py` (`inference`, `long_window`) | [inference.md: Configuration](inference.md#configuration) |
 | `utils/logger.py`, `utils/log_format.py` | [Logging](#logging) |
 | `opensearch/` | [docs/devops/opensearch-logging-quickref.md](../devops/opensearch-logging-quickref.md) |
 | `mlops/` | [docs/mlflow-setup.md](../mlflow-setup.md) |
 
-All paths are under `src/guardian_layer/` except `config/` and `models/`, which are at the repository root.
+All paths are under `src/guardian_layer/` except `config/`, which is at the repository root. The trained models are in the MLflow registry.

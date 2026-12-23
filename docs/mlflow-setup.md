@@ -12,7 +12,7 @@ A Supabase project has one database, `postgres`. MLflow logs in as `mlflow_user`
 
 Clients never hold storage credentials. MLflow runs with `--serve-artifacts`, so all uploads and downloads go through the server.
 
-The services are in `docker-compose.mlops.yml` and are started through the root `docker-compose.yml`:
+The services are in `compose/services/compose.mlops.yml` and are started through `docker-compose.prod.yml`, which also includes Airflow (`compose/services/compose.airflow.yml`):
 
 | Service | What it does |
 |---|---|
@@ -23,12 +23,12 @@ The services are in `docker-compose.mlops.yml` and are started through the root 
 
 - Docker Desktop running.
 - The shared network: `docker network create shared-backend` (an "already exists" error is fine).
-- The root compose file also reads other teams' services, so their required values must be set in your shell or `.env`, even though MLflow doesn't use them (for example `ELASTIC_PASSWORD`, `ELASTICSEARCH_PASSWORD`, `GF_SECURITY_ADMIN_PASSWORD`, `OPENSEARCH_HOST`, `OPENSEARCH_PORT`, `OPENSEARCH_USER`).
+- `docker-compose.prod.yml` also includes other teams' services, and Compose reads every included file even when you name services. So `.env.prod` must define every variable `.env.example` lists, monitoring included (for example `ELASTIC_PASSWORD`, `ELASTICSEARCH_PASSWORD`, `GF_SECURITY_ADMIN_PASSWORD`, `OPENSEARCH_HOST`, `OPENSEARCH_PORT`, `OPENSEARCH_USER`), even though MLflow doesn't use them. It also needs `KAFKA_BOOTSTRAP` (production uses an external broker) and, on Linux, `DOCKER_GID` (`stat -c '%g' /var/run/docker.sock`), as `.env.example` explains.
 - The Supabase values below, from the lead.
 
 ## 2. Settings and secrets
 
-Settings go in `.env` at the repo root, next to `docker-compose.yml` (git-ignored):
+Settings go in `.env.prod` at the repo root (git-ignored, copied from `.env.example`), passed with `--env-file .env.prod`:
 
 | Variable | Value |
 |---|---|
@@ -58,10 +58,10 @@ The database is shared, so the MLflow users are too. The first server start crea
 
 ## 3. Start
 
-Always name the services. A plain `docker compose up` starts every team's stack.
+Always name the services. A plain `docker compose -f docker-compose.prod.yml up` starts every team's stack.
 
 ```bash
-docker compose up -d --build mlflow mlflow-users-init
+docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build mlflow mlflow-users-init
 ```
 
 `mlflow` starts first (it creates or upgrades its tables in schema `mlflow`), then `mlflow-users-init` once `mlflow` is healthy. Check with `docker inspect mlflow --format '{{.State.Health.Status}}'`, which should say `healthy`. The UI is at <http://127.0.0.1:5000>; the port is bound to `127.0.0.1` only.
@@ -186,9 +186,10 @@ today). Per model:
    with `start_time=data_interval_start` and `end_time=data_interval_end`
    (reuses an already-committed artifact for that interval on reruns so the
    same logical day never duplicates Parquets or trips on an advanced checkpoint).
-2. **`require_dataset`** — on `InsufficientDataError`, the build step emails
-   reviewers (best-effort) and returns `ok=False`; this task raises
-   `AirflowSkipException` (no retries). Sibling models keep running.
+2. **`require_dataset`** — with too little data, or a train/val/test split that
+   would be empty, the build step emails reviewers (best-effort) and returns
+   `ok=False`; this task raises `AirflowSkipException` (no retries). The windows
+   are kept for the next run. Sibling models keep running.
 3. **`train_and_publish`** — downloads the built S3 URI, passes both the local
    file (`GUARDIAN_TRAINING_DATASET`) and canonical S3 URI
    (`GUARDIAN_TRAINING_DATASET_URI`) to the horizon training module, and
@@ -206,9 +207,9 @@ volume tailed by Fluent Bit (#139).
 
 ```powershell
 docker network create shared-backend
-docker compose up -d --build mlflow mlflow-users-init
-docker compose --profile training-build build airflow training-runner
-docker compose up -d airflow
+docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build mlflow mlflow-users-init
+docker compose --env-file .env.prod -f docker-compose.prod.yml --profile training-build build airflow training-runner
+docker compose --env-file .env.prod -f docker-compose.prod.yml up -d airflow
 ```
 
 Open <http://127.0.0.1:8080> and unpause both DAGs. Set `GUARDIAN_DATABASE_URL`
@@ -242,7 +243,7 @@ docker exec mlflow python -c "import boto3, os; key, secret = (open('/run/secret
 
 They also show in the Supabase dashboard under Storage → `mlflow-artifacts`.
 
-To check that a restart loses nothing, run `docker compose restart mlflow`. Once it's healthy again, the runs are still listed and their artifacts still download (`/get-artifact?path=plots/loss.png&run_uuid=<run id>` returns 200 when logged in).
+To check that a restart loses nothing, run `docker compose --env-file .env.prod -f docker-compose.prod.yml restart mlflow`. Once it's healthy again, the runs are still listed and their artifacts still download (`/get-artifact?path=plots/loss.png&run_uuid=<run id>` returns 200 when logged in).
 
 To check that a request without a login is rejected:
 

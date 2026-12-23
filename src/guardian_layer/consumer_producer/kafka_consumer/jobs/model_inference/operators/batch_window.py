@@ -42,7 +42,7 @@ from guardian_layer.utils.logger import get_logger
 
 from ..helpers.batch_codec import encode_batch_row
 from ..helpers.features import build_short_window_batch
-from ..helpers.metadata import load_model_meta
+from ..helpers.metadata import ServedMeta
 
 logger = get_logger(__name__)
 
@@ -144,11 +144,13 @@ class DirectFeatureBatch(ProcessFunction):
         self,
         window_seconds: int = 20,
         *,
+        model_name: str = "short_window",
         meta_path: str | None = None,
         min_rate: float | None = None,
     ) -> None:
         super().__init__()
         self._window_seconds = window_seconds
+        self._model_name = model_name
         self._meta_path = meta_path
         self._min_rate = min_rate
 
@@ -156,7 +158,8 @@ class DirectFeatureBatch(ProcessFunction):
         settings = get_settings()
         self._preprocessor = PreProcess()
         self._decompose = Decompose()
-        self._meta = load_model_meta(self._meta_path)
+        # in open(), not at submission: the served version lives on the volume
+        self._meta = ServedMeta(self._meta_path, model_name=self._model_name)
         self._resolved_min_rate = (
             settings.inference.short_window_min_rate
             if self._min_rate is None
@@ -196,7 +199,7 @@ class DirectFeatureBatch(ProcessFunction):
         batch = build_short_window_batch(
             self._preprocessor,
             self._decompose,
-            self._meta,
+            self._meta.current(),
             readings,
             window_seconds=window_seconds,
             min_rate=self._resolved_min_rate,
@@ -234,6 +237,7 @@ class FeatureBatchWindow(KeyedProcessFunction):
         window_seconds: int = 20,
         *,
         slide_seconds: int | None = None,
+        model_name: str = "short_window",
         meta_path: str | None = None,
         min_rate: float | None = None,
     ) -> None:
@@ -251,6 +255,7 @@ class FeatureBatchWindow(KeyedProcessFunction):
         self._slide_seconds = resolved_slide
         self._slide_ms = resolved_slide * 1000
         self._is_sliding = resolved_slide < window_seconds
+        self._model_name = model_name
         self._meta_path = meta_path
         self._min_rate = min_rate
 
@@ -258,7 +263,8 @@ class FeatureBatchWindow(KeyedProcessFunction):
         settings = get_settings()
         self._preprocessor = PreProcess()
         self._decompose = Decompose()
-        self._meta = load_model_meta(self._meta_path)
+        # in open(), not at submission: the served version lives on the volume
+        self._meta = ServedMeta(self._meta_path, model_name=self._model_name)
         self._resolved_min_rate = (
             settings.inference.short_window_min_rate
             if self._min_rate is None
@@ -327,7 +333,7 @@ class FeatureBatchWindow(KeyedProcessFunction):
         batch = build_short_window_batch(
             self._preprocessor,
             self._decompose,
-            self._meta,
+            self._meta.current(),
             readings,
             window_seconds=float(self._window_seconds),
             min_rate=self._resolved_min_rate,

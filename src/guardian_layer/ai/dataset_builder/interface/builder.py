@@ -33,7 +33,7 @@ class DatasetBuilder(ABC):
         engine: Engine,
         uploader: Uploader,
         verifier: ObjectVerifier,
-        labeler: Labeler | None = None,
+        labeler: Labeler,
         register_schema: bool = True,
     ) -> DatasetBuildResult:
         """Prepare, write and record one dataset for ``horizon``."""

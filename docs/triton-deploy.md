@@ -67,7 +67,7 @@ uv run python -c "import pathlib; from cryptography.fernet import Fernet; pathli
 4. Set `triton_deploy.supabase_user_email` in `config/settings.yaml` first: the image copies `config/` at build time. Then rebuild the training image, which the receiver and the init use:
 
    ```powershell
-   docker compose -f docker-compose.airflow.yml --profile training-build build training-runner
+   docker compose --env-file .env.prod -f docker-compose.prod.yml --profile training-build build training-runner
    ```
 
 5. Start the MLOps side. `triton-repository-init` gives both volumes to the training image's user, so start it before the first deploy:
@@ -91,6 +91,27 @@ uv run python -c "import pathlib; from cryptography.fernet import Fernet; pathli
    docker exec airflow airflow dags unpause reconcile_triton
    ```
 
+## Releasing #194
+
+From #194 on, the Flink job reads the `meta.json` in the served version's folder. Versions exported before #194 don't have that file, and Flink then stops instead of guessing thresholds. Release in this order:
+
+1. Build the new training image (step 4 of the one-time setup).
+2. Export and deploy a version made after #194. A rerun isn't enough: the deploy skips a version that is already `deployed`.
+3. Check that the file is on the volume, `<n>` being the version Triton serves:
+
+   ```powershell
+   docker run --rm --user 10001:0 -v triton_repository:/repo alpine:3.20.3 ls /repo/<model>/<n>/meta.json
+   ```
+
+4. Rebuild the Flink image and recreate its containers. A restart isn't enough: the job code and `config/settings.yaml` are baked into the image, and the containers need the new `triton_repository` mount.
+
+   ```powershell
+   docker compose --env-file .env.prod -f docker-compose.prod.yml build jobmanager
+   docker compose --env-file .env.prod -f docker-compose.prod.yml up -d jobmanager taskmanager job-submitter raw-ingestor-submitter static-check-submitter model-inference-submitter
+   ```
+
+   All the submitters are named because a new jobmanager needs every job submitted again.
+
 ## When something goes wrong
 
 **A lost approval event** (Airflow was down through MLflow's retries; the reconciler can't see it, Triton still matches `production`). Start the export by hand, with the run id the receiver would have used (PowerShell 7.3 or later passes the inner double quotes as they are):
@@ -108,7 +129,7 @@ docker exec airflow airflow dags trigger triton_export --run-id approved__short_
 **Rollback by hand** (the automatic rollback failed; the alert names the step). Work on the volume as the training image's user (`10001:0`), or later deploys can't change the files you write:
 
 1. See what is on the volume: `docker run --rm --user 10001:0 -v triton_repository:/repo alpine:3.20.3 ls -R /repo/<model>`.
-2. Put the old version back. Its folder `<model>/<old>/` stays on the volume after a deploy. If it is gone, take its files from `triton-models/<model>/<old>/` (uploaded when `<old>` was deployed) or `triton-backup/<model>/<old>/`, into a local `restore/` folder. Then open a shell on the volume with `docker run --rm -it --user 10001:0 -v triton_repository:/repo -v ${PWD}/restore:/restore alpine:3.20.3 sh`. Put `config.pbtxt` at `<model>/config.pbtxt` and the model files in `<model>/<old>/`, and remove the newer version's folder: Triton serves the highest version folder.
+2. Put the old version back. Its folder `<model>/<old>/` stays on the volume after a deploy. If it is gone, take its files from `triton-models/<model>/<old>/` (uploaded when `<old>` was deployed) or `triton-backup/<model>/<old>/`, into a local `restore/` folder. Then open a shell on the volume with `docker run --rm -it --user 10001:0 -v triton_repository:/repo -v ${PWD}/restore:/restore alpine:3.20.3 sh`. Put `config.pbtxt` at `<model>/config.pbtxt` and the model files in `<model>/<old>/`, and remove the newer version's folder: Triton serves the highest version folder. If `<old>` was exported before #194, it has no `meta.json` and Flink stops without it: before you remove the newer folder, copy `training/model/meta.json` from the MLflow run of `<old>` into `<model>/<old>/`.
 3. Load and check:
 
    ```powershell

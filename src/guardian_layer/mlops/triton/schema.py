@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -45,12 +46,13 @@ class ModelRef:
 
 @dataclass(frozen=True, slots=True)
 class SourceModel:
-    """A model version fetched from MLflow: reference, file, and the predictor
-    that gives the expected probabilities."""
+    """A model version fetched from MLflow: reference, file, the predictor
+    that gives the expected probabilities, and its run's meta.json (#194)."""
 
     ref: ModelRef
     file: ModelFile
     predict: Predictor
+    meta_path: Path
 
 
 @dataclass(frozen=True, slots=True)

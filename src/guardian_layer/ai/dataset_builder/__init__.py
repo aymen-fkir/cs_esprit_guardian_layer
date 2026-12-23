@@ -29,7 +29,7 @@ def build_dataset(
     engine: Engine,
     uploader: Uploader,
     verifier: ObjectVerifier,
-    labeler: Labeler | None = None,
+    labeler: Labeler,
     register_schema: bool = True,
     builder_name: str | None = None,
 ) -> DatasetBuildResult:

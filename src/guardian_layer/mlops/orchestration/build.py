@@ -12,9 +12,12 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from guardian_layer.ai.dataset_builder import InsufficientDataError, build_dataset
+from guardian_layer.ai.dataset_builder.errors import EmptySplitError
 from guardian_layer.ai.dataset_builder.storage import S3ObjectVerifier, S3Uploader
+from guardian_layer.mlops.auth import configure_mlflow_authentication
 from guardian_layer.mlops.gate.exceptions import NotificationError
 from guardian_layer.mlops.orchestration.alerts import alert_insufficient_data
+from guardian_layer.mlops.orchestration.labeler import labeler_source
 from guardian_layer.mlops.provenance import airflow_context
 from guardian_layer.storage.database import make_engine
 from guardian_layer.storage.models import DatasetBuildArtifact
@@ -76,8 +79,9 @@ def run_dataset_build(
     for ``(interval_start, end_time]`` instead of duplicating datasets or hitting
     ``InsufficientDataError`` against an already-advanced checkpoint.
 
-    On insufficient coverage, emails reviewers (best-effort) and returns
-    ``ok=False`` so the Airflow task skips without retries. Other errors propagate.
+    On insufficient coverage or a split left empty, emails reviewers (best-effort)
+    and returns ``ok=False`` so the Airflow task skips without retries. Other errors
+    propagate.
     """
     project = root or find_project_root(Path.cwd())
     if project is None:
@@ -85,7 +89,8 @@ def run_dataset_build(
     dag_id, run_id = airflow_context()
     engine = make_engine()
     client = create_s3_client(load_s3_settings(project))
-    bucket = get_settings().dataset_builder.bucket
+    settings = get_settings()
+    bucket = settings.dataset_builder.bucket
     verifier = S3ObjectVerifier(client, bucket)
 
     end_utc = _as_utc(end_time)
@@ -113,6 +118,10 @@ def run_dataset_build(
                 "time_end": _as_utc(existing.time_end).isoformat(),
             }
 
+    # after the reuse check, so a rerun of a built day never contacts MLflow; no
+    # production version raises NoProductionModelError and the task fails (#194)
+    configure_mlflow_authentication(project)
+    labeler = labeler_source(settings).labeler_for(model_name)
     try:
         result = build_dataset(
             horizon,  # type: ignore[arg-type]
@@ -120,8 +129,9 @@ def run_dataset_build(
             engine=engine,
             uploader=S3Uploader(client, bucket),
             verifier=verifier,
+            labeler=labeler,
         )
-    except InsufficientDataError as error:
+    except (InsufficientDataError, EmptySplitError) as error:
         try:
             alert_insufficient_data(
                 horizon=horizon,

@@ -174,6 +174,7 @@ def main():
     direct_batches = parsed.get_side_output(PREWINDOWED_BATCH).process(
         DirectFeatureBatch(
             WINDOW_SECONDS,
+            model_name=TRITON_MODEL_NAME,
             meta_path=MODEL_META_PATH,
             min_rate=MIN_RATE_OVERRIDE,
         ),
@@ -187,6 +188,7 @@ def main():
         FeatureBatchWindow(
             WINDOW_SECONDS,
             slide_seconds=SLIDE_SECONDS,
+            model_name=TRITON_MODEL_NAME,
             meta_path=MODEL_META_PATH,
             min_rate=MIN_RATE_OVERRIDE,
         ),

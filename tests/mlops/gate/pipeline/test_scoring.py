@@ -3,11 +3,8 @@ from __future__ import annotations
 import hashlib
 import io
 import math
-import shutil
 from pathlib import Path
 
-import mlflow.sklearn
-import mlflow.xgboost
 import numpy as np
 import numpy.typing as npt
 import polars as pl
@@ -23,7 +20,7 @@ from mlflow.protos.databricks_pb2 import (
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import f1_score
 
-from gate.fakes import FakeRegistry
+from gate.fakes import FakeRegistry, FlakyDownload, MetaRegistry, SavedModel
 from guardian_layer.ai.inference.model import BaselineModel
 from guardian_layer.mlops.gate.exceptions import (
     DatasetMismatchError,
@@ -140,46 +137,11 @@ class FakeS3:
         Path(Filename).write_bytes(self.payload)
 
 
-class MetaRegistry(FakeRegistry):
-    """Serves `meta_dir` as the production run's training/model folder."""
-
-    def __init__(self, meta_dir: Path | None = None) -> None:
-        super().__init__()
-        self.meta_dir = meta_dir
-
-    def download_artifacts(
-        self, run_id: str, path: str, dst_path: str | None = None
-    ) -> str:
-        target = Path(dst_path or ".") / "model"
-        if self.meta_dir is None:
-            target.mkdir(parents=True, exist_ok=True)
-        else:
-            shutil.copytree(self.meta_dir, target)
-        return str(target)
-
-
 class MissingModelRegistry(FakeRegistry):
     def download_artifacts(
         self, run_id: str, path: str, dst_path: str | None = None
     ) -> str:
         raise MlflowException(f"no artifact {run_id}/{path}")
-
-
-class SavedModel:
-    """A fake `models:/` download: saves `model` with its MLflow flavor."""
-
-    def __init__(self, model: object, flavor: str = "xgboost") -> None:
-        self.model = model
-        self.flavor = flavor
-        self.uris: list[str] = []
-
-    def __call__(self, uri: str, dst: Path) -> Path:
-        self.uris.append(uri)
-        if self.flavor == "xgboost":
-            mlflow.xgboost.save_model(self.model, str(dst))
-        else:
-            mlflow.sklearn.save_model(self.model, str(dst))
-        return dst
 
 
 def _no_sleep(seconds: float) -> None:
@@ -209,6 +171,7 @@ def _scorer(
         FakeS3(payload),
         tmp_path / "cache",
         attempts,
+        "meta.json",
         download,
         sleep=_no_sleep,
     )
@@ -272,6 +235,16 @@ def _trained(tmp_path: Path) -> tuple[BaselineModel, Path, bytes]:
     return model, meta_dir, buffer.getvalue()
 
 
+def test_rescore_downloads_only_meta_json(tmp_path: Path) -> None:
+    # the folder would also bring down the unused model.json (1.7-2.1 MB, #194)
+    model, meta_dir, payload = _trained(tmp_path)
+    registry = MetaRegistry(meta_dir)
+    _scorer(tmp_path, registry, SavedModel(model.classifier), payload).metrics(
+        PROD, "s3://datasets/d.parquet", hashlib.sha256(payload).hexdigest()
+    )
+    assert registry.paths == ["training/model/meta.json"]
+
+
 def test_rescores_production_through_its_mlflow_flavor(tmp_path: Path) -> None:
     model, meta_dir, payload = _trained(tmp_path)
     download = SavedModel(model.classifier)
@@ -303,21 +276,6 @@ def test_flavor_without_a_loader_raises_scoring_error(tmp_path: Path) -> None:
         scorer.metrics(
             PROD, "s3://datasets/d.parquet", hashlib.sha256(payload).hexdigest()
         )
-
-
-class FlakyDownload:
-    """Fails `failures` times with a dropped connection, then saves `model`."""
-
-    def __init__(self, model: object, failures: int) -> None:
-        self.saved = SavedModel(model)
-        self.failures = failures
-        self.calls = 0
-
-    def __call__(self, uri: str, dst: Path) -> Path:
-        self.calls += 1
-        if self.calls <= self.failures:
-            raise ConnectionError("connection reset")
-        return self.saved(uri, dst)
 
 
 def test_retries_a_dropped_download_then_scores(tmp_path: Path) -> None:

@@ -55,10 +55,13 @@ class FakeSource:
         workdir.mkdir(parents=True)
         path = workdir / "model.ubj"
         path.write_bytes(b"model")
+        meta = workdir / "meta.json"
+        meta.write_text("{}", encoding="utf-8")
         return SourceModel(
             REF,
             ModelFile(path, "ubj", num_feature=2, num_class=2),
             FakeClassifier().predict_proba,
+            meta,
         )
 
 

@@ -80,6 +80,35 @@ def is_transient(error: BaseException) -> bool:
     return isinstance(error, OSError)
 
 
+def load_meta(
+    client: RegistryClient, run_id: str, meta_file: str, workdir: Path
+) -> ModelMeta:
+    """The meta.json a run logged with its model; only that one file is
+    downloaded (#194)."""
+    meta_path = client.download_artifacts(
+        run_id, f"{META_ARTIFACT}/{meta_file}", str(workdir / "meta")
+    )
+    return read_meta(Path(meta_path).parent)
+
+
+def load_version(
+    client: RegistryClient,
+    download: Download,
+    ref: CandidateRef,
+    run_id: str,
+    meta_file: str,
+    workdir: Path,
+) -> tuple[Predictor, ModelMeta]:
+    """A registered version's predictor and its run's meta.json (#142, #194).
+
+    Only meta.json is downloaded from the run: the weights come from
+    ``models:/``, so the run's copy of the model file is never needed.
+    """
+    meta = load_meta(client, run_id, meta_file, workdir)
+    model_dir = download(f"models:/{ref.model_name}/{ref.version}", workdir / "model")
+    return load_model(model_dir).model.predict, meta
+
+
 def load_test_split(
     path: Path, keys: tuple[str, ...], classes: tuple[str, ...]
 ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
@@ -144,6 +173,7 @@ class ProductionScorer:
         s3: S3Client,
         cache_dir: Path,
         attempts: int,
+        meta_file: str,
         download: Download = download_artifacts,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
@@ -151,6 +181,7 @@ class ProductionScorer:
         self._s3 = s3
         self._cache_dir = cache_dir
         self._attempts = attempts
+        self._meta_file = meta_file
         self._download = download
         self._sleep = sleep
 
@@ -199,14 +230,9 @@ class ProductionScorer:
     def _rescore(
         self, production: CandidateRef, run_id: str, dataset: Path, workdir: Path
     ) -> tuple[float, float]:
-        meta_dir = self._client.download_artifacts(
-            run_id, META_ARTIFACT, str(workdir / "meta")
+        predict, meta = load_version(
+            self._client, self._download, production, run_id, self._meta_file, workdir
         )
-        meta = read_meta(Path(meta_dir))
-        model_dir = self._download(
-            f"models:/{production.model_name}/{production.version}", workdir / "model"
-        )
-        predict = load_model(model_dir).model.predict
         features, labels = load_test_split(
             dataset, meta.keys, tuple(str(name) for name in meta.classes)
         )

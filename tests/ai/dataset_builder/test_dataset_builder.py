@@ -25,17 +25,15 @@ from guardian_layer.ai.dataset_builder import (
 )
 from guardian_layer.ai.dataset_builder.errors import (
     ConcurrentBuildError,
+    EmptySplitError,
     UnsplittableDataError,
     UploadVerificationError,
 )
 from guardian_layer.ai.dataset_builder.pipeline.checkpoint import CheckpointStore
 from guardian_layer.ai.dataset_builder.pipeline.parquet_io import ParquetSerializer
-from guardian_layer.ai.dataset_builder.pipeline.service import (
-    LabelerResolver,
-    default_service,
-)
+from guardian_layer.ai.dataset_builder.pipeline.service import default_service
 from guardian_layer.ai.dataset_builder.pipeline.split import ChronologicalSplitter
-from guardian_layer.ai.dataset_builder.schema import Horizon, LabeledRow, WindowRow
+from guardian_layer.ai.dataset_builder.schema import LabeledRow, WindowRow
 from guardian_layer.storage import (
     DatasetBuildArtifact,
     DatasetBuildCheckpoint,
@@ -133,14 +131,33 @@ def test_unfinished_window_is_left_for_the_next_build(engine) -> None:
     assert result.time_end == START + timedelta(hours=9, minutes=30)
 
 
-def test_long_horizon_uses_long_features(engine) -> None:
-    end = seed_readings(engine, hours=72, sensors=2, step_seconds=600.0)
-    labeler = StubLabeler(
+def _long_labeler() -> StubLabeler:
+    return StubLabeler(
         keys=["lw_trend_scatter_ratio", "sample_count"], window_seconds=86400.0
     )
-    result = _build(engine, end, horizon="long", labeler=labeler)
-    assert result.row_count == 6  # 3 days x 2 sensors
-    assert result.time_end - result.time_start == timedelta(hours=72)
+
+
+def test_long_build_waits_for_seven_days(engine) -> None:
+    end = seed_readings(engine, hours=144, sensors=2, step_seconds=600.0)
+    with pytest.raises(InsufficientDataError):
+        _build(engine, end, horizon="long", labeler=_long_labeler())
+    end = seed_readings(engine, hours=24, start=end, sensors=2, step_seconds=600.0)
+    result = _build(engine, end, horizon="long", labeler=_long_labeler())
+    assert result.time_end - result.time_start == timedelta(hours=168)
+    assert result.row_counts_split == {"train": 10, "val": 2, "test": 2}
+
+
+def test_gap_that_empties_a_split_keeps_the_cursor(engine) -> None:
+    # readings on days 1 and 7 only: 168 h covered, two window ends, no val
+    seed_readings(engine, hours=24, sensors=2, step_seconds=600.0)
+    day7 = START + timedelta(days=6)
+    end = seed_readings(engine, hours=24, start=day7, sensors=2, step_seconds=600.0)
+    with pytest.raises(EmptySplitError) as empty:
+        _build(engine, end, horizon="long", labeler=_long_labeler())
+    assert empty.value.missing == ["val"]
+    assert empty.value.timestamps == 2
+    assert _row_count(engine, DatasetBuildCheckpoint) == 0
+    assert _row_count(engine, DatasetBuildArtifact) == 0
 
 
 def test_missing_features_raises(engine) -> None:
@@ -358,19 +375,17 @@ def test_unknown_horizon_raises(engine) -> None:
         _build(engine, START + timedelta(days=1), horizon="medium")
 
 
-@pytest.mark.parametrize(
-    ("horizon", "window_seconds"), [("short", 20.0), ("long", 86400.0)]
-)
-def test_default_labeler_is_the_shipped_model(
-    horizon: Horizon, window_seconds: float
-) -> None:
-    try:
-        labeler = LabelerResolver().default_for(horizon)
-    except FileNotFoundError as exc:
-        pytest.skip(f"shipped baseline model not present locally: {exc}")
-    assert labeler.window_seconds == window_seconds
-    assert labeler.keys
-    assert len(labeler.model_version) == 12
+def test_build_without_a_labeler_is_refused(engine) -> None:
+    # #194: no models/ default; the caller passes the production labeler
+    uploader, verifier = _memory()
+    with pytest.raises(TypeError, match="labeler"):
+        build_dataset(  # type: ignore[call-arg]
+            "short",
+            START + timedelta(days=1),
+            engine=engine,
+            uploader=uploader,
+            verifier=verifier,
+        )
 
 
 def _insert_second_checkpoint(

@@ -164,12 +164,15 @@ class BaselineModel:
     def threshold_for(self, sample_count: float) -> float:
         """The threshold of a window with this many readings: the rate threshold
         nearest its readings per second, else the single threshold."""
-        if not self.rate_thresholds or not self.window_seconds or sample_count <= 0:
-            return self.threshold
-        rate = sample_count / self.window_seconds
-        # rates are compared as ratios: 7.5/s is nearer 10/s than 1/s
-        distance = {key: abs(math.log(rate / key)) for key in self.rate_thresholds}
-        return self.rate_thresholds[min(distance, key=distance.__getitem__)]
+        meta = ModelMeta(
+            self.method,
+            self.threshold,
+            self.keys,
+            self.classes,
+            self.rate_thresholds,
+            self.window_seconds,
+        )
+        return meta.threshold_for(sample_count)
 
     def score(self, features: Array) -> Array:
         """Anomaly score per row, 1 - P(normal)."""

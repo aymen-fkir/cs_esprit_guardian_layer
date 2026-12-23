@@ -5,7 +5,7 @@ This page covers the part of the AI code that turns feature rows into verdicts.
 - `BaselineModel` is the classifier: XGBoost gradient-boosted trees.
 - `AnomalyDetector` scores the live 20 s window of fast sensors with the short-window model.
 - `LongAnomalyDetector` scores 24 h windows with the long-window model.
-- `models/` holds the trained models.
+- The trained models live in the MLflow registry.
 
 Code: `src/guardian_layer/ai/inference/`.
 Config: the `inference` and `long_window` blocks of `config/settings.yaml`.
@@ -103,13 +103,13 @@ Nothing calls it live. A batch job will feed it stored readings: first `process_
 
 ## Saved models
 
-Each folder holds `model.json`, `meta.json` and `metrics.json`. `metrics.json` records the training settings and the evaluation results. The numbers are discussed in `research/`, not here.
+Models live in the MLflow registry, not in the repository. The run behind each version keeps `model.json` and `meta.json` under `training/model`. The numbers are discussed in `research/`, not here.
 
-| Folder | Loaded by | Method | Columns | Window | Threshold |
+| Model | Loaded by | Method | Columns | Window | Threshold |
 |---|---|---|---|---|---|
-| `models/short_window/` | `AnomalyDetector.from_directory` | `none` | 20: `counter_keys` + `short_keys` | 20 s | per rate: `1.0` and `10.0` readings/s, fallback `threshold` |
-| `models/long_window/24h/` | `LongAnomalyDetector.from_directory` | `fft` | 21: `long_keys` | 86400 s | per rate (11 rates), fallback `threshold` |
-| `models/anomaly_baseline/` | `BaselineModel.load` only | `none` | 15: `feature_keys("none")` | none | single, `0.5` |
+| `short_window` | `AnomalyDetector.from_directory` | `none` | 20: `counter_keys` + `short_keys` | 20 s | per rate: `1.0` and `10.0` readings/s, fallback `threshold` |
+| `long_window_24h` | `LongAnomalyDetector.from_directory` | `fft` | 21: `long_keys` | 86400 s | per rate (11 rates), fallback `threshold` |
+| `anomaly_baseline` (research only, not registered) | `BaselineModel.load` only | `none` | 15: `feature_keys("none")` | none | single, `0.5` |
 
 `anomaly_baseline` is the first baseline model (#10, #55). It has no `window_seconds`, so `AnomalyDetector` refuses it. It reads no cleaned feature, so `load` doesn't check cleaning for it.
 
@@ -143,7 +143,7 @@ Results:
 
 ## How to run a detector on a window
 
-This builds one fast sensor's feature row with `process_window` and scores it with the saved short-window model.
+This builds one fast sensor's feature row with `process_window` and scores it with the short-window model that holds the `production` alias. It needs an MLflow login (see [mlflow-setup.md](../mlflow-setup.md)) and a version with that alias.
 
 ```python
 from datetime import UTC, datetime
@@ -153,6 +153,7 @@ from guardian_layer.ai.datasets.windows import process_window
 from guardian_layer.ai.inference import AnomalyDetector
 from guardian_layer.pipelines.decompose import Decompose
 from guardian_layer.pipelines.preprocess import PreProcess
+import mlflow
 import numpy as np
 
 from guardian_layer.utils.schema import Metadata, Sensor
@@ -189,19 +190,23 @@ window = [
 pre = PreProcess()
 features = process_window(pre, Decompose(), pre.method, window)
 
-detector = AnomalyDetector.from_directory(Path("models/short_window"))
+version = mlflow.MlflowClient().get_model_version_by_alias("short_window", "production")
+folder = mlflow.artifacts.download_artifacts(
+    run_id=version.run_id, artifact_path="training/model"
+)
+detector = AnomalyDetector.from_directory(Path(folder))
 for sensor_id, verdict in detector.predict_features(features).items():
     print(sensor_id, round(verdict.score, 3), verdict.label)
 ```
 
-Run it from the repository root, because the path is relative. It prints:
+With the last short-window model kept in git (removed on Dec 10, 2026), it prints:
 
 ```
-water_level-01 0.903 None
-water_level-02 1.0 not_sensor_data
+water_level-01 0.969 not_sensor_data
+water_level-02 0.999 not_sensor_data
 ```
 
-The noisy gauge scores 0.903 but stays normal. At 1 reading per second, its threshold is the `1.0` rate threshold, 0.942, not the fallback. The repeated motif is a fabricated pattern, so it's flagged.
+At 1 reading per second, the threshold is the `1.0` rate threshold, 0.942, not the fallback. The repeated motif is a fabricated pattern, so it's flagged. The noisy gauge is flagged too: a false alarm of this model on made-up noise.
 
 If you get one of these errors:
 
