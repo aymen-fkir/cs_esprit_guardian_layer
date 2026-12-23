@@ -9,6 +9,8 @@ import time
 from collections.abc import Callable, Collection
 from pathlib import Path
 
+from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import PERMISSION_DENIED, ErrorCode
 from mlflow.tracking import MlflowClient
 from tenacity import Retrying, retry_if_exception, stop_after_attempt, wait_exponential
 
@@ -52,17 +54,33 @@ class ProductionLabelerSource:
 
     def labeler_for(self, model_name: str) -> PredictorLabeler:
         """A labeler from the version of `model_name` holding production."""
-        version = self._lifecycle.holder(model_name, self._production_alias)
-        if version is None:
-            raise NoProductionModelError(
-                f"no version of {model_name} holds the "
-                f"{self._production_alias!r} alias; deploy one before training"
-            )
+        version = self._production_version(model_name)
         ref = CandidateRef(model_name, version)
         run_id = run_id_of(self._client, ref)
         labeler = self._retrying()(self._load_once, ref, run_id)
         logger.info("labeling with %s v%s (run %s)", model_name, version, run_id)
         return labeler
+
+    def _production_version(self, model_name: str) -> str:
+        try:
+            version = self._lifecycle.holder(model_name, self._production_alias)
+        except MlflowException as error:
+            # MLflow's basic auth answers 403 for a model name that does not exist;
+            # with versions in sight, the 403 is a real permission problem
+            if error.error_code != ErrorCode.Name(
+                PERMISSION_DENIED
+            ) or self._client.search_model_versions(f"name = '{model_name}'"):
+                raise
+            raise NoProductionModelError(
+                f"MLflow shows no version of {model_name} to this account; "
+                "register and deploy one before training"
+            ) from error
+        if version is None:
+            raise NoProductionModelError(
+                f"no version of {model_name} holds the "
+                f"{self._production_alias!r} alias; deploy one before training"
+            )
+        return version
 
     def meta_for(self, ref: CandidateRef) -> ModelMeta:
         """The meta.json of a registered version: the training scripts take their

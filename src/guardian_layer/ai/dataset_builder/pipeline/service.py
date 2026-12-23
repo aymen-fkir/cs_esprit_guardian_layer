@@ -8,7 +8,10 @@ from functools import partial
 
 from sqlalchemy import Engine
 
-from guardian_layer.ai.dataset_builder.errors import InsufficientDataError
+from guardian_layer.ai.dataset_builder.errors import (
+    EmptySplitError,
+    InsufficientDataError,
+)
 from guardian_layer.ai.dataset_builder.pipeline.checkpoint import CheckpointStore
 from guardian_layer.ai.dataset_builder.pipeline.feature_schema import FeatureRegistry
 from guardian_layer.ai.dataset_builder.pipeline.labeling import Labeler
@@ -86,6 +89,7 @@ class DatasetBuildService:
         self._windows.validate_features(windows, feature_keys)
         time_start, time_end = self._ensure_coverage(horizon, windows)
         split_rows = self._label_and_split(active, windows)
+        self._require_every_split(horizon, split_rows)
 
         return PreparedBatch(
             horizon=horizon,
@@ -180,6 +184,17 @@ class DatasetBuildService:
             train_ratio=settings.split_train,
             val_ratio=settings.split_val,
         )
+
+    def _require_every_split(self, horizon: Horizon, rows: list[SplitRow]) -> None:
+        """Training needs all three splits. Raised before anything is saved, so the
+        cursor stays and the next run builds these windows with newer ones (#194)."""
+        filled = {row.split for row in rows}
+        missing = [name for name in ("train", "val", "test") if name not in filled]
+        if missing:
+            ends = {row.labeled.window.window_end for row in rows}
+            raise EmptySplitError(
+                horizon=horizon, missing=missing, timestamps=len(ends)
+            )
 
     def _persist_success(
         self,

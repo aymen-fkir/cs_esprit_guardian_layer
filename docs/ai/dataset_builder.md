@@ -146,7 +146,7 @@ Test doubles (`MemoryUploader`, `MemoryObjectVerifier`, `StubLabeler`) live in `
 | `bucket` | `datasets` | Storage bucket |
 | `split_train` / `split_val` / `split_test` | 0.70 / 0.15 / 0.15 | Chronological ratios |
 | `min_coverage_short_hours` | 4.0 | Min span for `short` |
-| `min_coverage_long_hours` | 72.0 | Min span for `long` |
+| `min_coverage_long_hours` | 168.0 | Min span for `long`: 7 daily windows, the fewest that fill every split |
 
 ## Live env
 

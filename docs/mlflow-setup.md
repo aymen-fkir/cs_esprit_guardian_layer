@@ -186,9 +186,10 @@ today). Per model:
    with `start_time=data_interval_start` and `end_time=data_interval_end`
    (reuses an already-committed artifact for that interval on reruns so the
    same logical day never duplicates Parquets or trips on an advanced checkpoint).
-2. **`require_dataset`** — on `InsufficientDataError`, the build step emails
-   reviewers (best-effort) and returns `ok=False`; this task raises
-   `AirflowSkipException` (no retries). Sibling models keep running.
+2. **`require_dataset`** — with too little data, or a train/val/test split that
+   would be empty, the build step emails reviewers (best-effort) and returns
+   `ok=False`; this task raises `AirflowSkipException` (no retries). The windows
+   are kept for the next run. Sibling models keep running.
 3. **`train_and_publish`** — downloads the built S3 URI, passes both the local
    file (`GUARDIAN_TRAINING_DATASET`) and canonical S3 URI
    (`GUARDIAN_TRAINING_DATASET_URI`) to the horizon training module, and

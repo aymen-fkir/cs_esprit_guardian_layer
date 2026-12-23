@@ -25,6 +25,7 @@ from guardian_layer.ai.dataset_builder import (
 )
 from guardian_layer.ai.dataset_builder.errors import (
     ConcurrentBuildError,
+    EmptySplitError,
     UnsplittableDataError,
     UploadVerificationError,
 )
@@ -130,14 +131,33 @@ def test_unfinished_window_is_left_for_the_next_build(engine) -> None:
     assert result.time_end == START + timedelta(hours=9, minutes=30)
 
 
-def test_long_horizon_uses_long_features(engine) -> None:
-    end = seed_readings(engine, hours=72, sensors=2, step_seconds=600.0)
-    labeler = StubLabeler(
+def _long_labeler() -> StubLabeler:
+    return StubLabeler(
         keys=["lw_trend_scatter_ratio", "sample_count"], window_seconds=86400.0
     )
-    result = _build(engine, end, horizon="long", labeler=labeler)
-    assert result.row_count == 6  # 3 days x 2 sensors
-    assert result.time_end - result.time_start == timedelta(hours=72)
+
+
+def test_long_build_waits_for_seven_days(engine) -> None:
+    end = seed_readings(engine, hours=144, sensors=2, step_seconds=600.0)
+    with pytest.raises(InsufficientDataError):
+        _build(engine, end, horizon="long", labeler=_long_labeler())
+    end = seed_readings(engine, hours=24, start=end, sensors=2, step_seconds=600.0)
+    result = _build(engine, end, horizon="long", labeler=_long_labeler())
+    assert result.time_end - result.time_start == timedelta(hours=168)
+    assert result.row_counts_split == {"train": 10, "val": 2, "test": 2}
+
+
+def test_gap_that_empties_a_split_keeps_the_cursor(engine) -> None:
+    # readings on days 1 and 7 only: 168 h covered, two window ends, no val
+    seed_readings(engine, hours=24, sensors=2, step_seconds=600.0)
+    day7 = START + timedelta(days=6)
+    end = seed_readings(engine, hours=24, start=day7, sensors=2, step_seconds=600.0)
+    with pytest.raises(EmptySplitError) as empty:
+        _build(engine, end, horizon="long", labeler=_long_labeler())
+    assert empty.value.missing == ["val"]
+    assert empty.value.timestamps == 2
+    assert _row_count(engine, DatasetBuildCheckpoint) == 0
+    assert _row_count(engine, DatasetBuildArtifact) == 0
 
 
 def test_missing_features_raises(engine) -> None:

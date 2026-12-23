@@ -9,7 +9,10 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from guardian_layer.ai.dataset_builder.errors import InsufficientDataError
+from guardian_layer.ai.dataset_builder.errors import (
+    EmptySplitError,
+    InsufficientDataError,
+)
 from guardian_layer.mlops.orchestration import build as build_mod
 from guardian_layer.storage.models import Base, DatasetBuildArtifact
 
@@ -154,19 +157,24 @@ def test_rerun_same_logical_day_reuses_committed_artifact(
     assert out["row_count"] == 100
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        InsufficientDataError(
+            horizon="short", required=timedelta(hours=4), available=timedelta(0)
+        ),
+        EmptySplitError(horizon="long", missing=["val"], timestamps=2),
+    ],
+)
 def test_insufficient_data_returns_ok_false_and_alerts(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
+    monkeypatch: pytest.MonkeyPatch, tmp_path, error: ValueError
 ) -> None:
     alerts: list[dict[str, object]] = []
     _stub_io(monkeypatch, tmp_path)
     monkeypatch.setattr(build_mod, "find_existing_artifact", lambda *a, **k: None)
 
     def boom(*_a, **_k):
-        raise InsufficientDataError(
-            horizon="short",
-            required=timedelta(hours=4),
-            available=timedelta(0),
-        )
+        raise error
 
     monkeypatch.setattr(build_mod, "build_dataset", boom)
     monkeypatch.setattr(

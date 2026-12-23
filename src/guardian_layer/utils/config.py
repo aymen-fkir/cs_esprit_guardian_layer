@@ -527,7 +527,7 @@ class DatasetBuilderSettings(BaseModel):
     split_val: float = Field(default=0.15, gt=0, lt=1)
     split_test: float = Field(default=0.15, gt=0, lt=1)
     min_coverage_short_hours: float = Field(default=4.0, gt=0)
-    min_coverage_long_hours: float = Field(default=72.0, gt=0)
+    min_coverage_long_hours: float = Field(default=168.0, gt=0)
 
     @model_validator(mode="after")
     def check_splits(self) -> Self:

@@ -12,6 +12,7 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from guardian_layer.ai.dataset_builder import InsufficientDataError, build_dataset
+from guardian_layer.ai.dataset_builder.errors import EmptySplitError
 from guardian_layer.ai.dataset_builder.storage import S3ObjectVerifier, S3Uploader
 from guardian_layer.mlops.auth import configure_mlflow_authentication
 from guardian_layer.mlops.gate.exceptions import NotificationError
@@ -78,8 +79,9 @@ def run_dataset_build(
     for ``(interval_start, end_time]`` instead of duplicating datasets or hitting
     ``InsufficientDataError`` against an already-advanced checkpoint.
 
-    On insufficient coverage, emails reviewers (best-effort) and returns
-    ``ok=False`` so the Airflow task skips without retries. Other errors propagate.
+    On insufficient coverage or a split left empty, emails reviewers (best-effort)
+    and returns ``ok=False`` so the Airflow task skips without retries. Other errors
+    propagate.
     """
     project = root or find_project_root(Path.cwd())
     if project is None:
@@ -129,7 +131,7 @@ def run_dataset_build(
             verifier=verifier,
             labeler=labeler,
         )
-    except InsufficientDataError as error:
+    except (InsufficientDataError, EmptySplitError) as error:
         try:
             alert_insufficient_data(
                 horizon=horizon,

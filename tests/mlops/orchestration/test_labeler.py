@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from gate.fakes import FlakyDownload, MetaRegistry, SavedModel
 from mlflow.exceptions import MlflowException
-from mlflow.protos.databricks_pb2 import INTERNAL_ERROR
+from mlflow.protos.databricks_pb2 import INTERNAL_ERROR, PERMISSION_DENIED
 from sklearn.linear_model import LogisticRegression
 
 from guardian_layer.ai.dataset_builder.schema import WindowRow
@@ -113,6 +113,23 @@ def test_alias_server_error_is_not_no_production(tmp_path: Path) -> None:
     registry = _registry(meta_dir)
     registry.alias_error = MlflowException("down", INTERNAL_ERROR)
     with pytest.raises(MlflowException, match="down"):
+        _source(registry, SavedModel(model.classifier)).labeler_for(MODEL)
+
+
+def test_unregistered_model_is_no_production_model(tmp_path: Path) -> None:
+    # MLflow's basic auth answers 403, not "not found", for an unknown model name
+    model, _ = _trained(tmp_path)
+    registry = MetaRegistry()
+    registry.alias_error = MlflowException("Permission denied", PERMISSION_DENIED)
+    with pytest.raises(NoProductionModelError, match="register and deploy one"):
+        _source(registry, SavedModel(model.classifier)).labeler_for(MODEL)
+
+
+def test_permission_error_on_a_registered_model_is_raised(tmp_path: Path) -> None:
+    model, meta_dir = _trained(tmp_path)
+    registry = _registry(meta_dir)
+    registry.alias_error = MlflowException("Permission denied", PERMISSION_DENIED)
+    with pytest.raises(MlflowException, match="Permission denied"):
         _source(registry, SavedModel(model.classifier)).labeler_for(MODEL)
 
 

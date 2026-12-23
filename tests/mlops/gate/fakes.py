@@ -40,9 +40,10 @@ class FakeRegistry:
         self.version_runs[(model, version)] = run_id or f"run-{model}-{version}"
 
     def search_model_versions(self, filter_string: str) -> list[SimpleNamespace]:
-        """Only the form expiry sends: name = '<model>' and tags.<key> = '<value>'."""
+        """The forms the code sends: name = '<model>', alone (the labeler source) or
+        followed by and tags.<key> = '<value>' (expiry)."""
         match = re.fullmatch(
-            r"name = '([^']*)' and tags\.(\w+) = '([^']*)'", filter_string
+            r"name = '([^']*)'(?: and tags\.(\w+) = '([^']*)')?", filter_string
         )
         assert match, f"unsupported filter {filter_string!r}"
         model, key, value = match.groups()
@@ -50,7 +51,7 @@ class FakeRegistry:
         return [
             SimpleNamespace(name=name, version=version)
             for (name, version), tags in self.version_tags.items()
-            if name == model and tags.get(key) == value
+            if name == model and (key is None or tags.get(key) == value)
         ]
 
     def get_model_version(self, name: str, version: str) -> SimpleNamespace:
