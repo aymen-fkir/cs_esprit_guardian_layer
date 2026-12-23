@@ -91,6 +91,20 @@ uv run python -c "import pathlib; from cryptography.fernet import Fernet; pathli
    docker exec airflow airflow dags unpause reconcile_triton
    ```
 
+## Releasing #194
+
+From #194 on, the Flink job reads the `meta.json` in the served version's folder. Versions exported before #194 don't have that file, and Flink then stops instead of guessing thresholds. Release in this order:
+
+1. Build the new training image (step 4 of the one-time setup).
+2. Export and deploy a version made after #194. A rerun isn't enough: the deploy skips a version that is already `deployed`.
+3. Check that the file is on the volume, `<n>` being the version Triton serves:
+
+   ```powershell
+   docker run --rm --user 10001:0 -v triton_repository:/repo alpine:3.20.3 ls /repo/<model>/<n>/meta.json
+   ```
+
+4. Restart the Flink job.
+
 ## When something goes wrong
 
 **A lost approval event** (Airflow was down through MLflow's retries; the reconciler can't see it, Triton still matches `production`). Start the export by hand, with the run id the receiver would have used (PowerShell 7.3 or later passes the inner double quotes as they are):

@@ -39,14 +39,19 @@ def served_meta_path(model_dir: Path, meta_file: str) -> Path | None:
 def default_meta_path(model_name: str) -> Path | None:
     """``MODEL_META_PATH`` when set, else the served version's meta.json in the
     production Triton repository (#194); None when no version is deployed."""
-    override = os.getenv("MODEL_META_PATH", "").strip()
-    if override:
-        return Path(override)
-    settings = get_settings()
-    environment = settings.triton_deploy.environments[SERVED_ENVIRONMENT]
-    return served_meta_path(
-        Path(environment.repository_path) / model_name, settings.inference.meta_file
+    return _pinned_meta_path() or served_meta_path(
+        _served_model_dir(model_name), get_settings().inference.meta_file
     )
+
+
+def _pinned_meta_path() -> Path | None:
+    override = os.getenv("MODEL_META_PATH", "").strip()
+    return Path(override) if override else None
+
+
+def _served_model_dir(model_name: str) -> Path:
+    environment = get_settings().triton_deploy.environments[SERVED_ENVIRONMENT]
+    return Path(environment.repository_path) / model_name
 
 
 def _trained_cleaning(keys: tuple[str, ...]) -> dict[str, Any] | None:
@@ -165,6 +170,8 @@ class ServedMeta:
     Production Triton loads a deployed version at once (explicit control mode), so
     the operators look up the highest version folder on every batch and re-read
     meta.json only when it changed: a deploy adds a folder, a rollback removes one.
+    Triton loads the new folder a moment later, so scores are judged with the meta of
+    the version named in its reply (``for_version``).
     An explicit path (``meta_path`` or ``MODEL_META_PATH``) is never re-resolved.
     """
 
@@ -175,11 +182,13 @@ class ServedMeta:
         model_name: str = "short_window",
         threshold_override: float | None = None,
     ) -> None:
-        self._explicit = meta_path
+        self._explicit = meta_path if meta_path is not None else _pinned_meta_path()
         self._model_name = model_name
         self._threshold_override = threshold_override
         self._path = self._resolve()
         self._meta = self._load(self._path)
+        self._answered_path = self._path
+        self._answered_meta = self._meta
 
     def current(self) -> ModelMeta:
         if self._explicit is not None:
@@ -191,6 +200,20 @@ class ServedMeta:
             logger.info("Model meta of %s now read from %s", self._model_name, path)
             self._path = path
         return self._meta
+
+    def for_version(self, version: str) -> ModelMeta:
+        """The meta of the version that answered a request; the current one when the
+        path is pinned, nothing is deployed or the reply names no version."""
+        current = self.current()
+        if self._explicit is not None or self._path is None or not version.isdigit():
+            return current
+        path = self._path.parent.parent / version / self._path.name
+        if path == self._path:
+            return current
+        if path != self._answered_path:
+            self._answered_meta = self._load(path)
+            self._answered_path = path
+        return self._answered_meta
 
     def _resolve(self) -> Path | None:
         if self._explicit is not None:

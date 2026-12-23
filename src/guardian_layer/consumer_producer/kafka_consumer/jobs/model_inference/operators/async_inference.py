@@ -55,8 +55,8 @@ class TritonAsyncInference(AsyncFunctionBase):
     1. Persists the 20 s transformed feature rows & metadata to ``transformed_windows``.
     2. Dispatches a non-blocking ``grpc.aio`` RPC to
        ``/inference.GRPCInferenceService/ModelInfer``.
-    3. Scores probabilities using per-rate thresholds from ``meta.json`` and
-       persists all sensor verdicts to ``model_outputs``.
+    3. Scores probabilities using per-rate thresholds from the ``meta.json`` of the
+       version that answered and persists all sensor verdicts to ``model_outputs``.
     4. Emits tagged ``INFERENCE_OUTCOME_TYPE`` rows: anomalies for
        ``telemetry-anomaly`` and Triton/Supabase failure records (with explicit
        ``signal`` and ``reason``) for ``telemetry-dlq``.
@@ -197,7 +197,8 @@ class TritonAsyncInference(AsyncFunctionBase):
     async def async_invoke(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, value: Row
     ) -> list[Row]:
-        # one meta for the whole batch, even if a deploy lands mid-way
+        # the meta the batch is decoded and saved with; scores use the meta of the
+        # version that answers, which can differ while a deploy lands
         meta = self._meta.current()
         (
             cluster_id,
@@ -296,6 +297,7 @@ class TritonAsyncInference(AsyncFunctionBase):
         resolved_version = (
             served_version or self._model_version_fallback or self._model_name
         )
+        served_meta = self._meta.for_version(served_version)
         scores, class_indices = anomaly_scores(probabilities)
         model_output_records: list[ModelOutputRecord] = []
         flagged = 0
@@ -309,7 +311,7 @@ class TritonAsyncInference(AsyncFunctionBase):
             strict=True,
         ):
             cutoff = threshold_for(
-                meta,
+                served_meta,
                 sample_count,
                 window_seconds=float(self._window_seconds),
             )
@@ -317,7 +319,7 @@ class TritonAsyncInference(AsyncFunctionBase):
             is_anomaly = score_val > cutoff
             label: Anomalies | None = None
             if is_anomaly:
-                label = meta.classes[int(class_index) - 1]
+                label = served_meta.classes[int(class_index) - 1]
                 record = anomaly_record(sensor_id, label)
                 emitted.append(
                     Row(OUTCOME_ANOMALY, sensor_id, record.model_dump_json())

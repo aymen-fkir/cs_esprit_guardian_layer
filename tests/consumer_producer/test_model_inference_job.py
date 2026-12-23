@@ -402,6 +402,7 @@ def _serve_version(repository: Path, version: str, threshold: float) -> None:
     path = _write_short_window_meta(version_dir)
     doc = json.loads(path.read_text(encoding="utf-8"))
     doc["threshold"] = threshold
+    doc["rate_thresholds"] = {}  # so `threshold` decides
     path.write_text(json.dumps(doc), encoding="utf-8")
 
 
@@ -449,6 +450,66 @@ def test_served_meta_keeps_an_explicit_path(
     served = ServedMeta(str(pinned), model_name="short_window")
     _serve_version(tmp_path, "5", 0.72)
     assert served.current().threshold == pytest.approx(0.61)
+
+
+def _two_served_versions(repository: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _serve_version(repository, "4", 0.95)
+    _serve_version(repository, "5", 0.50)
+    _serve_from(monkeypatch, repository)
+
+
+def test_for_version_reads_the_version_that_answered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # folder 5 is there, but Triton still answers with 4
+    _two_served_versions(tmp_path, monkeypatch)
+    served = ServedMeta(None, model_name="short_window")
+    assert served.current().threshold == pytest.approx(0.50)
+    answered = served.for_version("4")
+    assert answered.threshold == pytest.approx(0.95)
+    assert served.for_version("4") is answered
+    assert served.for_version("5") is served.current()
+
+
+def test_for_version_survives_a_rollback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _two_served_versions(tmp_path, monkeypatch)
+    served = ServedMeta(None, model_name="short_window")
+    assert served.for_version("5").threshold == pytest.approx(0.50)
+    shutil.rmtree(tmp_path / "short_window" / "5")
+    assert served.for_version("4").threshold == pytest.approx(0.95)
+
+
+def test_for_version_keeps_the_env_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _two_served_versions(tmp_path, monkeypatch)
+    pinned = tmp_path / "short_window" / "4" / "meta.json"
+    monkeypatch.setenv("MODEL_META_PATH", str(pinned))
+    served = ServedMeta(None, model_name="short_window")
+    assert served.for_version("5").threshold == pytest.approx(0.95)
+
+
+def test_for_version_without_a_served_version_uses_current(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _serve_from(monkeypatch, tmp_path)
+    nothing_deployed = ServedMeta(None, model_name="short_window")
+    assert nothing_deployed.for_version("1") is nothing_deployed.current()
+    _serve_version(tmp_path, "4", 0.95)
+    served = ServedMeta(None, model_name="short_window")
+    assert served.for_version("") is served.current()
+
+
+def test_for_version_without_meta_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _two_served_versions(tmp_path, monkeypatch)
+    served = ServedMeta(None, model_name="short_window")
+    (tmp_path / "short_window" / "4" / "meta.json").unlink()
+    with pytest.raises(FileNotFoundError):
+        served.for_version("4")
 
 
 def test_protobuf_request_and_response_roundtrip():
@@ -679,6 +740,37 @@ async def test_rate_threshold_applied_per_sensor(tmp_path):
     assert anomaly_outcomes[0][1] == "rate-10hz"
     parsed = ActionTakerRecord.model_validate_json(cast(str, anomaly_outcomes[0][2]))
     assert parsed.label is Anomalies.SENSOR_MALFUNCTION
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("answered_by", "flagged"), [("4", 0), ("5", 1)])
+async def test_scores_use_the_thresholds_of_the_version_that_answered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answered_by: str, flagged: int
+) -> None:
+    # score 0.90: normal for version 4 (0.95), an anomaly for version 5 (0.50)
+    _two_served_versions(tmp_path, monkeypatch)
+
+    async def handle(request: Any, context: grpc.aio.ServicerContext) -> Any:
+        probs = np.array([[0.10, 0.85, 0.05]], dtype=np.float32)
+        return build_grpc_response("short_window", probs, model_version=answered_by)
+
+    window_op = FeatureBatchWindow(window_seconds=20)
+    window_op.open(cast(RuntimeContext, FakeRuntime()))
+    context = FakeContext()
+    for i in range(20):
+        send_sensor(window_op, context, make_reading("rate-1hz", 2.0 + 0.01 * i, i))
+    batch_rows = list(window_op.on_timer(20_000, timer_ctx(context)))
+
+    async with fake_triton_grpc_server(handle) as target:
+        async_op = TritonAsyncInference(triton_grpc_url=target, window_seconds=20)
+        async_op.open(cast(RuntimeContext, FakeRuntime()))
+        try:
+            emitted = await async_op.async_invoke(batch_rows[0])
+        finally:
+            assert async_op._triton is not None
+            await async_op._triton.aclose()
+
+    assert len([row for row in emitted if row[0] == OUTCOME_ANOMALY]) == flagged
 
 
 @pytest.mark.asyncio
