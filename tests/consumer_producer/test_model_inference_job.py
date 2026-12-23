@@ -474,11 +474,15 @@ def test_for_version_reads_the_version_that_answered(
 def test_for_version_survives_a_rollback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _two_served_versions(tmp_path, monkeypatch)
+    _serve_from(monkeypatch, tmp_path)
+    _serve_version(tmp_path, "4", 0.95)
     served = ServedMeta(None, model_name="short_window")
+    _serve_version(tmp_path, "5", 0.50)  # deployed while the job runs
     assert served.for_version("5").threshold == pytest.approx(0.50)
     shutil.rmtree(tmp_path / "short_window" / "5")
     assert served.for_version("4").threshold == pytest.approx(0.95)
+    # the rollback removes the folder first; Triton answers with 5 until its reload
+    assert served.for_version("5").threshold == pytest.approx(0.50)
 
 
 def test_for_version_keeps_the_env_override(

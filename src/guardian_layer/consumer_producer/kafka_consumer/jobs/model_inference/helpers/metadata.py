@@ -171,7 +171,8 @@ class ServedMeta:
     the operators look up the highest version folder on every batch and re-read
     meta.json only when it changed: a deploy adds a folder, a rollback removes one.
     Triton loads the new folder a moment later, so scores are judged with the meta of
-    the version named in its reply (``for_version``).
+    the version named in its reply (``for_version``). A rollback removes the folder
+    before Triton stops serving it, so every meta read stays in memory.
     An explicit path (``meta_path`` or ``MODEL_META_PATH``) is never re-resolved.
     """
 
@@ -185,10 +186,9 @@ class ServedMeta:
         self._explicit = meta_path if meta_path is not None else _pinned_meta_path()
         self._model_name = model_name
         self._threshold_override = threshold_override
+        self._loaded: dict[Path | None, ModelMeta] = {}  # one small entry per version
         self._path = self._resolve()
         self._meta = self._load(self._path)
-        self._answered_path = self._path
-        self._answered_meta = self._meta
 
     def current(self) -> ModelMeta:
         if self._explicit is not None:
@@ -207,13 +207,7 @@ class ServedMeta:
         current = self.current()
         if self._explicit is not None or self._path is None or not version.isdigit():
             return current
-        path = self._path.parent.parent / version / self._path.name
-        if path == self._path:
-            return current
-        if path != self._answered_path:
-            self._answered_meta = self._load(path)
-            self._answered_path = path
-        return self._answered_meta
+        return self._load(self._path.parent.parent / version / self._path.name)
 
     def _resolve(self) -> Path | None:
         if self._explicit is not None:
@@ -221,11 +215,13 @@ class ServedMeta:
         return default_meta_path(self._model_name)
 
     def _load(self, path: Path | None) -> ModelMeta:
-        return load_model_meta(
-            path,
-            model_name=self._model_name,
-            threshold_override=self._threshold_override,
-        )
+        if path not in self._loaded:
+            self._loaded[path] = load_model_meta(
+                path,
+                model_name=self._model_name,
+                threshold_override=self._threshold_override,
+            )
+        return self._loaded[path]
 
 
 def threshold_for(

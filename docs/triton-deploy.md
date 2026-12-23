@@ -103,7 +103,14 @@ From #194 on, the Flink job reads the `meta.json` in the served version's folder
    docker run --rm --user 10001:0 -v triton_repository:/repo alpine:3.20.3 ls /repo/<model>/<n>/meta.json
    ```
 
-4. Restart the Flink job.
+4. Rebuild the Flink image and recreate its containers. A restart isn't enough: the job code and `config/settings.yaml` are baked into the image, and the containers need the new `triton_repository` mount.
+
+   ```powershell
+   docker compose --env-file .env.prod -f docker-compose.prod.yml build jobmanager
+   docker compose --env-file .env.prod -f docker-compose.prod.yml up -d jobmanager taskmanager job-submitter raw-ingestor-submitter static-check-submitter model-inference-submitter
+   ```
+
+   All the submitters are named because a new jobmanager needs every job submitted again.
 
 ## When something goes wrong
 

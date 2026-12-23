@@ -10,7 +10,11 @@ from collections.abc import Callable, Collection
 from pathlib import Path
 
 from mlflow.exceptions import MlflowException
-from mlflow.protos.databricks_pb2 import PERMISSION_DENIED, ErrorCode
+from mlflow.protos.databricks_pb2 import (
+    PERMISSION_DENIED,
+    RESOURCE_DOES_NOT_EXIST,
+    ErrorCode,
+)
 from mlflow.tracking import MlflowClient
 from tenacity import Retrying, retry_if_exception, stop_after_attempt, wait_exponential
 
@@ -65,14 +69,13 @@ class ProductionLabelerSource:
         try:
             version = self._lifecycle.holder(model_name, self._production_alias)
         except MlflowException as error:
-            # MLflow's basic auth answers 403 for a model name that does not exist;
-            # with versions in sight, the 403 is a real permission problem
+            # MLflow's basic auth answers this lookup with 403 for a missing model too
             if error.error_code != ErrorCode.Name(
                 PERMISSION_DENIED
-            ) or self._client.search_model_versions(f"name = '{model_name}'"):
+            ) or self._is_registered(model_name):
                 raise
             raise NoProductionModelError(
-                f"MLflow shows no version of {model_name} to this account; "
+                f"{model_name} is not registered in MLflow; "
                 "register and deploy one before training"
             ) from error
         if version is None:
@@ -81,6 +84,17 @@ class ProductionLabelerSource:
                 f"{self._production_alias!r} alias; deploy one before training"
             )
         return version
+
+    def _is_registered(self, model_name: str) -> bool:
+        """False only when MLflow says the model does not exist; no access is True."""
+        try:
+            self._client.get_registered_model(model_name)
+        except MlflowException as error:
+            if error.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
+                return False
+            if error.error_code != ErrorCode.Name(PERMISSION_DENIED):
+                raise
+        return True
 
     def meta_for(self, ref: CandidateRef) -> ModelMeta:
         """The meta.json of a registered version: the training scripts take their

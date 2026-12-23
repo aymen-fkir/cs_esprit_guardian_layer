@@ -32,6 +32,8 @@ class FakeRegistry:
     calls: list[tuple[str, ...]] = field(default_factory=list)
     # raised by every alias lookup when set, e.g. a server or network failure
     alias_error: MlflowException | None = None
+    # raised by every registered-model lookup when set, e.g. no access to the model
+    model_error: MlflowException | None = None
 
     def add_version(
         self, model: str, version: str, tags: dict[str, str], run_id: str = ""
@@ -40,10 +42,9 @@ class FakeRegistry:
         self.version_runs[(model, version)] = run_id or f"run-{model}-{version}"
 
     def search_model_versions(self, filter_string: str) -> list[SimpleNamespace]:
-        """The forms the code sends: name = '<model>', alone (the labeler source) or
-        followed by and tags.<key> = '<value>' (expiry)."""
+        """Only the form expiry sends: name = '<model>' and tags.<key> = '<value>'."""
         match = re.fullmatch(
-            r"name = '([^']*)'(?: and tags\.(\w+) = '([^']*)')?", filter_string
+            r"name = '([^']*)' and tags\.(\w+) = '([^']*)'", filter_string
         )
         assert match, f"unsupported filter {filter_string!r}"
         model, key, value = match.groups()
@@ -51,8 +52,17 @@ class FakeRegistry:
         return [
             SimpleNamespace(name=name, version=version)
             for (name, version), tags in self.version_tags.items()
-            if name == model and (key is None or tags.get(key) == value)
+            if name == model and tags.get(key) == value
         ]
+
+    def get_registered_model(self, name: str) -> SimpleNamespace:
+        if self.model_error is not None:
+            raise self.model_error
+        if not any(model == name for model, _ in self.version_tags):
+            raise MlflowException(
+                f"Registered Model with name={name} not found", RESOURCE_DOES_NOT_EXIST
+            )
+        return SimpleNamespace(name=name)
 
     def get_model_version(self, name: str, version: str) -> SimpleNamespace:
         tags = self.version_tags[(name, version)]

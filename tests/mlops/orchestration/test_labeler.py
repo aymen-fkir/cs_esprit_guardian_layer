@@ -125,10 +125,12 @@ def test_unregistered_model_is_no_production_model(tmp_path: Path) -> None:
         _source(registry, SavedModel(model.classifier)).labeler_for(MODEL)
 
 
-def test_permission_error_on_a_registered_model_is_raised(tmp_path: Path) -> None:
+def test_denied_access_to_a_model_is_raised(tmp_path: Path) -> None:
+    # MLflow answers 403 to both lookups when the account may not read the model
     model, meta_dir = _trained(tmp_path)
     registry = _registry(meta_dir)
     registry.alias_error = MlflowException("Permission denied", PERMISSION_DENIED)
+    registry.model_error = MlflowException("Permission denied", PERMISSION_DENIED)
     with pytest.raises(MlflowException, match="Permission denied"):
         _source(registry, SavedModel(model.classifier)).labeler_for(MODEL)
 
